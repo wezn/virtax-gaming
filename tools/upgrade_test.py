@@ -149,7 +149,7 @@ def upgrade(previous, checksum, out, *, hardware=False, cache=CACHE):
         shutil.rmtree(source)
         run(cli, "switch-game", staged)
         invitation = run(cli, "share")
-        report, record = return_and_restore(opener, cli, work, port, viewer, invitation)
+        report, record = return_and_restore(opener, cli, work, port, viewer, invitation, legacy=True)
         before = status()["room"]
         if hardware:
             act("take", id=report["id"])
@@ -182,7 +182,8 @@ def upgrade(previous, checksum, out, *, hardware=False, cache=CACHE):
         # stricter byte-for-byte equality, including this private metadata.
         run(cli, "forget-results", record)
         result.update(legacy_offline_recovery=True, previous_saved_pair_verified=True)
-    ensure(json.loads(run(cli, "restore", backup))["new_result_sets"] == 1, "Old backup restore failed")
+    restore = ["restore", backup, "--sha256", old_summary["metadata_sha256"], "--result", record]
+    ensure(json.loads(run(cli, *restore))["new_result_sets"] == 1, "Old backup restore failed")
     ensure(json.loads(run(cli, "restore", backup))["new_result_sets"] == 0, "Duplicate restore")
     run(cli, "export-results", record, work / "upgraded.zip")
     ensure((work / "after.zip").read_bytes() == (work / "upgraded.zip").read_bytes(), "ZIP changed")

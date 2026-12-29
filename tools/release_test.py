@@ -49,7 +49,7 @@ def post(opener, listener, key, endpoint, **payload):
         return json.load(response)
 
 
-def return_and_restore(opener, cli, path, port, viewer, invitation):
+def return_and_restore(opener, cli, path, port, viewer, invitation, *, legacy=False):
     ticket = post(opener, viewer, urlsplit(invitation).fragment, "join")["ticket"]
     post(opener, viewer, ticket, "action", op="move", button=3)
     post(opener, viewer, ticket, "action", op="report", note="Test the supervised restart")
@@ -63,21 +63,23 @@ def return_and_restore(opener, cli, path, port, viewer, invitation):
     before = path / "before.zip"
     after = path / "after.zip"
     run(cli, "export-results", record, before)
-    meta = json.loads(run(cli, "backup", backup, "--results-only"))
+    # The upgrade rehearsal first runs this helper against an installed 0.4.0.
+    flags = [] if legacy else ["--results-only"]
+    meta = json.loads(run(cli, "backup", backup, *flags))
     ensure(
         meta["result_sets"] == 1 and meta == json.loads(run(cli, "verify-backup", backup)),
         "Installed backup verification failed",
     )
-    pin = [backup, "--sha256", meta["metadata_sha256"]]
-    listing = json.loads(run(cli, "verify-backup", *pin, "--list"))["inventory"]
-    ensure(listing["result_sets"][0]["id"] == record, "Backup listing is incomplete")
+    restore = ["restore", backup]
+    if not legacy:
+        pin = ["--sha256", meta["metadata_sha256"]]
+        listing = json.loads(run(cli, "verify-backup", backup, *pin, "--list"))["inventory"]
+        ensure(listing["result_sets"][0]["id"] == record, "Backup listing is incomplete")
+        restore.extend([*pin, "--result", record])
     run(cli, "forget-results", record)
-    plan = json.loads(run(cli, "restore", *pin, "--result", record, "--dry-run"))
+    plan = json.loads(run(cli, *restore, "--dry-run"))
     ensure(plan["new_result_sets"] == 1 and not run(cli, "results"), "Restore dry run changed state")
-    ensure(
-        json.loads(run(cli, "restore", *pin, "--result", record)) == plan | {"dry_run": False},
-        "Restore failed",
-    )
+    ensure(json.loads(run(cli, *restore)) == plan | {"dry_run": False}, "Restore failed")
     run(cli, "export-results", record, after)
     ensure(before.read_bytes() == after.read_bytes(), "Restored fixture changed")
     return report, record
