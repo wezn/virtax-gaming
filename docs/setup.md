@@ -70,6 +70,10 @@ The app requests two vCPUs, 768 MiB RAM and a 1.5 GiB disk per VM. A complete te
 | `VIRTAX_IMAGE` | Compatible ARM64 Ubuntu image, default `docker.io/library/ubuntu:24.04`. |
 | `--game DIRECTORY` | Trusted SDK game. Omit it for Neon Quay. See [the kit](../sdk/README.md). |
 | `--minutes 45` | Lifetime of each shared room. Accepts 1 to 180 minutes. |
+| `--seats 3` | Number of verified player copies to prepare, from 1 to 8. Every copy is a VM in hardware mode. |
+| `--queue 12` | Number of waiting places, from 0 to 64. Set to 0 for no queue. |
+| `--turn-seconds 480` | Play time after getting a seat, from 60 to 1800 seconds, capped by room lifetime. |
+| `--max-per-ip 0` | Optional limit on concurrent viewers from one address. Set to 1–72 only behind the supplied viewer proxy. |
 | `--port 7850` | Loopback studio listener. |
 | `--viewer-port 7852` | Separate loopback listener for viewer traffic only. |
 | `--viewer-url https://play.example.com` | Public HTTPS origin used for generated play links. Requires the separate viewer port. |
@@ -115,6 +119,18 @@ Press **S** or **Share with chat**. After verification, copy the **player** link
 To check the proxy on loopback without DNS, use `.venv/bin/python -m tools.proxy_test --hardware` with Caddy, OpenSSL and the Playwright browser installed. This uses a temporary self-signed certificate and a disposable test port. Only the isolated test context allows that certificate.
 
 Add `--constrained` to exercise a viewer reconnecting after the test drops the connection with a report open. The [network rehearsal](evidence/README.md#a-viewer-reconnecting-over-https) runs entirely on loopback. Omit `--hardware` for a software rehearsal.
+
+## Controlling admission
+
+**Share with chat** allows everyone holding the link to try to join. **Start privately** prepares the same copies and creates one pass. With no room open, `./ptm pass` does the same thing. With a room open, the command creates a pass without changing the admission policy. Copy each pass when it appears and give it to one person. Passes expire after ten minutes or when the room ends. A full queue or paused room leaves a pass unused. Whoever claims it first gets one seat or queue position.
+
+In **Room controls**, use **Pause joins** (`./ptm pause`) to temporarily stop arrivals, including passes. Existing turns and promotions continue. Select **Resume joins** (`./ptm resume`) to admit people again. **Passes only** revokes the chat link. **Open to chat** makes a fresh one. **Reset links** (`./ptm rotate`) replaces the chat link and revokes every unused pass. Run `./ptm share` to read the new public invitation.
+
+To remove someone, release their seat or remove their queue entry. If they still hold a public link, reset links first. A pass grants a turn to its bearer. It does not prove someone's identity. Reconnecting in the same tab within 45 seconds uses the original ticket and keeps the place in line. Waiting users see the shared start. Writing a report keeps a draft in that tab until submission, leaving or switching invitations.
+
+For a dedicated Caddy origin serving viewers directly, `--max-per-ip 2` allows two simultaneous seats or queue entries per client address. Caddy must **replace** `X-PTM-Client-IP` with the actual connecting address. A missing or malformed header blocks admission when the limit is enabled. The server uses a room-specific value to compare addresses. It never sends addresses to the studio or other users. Leave the limit off behind a shared upstream proxy or for a classroom where everyone shares an address.
+
+To exercise the configured maximum locally, run `.venv/bin/python -m tools.load_test --hardware`. It starts a disposable eight-seat room with 64 waiting players. It measures connection and turn times, verifies a fresh start for the next eight and checks all 72 tickets close. Choose a smaller room when faster sharing is important. The worker prepares one copy at a time.
 
 ## Operations and recovery
 

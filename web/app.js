@@ -10,6 +10,7 @@ import {
   escapeHTML as e,
   loading,
 } from './views.js'
+import { confirmAccess, roomControls } from './access.js'
 
 const $ = (selector) => document.querySelector(selector)
 const main = $('#main'),
@@ -33,9 +34,10 @@ let ticket,
 let power = 55
 let compare = 'run'
 let finished = false
+let clockOffset = 0
 const channels = new Map()
 const digits = (n) => String(n).padStart(2, '0')
-const invitation = () => `${state.viewer_url || location.origin}/play#${state.room.invite}`
+const invitation = (token = state.room.invite) => `${state.viewer_url || location.origin}/play#${token}`
 const headers = (token) => ({ Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' })
 
 $('#shortcuts').innerHTML = i('key', 20)
@@ -43,8 +45,16 @@ $('#place').textContent = playing ? 'Playtest' : 'Studio'
 if (broadcast) document.body.classList.add('broadcast')
 if (location.hash) {
   history.replaceState(null, '', location.pathname)
-  if (playing && sessionStorage.getItem(key) !== credential) sessionStorage.removeItem('ptm.seat')
+  if (playing && sessionStorage.getItem(key) !== credential) clearSeat()
   sessionStorage.setItem(key, credential)
+}
+window.addEventListener('hashchange', () => {
+  if (location.hash) location.reload()
+})
+
+function clearSeat() {
+  sessionStorage.removeItem('ptm.seat')
+  sessionStorage.removeItem('ptm.draft')
 }
 
 function toast(text, sticky = false) {
@@ -57,6 +67,8 @@ function toast(text, sticky = false) {
 function modal(html) {
   $('#modal').innerHTML = html
   if (!popup.open) popup.showModal()
+  popup.scrollTop = 0
+  clocks()
   const input = popup.querySelector('textarea, input:not([type="password"])')
   if (input) {
     input.focus()
@@ -66,7 +78,10 @@ function modal(html) {
 
 function clocks() {
   for (const elem of document.querySelectorAll('[data-until]')) {
-    const t = Math.max(0, Math.ceil((Number(elem.dataset.until) - Date.now()) / 1000))
+    const t = Math.max(
+      0,
+      Math.ceil((Number(elem.dataset.until) - (performance.now() + clockOffset)) / 1000),
+    )
     elem.textContent = `${digits(Math.floor(t / 60))}:${digits(t % 60)}`
   }
 }
@@ -78,8 +93,10 @@ function paint(channel, url) {
 
 function render(s) {
   if (s.ended) return end()
+  if (s.retry) return socket.close()
   const before = state
   state = s
+  if (playing && s.room?.reported) sessionStorage.removeItem('ptm.draft')
   if (playing && popup.open) updateReportForm()
   if (!before && s.game) {
     document.title = s.game.title + ' · Play This Moment'
@@ -88,6 +105,46 @@ function render(s) {
     prompt = sessionStorage.getItem(promptKey) || defaultPrompt
   }
   if (before?.room && !s.room && popup.open) popup.close()
+  if (studio && s.room && popup.open) {
+    if (before?.room?.access?.id !== s.room.access.id) popup.close()
+    else if ($('#modal .roomControls')) {
+      const active = document.activeElement
+      const focused = active?.dataset.do
+      const pos = popup.scrollTop
+      const roster = (r) =>
+        JSON.stringify(
+          [
+            r.access,
+            r.waiting,
+            r.seats.map(({ name, connected, reported }) => [name, connected, reported]),
+          ],
+          (key, value) => (key === 'expires' ? undefined : value),
+        )
+      if (roster(s.room) !== roster(before.room)) {
+        $('#modal').innerHTML = roomControls(s.room)
+        const target = [...popup.querySelectorAll('[data-do]')].find(
+          (n) =>
+            n.dataset.do === focused &&
+            n.dataset.id === active.dataset.id &&
+            n.dataset.name === active.dataset.name,
+        )
+        target?.focus({ preventScroll: true })
+        popup.scrollTop = pos
+      }
+    } else if (
+      $('#modal [data-pass]') &&
+      !s.room.access.passes.some((p) => p.id === $('#modal [data-pass]').dataset.pass)
+    ) {
+      modal(
+        dialogHTML(
+          'Pass closed',
+          '<p>The pass was used, expired or revoked. It can no longer admit a new player.</p>',
+          cmd('access', 'Room controls', 'group', 'sub'),
+        ),
+      )
+    } else if ($('#modal [data-link]') && (s.room.invite !== before.room.invite || s.room.access.paused))
+      popup.close()
+  }
   if (s.room?.prompt && studio) prompt = s.room.prompt
   if (s.focus !== before?.focus) compare = 'run'
   if (s.busy === 'test') compare = 'patch'
@@ -123,6 +180,7 @@ function render(s) {
             .map((k) => `[data-${k}="${active.dataset[k]}"]`),
         ].join(''))
   const wasFull = document.fullscreenElement
+  const seatScroll = main.querySelector('.seats')?.scrollTop
   const content = document.createElement('template')
   content.innerHTML = html
   const updated = content.content.querySelector('.monitor')
@@ -135,6 +193,7 @@ function render(s) {
       if (replacement) elem.replaceWith(replacement)
     }
   } else main.replaceChildren(content.content)
+  if (seatScroll && main.querySelector('.seats')) main.querySelector('.seats').scrollTop = seatScroll
   for (const [n, url] of channels) {
     // When OBS cuts to a new scene, don't flash a previous return while waiting for the new JPEG.
     if (broadcast && !main.querySelector(`img[data-frame="${n}"]`)) {
@@ -155,7 +214,7 @@ function end() {
   finished = true
   popup.close()
   notice.hidden = true
-  if (playing) sessionStorage.removeItem('ptm.seat')
+  if (playing) clearSeat()
   const sent = state?.room?.reported
   const left = pending === 'leave'
   main.innerHTML = sent
@@ -190,7 +249,14 @@ function connect() {
       notice.hidden = true
       main.inert = false
     }
-    if (typeof event.data === 'string') return render(JSON.parse(event.data))
+    if (typeof event.data === 'string') {
+      const data = JSON.parse(event.data)
+      if (data.server_time) {
+        clockOffset = data.server_time - performance.now()
+        delete data.server_time
+      }
+      return render(data)
+    }
     const n = new Uint8Array(event.data)[0]
     const url = URL.createObjectURL(new Blob([event.data.slice(1)], { type: 'image/jpeg' }))
     const prior = channels.get(n)
@@ -203,7 +269,7 @@ function connect() {
     main.inert = true
     toast('Connection lost. Reconnecting…', true)
     if (++retry > 10) return end()
-    setTimeout(connect, Math.min(4000, 400 * retry))
+    setTimeout(connect, Math.min(4000, 400 * retry) + Math.random() * 350)
   }
 }
 
@@ -214,8 +280,12 @@ async function api(path, token, data) {
     redirect: 'error',
     body: data ? JSON.stringify(data) : undefined,
   })
-  const result = await response.json()
-  if (!response.ok) throw Error(result.error || 'The studio is unavailable.')
+  const result = await response.json().catch(() => null)
+  if (!response.ok || !result) {
+    const error = Error(result?.error || 'The studio is unavailable. Try again shortly.')
+    error.status = response.status
+    throw error
+  }
   return result
 }
 
@@ -232,13 +302,47 @@ function link() {
   modal(
     dialogHTML(
       'Play link ready',
-      `<p>Three private copies start at tick ${state.room.tick}. Anyone with the link can play. Extra viewers join a queue.</p>
+      `<p data-link>${state.capacity} private ${state.capacity === 1 ? 'copy starts' : 'copies start'} at tick ${state.room.tick}. Anyone with the link can play. ${state.room.queue_limit ? 'Extra viewers join a queue.' : 'There is no waiting list.'}</p>
      ${maskedLink('Player link', url)}
      <p class="hint">${local ? 'This link works on this computer. To invite remote viewers, configure the viewer port and HTTPS origin.' : 'Share this link in chat. Ending the room revokes it for everyone.'}</p>`,
       `<a href="${e(url)}" class="btn sub" target="_blank" rel="noopener noreferrer">${i('external', 16)}Open player</a>` +
         cmd('copy', 'Copy play link', 'copy', 'primary'),
     ),
   )
+}
+
+async function manage(action, button) {
+  if (retry || !state?.room?.active || manage.busy) return
+  const room = state.room.access.id
+  const data =
+    action === 'remove-waiter'
+      ? { op: action, name: button.dataset.name, room }
+      : { op: 'access', room, action: action === 'new-pass' ? 'pass' : action, id: button?.dataset.id }
+  manage.busy = true
+  try {
+    const result = await api('/api/action', ticket, data)
+    const fresh = await api('/api/state', ticket)
+    render(fresh)
+    if (state.room?.access.id !== room || !state.room.active) return
+    if (result.pass) {
+      const url = invitation(result.pass)
+      return modal(
+        dialogHTML(
+          'Single-use pass',
+          `<p data-pass="${e(result.id)}">Send this link privately to one player. They can reload in the same tab. It expires in <span class="timer" data-until="${result.expires}"></span>.</p>
+        ${maskedLink('Player pass · ' + e(result.id), url)}
+        <p class="hint">Copy it now. This is the only time the link will be shown. Revoke unused passes under Room controls.</p>`,
+          `<a href="${e(url)}" class="btn sub" target="_blank" rel="noopener noreferrer">${i('external', 16)}Open player</a>` +
+            cmd('copy-pass', 'Copy pass', 'copy', 'primary'),
+        ),
+      )
+    }
+    if (['public', 'rotate'].includes(action) && !state.room.access.paused && state.room.invite)
+      return link()
+    modal(roomControls(state.room))
+  } finally {
+    manage.busy = false
+  }
 }
 
 function help() {
@@ -283,7 +387,7 @@ function editor(creator) {
   modal(
     dialogHTML(
       creator ? 'Edit challenge' : 'Send your run',
-      `<p>${creator ? 'Give players one thing to try. This question stays with the shared moment.' : 'The creator gets a playable copy of your game and the inputs you used. This ends your turn.'}</p>
+      `<p>${creator ? 'Give players one thing to try. This question stays with the shared moment.' : 'This ends your turn. The creator gets your game and inputs, can keep a copy and can show the gameplay on stream. Your note stays in the studio.'}</p>
       <label for="message">${creator ? 'Challenge' : 'Note to the creator (optional)'}</label>
       <textarea id="message" rows="3" maxlength="${creator ? 112 : 240}" placeholder="What happened?">${creator ? e(prompt) : ''}</textarea>
       ${creator ? '' : '<p class="hint" id="inboxMessage" role="status" hidden>The creator’s inbox is full. Keep this window open. Send run will be available when a place opens.</p>'}`,
@@ -296,13 +400,28 @@ function editor(creator) {
         ),
     ),
   )
-  if (!creator) updateReportForm()
+  if (!creator) {
+    $('#message').value = sessionStorage.getItem('ptm.draft') || ''
+    updateReportForm()
+  }
 }
 
 async function act(op, button) {
   if (op === 'help') return help()
   if (op === 'close') return popup.close()
+  if (op === 'join-again') {
+    clearSeat()
+    return location.reload()
+  }
+  if (op === 'reload') return location.reload()
   if (!state || finished) return
+  if (op === 'access' && state.room?.active) return modal(roomControls(state.room))
+  if (op === 'rotate-confirm' || op === 'remove-confirm')
+    return modal(confirmAccess(op, button.dataset.name))
+  if (
+    ['pause', 'resume', 'public', 'private', 'new-pass', 'revoke', 'rotate', 'remove-waiter'].includes(op)
+  )
+    return manage(op, button)
   if (op === 'info') return modal(details(state))
   if (op === 'wall') {
     const url = location.origin + '/wall#' + state.wall_key
@@ -365,13 +484,13 @@ async function act(op, button) {
     if (input.type === 'text') input.select()
     return
   }
-  if (op === 'copy') {
+  if (op === 'copy' || op === 'copy-pass') {
     try {
-      await navigator.clipboard.writeText(invitation())
+      await navigator.clipboard.writeText(op === 'copy-pass' ? $('#invite').value : invitation())
       popup.close()
-      toast('Play link copied')
+      toast(op === 'copy-pass' ? 'Single-use pass copied' : 'Play link copied')
     } catch {
-      link()
+      if (op === 'copy') link()
       const hint = $('#modal .hint')
       hint.textContent = 'Select Show and copy the link manually. ' + hint.textContent
     }
@@ -444,6 +563,7 @@ async function act(op, button) {
   if (op === 'free')
     Object.assign(data, { op: 'release', seat: Number(button.dataset.seat), name: button.dataset.name })
   if (op === 'share') data.prompt = prompt
+  if (op === 'share-private') Object.assign(data, { op: 'share', private: true, prompt })
   if (op === 'dash') data.power = power
   if (op === 'move') data.button = Number(button.dataset.button)
   if (op === 'report') data.note = $('#message').value
@@ -459,6 +579,10 @@ async function act(op, button) {
     if (op === 'share') {
       if (!state?.room?.invite) render(await api('/api/state', ticket))
       link()
+    }
+    if (op === 'share-private') {
+      if (!state?.room?.active) render(await api('/api/state', ticket))
+      return manage('new-pass')
     }
     if (op === 'leave') end()
     if (op === 'dismiss') toast('Run removed from the room.')
@@ -487,10 +611,21 @@ function updatePower(input) {
 
 document.addEventListener('input', (ev) => {
   if (ev.target.id === 'power') updatePower(ev.target)
+  if (playing && ev.target.id === 'message') sessionStorage.setItem('ptm.draft', ev.target.value)
 })
 document.addEventListener('click', (ev) => {
   const button = ev.target.closest('[data-do]')
-  if (button && !button.disabled) act(button.dataset.do, button).catch((err) => toast(err.message))
+  if (button && !button.disabled)
+    act(button.dataset.do, button).catch((err) => {
+      if (popup.open) {
+        const error = popup.querySelector('[role=alert]') || document.createElement('p')
+        error.setAttribute('role', 'alert')
+        error.className = 'capacity'
+        error.textContent = err.message
+        $('#modal .dialogBody').prepend(error)
+        popup.scrollTop = 0
+      } else toast(err.message)
+    })
   if (ev.target === popup) popup.close()
 })
 document.addEventListener('fullscreenchange', () => {
@@ -560,5 +695,16 @@ async function start() {
   connect()
 }
 start().catch((err) => {
-  main.innerHTML = blank('Unable to join', err.message)
+  const stale = playing && err.status === 410 && sessionStorage.getItem('ptm.seat')
+  const closed = err.status === 410
+  main.innerHTML = blank(
+    closed ? 'Link expired' : err.status === 429 ? 'Room at capacity' : 'Unable to join',
+    err.message,
+    false,
+    stale
+      ? cmd('join-again', 'Try a new turn', 'reset', 'sub')
+      : closed
+        ? ''
+        : cmd('reload', 'Try again', 'reset', 'sub'),
+  )
 })

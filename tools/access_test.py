@@ -1,0 +1,137 @@
+"""Drive the room controls from a real browser without revealing a link in a log."""
+
+import argparse
+import asyncio
+from contextlib import AsyncExitStack
+from pathlib import Path
+
+from aiohttp.test_utils import TestServer
+from playwright.async_api import async_playwright, expect
+
+from serve.admission import Limits
+from serve.http import Gateway
+from serve.preview import Preview
+from serve.room import Studio
+from serve.virtax import Virtax
+from tools.prove import ensure
+from tools.recovery_test import check_widths
+
+
+async def check(engine, out):
+    out.mkdir(parents=True, exist_ok=True)
+    async with engine, async_playwright() as pw, AsyncExitStack() as stack:
+        s = Studio(engine, limits=Limits(seats=1, queue=2))
+        await s.boot()
+
+        async def site(**kwargs):
+            gate = Gateway(s, origins=set(), **kwargs)
+            server = await stack.enter_async_context(TestServer(gate.app, host="127.0.0.1"))
+            origin = str(server.make_url("/")).rstrip("/")
+            gate.origins.add(origin)
+            return origin
+
+        guest = await site(viewer_only=True)
+        origin = await site(viewer_url=guest)
+        browser = await pw.chromium.launch()
+        stack.push_async_callback(browser.close)
+        errors = []
+
+        async def page(url, *, phone=False):
+            p = await browser.new_page(viewport={"width": 390, "height": 844} if phone else None)
+            p.on("pageerror", lambda err: errors.append(err.name))
+            p.set_default_timeout(45000)
+            await p.goto(url)
+            await p.wait_for_function("!location.hash")
+            return p
+
+        admin = await page(origin + "/studio#" + s.secret)
+        await admin.wait_for_selector("#power:enabled")
+        await check_widths(admin)
+
+        async def click(op, where=None):
+            scope = where or admin
+            await scope.locator(f'[data-do="{op}"]:visible').first.click()
+
+        popup = admin.locator("dialog[open]")
+        await click("share-private")
+        await popup.locator("#invite").wait_for()
+        await check_widths(admin)
+        private = await popup.locator("#invite").input_value()
+        ensure(private.startswith(guest + "/play#"), "Private pass should use the viewer origin")
+        one = await page(private, phone=True)
+        await one.wait_for_selector("#power:enabled")
+        await expect(popup).to_contain_text("Pass closed")
+        stale = await page(private)
+        await expect(stale.locator(".blank")).to_contain_text("expired")
+        await stale.close()
+        await click("access", popup)
+        await check_widths(admin)
+        await click("new-pass", popup)
+        pass_two = await popup.locator("#invite").input_value()
+        await click("close", popup)
+        await click("access")
+        await click("revoke", popup)
+        await expect(popup).to_contain_text("Unused passes · 0")
+        stale = await page(pass_two)
+        await expect(stale.locator(".blank")).to_contain_text("expired")
+        await stale.close()
+        await click("public", popup)
+        invitation = await popup.locator("#invite").input_value()
+        await click("close", popup)
+        two = await page(invitation, phone=True)
+        await expect(two.locator(".queue")).to_contain_text("#1")
+        await click("access")
+        await click("pause", popup)
+        await expect(popup).to_contain_text("New arrivals paused")
+        await check_widths(admin)
+        await admin.screenshot(path=out / "room-controls.png")
+        three = await page(invitation)
+        await expect(three.locator(".blank")).to_contain_text("paused")
+        await two.reload()
+        await expect(two.locator(".queue")).to_contain_text("#1")
+        await click("resume", popup)
+        await expect(popup).to_contain_text("Open to chat")
+        await click("reload", three)
+        await expect(three.locator(".queue")).to_contain_text("#2")
+        await click("remove-confirm", popup)
+        await click("remove-waiter", popup)
+        await expect(two.locator(".blank")).to_contain_text("Session closed")
+        await expect(three.locator(".queue")).to_contain_text("#1")
+        await click("rotate-confirm", popup)
+        await click("rotate", popup)
+        new_link = await popup.locator("#invite").input_value()
+        ensure(new_link != invitation, "Expected fresh chat link")
+        await click("close", popup)
+        stale = await page(invitation)
+        await expect(stale.locator(".blank")).to_contain_text("expired")
+        await stale.close()
+        await three.reload()
+        await expect(three.locator(".queue")).to_contain_text("#1")
+        await click("dash", one)
+        await click("report-note", one)
+        note = "I can finish this after a reload."
+        await one.fill("#message", note)
+        await one.reload()
+        await click("report-note", one)
+        await expect(one.locator("#message")).to_have_value(note)
+        await click("report", one)
+        await expect(admin.locator(".return")).to_contain_text(note, timeout=30000)
+        await expect(one.locator(".submitted")).to_contain_text("Run sent")
+        ensure(await one.evaluate("sessionStorage.getItem('ptm.draft')") is None, "Draft was retained")
+        await click("leave", one)
+        await three.wait_for_selector("#power:enabled")
+        await expect(three.locator(".identity")).to_have_text("Echo")
+        await click("end-confirm")
+        await click("end", popup)
+        await expect(three.locator(".blank")).to_contain_text("Session closed")
+        await admin.wait_for_selector('[data-do="share"]:enabled')
+        ensure(not errors, f"Browser errors: {errors}")
+        print(engine.label, "· passes, revocation, pausing, queue moderation, draft and reload verified")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--hardware", action="store_true")
+    parser.add_argument("--out", type=Path, default=Path(".build/access"))
+    args = parser.parse_args()
+    asyncio.run(check(Virtax() if args.hardware else Preview(fast=True), args.out))

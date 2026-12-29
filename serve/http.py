@@ -6,11 +6,11 @@ import json
 import logging
 import re
 import time
-from collections import deque
 
 from aiohttp import WSMsgType, web
 
 from . import cases
+from .admission import Window
 from .game import ROOT
 from .room import Player, Refused, Studio, secret_equal
 
@@ -49,7 +49,11 @@ class Gateway:
         self.viewer_url = viewer_url
         self.stop = stop
         self.sockets = set()
-        self.join_times = deque()
+        self.pending = 0
+        population = studio.limits.seats + studio.limits.queue
+        self.handshake_limit = max(20, population)
+        self.socket_limit = max(48, population * 3 + 8)
+        self.arrivals = Window(max(50, population * 2), 10)
         self.app = web.Application(middlewares=[self.guard], client_max_size=4096)
         self.app.on_response_prepare.append(self.headers)
         self.app.on_shutdown.append(self.shutdown)
@@ -82,6 +86,8 @@ class Gateway:
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(), payment=()"
+        response.headers["X-Frame-Options"] = "DENY"
         response.headers["Cache-Control"] = "no-store"
 
     @web.middleware
@@ -94,11 +100,12 @@ class Gateway:
                 raise Refused("Unexpected origin.", 403)
             return await handler(request)
         except Refused as err:
-            return web.json_response({"error": str(err)}, status=err.status)
+            headers = {"Retry-After": str(err.retry_after)} if err.retry_after else None
+            return web.json_response({"error": str(err)}, status=err.status, headers=headers)
         except web.HTTPException:
             raise
         except Exception:
-            log.exception("Failed %s", request.path)
+            log.exception("Failed %s", request.method)
             return web.json_response(
                 {"error": "The game worker could not finish this request. Check the studio log."},
                 status=503,
@@ -121,27 +128,27 @@ class Gateway:
         return player
 
     async def join(self, req):
+        token = bearer(req)
         body = await payload(req)
-        now = time.monotonic()
-        while self.join_times and now - self.join_times[0] > 10:
-            self.join_times.popleft()
-        if len(self.join_times) >= 50:
-            raise Refused("Too many joins. Try again in a few seconds.", 429)
-        self.join_times.append(now)
         r = self.studio.room
         if r is None:
             raise Refused("This playtest has ended.", 410)
-        p = r.admit(bearer(req), body.get("resume"))
+        # Only the dedicated loopback proxy is trusted to replace this
+        # header. The local studio doesn't need a proxy to test new seats.
+        address = req.headers.get("X-PTM-Client-IP", "") if self.viewer_only else None
+        p = r.admit(token, body.get("resume"), address=address, budget=self.arrivals)
         return web.json_response({"ticket": p.ticket, "name": p.name})
 
     async def action(self, req):
-        data = await payload(req)
         token = bearer(req)
         p = self.auth(token)
         if p:
+            p.actions.check()
+        data = await payload(req)
+        result = await self.studio.command(token, data)
+        if p:
             p.seen = time.monotonic()
-        await self.studio.command(token, data)
-        return web.json_response({"ok": True})
+        return web.json_response({"ok": True} | (result or {}))
 
     def snapshot(self, p):
         data, frames = self.studio.view(p)
@@ -152,6 +159,8 @@ class Gateway:
 
     async def state(self, req):
         p = self.auth(bearer(req))
+        if p:
+            p.reads.check()
         return web.json_response(self.snapshot(p)[0])
 
     async def case(self, req):
@@ -191,7 +200,7 @@ class Gateway:
             # after its write completes. It can never stall a VM or other clients.
             async with asyncio.timeout(12):
                 if content != previous:
-                    await ws.send_str(content)
+                    await ws.send_json(data | {"server_time": round(time.time() * 1000)})
                     previous = content
                 for channel, frame in frames.items():
                     if frame and frame.sha != fingerprints.get(channel):
@@ -199,15 +208,19 @@ class Gateway:
                 fingerprints = {n: f.sha for n, f in frames.items() if f}
 
     async def live(self, req):
-        if len(self.sockets) >= 48:
-            raise Refused("Connection limit reached.", 429)
-        ws = web.WebSocketResponse(heartbeat=18, compress=False, max_msg_size=1024)
-        await ws.prepare(req)
-        self.sockets.add(ws)
+        if self.pending >= self.handshake_limit or len(self.sockets) >= self.socket_limit:
+            raise Refused("Connection limit reached.", 429, retry_after=3)
+        ws = web.WebSocketResponse(heartbeat=18, compress=False, max_msg_size=1024, timeout=3)
+        # Reserve before the first await. Count unauthenticated handshakes
+        # separately so slow connections cannot take every active slot.
+        self.pending += 1
+        opening = True
         event = asyncio.Event()
         player: Player | None = None
         registered = False
         try:
+            await ws.prepare(req)
+            self.sockets.add(ws)
             # The ticket is only in this opening message, never in logs or query strings.
             msg = await ws.receive(timeout=6)
             if msg.type != WSMsgType.TEXT:
@@ -224,6 +237,9 @@ class Gateway:
                     raise Refused("Too many connections to this seat.", 429)
                 player.sockets += 1
                 registered = True
+                self.studio.notify()
+            self.pending -= 1
+            opening = False
             self.studio.events.add(event)
             event.set()
 
@@ -241,20 +257,26 @@ class Gateway:
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
-        except Refused:
+        except Refused as err:
             with contextlib.suppress(ConnectionError):
-                await ws.send_json({"ended": True})
+                await ws.send_json({"retry": True} if err.status == 429 else {"ended": True})
         except (TimeoutError, ConnectionError):
             pass
         finally:
+            if opening:
+                self.pending -= 1
             if registered:
                 player.sockets -= 1
                 player.seen = time.monotonic()
+                self.studio.notify()
             self.studio.events.discard(event)
             self.sockets.discard(ws)
-            await ws.close()
+            if ws.prepared:
+                await ws.close()
         return ws
 
     async def shutdown(self, _):
-        for ws in list(self.sockets):
-            await ws.close(code=1001, message=b"Server stopping")
+        await asyncio.gather(
+            *(ws.close(code=1001, message=b"Server stopping") for ws in list(self.sockets)),
+            return_exceptions=True,
+        )

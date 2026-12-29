@@ -690,6 +690,8 @@ h2 .ico {
 }
 .seats {
   padding: 0 var(--pad) 8px;
+  max-height: 345px;
+  overflow-y: auto;
 }
 .seat {
   display: flex;
@@ -743,6 +745,56 @@ h2 .ico {
   font-size: 12.5px;
   color: var(--muted);
   background: #14151b;
+}
+.accessLine {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.accessLine + .accessLine,
+.roomFoot .line + .line {
+  margin-top: 8px;
+}
+.accessLine .btn,
+.roomControls .btn {
+  min-height: 36px;
+  font-size: 13px;
+  padding: 0 12px;
+  height: 36px;
+}
+.roomControls strong {
+  color: var(--ink);
+}
+.roomControls .line {
+  flex-wrap: wrap;
+}
+.roomControls p.hint {
+  margin-top: 6px;
+}
+.decisions {
+  margin-top: 14px;
+}
+.roomControls section {
+  border-top: 1px solid var(--line2);
+  margin-top: 18px;
+  padding-top: 16px;
+}
+.roomControls ul {
+  list-style-type: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.roomControls li {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 40px;
+  flex-wrap: wrap;
+}
+.roomControls li + li {
+  border-top: 1px solid var(--line);
+}
+.roomControls .timer {
+  font-size: 13px;
 }
 em {
   background: #595a67;
@@ -1538,6 +1590,14 @@ textarea,
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0.7cqw;
+}
+.tiles.many {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-inline: 2.5cqw;
+}
+.tiles.many .score,
+.tiles.many .score strong {
+  font-size: 1cqw;
 }
 .tile {
   border-radius: 0.75cqw;

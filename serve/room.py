@@ -12,43 +12,29 @@ from collections import deque
 from dataclasses import dataclass, field
 
 from . import bundle, cases, library
+from .admission import MAX_QUEUE as MAX_QUEUE
+from .admission import Admission, Limits, Refused, Window, new_key, secret_equal, until
 from .game import Frame, Game, Point, milliseconds, power_ok
 
 log = logging.getLogger(__name__)
-SLOTS = 3
-MAX_QUEUE = 12
 MAX_REPORTS = 6
 MAX_ATTEMPTS = 12
-VIEW_SECONDS = 8 * 60
 GRACE = 45
 DEFAULT_PROMPT = "I fixed the gate. Can you still dash through it?"
 ALIASES = ("Nova", "Pip", "Echo", "Sol", "Rook", "Ivy", "Finch", "Juno", "Ash", "Ori", "Jet", "Lux")
 
 
-class Refused(Exception):
-    """An expected, safe-to-display error."""
-
-    def __init__(self, message, status=409):
-        super().__init__(message)
-        self.status = status
-
-
 def text(value, limit):
     if not isinstance(value, str) or len(value) > limit:
         raise Refused(f"Use up to {limit} characters.", 400)
+    if any(0xD800 <= ord(ch) <= 0xDFFF for ch in value):
+        raise Refused("Invalid text.", 400)
     return " ".join(value.split())
 
 
-def new_key():
-    return secrets.token_urlsafe(32)
-
-
-def secret_equal(a, b):
-    return isinstance(a, str) and a.isascii() and bool(b) and secrets.compare_digest(a, b)
-
-
-def until(deadline):
-    return round((time.time() + deadline - time.monotonic()) * 1000)
+def seat_channel(number):
+    # Channels 4-8 belong to takeover and comparison frames.
+    return number if number <= 3 else number + 5
 
 
 def point_info(p: Point):
@@ -67,7 +53,12 @@ def point_info(p: Point):
 @dataclass
 class Player:
     name: str
+    entry: str = field(repr=False)
+    identity: bytes | None = field(default=None, repr=False)
     ticket: str = field(default_factory=new_key, repr=False)
+    actions: Window = field(default_factory=lambda: Window(30, 5), repr=False)
+    reads: Window = field(default_factory=lambda: Window(60, 5), repr=False)
+    reconnects: Window = field(default_factory=lambda: Window(12, 10), repr=False)
     created: float = field(default_factory=time.monotonic)
     until: float = 0
     seat: int = 0
@@ -75,6 +66,9 @@ class Player:
     sockets: int = 0
     seen: float = field(default_factory=time.monotonic)
     reported: str = ""
+
+    def expired(self, now):
+        return (not self.sockets and now - self.seen >= GRACE) or (self.seat and now >= self.until)
 
 
 @dataclass
@@ -117,12 +111,13 @@ class Report:
 
 
 class Room:
-    def __init__(self, studio, point, prompt):
+    def __init__(self, studio, point, prompt, *, private=False):
         self.studio = studio
         self.engine = studio.engine
         self.point = point
         self.prompt = prompt
-        self.invite = new_key()
+        self.access = Admission(private=private)
+        self.limits = studio.limits
         self.players: dict[str, Player] = {}
         self.waiting: deque[Player] = deque()
         self.seats: list[Seat] = []
@@ -135,13 +130,21 @@ class Room:
         self.elapsed_ms = 0
         self.pending = 0
 
+    @property
+    def invite(self):
+        return self.access.invite
+
+    @property
+    def active(self):
+        return not self.closed and not self.preparing and time.monotonic() < self.until
+
     def notify(self):
         self.studio.notify()
 
     async def prepare(self):
         t = time.monotonic()
         # The worker serializes mutations. Make readiness and resource cost explicit.
-        for n in range(1, SLOTS + 1):
+        for n in range(1, self.limits.seats + 1):
             replica = await self.engine.restore(self.point)
             replica.changed = self.notify
             self.seats.append(Seat(n, replica))
@@ -151,22 +154,33 @@ class Room:
         self.preparing = False
         self.notify()
 
-    def admit(self, invite, existing):
-        if (
-            self.closed
-            or self.preparing
-            or not secret_equal(invite, self.invite)
-            or time.monotonic() >= self.until
-        ):
+    def admit(self, invite, existing, *, address=None, budget=None):
+        if not self.active:
             raise Refused("This moment has closed. Ask the creator for a new link.", 410)
-        if isinstance(existing, str) and existing in self.players:
-            return self.players[existing]
-        if len(self.waiting) >= MAX_QUEUE:
-            raise Refused("The queue is full. Try the same link a little later.", 429)
+        if existing is not None:
+            # A consumed pass or rotated public link can still resume exactly
+            # the ticket it issued. A stale ticket never joins as a new player.
+            p = self.players.get(existing) if isinstance(existing, str) else None
+            if not p or not secret_equal(invite, p.entry) or p.expired(time.monotonic()):
+                raise Refused("Your previous turn has ended. Open a fresh play link.", 410)
+            p.reconnects.check()
+            return p
+        self.access.validate(invite)
+        if budget:
+            budget.check()
+        identity = None
+        if self.limits.per_ip and address is not None:
+            identity = self.access.identity(address)
+            if sum(p.identity == identity for p in self.players.values()) >= self.limits.per_ip:
+                raise Refused("This network has reached its player limit. Try again later.", 429)
+        vacant = any(not s.player and not s.op and not s.game.dead for s in self.seats)
+        if len(self.waiting) >= self.limits.queue and not vacant:
+            raise Refused("The queue is full. Try the same link a little later.", 429, retry_after=10)
         name = ALIASES[self.count % len(ALIASES)]
         if self.count >= len(ALIASES):
             name += f" {self.count // len(ALIASES) + 1}"
-        player = Player(name)
+        player = Player(name, invite, identity)
+        self.access.passes.pop(invite, None)
         self.players[player.ticket] = player
         self.waiting.append(player)
         self.count += 1
@@ -174,13 +188,17 @@ class Room:
         return player
 
     def assign(self):
+        for p in list(self.waiting):
+            if p.expired(time.monotonic()):
+                self.waiting.remove(p)
+                del self.players[p.ticket]
         for seat in self.seats:
             if self.closed or not self.waiting or time.monotonic() >= self.until:
                 break
             if not seat.player and not seat.op and not seat.game.dead:
                 p = self.waiting.popleft()
                 p.seat = seat.number
-                p.until = min(self.until, time.monotonic() + VIEW_SECONDS)
+                p.until = min(self.until, time.monotonic() + self.limits.turn)
                 seat.player = p
         self.notify()
 
@@ -215,7 +233,7 @@ class Room:
                 raise Refused("Only an unavailable seat can be restored.")
             await self.replenish(seat)
 
-    async def release(self, p: Player):
+    async def release(self, p: Player, *, only_expired=False):
         if self.closed or self.players.get(p.ticket) is not p:
             return
         if not p.seat:
@@ -226,6 +244,8 @@ class Room:
         seat = self.seats[p.seat - 1]
         async with seat.lock:
             if seat.player is not p or self.closed:
+                return
+            if only_expired and not p.expired(time.monotonic()):
                 return
             del self.players[p.ticket]
             seat.player = None
@@ -304,10 +324,13 @@ class Room:
             self.pending -= 1
 
     async def expire(self):
+        before = len(self.access.passes)
+        self.access.expire()
+        if len(self.access.passes) != before:
+            self.notify()
         for p in list(self.players.values()):
-            t = time.monotonic()
-            if (not p.sockets and t - p.seen >= GRACE) or (p.seat and t >= p.until):
-                await self.release(p)
+            if p.expired(time.monotonic()):
+                await self.release(p, only_expired=True)
 
     def view(self, p: Player | None):
         info = {
@@ -318,6 +341,7 @@ class Room:
             "expires": until(self.until) if self.until else None,
             "tick": self.point.state["tick"],
             "preparing": self.preparing,
+            "turn_seconds": self.limits.turn,
         }
         if p:
             info.update(
@@ -336,7 +360,10 @@ class Room:
         seats = [
             {
                 "number": s.number,
+                "channel": seat_channel(s.number),
                 "name": s.player.name if s.player else None,
+                "connected": bool(s.player and s.player.sockets),
+                "deadline": until(s.player.until) if s.player else None,
                 "op": s.op,
                 "attempts": s.player.attempts if s.player else 0,
                 "reported": bool(s.player and s.player.reported),
@@ -347,7 +374,11 @@ class Room:
             for s in self.seats
         ]
         return info | {
-            "invite": self.invite if not self.preparing and not self.closed else "",
+            "active": self.active,
+            "invite": self.invite if self.active and not self.access.private else "",
+            "access": self.access.view(),
+            "waiting": [{"name": p.name, "connected": bool(p.sockets)} for p in self.waiting],
+            "queue_limit": self.limits.queue,
             "seats": seats,
             "reports": [r.view() for r in reversed(list(self.reports.values()))],
             "start": point_info(self.point),
@@ -369,10 +400,11 @@ class Room:
 
 
 class Studio:
-    def __init__(self, engine, *, lifetime=2700):
+    def __init__(self, engine, *, lifetime=2700, limits=None):
         self.engine = engine
         self.bundle = engine.bundle
         self.lifetime = lifetime
+        self.limits = limits or Limits()
         self.secret = new_key()
         self.wall_key = new_key()
         self.room: Room | None = None
@@ -436,6 +468,8 @@ class Studio:
             return None  # Only an exact creator credential can select this role.
         if self.room and not self.room.closed and isinstance(ticket, str):
             p = self.room.players.get(ticket)
+            if p and (not self.room.active or p.expired(time.monotonic())):
+                raise Refused("This seat has expired.", 410)
             if p:
                 return p
         raise Refused("This session is no longer active.", 401)
@@ -528,6 +562,7 @@ class Studio:
                 "seats": [
                     {
                         "number": seat.number,
+                        "channel": seat_channel(seat.number),
                         "name": seat.player.name if seat.player else None,
                         "game": seat.game.public(),
                         "op": seat.op,
@@ -535,7 +570,7 @@ class Studio:
                     for seat in r.seats
                 ],
             }
-            frames.update({seat.number: seat.game.frame for seat in r.seats})
+            frames.update({seat_channel(seat.number): seat.game.frame for seat in r.seats})
         return data, frames
 
     def view(self, player):
@@ -559,7 +594,7 @@ class Studio:
                 busy=self.busy,
                 focus=self.focus,
                 presenting=self.presenting,
-                capacity=SLOTS,
+                capacity=self.limits.seats,
                 inspection=None,
                 source=None,
                 archived=self.archived,
@@ -575,7 +610,7 @@ class Studio:
                 frames[0] = s.frame
             if self.room:
                 for seat in self.room.seats:
-                    frames[seat.number] = seat.game.frame
+                    frames[seat_channel(seat.number)] = seat.game.frame
             if self.inspection:
                 frames[4] = self.inspection.frame
                 data["inspection"] = self.inspection.public() | {
@@ -607,11 +642,18 @@ class Studio:
         self.room = None
         self.notify()
 
-    async def share(self, prompt):
+    async def share(self, prompt, *, private=False):
+        if type(private) is not bool:
+            raise Refused("Choose a valid sharing mode.", 400)
         if self.room or self.source.state["outcome"] != "ready":
             raise Refused("Start from an open runway with no live room.")
         point = await self.source.capture()
-        self.room = Room(self, point, prompt or (self.bundle.challenge if self.bundle else DEFAULT_PROMPT))
+        self.room = Room(
+            self,
+            point,
+            prompt or (self.bundle.challenge if self.bundle else DEFAULT_PROMPT),
+            private=private,
+        )
         self.notify()
         try:
             await self.room.prepare()
@@ -675,6 +717,12 @@ class Studio:
         if p:
             await self.room.action(p, op, body)
             return
+        if op == "access":
+            if not self.room or not self.room.active or self.busy == "end":
+                raise Refused("Open a live room first.")
+            result = self.room.access.change(body, self.room.until)
+            self.notify()
+            return result
         if op == "present" and body.get("view") == "":
             # An operator can cut back to the grid even during a slow replay.
             self.present(body.get("id"), "")
@@ -689,7 +737,7 @@ class Studio:
             if self.bundle and op in ("dash", "pulse", "jump", "control"):
                 raise Refused("Unsupported action for this game.", 400)
             if op == "share":
-                await self.share(text(body.get("prompt", ""), 112))
+                await self.share(text(body.get("prompt", ""), 112), private=body.get("private", False))
             elif op == "move" and self.bundle:
                 game = self.inspection or self.source
                 limit = (
@@ -746,9 +794,16 @@ class Studio:
                 await self.inspection.act("jump")
             elif op in ("test", "control"):
                 await self.verify(self.find(body.get("id")), clear=op == "control")
+            elif op == "remove-waiter":
+                if not self.room or self.room.access.id != body.get("room"):
+                    raise Refused("This playtest has changed.")
+                waiting = next((p for p in self.room.waiting if p.name == body.get("name")), None)
+                if not waiting:
+                    raise Refused("That player is no longer in line.")
+                await self.room.release(waiting)
             elif op in ("release", "recover"):
                 slot = body.get("seat")
-                if not self.room or type(slot) is not int or slot not in range(1, SLOTS + 1):
+                if not self.room or type(slot) is not int or slot not in range(1, len(self.room.seats) + 1):
                     raise Refused("Unknown seat.", 400)
                 seat = self.room.seats[slot - 1]
                 if op == "recover":

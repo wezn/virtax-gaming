@@ -1,0 +1,52 @@
+import { cmd, dialogHTML, escapeHTML as e, i } from './views.js'
+
+export function roomControls(room) {
+  const { access, waiting } = room
+  const seats = room.seats.filter((seat) => seat.name)
+  const toggle = access.paused
+    ? cmd('resume', 'Resume joins', 'play', 'primary')
+    : cmd('pause', 'Pause joins', 'pause', 'sub')
+  const mode = access.private
+    ? cmd('public', 'Open to chat', 'link', 'sub')
+    : cmd('private', 'Passes only', 'lock', 'sub')
+  const clock = (deadline) => `<span class="timer" data-until="${deadline}"></span>`
+  const status = (p) => (p.connected ? '' : '<span class="small">Reconnecting</span>')
+  const pass = (p) => `<li><span class="mono">${e(p.id)}</span>${clock(p.expires)}
+       ${cmd('revoke', 'Revoke', '', 'plain push', false, `data-id="${e(p.id)}"`)}</li>`
+  const place = (p, n) => `<li><span class="mono">#${n + 1}</span><strong>${e(p.name)}</strong>${status(p)}
+      ${cmd('remove-confirm', 'Remove', '', 'plain push', false, `data-name="${e(p.name)}"`)}</li>`
+  const seat = (p) => `<li>${i('screen', 16)}<strong>${e(p.name)}</strong>${status(p)}
+    <span class="push">${clock(p.deadline)}</span></li>`
+  return dialogHTML(
+    'Room controls',
+    `<div class="roomControls">
+      <div class="line"><strong>${access.paused ? 'New arrivals paused' : access.private ? 'Single-use passes only' : 'Open to chat'}</strong>
+        <div class="push">${toggle}</div></div>
+      <p class="hint">${access.paused ? 'New arrivals must wait. ' : ''}Players already in the room keep their turns and places in line when you change access.</p>
+      <div class="line decisions">${mode}${cmd('rotate-confirm', 'Reset links', 'reset', 'plain')}</div>
+      <section><div class="line"><strong>Unused passes · ${access.passes.length}</strong>
+        <div class="push">${cmd('new-pass', 'New pass', 'share', 'sub', access.paused)}</div></div>
+        <p class="hint">One person per link. Valid for up to 10 minutes.</p>
+        ${access.passes.length ? `<ul>${access.passes.map(pass).join('')}</ul>` : ''}
+      </section>
+      ${seats.length ? `<section><strong>Playing · ${seats.length}</strong><ul>${seats.map(seat).join('')}</ul></section>` : ''}
+      <section><strong>In line · ${waiting.length} of ${room.queue_limit}</strong>
+        ${waiting.length ? `<ul>${waiting.map(place).join('')}</ul>` : `<p class="hint">${room.queue_limit ? 'No one is waiting.' : 'Queue disabled for this studio.'}</p>`}
+      </section>
+    </div>`,
+  )
+}
+
+export function confirmAccess(action, name) {
+  const rotate = action === 'rotate-confirm'
+  return dialogHTML(
+    rotate ? 'Reset all play links?' : `Remove ${e(name)} from the queue?`,
+    rotate
+      ? '<p>This revokes the chat link and all unused passes. Players already seated or waiting can still reconnect.</p>'
+      : '<p>Their place will be given up. They can join at the back of the queue with a valid link.</p>',
+    cmd('access', 'Cancel', '', 'plain') +
+      (rotate
+        ? cmd('rotate', 'Reset links', 'reset', 'danger')
+        : cmd('remove-waiter', 'Remove', 'exit', 'danger', false, `data-name="${e(name)}"`)),
+  )
+}

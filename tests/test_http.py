@@ -142,11 +142,17 @@ async def test_expected_origins_and_reconnect_burst(studio, room):
             await web.ws_connect("/api/live", origin="https://elsewhere.invalid")
         assert err.value.status == 403
         a = await join(web, room.invite)
-        for _ in range(49):
+        for _ in range(12):
             assert (await join(web, room.invite, resume=a["ticket"])) == a
+        resp = await web.post("/api/join", headers=auth(room.invite), json={"resume": a["ticket"]})
+        assert resp.status == 429 and int(resp.headers["Retry-After"]) in range(1, 11)
+        b = await join(web, room.invite)
+        for _ in range(48):
+            await web.post("/api/join", headers=auth(room.invite), json={})
         resp = await web.post("/api/join", headers=auth(room.invite), json={})
-        assert resp.status == 429
-        assert len(room.players) == 1
+        assert resp.status == 429 and "Too many requests" in await resp.text()
+        assert await join(web, room.invite, resume=b["ticket"]) == b
+        assert len(room.players) == 15
 
 
 async def test_return_is_opt_in_and_broadcast_only_gets_selected_screens(studio, room):

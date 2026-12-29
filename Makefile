@@ -34,6 +34,8 @@ browser: game
 	$(PYTHON) -m tools.kit_walkthrough --preview --out .build/kit-preview
 	$(PYTHON) -m tools.recovery_test
 	$(PYTHON) -m tools.capacity
+	$(PYTHON) -m tools.access_test
+	$(PYTHON) -m tools.load_test
 lint:
 	.venv/bin/ruff check serve tools tests game
 	.venv/bin/ruff format --check serve tools tests game

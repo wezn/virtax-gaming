@@ -22,6 +22,7 @@ from aiohttp import web
 from tools.stage import verify_stage
 
 from . import cases, library
+from .admission import Limits
 from .bundle import Bundle
 from .game import ASSETS, BUILD, ROOT
 from .http import Gateway
@@ -140,6 +141,9 @@ def reap_keys(local):
 
 
 async def service(args):
+    limits = Limits(args.seats, args.queue, args.turn_seconds, args.max_per_ip)
+    if limits.per_ip and not args.viewer_url:
+        raise ValueError("--max-per-ip requires a dedicated --viewer-url proxy that sets X-PTM-Client-IP")
     saved = library.Archive.read(args.id) if args.mode == "review" else None
     bundle = saved.bundle() if saved else Bundle.read(args.game) if args.game else None
     if not bundle:
@@ -152,7 +156,7 @@ async def service(args):
     engine = Preview(bundle=bundle) if preview else Virtax(bundle=bundle, restore_only=bool(saved))
     key = keyfile(args.port)
     async with contextlib.AsyncExitStack() as final, engine, contextlib.AsyncExitStack() as stack:
-        s = Studio(engine, lifetime=args.minutes * 60)
+        s = Studio(engine, lifetime=args.minutes * 60, limits=limits)
         audience = args.viewer_url or (url(args.viewer_port) if args.viewer_port else "")
         if args.viewer_port:
             gate = Gateway(s, origins=origins(args.viewer_port) | {audience}, viewer_only=True)
@@ -204,17 +208,32 @@ async def remote(args):
             state = await r.json()
         if args.mode == "wall":
             print(base + "/wall#" + state["wall_key"])
-        elif args.mode == "share":
+        elif args.mode in ("share", "pass"):
             if state["stage"] != "ready":
                 raise RuntimeError("The game is still starting")
             if not state["room"]:
-                async with client.post(base + "/api/action", json={"op": "share"}, allow_redirects=False):
+                payload = {"op": "share", "private": args.mode == "pass"}
+                async with client.post(base + "/api/action", json=payload, allow_redirects=False):
                     pass
             async with client.get(base + "/api/state", allow_redirects=False) as r:
                 state = await r.json()
-            if not state["room"] or not state["room"]["invite"]:
+            room = state["room"]
+            if not room or not room["active"]:
                 raise RuntimeError("Still preparing seats")
-            print((state["viewer_url"] or base) + "/play#" + state["room"]["invite"])
+            token = room["invite"]
+            if args.mode == "pass":
+                payload = {"op": "access", "action": "pass", "room": room["access"]["id"]}
+                async with client.post(base + "/api/action", json=payload, allow_redirects=False) as r:
+                    token = (await r.json())["pass"]
+            if not token:
+                raise RuntimeError("This room uses single-use passes. Run ./ptm pass")
+            print((state["viewer_url"] or base) + "/play#" + token)
+        elif args.mode in ("pause", "resume", "rotate"):
+            if not state["room"] or not state["room"]["active"]:
+                raise RuntimeError("Open a live room first.")
+            payload = {"op": "access", "room": state["room"]["access"]["id"], "action": args.mode}
+            async with client.post(base + "/api/action", json=payload, allow_redirects=False):
+                pass
         else:
             state.pop("wall_key", None)
             if state["room"]:
@@ -274,6 +293,10 @@ def main():
         ("link", "Print the private creator URL"),
         ("wall", "Print the local read-only URL for OBS"),
         ("share", "Prepare seats and print the player invitation"),
+        ("pass", "Create a one-use link. Starts a pass-only room if none is open"),
+        ("pause", "Pause new arrivals. Existing viewers can still play"),
+        ("resume", "Allow new arrivals again"),
+        ("rotate", "Revoke all unclaimed links. Existing viewers keep their places"),
         ("status", "Show session state"),
         ("stop", "Request shutdown"),
         ("doctor", "Check the worker installation"),
@@ -282,12 +305,34 @@ def main():
         ("prove", "Exercise live GPU capture, branching and regression"),
     ]:
         sub = group.add_parser(name, help=help_text)
-        if name in ("run", "preview", "review", "link", "wall", "share", "stop", "status"):
+        if name in (
+            "run",
+            "preview",
+            "review",
+            "link",
+            "wall",
+            "share",
+            "pass",
+            "pause",
+            "resume",
+            "rotate",
+            "stop",
+            "status",
+        ):
             sub.add_argument("--port", type=port, default=7850)
         if name in ("review", "forget"):
             sub.add_argument("id")
         if name == "review":
-            sub.set_defaults(minutes=45, viewer_url=None, viewer_port=None, game=None)
+            sub.set_defaults(
+                minutes=45,
+                viewer_url=None,
+                viewer_port=None,
+                game=None,
+                seats=3,
+                queue=12,
+                turn_seconds=480,
+                max_per_ip=0,
+            )
         if name in ("run", "preview"):
             sub.add_argument("--game", type=user_path, help="Trusted local moment.game/v1 directory")
             sub.add_argument(
@@ -297,6 +342,15 @@ def main():
                 "--viewer-url", type=audience_origin, help="HTTPS origin of your viewer-only proxy"
             )
             sub.add_argument("--minutes", type=int, default=45, help="Share link lifetime")
+            sub.add_argument("--seats", type=int, default=3, help="Warm game copies (1-8)")
+            sub.add_argument("--queue", type=int, default=12, help="Waiting places (0-64)")
+            sub.add_argument("--turn-seconds", type=int, default=480, help="Player turn length (60-1800)")
+            sub.add_argument(
+                "--max-per-ip",
+                type=int,
+                default=0,
+                help="Concurrent players per proxy address (0 disables)",
+            )
         if name == "check":
             sub.add_argument("file", type=user_path)
             sub.add_argument("--rule", choices=["original", "patched", "compare"], default="compare")

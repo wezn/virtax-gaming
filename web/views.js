@@ -186,7 +186,7 @@ function seatRow(n, s, shared, busy) {
         offline: 'Unavailable',
       }[s.op] || status
   return `<div class="seat ${active ? 'active' : ''}" data-seat="${n}">
-   ${s ? `<div class="mini"><img data-frame="${n}" alt="Seat ${n}" width="640" height="360"></div>` : avatar(n, true)}
+   ${s ? `<div class="mini"><img data-frame="${s.channel}" alt="Seat ${n}" width="640" height="360"></div>` : avatar(n, true)}
    <div><strong>${e(active || 'Seat ' + digits(n))}</strong><span class="small ${game?.outcome === 'escaped' ? 'positive' : ''}">${status}</span></div>
    ${
      active
@@ -200,25 +200,27 @@ function seatRow(n, s, shared, busy) {
 
 function roomPanel(s, prompt) {
   const r = s.room
-  const live = !!r?.invite
+  const live = !!r?.active
   const n = r?.seats.filter((seat) => !!seat.name).length || 0
   return `<aside>
  <section class="panel room">
   <div class="panelHead"><h2>${i('group')}Playtest room</h2>
-  ${r?.preparing ? label(`${r.seats.length} / 3`, 'warm') : label(`${n} / 3 playing`, live ? 'on' : '')}</div>
+  ${r?.preparing ? label(`${r.seats.length} / ${s.capacity}`, 'warm') : label(`${n} / ${s.capacity} playing`, live ? 'on' : '')}</div>
   <div class="prompt">
    <div class="line"><span class="eyebrow">Challenge</span>${r ? '' : tool('edit', 'Edit challenge', 'pen', s.busy)}</div>
    <p>“${e(r?.prompt || prompt)}”</p>
   </div>
-  <div class="seats">${[1, 2, 3].map((n) => seatRow(n, r?.seats[n - 1], live, s.busy)).join('')}</div>
+  <div class="seats">${Array.from({ length: s.capacity }, (_, n) => seatRow(n + 1, r?.seats[n], live, s.busy)).join('')}</div>
   <div class="roomFoot">
   ${
     live
       ? `<div class="line"><span>${r.queued} queued</span><em></em><span>${r.runs} ${r.runs === 1 ? 'run' : 'runs'}</span>
-     <span class="push line">${i('clock', 14)}${timer(r.expires)}</span></div>`
+     <span class="push line">${i('clock', 14)}${timer(r.expires)}</span></div>
+     <div class="line accessLine"><span>${r.access.paused ? 'Joins paused' : r.access.private ? 'Passes only' : 'Open to chat'}</span>
+     <button class="textButton push" type="button" data-do="access">Room controls ${i('arrow', 14)}</button></div>`
       : r?.preparing
         ? `<div class="line">${dots()} Checking copies against tick ${r.tick}</div>`
-        : 'Share a link to give three players their own copy of this moment.'
+        : `<div class="line accessLine">Invite one at a time ${cmd('share-private', 'Start privately', 'lock', 'sub', s.busy || s.source.broken || s.source.outcome !== 'ready')}</div>`
   }
   </div>
  </section>
@@ -235,13 +237,17 @@ export function creator(s, prompt, power, compare) {
   const r = s.room,
     g = s.source,
     b = s.busy,
-    live = r?.invite
+    live = r?.active
   const actions =
     tool('wall', 'Stream view for OBS', 'screen', false) +
     (live
       ? cmd('end-confirm', 'End room', '', 'sub', b) +
-        cmd('copy', 'Copy play link', 'copy', 'primary', b === 'end') +
-        tool('link', 'Link options', 'link', b === 'end')
+        (r.access.paused
+          ? cmd('access', 'Joins paused', 'pause', 'sub')
+          : r.access.private
+            ? cmd('new-pass', 'New pass', 'lock', 'primary', b === 'end')
+            : cmd('copy', 'Copy play link', 'copy', 'primary', b === 'end') +
+              tool('link', 'Link options', 'link', b === 'end'))
       : cmd(
           'share',
           b === 'share' ? dots() + 'Preparing…' : 'Share with chat',
@@ -250,7 +256,10 @@ export function creator(s, prompt, power, compare) {
           !!b || g.broken || g.outcome !== 'ready',
         ))
   const status = live
-    ? label('<i></i> Room live', 'on')
+    ? label(
+        r.access.paused ? 'Joins paused' : r.access.private ? 'Passes only' : '<i></i> Room live',
+        r.access.paused ? 'warm' : 'on',
+      )
     : label(r ? 'Starting' : 'Private', r ? 'warm' : '')
   const controls = s.game ? pads(s.game, g, b, s.game.source_limit) : controller(g, b, true, power)
   return (
@@ -289,7 +298,8 @@ function reviewTitle(s, report) {
   )
   const right = s.archived
     ? cmd('take', 'Reset takeover', 'reset', 'sub', s.busy, `data-id="${report.id}"`)
-    : present +
+    : tool('access', 'Room controls', 'group') +
+      present +
       (s.hardware
         ? report.kept
           ? cmd('saved-link', 'Saved locally', 'check', 'plain', s.busy)
@@ -631,7 +641,7 @@ function onStream(s) {
 export function wall(s) {
   if (s.review) return onStream(s)
   const r = s.room
-  const tile = (n, name, g, op) => {
+  const tile = (n, name, g, op, channel = n) => {
     const waiting = !name
     const outcome = {
       ready: g.score == null ? 'Ready' : 'Score ' + g.score,
@@ -653,7 +663,7 @@ export function wall(s) {
                 ? 'Open seat'
                 : outcome
     return `<div class="tile ${waiting ? 'available' : ''}">
-    <img data-frame="${n}" width="640" height="360" alt="Game monitor">
+    <img data-frame="${channel}" width="640" height="360" alt="Game monitor">
     <div class="score"><strong>${n ? avatar(n) : i('screen', 21)}${e(name || 'Seat ' + digits(n))}</strong>
      <span class="push ${status === 'Bypass' ? 'gold' : ''}">${g.power && !waiting ? g.power + '% · ' : ''}${status}</span></div>
    </div>`
@@ -663,8 +673,8 @@ export function wall(s) {
    <header><div class="brand"><img src="/icon.svg" alt="">Play This Moment</div>
     <span class="mission">${e(r.prompt)}</span>
     <span class="tag on"><i></i>${e(s.engine)}</span></header>
-   <div class="tiles">${tile(0, 'Source', s.source)}
-    ${r.seats.map((seat) => tile(seat.number, seat.name, seat.game, seat.op)).join('')}
+   <div class="tiles ${r.seats.length > 3 ? 'many' : ''}">${tile(0, 'Source', s.source)}
+    ${r.seats.map((seat) => tile(seat.number, seat.name, seat.game, seat.op, seat.channel)).join('')}
    </div>
    <footer><strong>${e(s.game?.title || 'Neon Quay')}</strong><span>Shared tick ${r.tick}</span>
     <span>Field ${short(r.field)}</span><span class="push">${r.runs} ${r.runs === 1 ? 'run' : 'runs'}</span>

@@ -8,6 +8,8 @@ Give stream chat a playable copy of the game on screen. When someone finds a bug
 
 A creator makes a move, presses **S** and pastes one link in chat. Three people can play immediately after the studio verifies their copies. Others wait for a clean seat. Each viewer controls a private instance in a browser without downloading the build. One read-only OBS source shows all four monitors. Select **Show on stream** in a returned run to show chat the takeover or a side-by-side fix while keeping the player’s note private.
 
+For a small closed playtest, choose **Start privately**. Each pass admits one person. **Room controls** lets you pause arrivals, revoke passes, reset a leaked link or remove someone from the queue. Players can reconnect with their original ticket after a link change. [Configure the audience and turn length](docs/setup.md#controlling-admission).
+
 ## Try the whole loop
 
 On Linux with Python 3.12 or 3.13, uv, a compiler, OpenGL and Mesa, use the software path first. [Ubuntu packages and installation](docs/setup.md#1-build-the-games).
@@ -85,4 +87,4 @@ The [recorded browser run](docs/evidence/neon/walkthrough.json) on an NVIDIA GB1
 - **Our worker extension, 26 December 2026.** The [separate ARM64/GPU fork](https://github.com/wezn/virtax-arm64/compare/ead3836fb93e17db9a0b2ba5b8d986d5e0d5b7b4...4790010a339853b9d7a2ed148396d0b271344266) provides the local worker, GPU backend, virtio-gpu display, VirGL restore and VM archives. This application uses its installed interfaces. The games use OpenGL. They do not require game-specific CUDA calls.
 - **Prior and third-party work.** [Upstream Virtax](https://github.com/boxd-sh/virtax/tree/ead3836fb93e17db9a0b2ba5b8d986d5e0d5b7b4), Linux/KVM, Mesa, VirGL, NVIDIA’s driver, Ubuntu and the other dependencies retain their respective terms. See [credits](docs/credits.md).
 
-The current scope is one creator and three active players per room, with discrete moves at known presentation boundaries. It does not support arbitrary desktop streaming, unmodified commercial games or a public multi-tenant service. [Scope and trade-offs](docs/scope.md) · [Entry notes](docs/entry.md)
+One studio hosts one creator and one to eight active players, with discrete moves at known presentation boundaries. The defaults are three active players and twelve waiting. It does not support arbitrary desktop streaming, unmodified commercial games or a public multi-tenant service. [Scope and trade-offs](docs/scope.md) · [Entry notes](docs/entry.md)
