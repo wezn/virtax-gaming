@@ -10,6 +10,7 @@ from pathlib import Path
 
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest
 
+from . import retention
 from .sizing import RoomBudget
 from .storage import GIB, gib_setting
 
@@ -45,6 +46,8 @@ class Operations:
         self.free = None
         self.memory = None
         self.reserve = gib_setting("PTM_RESERVE_GIB", 4)
+        self.capacity = None
+        self.capacity_lock = asyncio.Lock()
         self.events = deque(maxlen=40)
         self.registry = CollectorRegistry()
         self.started = time.monotonic()
@@ -107,6 +110,7 @@ class Operations:
             "results_save_failed": "Automatic or final save awaiting retry.",
             "unsaved_results": "Reports held privately after a failed final save at room expiry.",
             "cleanup_pending": "Retired worker resources awaiting confirmed removal.",
+            **retention.GAUGES,
         }.items():
             self.gauges[key] = Gauge("ptm_" + key, help_text, registry=self.registry)
 
@@ -144,6 +148,31 @@ class Operations:
         return (
             f"Low worker resources. Estimated room capacity is {count} of {self.studio.limits.seats} seats"
         )
+
+    @property
+    def storage_warnings(self):
+        if not self.capacity:
+            return {}
+        return {
+            k: v
+            for k, v in (
+                ("results", self.capacity.batches.warning),
+                ("history", self.capacity.checks.warning),
+                ("library", self.capacity.archive_warning),
+            )
+            if v
+        }
+
+    async def refresh_capacity(self):
+        # Serialize post-write refreshes with the periodic scan. A slower, older
+        # scan must never overwrite the result of a just-completed deletion.
+        async with self.capacity_lock:
+            previous = self.storage_warnings
+            self.capacity = await asyncio.to_thread(
+                retention.Capacity.measure, self.reserve, self.studio.engine.hardware
+            )
+            if self.storage_warnings != previous:
+                self.studio.notify()
 
     @property
     def startup_issue(self):
@@ -252,6 +281,7 @@ class Operations:
             "auto_results": bool(collection and collection.enabled),
             "results_save_failed": bool(collection and collection.retry_at),
             "unsaved_results": len(s.room.reports) if collection and collection.holding else 0,
+            **(self.capacity.metrics() if self.capacity else dict.fromkeys(retention.GAUGES)),
         }
 
     def summary(self):
@@ -259,6 +289,7 @@ class Operations:
             "stage": self.studio.stage,
             "reason": self.reason,
             "sizing_warning": self.sizing_warning,
+            "storage_warnings": self.storage_warnings,
             "events": list(self.events),
             "engine": self.studio.engine.label,
             "reserve": self.reserve,
@@ -320,6 +351,7 @@ class Operations:
             s.notify()
         elif self.sizing_warning != sizing:
             s.notify()
+        await self.refresh_capacity()
 
     async def watch(self, stop):
         if not self.monitoring:

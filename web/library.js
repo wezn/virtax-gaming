@@ -34,6 +34,7 @@ export function libraryList({ storage, runs, unreadable }, query, canSave = fals
       <span class="push">${gib(storage.used)} of ${gib(storage.limit)}</span></div>
       <progress value="${storage.used}" max="${storage.limit}" aria-label="Library usage"></progress>
       <p class="hint">${gib(storage.available)} available for saves. Keeping ${gib(storage.reserve)} free on this host.</p>
+      <p class="attention" role="status" data-storage="library" hidden></p>
      </section>
      ${unreadable.length ? `<p role="alert" class="capacity">Unreadable saves · ${unreadable.map(e).join(', ')}. Inspect the library on the host.</p>` : ''}
      ${runs.length ? `<input id="savedSearch" aria-label="Find saved runs" type="search" value="${e(query)}" placeholder="Find by game, note, status or ID" autocomplete="off">` : ''}
@@ -56,6 +57,7 @@ export function saveStartDialog(options, title) {
     `<div class="savedDetail"><strong>${e(title)}</strong>${pick}
     <label for="startLabel">Private name</label>
     <input id="startLabel" maxlength="64" autocomplete="off" required placeholder="e.g. Before the last jump">
+    <p class="attention" role="status" data-storage="library" hidden></p>
     <p class="hint">Keep one VM snapshot on this host. It can take several GiB. Reopen it with the same game build between rooms.</p>
     <p class="hint">The stream and current players stay where they are. This saves no player reports.</p></div>`,
     cmd('close', 'Cancel', '', 'plain') + cmd('save-start', 'Save start', 'layers', 'primary'),

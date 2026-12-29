@@ -154,6 +154,7 @@ def test_combined_suites_and_deliberate_score_change():
     assert not feedback["hardware"] and feedback["distinct_boards"] == 64
     assert feedback["simulated_reports"] == 1536 and feedback["batches"] == 256
     assert feedback["verified_note"] and feedback["search_requests"] == 0
+    assert feedback["full_warning"] and feedback["slots_after_removal"] == 1
     assert feedback["single_fixture_identical"] and feedback["strict_replay"]
     assert not feedback["browser_errors"]
     original = ET.parse(DATA / "stream/compatible.xml")

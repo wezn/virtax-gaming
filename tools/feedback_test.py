@@ -70,7 +70,17 @@ def exercise(out):
             p.set_default_timeout(30000)
             p.goto(cli("link"))
             p.wait_for_selector('[data-do="share"]:enabled')
+            expect(p.locator(".serviceWarning")).to_contain_text("Results storage is full")
+            p.set_viewport_size({"width": 320, "height": 800})
+            p.locator(".serviceWarning").click()
+            expect(p.locator(".healthPanel")).to_contain_text("Ready to play")
+            expect(p.locator(".healthPanel")).to_contain_text("Results storage is full")
+            ensure(p.evaluate("document.documentElement.scrollWidth <= innerWidth"), "Clipped warning")
+            p.screenshot(path=out / "full.png")
+            p.keyboard.press("Escape")
+            p.set_viewport_size({"width": 1280, "height": 800})
             click(p, "results")
+            expect(p.locator('[data-storage="results"]')).to_contain_text("Results storage is full")
             expect(p.locator("#resultRows .savedRow")).to_have_count(results.MAX_SETS)
             start = time.monotonic()
             click(p, "result-find")
@@ -116,7 +126,13 @@ def exercise(out):
             click(p, "result-open")
             expect(p.locator("#dialogTitle")).to_have_text("Playtest details")
             expect(p.locator(".resultNote").last).to_have_text(NOTE)
+            click(p, "result-delete")
+            click(p, "forget-results")
+            expect(p.locator('[data-storage="results"]')).to_contain_text("1 more batch")
             p.keyboard.press("Escape")
+            expect(p.locator(".serviceWarning")).to_contain_text("1 more batch")
+            health = json.loads(cli("health"))
+            ensure(health["results_slots_free"] == 1 and health["ready"], "Stale capacity")
             ensure(not errors, "Feedback browser error")
             browser.close()
         check = json.loads(
@@ -140,6 +156,8 @@ def exercise(out):
             "verified_note": True,
             "single_fixture_identical": True,
             "strict_replay": check["passed"],
+            "full_warning": True,
+            "slots_after_removal": health["results_slots_free"],
             "browser_errors": errors,
         },
     )

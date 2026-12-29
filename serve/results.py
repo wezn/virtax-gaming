@@ -13,7 +13,7 @@ from . import cases, replay
 from .admission import Refused
 from .bundle import MAX_PATH, REPLAY, STATE, Bundle, observation
 from .library import StorageFull, fingerprint
-from .storage import LOCAL, atomic_json, directory, gib_setting, locked_dir, regular, sync_dir
+from .storage import LOCAL, atomic_json, directory, gib_setting, locked_dir, record_count, regular, sync_dir
 
 FOLDER = LOCAL / "results"
 FORMAT = "moment.results/v1"
@@ -269,7 +269,7 @@ def save(data):
             # but failed its directory fsync. Retry that barrier before use.
             sync_dir(FOLDER)
             return key
-        if sum(1 for _ in FOLDER.glob("*.json")) >= MAX_SETS:
+        if record_count(FOLDER) >= MAX_SETS:
             raise StorageFull("Results storage is full. Remove a saved set before saving another.")
         if shutil.disk_usage(FOLDER).free < gib_setting("PTM_RESERVE_GIB", 4) + MAX_SIZE:
             raise StorageFull("Not enough free disk space for these results.")

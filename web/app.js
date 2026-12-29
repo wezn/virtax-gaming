@@ -13,7 +13,7 @@ import {
 } from './views.js'
 import { confirmAccess, roomControls } from './access.js'
 import { libraryList, libraryRows, savedDetail, forgetConfirm, saveStartDialog } from './library.js'
-import { healthPanel, runViewerCheck, viewerCheck } from './operations.js'
+import { healthPanel, runViewerCheck, storageNotices, viewerCheck } from './operations.js'
 import { chooseGame, gameDetails } from './games.js'
 import { checkProgress } from './checks.js'
 import { confirmEnd, discardHeld, liveResults, resultsController } from './results.js'
@@ -94,6 +94,7 @@ function modal(html) {
   if (finished) return
   const switching = popup.open
   $('#modal').innerHTML = html
+  if (studio) storageNotices(popup, state?.storage_warnings)
   if (!popup.open) popup.showModal()
   popup.scrollTop = 0
   clocks()
@@ -153,6 +154,7 @@ function render(s) {
   if (s.retry) return socket.close()
   const before = state
   state = s
+  if (studio && popup.open) storageNotices(popup, s.storage_warnings)
   if (studio && popup.open && $('#modal [data-stream-link]') && before?.wall_key !== s.wall_key)
     popup.close()
   if (playing && s.room?.reported) {
@@ -292,12 +294,17 @@ function render(s) {
   $('#lobby').disabled = !!s.busy
   $('#lobby').classList.toggle('listed', !!s.lobby?.listed)
   $('#lobby').title = s.lobby?.listed ? 'Listed in stream lobby' : 'Stream lobby'
-  if (!before || before.hardware !== s.hardware || before.warning !== s.warning) {
+  const warning = s.warning || s.storage_warnings?.results
+  if (
+    !before ||
+    before.hardware !== s.hardware ||
+    (before.warning || before.storage_warnings?.results) !== warning
+  ) {
     const kind = studio ? 'button' : 'span'
     $('#hardware').innerHTML =
-      `<${kind} class="engine ${s.hardware ? 'gpu' : ''} ${s.warning ? 'attention' : ''}"
+      `<${kind} class="engine ${s.hardware ? 'gpu' : ''} ${warning ? 'attention' : ''}"
       ${studio ? `type="button" data-do="health" title="Studio health" aria-label="${s.hardware ? 'Virtax GPU' : 'Software replay'} · Studio health"` : ''}>
-        ${i(s.warning ? 'info' : s.hardware ? 'chip' : 'screen', 16)}<span>${s.hardware ? 'Virtax GPU' : 'Software replay'}</span></${kind}>`
+        ${i(warning ? 'info' : s.hardware ? 'chip' : 'screen', 16)}<span>${s.hardware ? 'Virtax GPU' : 'Software replay'}</span></${kind}>`
   }
   let html
   if (s.stage === 'error') html = blank('Startup failed', s.error)
@@ -319,9 +326,9 @@ function render(s) {
     html = blank('Closing the review', 'Returning to your original game.', true)
   else if (s.stage !== 'ready') html = loading(s.stage, s.hardware, s.game?.title || 'Neon Quay')
   else html = broadcast ? wall(s) : playing ? player(s, power) : creator(s, prompt, power, compare)
-  if (studio && s.warning)
+  if (studio && warning)
     html =
-      `<button data-do="health" type="button" class="serviceWarning line">${i('info', 16)}${e(s.warning)} · View status</button>` +
+      `<button data-do="health" type="button" class="serviceWarning line">${i('info', 16)}${e(warning)} · View status</button>` +
       html
   const active = main.contains(document.activeElement) && document.activeElement
   const focus =

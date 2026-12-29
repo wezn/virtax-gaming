@@ -39,6 +39,19 @@ Watch `ptm_ready`, `ptm_worker_probe_age_seconds`, `ptm_worker_disk_free_bytes`,
 
 While no room is open, `ptm_new_room_seats` estimates how many player copies the current GPU worker can prepare, up to eight. It accounts for the shared capture and reserves. The estimate is unavailable during a room, in saved review, on a stale probe and in software mode. A low estimate appears as a private warning. Current games stay available. See [host sizing](setup.md#launch-on-virtax) for the startup calculation.
 
+## Check save capacity
+
+Before sharing, open **Studio health** or run `./ptm health`. The creator gets a banner when Results has eight or fewer free batch slots, when disk space is low or when storage cannot be checked. Test history warns at four free report slots. Saved runs warns below 3 GiB available for GPU archives. Leave additional space for a pair of snapshots.
+
+| Private metric | What to check |
+| --- | --- |
+| `ptm_results_slots_free`, `ptm_history_slots_free` | File slots remaining out of 256 batches and 128 reports. Each JSON entry consumes one slot, even if damaged or missing from the list of readable files. |
+| `ptm_results_space_bytes`, `ptm_history_space_bytes` | Free bytes above the disk reserve on each destination filesystem. A new batch needs 96 KiB of headroom and a report needs 256 KiB. |
+| `ptm_results_capacity_low`, `ptm_history_capacity_low` | Alert at 1. Check the warning in Studio health. A failed scan shows an unknown count and `NaN` in metrics. |
+| `ptm_library_available_bytes` | Available GPU archive budget after the filesystem reserve and library limit. Unavailable in preview. |
+
+The studio refreshes these estimates after storage operations and at the eight-second worker check. Monitoring reads the cached counts without opening player notes. A warning leaves the lobby, existing games and viewer readiness alone. The studio checks the actual limits again when saving. It never evicts a batch on its own. [Back up](backup.md) old results before removing any you want to keep.
+
 ## When results cannot be saved
 
 `ptm_auto_results` shows whether this room will save full batches and its final reports. Watch `ptm_results_save_failed` for a failed write. Check disk space, the configured reserve and the 256-set results limit. Use `./ptm results` to review records. Delete only those you can afford to lose. A downloaded test ZIP excludes notes. A [private backup](backup.md) includes them.

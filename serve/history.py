@@ -11,7 +11,7 @@ from .admission import Refused
 from .bundle import MAX_PATH, MAX_SOURCE, STATE, observation, valid_field, valid_score
 from .game import WORLD
 from .library import StorageFull, fingerprint
-from .storage import atomic_json, directory, gib_setting, locked_dir, regular, sync_dir
+from .storage import atomic_json, directory, gib_setting, locked_dir, record_count, regular, sync_dir
 
 FORMAT = "moment.check/v1"
 MAX_RUNS = 128
@@ -233,7 +233,7 @@ def save(run):
                 raise ValueError("Saved test ID already in use")
             sync_dir(target.parent)
             return name
-        if sum(1 for _ in target.parent.glob("*.json")) >= MAX_RUNS:
+        if record_count(target.parent) >= MAX_RUNS:
             raise StorageFull("Test history is full. Remove an old report before saving another.")
         if shutil.disk_usage(target.parent).free < gib_setting("PTM_RESERVE_GIB", 4) + MAX_SIZE:
             raise StorageFull("Not enough space above the disk reserve for this test report.")

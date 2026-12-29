@@ -1,6 +1,22 @@
 import { cmd, dialogHTML, escapeHTML as e, i } from './views.js'
 
 const gib = (bytes) => (bytes / 2 ** 30).toFixed(1) + ' GiB'
+const advice = {
+  results: 'Check disk space and back up old batches before removing them from Results.',
+  history: 'Check disk space or remove an older report in Test history. Download JUnit to keep a copy.',
+  library: 'Check the disk reserve and available space in Saved runs.',
+}
+
+export function storageNotices(dialog, warnings) {
+  for (const node of dialog.querySelectorAll('[data-storage]')) {
+    const key = node.dataset.storage
+    const message = warnings?.[key]
+    const text = message ? message + '. ' + advice[key] : ''
+    if (node.textContent !== text) node.textContent = text
+    node.hidden = !message
+  }
+}
+
 const eventNames = {
   ready: 'Studio ready',
   share: 'Room opened',
@@ -99,8 +115,15 @@ export function healthPanel(status, origin) {
     rows.push(['Studio memory', Math.round(status.studio_resident_bytes / 2 ** 20) + ' MiB'])
   if (status.worker_memory_available_bytes != null)
     rows.push(['Available memory', gib(status.worker_memory_available_bytes)])
-  if (status.worker_disk_free_bytes != null) rows.push(['Free disk', gib(status.worker_disk_free_bytes)])
+  if (status.worker_disk_free_bytes != null)
+    rows.push(['Free worker disk', gib(status.worker_disk_free_bytes)])
   if (status.new_room_seats != null) rows.push(['Estimated seat capacity', String(status.new_room_seats)])
+  rows.push(['Results slots left', status.results_slots_free ?? 'Unknown'])
+  rows.push(['Test reports left', status.history_slots_free ?? 'Unknown'])
+  if (status.results_space_bytes != null)
+    rows.push(['Results disk above reserve', gib(status.results_space_bytes)])
+  if (status.library_available_bytes != null)
+    rows.push(['Saved game space', gib(status.library_available_bytes)])
   const events = status.events
     .slice(0, 6)
     .map(
@@ -113,6 +136,9 @@ export function healthPanel(status, origin) {
     `<div class="healthPanel">
       <strong class="line ${status.ready ? 'positive' : 'attention'}">${i(status.ready ? 'check' : 'info', 18)}${e(status.reason || 'Ready to play')}</strong>
       ${status.sizing_warning ? `<p class="attention">${e(status.sizing_warning)}. Free memory or disk before sharing.</p>` : ''}
+      ${Object.entries(status.storage_warnings)
+        .map(([key, warning]) => `<p class="attention">${e(warning)}. ${e(advice[key])}</p>`)
+        .join('')}
       ${viewerCheck(origin)}
       <dl>${rows.map(([key, value]) => `<div><dt>${key}</dt><dd>${e(value)}</dd></div>`).join('')}</dl>
       ${events ? `<h3>Recent activity</h3><ul>${events}</ul>` : ''}

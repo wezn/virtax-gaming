@@ -1129,6 +1129,7 @@ class Studio:
                 archived=self.archived,
                 recoverable=self.journal is not None,
                 warning=(self.ops.reason or self.ops.sizing_warning) if self.stage == "ready" else "",
+                storage_warnings=self.ops.storage_warnings,
             )
             if self.source and self.source.state:
                 s = self.source
@@ -1506,8 +1507,22 @@ class Studio:
         except InUse as exc:
             raise Refused(str(exc)) from exc
         finally:
-            self.busy = ""
-            self.notify()
+            try:
+                if self.ops.monitoring and op in {
+                    "save-results",
+                    "collect-results",
+                    "forget-results",
+                    "end",
+                    "save-check",
+                    "forget-check",
+                    "save-start",
+                    "keep",
+                    "forget-save",
+                }:
+                    await self.ops.refresh_capacity()
+            finally:
+                self.busy = ""
+                self.notify()
 
     async def maintain_room(self):
         r = self.room

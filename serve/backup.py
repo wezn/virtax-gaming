@@ -6,13 +6,23 @@ import json
 import os
 import re
 import shutil
-import stat
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 from . import history, library, results
-from .storage import LOCAL, atomic_bytes, atomic_json, directory, gib_setting, locked_dir, regular, sync_dir
+from .storage import (
+    LOCAL,
+    atomic_bytes,
+    atomic_json,
+    directory,
+    gib_setting,
+    locked_dir,
+    private,
+    record_count,
+    regular,
+    sync_dir,
+)
 
 FORMAT = "moment.backup/v1"
 MANIFEST = "backup.json"
@@ -28,12 +38,6 @@ def check_root(path):
         raise ValueError("Keep backups and studio state in separate directories")
     if path.is_symlink():
         raise ValueError("Choose a backup directory without a symbolic link")
-
-
-def private(path):
-    info = path.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-        raise ValueError(f"Expected a private, owned directory at {path}")
 
 
 def names(folder, pattern, *, live=False):
@@ -273,7 +277,7 @@ def plan_restore(meta):
                 read_file(path)
                 if stamp(path) != record:
                     raise ValueError(f"Existing saved {kind} {path.stem} differ. No files replaced.")
-        if missing[kind] and sum(1 for _ in folder.glob("*.json")) + len(missing[kind]) > limit:
+        if missing[kind] and (record_count(folder) if folder.exists() else 0) + len(missing[kind]) > limit:
             label = "result set" if kind == "results" else "test report"
             raise library.StorageFull(f"Restored {kind} would exceed the {label} limit")
     if missing["library"]:

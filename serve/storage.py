@@ -18,6 +18,20 @@ class InUse(RuntimeError):
     pass
 
 
+def private(path):
+    """Validate an existing directory without creating it or changing its permissions."""
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError(f"Expected a private, owned directory at {path}")
+
+
+def record_count(folder):
+    # Include damaged or unrecognized JSON entries, exactly as for a new write.
+    # A failed scan must not be mistaken for an empty store.
+    with os.scandir(folder) as entries:
+        return sum(entry.name.endswith(".json") for entry in entries)
+
+
 def directory(path):
     if not path.is_absolute():
         raise ValueError("Use an absolute PTM_STATE_DIR")

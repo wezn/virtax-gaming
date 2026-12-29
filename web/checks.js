@@ -122,6 +122,7 @@ export function testHistory(data) {
     'Test history',
     `<div class="resultList">
        <div class="line"><strong>Saved reports</strong><span class="small push">${data.runs.length} / ${data.limit}</span></div>
+       <p class="attention" role="status" data-storage="history" hidden></p>
        ${data.unreadable.length ? `<p class="capacity" role="alert">Unreadable reports on this host · ${data.unreadable.map(e).join(', ')}</p>` : ''}
        ${data.runs.length ? data.runs.map(row).join('') : '<p class="hint">Run tests in a saved playtest and choose Save report. You can compare results across builds here.</p>'}
     </div>`,
@@ -239,6 +240,7 @@ export function checkReport(run, canRun = false) {
           : stopped
             ? ''
             : `<div class="saveReport">${cmd('result-history-save', 'Save report', 'layers', 'sub wide', false, attr(run.id))}
+        <p class="attention" role="status" data-storage="history" hidden></p>
         <p class="hint">Keep these outcomes on this host. Unsaved reports expire on the next run, game change or restart.</p></div>`
       }
       ${stopped ? `<p class="attention">${e(run.reason)} · ${run.cases.length} of ${run.total} completed</p>` : ''}

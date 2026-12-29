@@ -128,6 +128,7 @@ function list(data, state, query) {
   return dialogHTML(
     'Playtest results',
     `<div class="resultList">
+    <p class="attention" role="status" data-storage="results" hidden></p>
     <div id="resultLive">${liveResults(state)}</div>
     ${state.check_run && !state.busy ? cmd('result-last', 'View last test run', 'pulse', 'sub wide', false, attrs(state.check_run)) : ''}
     <div class="resultLinks">
@@ -289,6 +290,7 @@ export function resultsController({ getState, api, modal, dialog, render }) {
           dialogHTML(
             'Save batches automatically?',
             `<p>For this room only, save notes, inputs and results on this host whenever six returns arrive. The final batch is saved when you end the room or time runs out.</p>
+           <p class="attention" role="status" data-storage="results" hidden></p>
            <p class="capacity"><strong>Each verified batch releases its playable copies.</strong> ${getState().hardware ? 'Choose Keep run before a batch fills to preserve a game.' : 'Software preview saves test data only.'}</p>
            <p class="hint">An open review delays a full batch until you go back to the studio. The room timer still applies. You can switch to manual collection at any time.</p>`,
             cmd('result-back', 'Cancel', '', 'plain') +
