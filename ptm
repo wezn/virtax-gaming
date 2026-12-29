@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$(realpath "$0")")"
+if [ "${1-}" = setup ]; then
+    make setup
+    exec .venv/bin/python -m tools.stage
+fi
+if [ ! -x .venv/bin/python ]; then
+    echo 'Run make setup (preview) or ./ptm setup (Virtax) first.' >&2
+    exit 2
+fi
+case "${1-}" in
+  preview|run|check|prove) make -s game ;;
+esac
+exec .venv/bin/python -m serve "$@"

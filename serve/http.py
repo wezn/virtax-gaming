@@ -1,0 +1,247 @@
+"""Small capability gateway. The creator runs on loopback. A reverse proxy can expose just the viewer port."""
+
+import asyncio
+import contextlib
+import json
+import logging
+import re
+import time
+from collections import deque
+
+from aiohttp import WSMsgType, web
+
+from . import cases
+from .game import ROOT
+from .room import Player, Refused, Studio
+
+log = logging.getLogger(__name__)
+WEB = ROOT / "web"
+POLICY = (
+    "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; "
+    "img-src 'self' blob: data:; form-action 'none'; connect-src 'self'"
+)
+
+
+def bearer(req):
+    scheme, _, value = req.headers.get("Authorization", "").partition(" ")
+    if scheme != "Bearer" or not re.fullmatch(r"[A-Za-z0-9_-]{43}", value):
+        raise Refused("This link is incomplete.", 401)
+    return value
+
+
+async def payload(request):
+    if request.content_type != "application/json":
+        raise Refused("JSON required.", 415)
+    try:
+        data = await request.json()
+    except (ValueError, RecursionError, UnicodeError) as e:
+        raise Refused("Invalid JSON.", 400) from e
+    if not isinstance(data, dict):
+        raise Refused("Invalid request.", 400)
+    return data
+
+
+class Gateway:
+    def __init__(self, studio: Studio, *, origins, viewer_only=False, viewer_url="", stop=None):
+        self.studio = studio
+        self.origins = origins
+        self.viewer_only = viewer_only
+        self.viewer_url = viewer_url
+        self.stop = stop
+        self.sockets = set()
+        self.join_times = deque()
+        self.app = web.Application(middlewares=[self.guard], client_max_size=4096)
+        self.app.on_response_prepare.append(self.headers)
+        self.app.on_shutdown.append(self.shutdown)
+        routes = [
+            web.get("/", self.index),
+            web.get("/play", self.index),
+            web.get("/health", self.health),
+            web.post("/api/join", self.join),
+            web.post("/api/action", self.action),
+            web.get("/api/state", self.state),
+            web.get("/api/live", self.live),
+        ]
+        if not viewer_only:
+            routes.extend(
+                [
+                    web.get("/studio", self.index),
+                    web.get("/api/case/{id}", self.case),
+                    web.post("/api/stop", self.halt),
+                ]
+            )
+        for path in WEB.rglob("*"):
+            if path.is_file() and path.suffix in {".js", ".woff2", ".css", ".svg", ".png", ".webp", ".jpg"}:
+                routes.append(web.get("/" + path.relative_to(WEB).as_posix(), self.asset))
+        self.app.add_routes(routes)
+
+    async def headers(self, _, response):
+        response.headers["Content-Security-Policy"] = POLICY
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        response.headers["Cache-Control"] = "no-store"
+
+    @web.middleware
+    async def guard(self, request, handler):
+        try:
+            origin = request.headers.get("Origin")
+            if not any(o.partition("://")[2] == request.host for o in self.origins):
+                raise Refused("Use the configured playtest host.", 403)
+            if origin is not None and origin not in self.origins:
+                raise Refused("Unexpected origin.", 403)
+            return await handler(request)
+        except Refused as err:
+            return web.json_response({"error": str(err)}, status=err.status)
+        except web.HTTPException:
+            raise
+        except Exception:
+            log.exception("Failed %s", request.path)
+            return web.json_response(
+                {"error": "The game worker could not finish this request. Check the studio log."},
+                status=503,
+            )
+
+    async def health(self, _):
+        return web.json_response({"status": self.studio.stage, "engine": self.studio.engine.label})
+
+    async def index(self, _):
+        return web.FileResponse(WEB / "index.html")
+
+    async def asset(self, req):
+        # Static resources are enumerated at startup. Never use a request path to open a file.
+        return web.FileResponse(WEB / req.match_info.route.resource.canonical.lstrip("/"))
+
+    def auth(self, ticket):
+        player = self.studio.authorize(ticket)
+        if self.viewer_only and player is None:
+            raise Refused("Only players can connect here.", 403)
+        return player
+
+    async def join(self, req):
+        body = await payload(req)
+        now = time.monotonic()
+        while self.join_times and now - self.join_times[0] > 10:
+            self.join_times.popleft()
+        if len(self.join_times) >= 50:
+            raise Refused("Too many joins. Try again in a few seconds.", 429)
+        self.join_times.append(now)
+        r = self.studio.room
+        if r is None:
+            raise Refused("This playtest has ended.", 410)
+        p = r.admit(bearer(req), body.get("resume"))
+        return web.json_response({"ticket": p.ticket, "name": p.name})
+
+    async def action(self, req):
+        data = await payload(req)
+        token = bearer(req)
+        p = self.auth(token)
+        if p:
+            p.seen = time.monotonic()
+        await self.studio.command(token, data)
+        return web.json_response({"ok": True})
+
+    def snapshot(self, p):
+        data, frames = self.studio.view(p)
+        if p is None:
+            data["viewer_url"] = self.viewer_url
+        return data, frames
+
+    async def state(self, req):
+        p = self.auth(bearer(req))
+        return web.json_response(self.snapshot(p)[0])
+
+    async def case(self, req):
+        if self.auth(bearer(req)) is not None:
+            raise Refused("Creator access required.", 403)
+        report = self.studio.find(req.match_info["id"])
+        case = cases.export(self.studio.room.point, report.point)
+        return web.json_response(
+            case, headers={"Content-Disposition": f'attachment; filename="neon-quay-{report.id}.json"'}
+        )
+
+    async def halt(self, req):
+        if self.auth(bearer(req)) is not None or self.stop is None:
+            raise Refused("Creator access required.", 403)
+        asyncio.get_running_loop().call_later(0.1, self.stop.set)
+        return web.json_response({"ok": True})
+
+    async def push(self, ws, ticket, event):
+        fingerprints = {}
+        previous = ""
+        while not ws.closed:
+            await event.wait()
+            event.clear()
+            try:
+                player = self.auth(ticket)
+            except Refused:
+                await ws.send_json({"ended": True})
+                return
+            data, frames = self.snapshot(player)
+            content = json.dumps(data, separators=(",", ":"))
+            # One writer per browser. A slow client picks up the newest frame
+            # after its write completes. It can never stall a VM or other clients.
+            async with asyncio.timeout(12):
+                if content != previous:
+                    await ws.send_str(content)
+                    previous = content
+                for channel, frame in frames.items():
+                    if frame and frame.sha != fingerprints.get(channel):
+                        await ws.send_bytes(bytes([channel]) + frame.jpeg)
+                fingerprints = {n: f.sha for n, f in frames.items() if f}
+
+    async def live(self, req):
+        if len(self.sockets) >= 48:
+            raise Refused("Connection limit reached.", 429)
+        ws = web.WebSocketResponse(heartbeat=18, compress=False, max_msg_size=1024)
+        await ws.prepare(req)
+        self.sockets.add(ws)
+        event = asyncio.Event()
+        player: Player | None = None
+        registered = False
+        try:
+            # The ticket is only in this opening message, never in logs or query strings.
+            msg = await ws.receive(timeout=6)
+            if msg.type != WSMsgType.TEXT:
+                return ws
+            ticket = msg.data
+            player = self.auth(ticket)
+            if player:
+                if player.sockets >= 3:
+                    raise Refused("Too many connections to this seat.", 429)
+                player.sockets += 1
+                registered = True
+            self.studio.events.add(event)
+            event.set()
+
+            async def reader():
+                async for _ in ws:
+                    # The socket is deliberately read-only after authentication.
+                    break
+
+            tasks = [asyncio.create_task(self.push(ws, ticket, event)), asyncio.create_task(reader())]
+            try:
+                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    task.result()
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+        except Refused:
+            with contextlib.suppress(ConnectionError):
+                await ws.send_json({"ended": True})
+        except (TimeoutError, ConnectionError):
+            pass
+        finally:
+            if registered:
+                player.sockets -= 1
+                player.seen = time.monotonic()
+            self.studio.events.discard(event)
+            self.sockets.discard(ws)
+            await ws.close()
+        return ws
+
+    async def shutdown(self, _):
+        for ws in list(self.sockets):
+            await ws.close(code=1001, message=b"Server stopping")

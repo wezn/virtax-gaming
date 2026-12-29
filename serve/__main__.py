@@ -1,0 +1,254 @@
+"""Command-line entry point. One studio per port. All listeners bind loopback."""
+
+import argparse
+import asyncio
+import contextlib
+import json
+import logging
+import os
+import shutil
+import signal
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import aiohttp
+from aiohttp import web
+
+from tools.stage import verify_stage
+
+from . import cases
+from .game import ASSETS, BUILD, ROOT
+from .http import Gateway
+from .preview import Preview
+from .room import Studio
+from .virtax import HOME, Virtax
+
+LOCAL = ROOT / ".local"
+
+
+def port(value):
+    n = int(value)
+    if not 1024 <= n <= 65535:
+        raise argparse.ArgumentTypeError("Choose a port from 1024 to 65535")
+    return n
+
+
+def origins(n):
+    return {f"http://127.0.0.1:{n}", f"http://localhost:{n}"}
+
+
+def url(n):
+    return f"http://127.0.0.1:{n}"
+
+
+def keyfile(n):
+    return LOCAL / f"studio-{n}.key"
+
+
+def check_build():
+    if not all((BUILD / n).is_file() for n in (*ASSETS, "gate.so")):
+        raise RuntimeError("Run make game before starting a session.")
+
+
+async def doctor():
+    check_build()
+    print("Native game and patch present")
+    print("Mesa archive", verify_stage())
+    required = ("bin/virtax-virgl", "bin/virtax-gpud", "bin/vx", "guest/virgl", "token", "url")
+    for item in required:
+        if not (HOME / item).is_file():
+            raise RuntimeError(f"Missing {HOME / item}")
+    v = Virtax()
+    await v.connect()
+    try:
+        inv = await v.api()
+        node = inv["node"]
+        print(node["arch"], node["kernel"], "VirGL and display enabled")
+        print(len(inv["machines"]), "existing machines")
+        print("Available disk space", shutil.disk_usage(HOME).free // (2**30), "GiB")
+        print("This check does not boot a VM. Use ./ptm prove for an end-to-end run.")
+    finally:
+        await v.client.close()
+
+
+async def ready_server(gateway, n):
+    runner = web.AppRunner(gateway.app, access_log=None, shutdown_timeout=180)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", n).start()
+    except BaseException:
+        await runner.cleanup()
+        raise
+    return runner
+
+
+def audience_origin(value):
+    p = urlsplit(value)
+    if (
+        not p.netloc
+        or p.username
+        or p.password
+        or p.scheme != "https"
+        or p.path not in ("", "/")
+        or p.query
+        or p.fragment
+    ):
+        raise argparse.ArgumentTypeError("Supply an https viewer origin with no path")
+    return f"https://{p.netloc}"
+
+
+async def service(args):
+    check_build()
+    preview = args.mode == "preview"
+    LOCAL.mkdir(mode=0o700, exist_ok=True)
+    stop = asyncio.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+    engine = Preview() if preview else Virtax()
+    key = keyfile(args.port)
+    async with engine, contextlib.AsyncExitStack() as stack:
+        s = Studio(engine, lifetime=args.minutes * 60)
+        audience = args.viewer_url or (url(args.viewer_port) if args.viewer_port else "")
+        if args.viewer_port:
+            gate = Gateway(s, origins=origins(args.viewer_port) | {audience}, viewer_only=True)
+            web_guest = await ready_server(gate, args.viewer_port)
+            stack.push_async_callback(web_guest.cleanup)
+        private = Gateway(s, origins=origins(args.port), viewer_url=audience, stop=stop)
+        studio = await ready_server(private, args.port)
+        stack.push_async_callback(studio.cleanup)
+        tmp = key.with_suffix(".new")
+        tmp.write_text(s.secret)
+        tmp.chmod(0o600)
+        tmp.replace(key)
+        try:
+            print(f"{s.engine.label} · {url(args.port)}/studio", flush=True)
+            print(f"Get the private creator URL with ./ptm link --port {args.port}", flush=True)
+            if sys.stdout.isatty():
+                print(f"{url(args.port)}/studio#{s.secret}", flush=True)
+            await s.boot()
+            print("Ready. Press Ctrl-C to close the studio and remove its resources.", flush=True)
+            sweeper = asyncio.create_task(s.maintain())
+            try:
+                await stop.wait()
+            finally:
+                sweeper.cancel()
+                await asyncio.gather(sweeper, return_exceptions=True)
+        finally:
+            key.unlink(missing_ok=True)
+            print("Closing the studio…", flush=True)
+    print("Closed.", flush=True)
+
+
+async def remote(args):
+    key = keyfile(args.port)
+    if not key.exists():
+        raise RuntimeError(f"No local studio on port {args.port}. Start ./ptm run first.")
+    ticket = key.read_text().strip()
+    base = url(args.port)
+    if args.mode == "link":
+        print(base + "/studio#" + ticket)
+        return
+    async with aiohttp.ClientSession(
+        headers={"Authorization": "Bearer " + ticket}, raise_for_status=True
+    ) as client:
+        if args.mode == "stop":
+            async with client.post(base + "/api/stop", allow_redirects=False):
+                pass
+            async with asyncio.timeout(200):
+                while key.exists():  # noqa: ASYNC110 - the owner lives in another process
+                    await asyncio.sleep(0.1)
+            return
+        async with client.get(base + "/api/state", allow_redirects=False) as r:
+            state = await r.json()
+        if args.mode == "share":
+            if state["stage"] != "ready":
+                raise RuntimeError("The game is still starting")
+            if not state["room"]:
+                async with client.post(base + "/api/action", json={"op": "share"}, allow_redirects=False):
+                    pass
+            async with client.get(base + "/api/state", allow_redirects=False) as r:
+                state = await r.json()
+            if not state["room"]["invite"]:
+                raise RuntimeError("Still preparing seats")
+            print((state["viewer_url"] or base) + "/play#" + state["room"]["invite"])
+        else:
+            if state["room"]:
+                state["room"].pop("invite", None)
+            print(json.dumps(state, indent=2))
+
+
+async def run(args):
+    if args.mode == "doctor":
+        await doctor()
+    elif args.mode == "clean":
+        await Virtax.reap()
+    elif args.mode in ("run", "preview"):
+        if args.viewer_url and not args.viewer_port:
+            raise ValueError("Set --viewer-port with --viewer-url")
+        if args.viewer_port == args.port:
+            raise ValueError("The viewer port must be different from the studio port")
+        if not 1 <= args.minutes <= 180:
+            raise ValueError("Use a playtest duration of 1 to 180 minutes")
+        await service(args)
+    elif args.mode == "check":
+        check_build()
+        case = cases.read(args.file)
+        async with Preview() if args.preview else Virtax() as engine:
+            result = await cases.check_case(engine, case, args.rule)
+            print(json.dumps(result, indent=2))
+            selected = "original" if args.rule == "original" else "patched"
+            if not result[selected]["passed"]:
+                return 1
+    elif args.mode == "prove":
+        from tools.prove import prove
+
+        await prove(args)
+    else:
+        await remote(args)
+    return 0
+
+
+def main():
+    os.umask(0o077)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
+    parser = argparse.ArgumentParser(prog="./ptm", description=__doc__)
+    group = parser.add_subparsers(dest="mode", required=True)
+    for name, help_text in [
+        ("run", "Start a Virtax GPU studio"),
+        ("preview", "Start a software replay studio"),
+        ("link", "Print the private creator URL"),
+        ("share", "Prepare seats and print the player invitation"),
+        ("status", "Show session state"),
+        ("stop", "Request shutdown"),
+        ("doctor", "Check the worker installation"),
+        ("clean", "Remove orphaned resources from crashed sessions"),
+        ("check", "Run an exported JSON regression"),
+        ("prove", "Exercise live GPU capture, branching and regression"),
+    ]:
+        sub = group.add_parser(name, help=help_text)
+        if name in ("run", "preview", "link", "share", "stop", "status"):
+            sub.add_argument("--port", type=port, default=7850)
+        if name in ("run", "preview"):
+            sub.add_argument(
+                "--viewer-port", type=port, help="Separate loopback listener without creator access"
+            )
+            sub.add_argument(
+                "--viewer-url", type=audience_origin, help="HTTPS origin of your viewer-only proxy"
+            )
+            sub.add_argument("--minutes", type=int, default=45, help="Share link lifetime")
+        if name == "check":
+            sub.add_argument("file", type=Path)
+            sub.add_argument("--rule", choices=["original", "patched", "compare"], default="compare")
+            sub.add_argument("--preview", action="store_true", help="Use deterministic software replay")
+        if name == "prove":
+            sub.add_argument("--out", type=Path, default=ROOT / ".build/proof")
+    try:
+        return asyncio.run(run(parser.parse_args()))
+    except (OSError, RuntimeError, ValueError, aiohttp.ClientError, TimeoutError) as e:
+        print(f"ptm: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

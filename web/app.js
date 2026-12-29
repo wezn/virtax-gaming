@@ -1,0 +1,304 @@
+import {blank, creator, player, dialogHTML, details, cmd, i, escapeHTML as e, loading} from './views.js'
+
+const $ = selector => document.querySelector(selector)
+const main = $('#main'), popup = $('#dialog'), notice = $('#toast')
+const playing = location.pathname === '/play'
+const studio = location.pathname === '/studio'
+const key = playing ? 'ptm.invite' : 'ptm.creator'
+const defaultPrompt = 'I fixed the gate. Can you still dash through it?'
+let prompt = sessionStorage.getItem('ptm.prompt') || defaultPrompt
+let credential = location.hash.slice(1) || sessionStorage.getItem(key)
+let ticket, state, timer, socket, fingerprint, pending, retry = 0
+let power = 55
+let finished = false
+const channels = new Map()
+const digits = n => String(n).padStart(2,'0')
+const invitation = () => `${state.viewer_url || location.origin}/play#${state.room.invite}`
+const headers = token => ({Authorization: 'Bearer '+token, 'Content-Type':'application/json'})
+
+$('#shortcuts').innerHTML = i('key',20)
+$('#place').textContent = playing ? 'Playtest' : 'Studio'
+if (location.hash) {
+  history.replaceState(null, '', location.pathname)
+  if (playing && sessionStorage.getItem(key) !== credential) sessionStorage.removeItem('ptm.seat')
+  sessionStorage.setItem(key, credential)
+}
+
+function toast(text, sticky=false) {
+  clearTimeout(timer)
+  notice.textContent = text
+  notice.hidden = false
+  if (!sticky) timer = setTimeout(() => notice.hidden = true, 3600)
+}
+
+function modal(html) {
+  $('#modal').innerHTML = html
+  if (!popup.open) popup.showModal()
+  const input = popup.querySelector('textarea, input')
+  if (input) {
+    input.focus()
+    input.select()
+  }
+}
+
+function clocks() {
+  for (const elem of document.querySelectorAll('[data-until]')) {
+    const t = Math.max(0, Math.ceil((Number(elem.dataset.until) - Date.now()) / 1000))
+    elem.textContent = `${digits(Math.floor(t / 60))}:${digits(t % 60)}`
+  }
+}
+setInterval(clocks, 1000)
+
+function paint(channel, url) {
+  for (const img of main.querySelectorAll(`img[data-frame="${channel}"]`)) img.src = url
+}
+
+function render(s) {
+  if (s.ended) return end()
+  const before = state
+  state = s
+  if (before?.room && !s.room && popup.open) popup.close()
+  if (s.room?.prompt && studio) prompt = s.room.prompt
+  // Image updates never replace the range control as someone is dragging.
+  const next = JSON.stringify(s,(k,v) => ['frames','sha','deadline','expires','timings'].includes(k) ? undefined : v) + prompt
+  if (fingerprint === next) return
+  fingerprint = next
+  if (!before || before.hardware !== s.hardware) {
+    $('#hardware').innerHTML = `<span class="engine ${s.hardware?'gpu':''}" title="${e(s.engine)}">
+        ${i(s.hardware?'chip':'screen',16)}${s.hardware?'Virtax GPU':'Software replay'}</span>`
+  }
+  let html
+  if (s.stage === 'error') html = blank('Startup failed', s.error)
+  else if (s.stage !== 'ready') html = loading(s.stage, s.hardware)
+  else html = playing ? player(s, power) : creator(s, prompt, power)
+  const active = main.contains(document.activeElement) && document.activeElement
+  const focus = active && (active.id ? '#'+active.id : active.dataset.do && `[data-do="${active.dataset.do}"]`)
+  const wasFull = document.fullscreenElement
+  const content = document.createElement('template')
+  content.innerHTML = html
+  const updated = content.content.querySelector('.monitor')
+  if (wasFull?.matches('.monitor') && updated) {
+    // Exiting and requesting fullscreen again would require another user gesture.
+    wasFull.replaceChildren(...updated.childNodes)
+    for (const elem of main.querySelectorAll('.under, .dataStrip, .tools, aside, .pageTitle')) {
+      const replacement = content.content.querySelector('.'+elem.classList[0]) || content.content.querySelector('aside')
+      if (replacement) elem.replaceWith(replacement)
+    }
+  } else main.replaceChildren(content.content)
+  for (const [n, url] of channels) paint(n, url)
+  if (focus) main.querySelector(focus)?.focus({preventScroll:true})
+  clocks()
+  if (playing && before?.room && !before.room.seat && s.room?.seat) toast('Your turn! You have a private copy.')
+  if (studio && before?.room?.reports?.length < s.room?.reports?.length)
+    toast(s.room.reports[0].author+' sent a run.')
+}
+
+function end() {
+  if (finished) return
+  finished = true
+  popup.close()
+  notice.hidden = true
+  if (playing) sessionStorage.removeItem('ptm.seat')
+  const sent = state?.room?.reported
+  const left = pending === 'leave'
+  main.innerHTML = sent ? blank('Thanks for playing', 'Your run was sent to the creator.') :
+    left ? blank('You left the playtest', 'Open the shared link to play again.') :
+    playing ? blank('Session closed', 'Your seat expired or the creator ended this room. Ask for a new play link.') :
+    blank('Studio disconnected', 'Run ./ptm link in the project directory to get the current studio URL.')
+  for (const url of channels.values()) URL.revokeObjectURL(url)
+  channels.clear()
+  socket?.close()
+}
+
+function connect() {
+  socket = new WebSocket(`${location.protocol === 'https:'?'wss':'ws'}://${location.host}/api/live`)
+  socket.binaryType = 'arraybuffer'
+  socket.onopen = () => socket.send(ticket)
+  socket.onmessage = event => {
+    if (finished) return
+    if (retry) {
+      retry = 0
+      notice.hidden = true
+      main.inert = false
+    }
+    if (typeof event.data === 'string') return render(JSON.parse(event.data))
+    const n = new Uint8Array(event.data)[0]
+    const url = URL.createObjectURL(new Blob([event.data.slice(1)],{type:'image/jpeg'}))
+    const prior = channels.get(n)
+    channels.set(n, url)
+    paint(n, url)
+    if (prior) URL.revokeObjectURL(prior)
+  }
+  socket.onclose = () => {
+    if (finished) return
+    main.inert = true
+    toast('Connection lost. Reconnecting…', true)
+    if (++retry > 10) return end()
+    setTimeout(connect, Math.min(4000, 400 * retry))
+  }
+}
+
+async function api(path,token,data) {
+  const response = await fetch(path,{method:data?'POST':'GET', headers:headers(token),
+    redirect:'error', body:data ? JSON.stringify(data) : undefined})
+  const result = await response.json()
+  if (!response.ok) throw Error(result.error || 'The studio is unavailable.')
+  return result
+}
+
+function link() {
+  if (!state?.room?.invite) return
+  const url = invitation()
+  const local = ['127.0.0.1','localhost'].includes(new URL(url).hostname)
+  modal(dialogHTML('Play link ready',
+    `<p>Three private copies start at tick ${state.room.tick}. Anyone with the link can play. Extra viewers join a queue.</p>
+     <label for="invite">Player link</label><input id="invite" readonly value="${e(url)}">
+     <p class="hint">${local?'This link works on this computer. To invite remote viewers, configure the viewer port and HTTPS origin.':'Share this link in chat. Ending the room revokes it for everyone.'}</p>`,
+    `<a href="${e(url)}" class="btn sub" target="_blank" rel="noopener noreferrer">${i('external',16)}Open player</a>` +
+    cmd('copy','Copy play link','copy','primary')))
+}
+
+function help() {
+  modal(dialogHTML('Playing Neon Quay',
+    `<p>Get the robot past the pink gate. Choose a dash power and try to reach the crystal.</p>
+    <dl><div><dt>Change power</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd></div>
+    <div><dt>Dash or jump</dt><dd><kbd>Space</kbd></dd></div>
+    <div><dt>Try again</dt><dd><kbd>R</kbd></dd></div>
+    <div><dt>Fullscreen</dt><dd><kbd>F</kbd></dd></div>
+    <div><dt>Help</dt><dd><kbd>?</kbd></dd></div></dl>
+    <p>${playing?'Each retry restores the same start. Send your best run back with a note. Your seat will open up for the next player.':
+      'Stir the tide to change the wind. Share when ready. Your source stays independent while players try the challenge. Select a returned run to take over and check the patch.'}</p>`))
+}
+
+function editor(creator) {
+  modal(dialogHTML(creator?'Edit challenge':'Send your run',
+    `<p>${creator?'Give players one thing to try. This question stays with the shared moment.':'The creator gets a playable copy of your game and the power you chose. This ends your turn.'}</p>
+      <label for="message">${creator?'Challenge':'Note to the creator (optional)'}</label>
+      <textarea id="message" rows="3" maxlength="${creator?112:240}" placeholder="What happened?">${creator?e(prompt):''}</textarea>`,
+      cmd('close','Cancel','','plain') + cmd(creator?'save':'report',creator?'Save changes':'Send run',creator?'check':'flag','primary')))
+}
+
+async function act(op, button) {
+  if (op === 'help') return help()
+  if (op === 'close') return popup.close()
+  if (!state || finished) return
+  if (op === 'info') return modal(details(state))
+  if (op === 'expand') {
+    if (document.fullscreenElement) return document.exitFullscreen()
+    const node = button.closest('.monitor') || $('.monitor')
+    if (node?.requestFullscreen) return node.requestFullscreen()
+    return toast('Fullscreen is unavailable on this device.')
+  }
+  if (op === 'edit') return editor(true)
+  if (op === 'report-note') return editor(false)
+  if (op === 'save') {
+    prompt = $('#message').value.trim().replace(/\s+/g,' ') || defaultPrompt
+    sessionStorage.setItem('ptm.prompt',prompt)
+    popup.close()
+    return render(state)
+  }
+  if (op === 'link') return link()
+  if (op === 'copy') {
+    try {
+      await navigator.clipboard.writeText(invitation())
+      popup.close()
+      toast('Play link copied')
+    } catch {
+      link()
+      toast('Select the link and copy it manually.')
+    }
+    return
+  }
+  if (op === 'end-confirm') return modal(dialogHTML('End this room?',
+    '<p>This revokes the link and deletes every player copy and returned run. Download any tests you want to keep before ending the room.</p>',
+    cmd('close','Keep playing','','plain')+cmd('end','End room','trash','danger')))
+  if (op === 'release') {
+    const n = Number(button.dataset.seat)
+    const seat = state.room.seats[n-1]
+    return modal(dialogHTML('Release '+e(seat.name)+'’s seat?',
+      '<p>Their game will close. The next player will start from the shared moment.</p>',
+      cmd('close','Cancel','','plain')+cmd('free','Release seat','exit','danger',false,`data-seat="${n}" data-name="${e(seat.name)}"`)))
+  }
+  if (op === 'export') {
+    const result = await api('/api/case/'+state.focus,ticket)
+    const anchor = document.createElement('a')
+    anchor.href = URL.createObjectURL(new Blob([JSON.stringify(result,null,2)+'\n'],{type:'application/json'}))
+    anchor.download = 'neon-quay-'+state.focus+'.json'
+    anchor.click()
+    setTimeout(()=>URL.revokeObjectURL(anchor.href),2000)
+    return
+  }
+  if (pending || retry) return
+  const data = {op}
+  if (op === 'free') Object.assign(data,{op:'release',seat:Number(button.dataset.seat),name:button.dataset.name})
+  if (op === 'share') data.prompt = prompt
+  if (op === 'dash') data.power = power
+  if (op === 'report') data.note = $('#message').value
+  if (op === 'take') data.id = button.dataset.id
+  if (op === 'test') data.id = state.focus
+  popup.close()
+  pending = op
+  try {
+    await api('/api/action',ticket,data)
+    if (op === 'share') {
+      if (!state?.room?.invite) render(await api('/api/state',ticket))
+      link()
+    }
+    if (op === 'leave') end()
+    if (op === 'end') toast('Room closed. The play link has expired.')
+  } finally {pending = null}
+}
+
+function updatePower(input) {
+  power = Number(input.value)
+  $('#strength').value = power+'%'
+  $('#fill').value = power-10
+}
+
+document.addEventListener('input', ev => {
+  if (ev.target.id === 'power') updatePower(ev.target)
+})
+document.addEventListener('click',ev => {
+  const button = ev.target.closest('[data-do]')
+  if (button && !button.disabled) act(button.dataset.do,button).catch(err=>toast(err.message))
+  if (ev.target === popup) popup.close()
+})
+document.addEventListener('fullscreenchange',()=>{
+  if (!document.fullscreenElement && state && !finished) {
+    fingerprint = ''
+    render(state)
+  }
+})
+document.addEventListener('keydown',ev => {
+  if (popup.open || ev.ctrlKey || ev.metaKey || ev.altKey || retry) return
+  const input = $('#power')
+  if (input && !input.disabled && ['ArrowLeft','ArrowRight'].includes(ev.key)) {
+    if (ev.target === input) return
+    ev.preventDefault()
+    ev.key === 'ArrowRight' ? input.stepUp() : input.stepDown()
+    return updatePower(input)
+  }
+  if (ev.repeat || (ev.code === 'Space' && ev.target.closest('button') && ev.target.matches(':focus-visible'))) return
+  const action = ({' ':state?.focus?'jump':'dash','f':'expand','r':playing?'retry':'reset','?':'help'})[ev.key.toLowerCase()]
+  if (action) {
+    const target = document.querySelector(`[data-do="${action}"]:not(:disabled)`)
+    if (target) {ev.preventDefault(); target.click()}
+  }
+})
+
+async function start() {
+  if ((!studio && !playing) || !credential) {
+    main.innerHTML = blank('Play This Moment', playing?'Open a complete play link from the creator.':
+      'Open the creator link printed by ./ptm link or use a play link from a live room.')
+    return
+  }
+  if (playing) {
+    const player = await api('/api/join',credential,{resume:sessionStorage.getItem('ptm.seat')})
+    ticket = player.ticket
+    sessionStorage.setItem('ptm.seat',ticket)
+  } else ticket = credential
+  connect()
+}
+start().catch(err => {
+  main.innerHTML = blank('Unable to join',err.message)
+})
