@@ -139,7 +139,7 @@ The studio had 23 file descriptors at every post-round sample and its resident m
 
 ## Restoring a saved Startrail game
 
-The [GB10 recovery drill](backup.json) copied and verified 3,038,915,232 bytes in 4.47 seconds on local storage. With the original directory unavailable, the operator checked the backup, ran a dry run and restored it into empty storage in 6.22 seconds for the restore command alone. A second restore skipped every file. The original shared screen, the submitted game and its next move all matched after importing the pair. An exported regression from the restored results passed in a fresh guest. [Repeat the drill](../backup.md#rehearse-on-a-disposable-studio) on the same worker type.
+The [GB10 recovery drill](backup.json) copied and verified 2,953,495,340 bytes in 4.46 seconds on local storage. With the original directory unavailable, the operator checked the backup, ran a dry run and restored it into empty storage in 5.57 seconds for the restore command alone. A second restore skipped every file. The original shared screen, the submitted game and its next move all matched after importing the pair. JUnit from the restored test report matched the original bytes. An exported regression from the restored results passed in a fresh guest. [Repeat the drill](../backup.md#rehearse-on-a-disposable-studio) on the same worker type.
 
 ## Starting a second round from a takeover
 

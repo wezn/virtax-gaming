@@ -100,6 +100,7 @@ class Player:
     offer_until: float = 0
     seat: int = 0
     attempts: int = 0
+    turn_version: int = 0
     sockets: int = 0
     seen: float = field(default_factory=time.monotonic)
     reported: str = ""
@@ -511,6 +512,10 @@ class Room:
             raise Refused("Unknown player action.", 400)
         async with seat.lock:
             game = seat.game
+            if "version" in request and (
+                type(request["version"]) is not int or request["version"] != p.turn_version
+            ):
+                raise Refused("Your game changed. Check the current run before trying again.")
             ready = not game.broken and game.state["outcome"] == "ready"
             if game.broken and op != "retry":
                 raise Refused("The last input could not be confirmed. Try again from the shared start.")
@@ -533,12 +538,14 @@ class Room:
             self.notify()
             try:
                 if op in ("dash", "move"):
+                    p.turn_version += 1
                     p.attempts += 1
                     await game.act(op, request["button" if pack else "power"])
                     if not moved:
                         self.runs += 1
                 elif op == "retry":
                     await self.refresh(seat)
+                    p.turn_version += 1
                 else:
                     await self.report(p, game, text(request.get("note", ""), 240))
             finally:
@@ -659,6 +666,7 @@ class Room:
                 player=p.name,
                 seat=p.seat,
                 attempts=p.attempts,
+                turn_version=p.turn_version,
                 limit=bundle.MAX_PLAY if self.engine.bundle else MAX_ATTEMPTS,
                 reported=bool(p.reported),
                 offered=bool(p.offer_until),
@@ -908,13 +916,19 @@ class Studio:
                     "Could not verify this saved run. Check its files or use ./ptm verify."
                 ) from exc
             self._saved_scope = scope.pop_all()
+            # The browser uses a single sequence across the live and archived
+            # studio. Two distinct games can have identical first pictures.
+            review.source_version = self.source_version + 1
             self.saved_session = review
             self.notify()
 
     async def close_saved(self):
+        if not self.saved_session:
+            return  # Also registered as a shutdown callback on every studio.
         try:
             await self._saved_scope.aclose()
         finally:
+            self.source_version = self.saved_session.source_version + 1
             self.saved_session = None
             self.notify()
 
@@ -1143,6 +1157,7 @@ class Studio:
             self.notify()
         if self.inspection:
             await self.inspection.close()
+            self.source_version += 1
         self.inspection = None
         self.focus = ""
 
@@ -1154,6 +1169,8 @@ class Studio:
             if self.room:
                 await self.room.close()
             await self.leave_review()
+            if self.room:
+                self.source_version += 1
             self.room = None
         except Exception as exc:
             if not self.room or not self.room.closed:
@@ -1176,6 +1193,7 @@ class Studio:
             prompt or (self.bundle.challenge if self.bundle else DEFAULT_PROMPT),
             private=private,
         )
+        self.source_version += 1
         self.notify()
         try:
             await self.room.prepare()
@@ -1190,6 +1208,7 @@ class Studio:
         self.room.hide_card()
         await self.leave_review()
         self.focus = report.id
+        self.source_version += 1
         self.notify()
         try:
             self.inspection = await self.engine.restore(report.point)
@@ -1247,6 +1266,27 @@ class Studio:
             if self.busy:
                 raise Refused("The studio is busy.")
             return await self.saved_session.command(self.saved_session.secret, body)
+        # Local one-shot clients can omit this precondition. Browser actions
+        # must still target the game or takeover that was on screen at send.
+        if "version" in body and op in (
+            "share",
+            "reset",
+            "pulse",
+            "dash",
+            "move",
+            "jump",
+            "take",
+            "back",
+            "test",
+            "control",
+            "keep",
+            "present",
+            "open-save",
+            "close-save",
+        ):
+            active = self.saved_session or self
+            if type(body["version"]) is not int or body["version"] != active.source_version:
+                raise Refused("The source changed. Check the current game.")
         if op == "stop-tests":
             return checks.stop(self, body)
         if op == "lobby":
@@ -1283,12 +1323,6 @@ class Studio:
             return
         if self.stage != "ready" or self.busy:
             raise Refused("The studio is busy.")
-        if (
-            op in ("share", "reset", "pulse", "dash", "move")
-            and "version" in body
-            and (type(body["version"]) is not int or body["version"] != self.source_version)
-        ):
-            raise Refused("The source changed. Check the current game.")
         if (
             op in ("end", "release", "recover")
             and "room" in body
@@ -1379,6 +1413,7 @@ class Studio:
                     raise Refused("Choose a game button.", 400)
                 if game.state["tick"] >= limit or game.state["outcome"] != "ready":
                     raise Refused("This route has finished.")
+                self.source_version += 1
                 await game.act("move", body["button"])
             elif op == "end":
                 saved = await collection.before_end(self, body)
@@ -1399,10 +1434,12 @@ class Studio:
                 if op == "pulse":
                     if self.source.state["pulses"] >= 6:
                         raise Refused("Reset before the next tide.")
+                    self.source_version += 1
                     await self.source.act(op)
                 else:
                     if not power_ok(body.get("power")):
                         raise Refused("Invalid power.", 400)
+                    self.source_version += 1
                     await self.source.act(op, body["power"])
             elif op == "take":
                 await self.review(self.find(body.get("id")))
@@ -1426,6 +1463,7 @@ class Studio:
             elif op == "jump":
                 if not self.inspection:
                     raise Refused("Open a returned run first.")
+                self.source_version += 1
                 await self.inspection.act("jump")
             elif op in ("test", "control"):
                 await self.verify(self.find(body.get("id")), clear=op == "control")

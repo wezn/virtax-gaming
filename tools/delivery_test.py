@@ -9,7 +9,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from serve.game import ROOT
 from tools.prove import ensure
-from tools.walkthrough import click, studio
+from tools.walkthrough import action, click, studio
 
 # Faults affect only a disposable browser on loopback. The original game request
 # reaches the real studio. An artificial clock jump avoids waiting two minutes.
@@ -34,6 +34,13 @@ FAULTS = """
     }
     if (path === '/api/action' && JSON.parse(options.body).op === 'move') {
       test.moves++
+      if (test.delayMove) {
+        test.delayMove = false
+        await new Promise(resolve => {
+          test.releaseMove = resolve
+          document.documentElement.dataset.move = 'held'
+        })
+      }
       if (test.suspend) {
         test.suspend = false
         const response = await send(path, options)
@@ -120,10 +127,48 @@ def check(browser, out):
             state["room"]["joined"] == 1 and state["room"]["seats"][0]["game"]["tick"] == 2,
             "Unintended duplicate admission or input",
         )
+        # A duplicate of this browser tab resumes the same turn. A new input
+        # must invalidate a note that referred to the preceding position.
+        with player.expect_popup() as opened:
+            player.evaluate("window.open('/play', '_blank')")
+        other = opened.value
+        other.on("pageerror", lambda err: errors.append(err.name))
+        expect(other.locator(".padInfo")).to_contain_text("Move 2")
+        click(player, "report-note")
+        player.fill("#message", "Check my earlier turn")
+        action(other, "retry")
+        expect(player.locator("#inboxMessage")).to_contain_text("changed in another tab")
+        expect(player.locator('[data-do="report"]')).to_be_disabled()
+        click(player, "close")
+        action(other, "move", key="2")
+        expect(player.locator(".padInfo")).to_contain_text("Move 1")
+        click(player, "report-note")
+        expect(player.locator("#message")).to_have_value("Check my earlier turn")
+        player.fill("#message", "Checked the new turn")
+        action(player, "report")
+        other.close()
+        action(admin, "take")
+        second = browser.new_page()
+        second.on("pageerror", lambda err: errors.append(err.name))
+        second.goto(cli("link"))
+        second.wait_for_selector('[data-do="back"]:enabled')
+        admin.evaluate("window.faults.delayMove = true")
+        click(admin, "move")
+        expect(admin.locator("html")).to_have_attribute("data-move", "held")
+        action(second, "back")
+        with admin.expect_response(lambda r: r.url.endswith("/api/action")) as response:
+            admin.evaluate("window.faults.releaseMove()")
+        ensure(response.value.status == 409, "An old takeover move reached the source")
+        expect(admin.locator("#toast")).to_contain_text("source changed")
+        current = json.loads(cli("status"))
+        ensure(current["source"]["sha"] == state["source"]["sha"], "Creator source changed")
+        ensure(current["room"]["reports"][0]["note"] == "Checked the new turn", "Wrong draft sent")
+        second.close()
         ensure(not errors, "Browser exceptions during a delayed reply")
         admin.close()
         player.close()
         print("Stalled join, late control response and suspended browser input verified.", flush=True)
+        print("Stale feedback and delayed takeover input rejected across tabs.", flush=True)
 
 
 if __name__ == "__main__":

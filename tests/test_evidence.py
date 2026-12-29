@@ -92,7 +92,7 @@ def test_repeated_gpu_rooms_finish_cleanly():
 def test_backup_drill_verified_three_distinct_screens_and_a_fresh_boot():
     report = read("backup.json")
     assert report["hardware"] and report["verified"] and report["retry_skipped"] and report["dry_run"]
-    assert report["regression_passed"] and report["bytes"] > 0
+    assert report["regression_passed"] and report["saved_junit_identical"] and report["bytes"] > 0
     assert set(report["matched_frames"]) == {"start", "returned", "continued"}
     assert len(set(report["matched_frames"].values())) == 3
     assert all(len(bytes.fromhex(value)) == 32 for value in report["matched_frames"].values())

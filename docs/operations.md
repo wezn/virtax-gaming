@@ -95,7 +95,9 @@ Keep the studio, worker API, metrics, private archives and OBS listener off the 
 
 For a full-size suite, run `.venv/bin/python -m tools.suite_test` in a development checkout with Chromium installed. It records a move on each of 64 native Startrail boards in software, stops a run, then reloads the browser during a complete run. It checks all 64 pairs of images, the first and last private notes, the unchanged OBS source and the ordering and privacy of the ZIP and JUnit downloads.
 
-`make browser` runs the Chromium workflows in software. The compatibility check covers the studio, health dialog, lobby, play and queue, report drafts across a reload, review, results and room closure. It also checks narrow screens down to 320 CSS pixels. The separate delivery test simulates a stalled join, an older HTTP reply arriving after a newer socket update and a suspended tab waking after a lost move acknowledgement.
+`make browser` runs the Chromium workflows in software. The compatibility check covers the studio, health dialog, lobby, play and queue, report drafts across a reload, review, results, test history and room closure. It also checks narrow screens down to 320 CSS pixels. The separate delivery test simulates a stalled join, an older HTTP reply arriving after a newer socket update and a suspended tab waking after a lost move acknowledgement.
+
+If two tabs share a player seat, a move or restart in one invalidates a pending submission in the other. Close the note, check the new position and reopen the form to review your draft. The studio also checks that a delayed input still targets the same position and review. Leaving a review in a second tab prevents an old takeover move from reaching the live source.
 
 To repeat those checks with Playwright's other browser engines and an optional [axe-core](https://github.com/dequelabs/axe-core) audit, run in a development checkout with the Linux browser libraries installed.
 

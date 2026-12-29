@@ -155,7 +155,10 @@ function render(s) {
   state = s
   if (studio && popup.open && $('#modal [data-stream-link]') && before?.wall_key !== s.wall_key)
     popup.close()
-  if (playing && s.room?.reported) tab.removeItem('ptm.draft')
+  if (playing && s.room?.reported) {
+    tab.removeItem('ptm.draft')
+    if (popup.open && $('#modal [data-do="report"]')) popup.close()
+  }
   if (playing && popup.open && !before?.room?.seat && s.room?.seat) popup.close()
   if (playing && popup.open) updateReportForm()
   if (studio && popup.open && before?.selected !== s.selected) popup.close()
@@ -748,6 +751,7 @@ async function savedRuns(op, id) {
   if (op === 'saved-detail') return showSaved(run)
   if (op === 'forget-confirm') return modal(forgetConfirm(run))
   const data = { op, id }
+  if (op === 'open-save') data.version = state.source_version
   if (op === 'forget-save') data.confirm = id
   if (op === 'classify')
     Object.assign(data, { status: $('#runStatus')?.value || 'open', label: $('#runLabel').value })
@@ -813,11 +817,16 @@ function help() {
 function updateReportForm() {
   const button = $('#modal [data-do="report"]')
   if (!button) return
-  button.disabled = !!state.room?.returns_full
-  $('#inboxMessage').hidden = !button.disabled
+  const stale = Number(button.dataset.version) !== state.room?.turn_version
+  const hint = $('#inboxMessage')
+  button.disabled = stale || !!state.room?.returns_full
+  if (stale)
+    hint.textContent =
+      'This run changed in another tab. Close this note and check the game before sending. Your draft is still here.'
+  hint.hidden = !button.disabled
 }
 
-function editor(creator) {
+function editor(creator, version = state.room?.turn_version) {
   modal(
     dialogHTML(
       creator ? 'Edit challenge' : 'Send your run',
@@ -831,6 +840,8 @@ function editor(creator) {
           creator ? 'Save changes' : 'Send run',
           creator ? 'check' : 'flag',
           'primary',
+          false,
+          creator ? '' : `data-version="${version}"`,
         ),
     ),
   )
@@ -992,7 +1003,12 @@ async function act(op, button) {
     const report = state.room.reports.find((r) => r.id === state.focus)
     const mode = report.results.diverged || !report.results.original ? 'run' : compare
     const view = op === 'show' ? button.dataset.view : state.presenting ? '' : mode
-    return api('/api/action', ticket, { op: 'present', id: state.focus, view })
+    return api('/api/action', ticket, {
+      op: 'present',
+      id: state.focus,
+      view,
+      version: state.source_version,
+    })
   }
   if (op === 'show') {
     compare = button.dataset.view
@@ -1064,7 +1080,15 @@ async function act(op, button) {
         'Keep this run privately?',
         `<p>The shared start and player return take about ${estimate} GiB together. They include full VM disks, memory, graphics and the player note.</p>
        <p class="hint">Both files stay on the worker host until you delete them. Never post the archive or put it in Git.</p>`,
-        cmd('close', 'Cancel', '', 'plain') + cmd('keep', 'Save locally', 'layers', 'primary'),
+        cmd('close', 'Cancel', '', 'plain') +
+          cmd(
+            'keep',
+            'Save locally',
+            'layers',
+            'primary',
+            false,
+            `data-id="${e(run.id)}" data-version="${state.source_version}"`,
+          ),
       ),
     )
   }
@@ -1128,8 +1152,25 @@ async function act(op, button) {
     Object.assign(data, { op: 'release', seat: Number(button.dataset.seat), name: button.dataset.name })
   if (op === 'share') data.prompt = prompt
   if (op === 'share-private') Object.assign(data, { op: 'share', private: true, prompt })
-  if (studio && ['share', 'pulse', 'dash', 'move', 'reset'].includes(data.op))
+  if (
+    studio &&
+    [
+      'share',
+      'pulse',
+      'dash',
+      'move',
+      'reset',
+      'jump',
+      'take',
+      'back',
+      'test',
+      'control',
+      'close-save',
+    ].includes(data.op)
+  )
     data.version = state.source_version
+  if (playing && ['move', 'dash', 'retry', 'report'].includes(data.op))
+    data.version = op === 'report' ? Number(button.dataset.version) : state.room.turn_version
   if (op === 'dash') data.power = power
   if (op === 'move') data.button = Number(button.dataset.button)
   if (op === 'report') data.note = $('#message').value
@@ -1137,7 +1178,8 @@ async function act(op, button) {
     data.id = button.dataset.id
     compare = 'run'
   }
-  if (op === 'test' || op === 'control' || op === 'keep') data.id = state.focus
+  if (op === 'test' || op === 'control') data.id = state.focus
+  if (op === 'keep') Object.assign(data, { id: button.dataset.id, version: Number(button.dataset.version) })
   popup.close()
   pending = op
   try {
@@ -1160,7 +1202,7 @@ async function act(op, button) {
   } catch (err) {
     // Two people can submit the last free place before the socket update arrives.
     if (op === 'report' && !finished && state.room?.seat && !state.room.reported) {
-      editor(false)
+      editor(false, data.version)
       $('#message').value = data.note
       $('#inboxMessage').textContent = err.message
       $('#inboxMessage').hidden = false
