@@ -6,6 +6,10 @@ These are individual runs on 29 December 2026. The host was ARM64 Linux 6.17.0-1
 
 ## Stream rehearsal
 
+The [hour-long run](stream/hour.json) used revision `eeb2029` on the GB10. A single read-only stream connection followed Neon Quay through 64 rooms in 65 minutes and 56 seconds. In each room three players and three queued viewers waited 35 seconds before play. These were scripted HTTP and WebSocket clients on the host. The test checked all 64 broadcast takeovers and 192 queue promotions, and matched 352 returned runs to 32 full batches of six and 32 closing batches of five. The six distinct cases retained both image hashes. The worker had no remaining resources from this run at shutdown.
+
+Preparing three seats after capture took a median 5.72 seconds and a 95th percentile of 7.83 seconds. Refilling them from the start of three concurrent submissions took 9.97 and 12.71 seconds respectively. The 95th percentiles use nearest rank over 64 rounds. After each room the studio process alone held 23–29 open files. Its resident memory rose from 86.3 MiB after the first room to 101.3 MiB after the last, peaking at 101.6 MiB. These samples exclude worker and guest memory.
+
 For the [32-round GPU run](stream/rounds.json), one studio shared an unchanged Neon Quay game for 13 minutes and 34 seconds. Each round used three active players and three queued clients over loopback HTTP and WebSockets. The 192 sessions were spread across 32 rounds. These were scripted clients, with real GPU guests, moves and captures.
 
 - The first three players sent their games back. All 96 queued players accepted a timed offer and started on the original frame. The studio restored a return while more players submitted their runs.
@@ -24,7 +28,11 @@ In a separate [eight-seat exercise](stream/load.json), 72 connections received t
 
 Two failure drills used disposable state. A [locked results directory at expiry](stream/expiry.json) stopped the final save. The room released the seats, held the report and saved it after the lock cleared. A [staged game](stream/recovery.json) survived two forced exits and a suspension with the build’s original folder removed. The studio recovered two submissions, remembered automatic collection, kept a saved batch and recovered a subsequent submission. No resources belonging to the drill remained on the worker.
 
-The [viewer check through Caddy](stream/proxy.json) used HTTPS and WSS on loopback with an imposed 40 ms of delay each way and a 10 Mbps limit per direction per connection. The viewer reconnected to the same pixels, kept a private draft and sent a single report. The viewer origin rejected private routes. This exercise included the route that links a failed test to its original player reports.
+The [viewer check through Caddy](stream/proxy.json) used HTTPS and WSS on loopback with 40 ms of delay each way and a 10 Mbps limit per direction per connection. It matched 15 assets, found one connected display and confirmed that the viewer origin hid the private routes. Joining took 844 ms. A new frame appeared 243 ms after a click. The viewer reconnected to the same pixels in 931 ms, kept a private draft and sent a single report.
+
+The same test read three kinds of QR code from the stream page. It checked the waiting lobby, the lobby with a listed round and the direct play link. Each decoded at 1920, 1280 and 854 pixels wide. The test also encoded each full-size image with FFmpeg using H.264 at CRF 28 and 4:2:0 chroma subsampling, scaled to 1080p, 720p and 480p. All nine decoded frames matched their intended links. Opening the lobby reserved no seat. Test an actual phone and the final broadcast path separately.
+
+The [two-round lobby test](stream/lobby.json) used a narrow browser and a desktop browser. It checked manual entry, retry delays, a missing preview, returning between rounds and closing the lobby without ending a player's turn. Across [three launches](stream/lobby-restart.json), a browser tab stayed on its kept waiting link through a restart. The private links changed and the next room stayed hidden until the operator listed it. The viewer joined and played. A full reset revoked the link permanently and the operator also removed a replacement while the studio was stopped.
 
 The separate [64-board software exercise](stream/selection.json) used native Startrail processes with 64 distinct starting variants. The tester stopped one run, started another, reloaded the creator browser and opened the completed report. All 64 start and return image pairs matched, the ZIP and JUnit names agreed, and the first and last cases opened their original private notes. After saving the report and reloading, the JUnit bytes were identical and rerunning all 64 cases showed no changes.
 
@@ -107,7 +115,9 @@ From a [prepared GPU checkout](../setup.md#2-prepare-the-real-worker), run the f
 .venv/bin/python -m tools.proxy_test --hardware   # requires Caddy and OpenSSL
 .venv/bin/python -m tools.proxy_test --hardware --constrained --encoded-qr --out .build/reconnect.json
 .venv/bin/python -m tools.soak --hardware --stream --rounds 32
+.venv/bin/python -m tools.soak --hardware --stream --rounds 64 --think-seconds 35 --out .build/hour-stream
 .venv/bin/python -m tools.load_test --hardware
+.venv/bin/python -m tools.lobby_test --hardware
 .venv/bin/python -m tools.turns_test --hardware
 .venv/bin/python -m tools.collection_test --hardware
 .venv/bin/python -m tools.collection_test --hardware --expiry

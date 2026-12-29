@@ -1,0 +1,11 @@
+{
+  "hardware": true,
+  "launches": 3,
+  "same_waiting_link": true,
+  "listed_on_restart": false,
+  "fresh_private_links": true,
+  "played_after_restart": true,
+  "reset_verified": true,
+  "offline_revocation": true,
+  "browser_errors": []
+}

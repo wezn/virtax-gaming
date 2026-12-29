@@ -4,6 +4,8 @@ import hashlib
 import json
 from xml.etree import ElementTree as ET
 
+import pytest
+
 from serve import cases
 from serve.game import ROOT
 
@@ -110,17 +112,36 @@ def test_successive_rooms_keep_source_and_return_separate():
     assert case["steps"] == [{"at": 3, "button": 4}]
 
 
-def test_stream_repeated_the_same_six_moves_across_every_batch():
-    run = read("stream/rounds.json")
+@pytest.mark.parametrize(("file", "rounds"), [("rounds", 32), ("hour", 64)])
+def test_stream_repeated_the_same_six_moves_across_every_batch(file, rounds):
+    run = read(f"stream/{file}.json")
     samples = run["completed"]
     assert run["hardware"] and run["clean_shutdown"] and not any(run["remaining"].values())
-    assert run["clean_rounds"] == len(samples) == run["verified_result_sets"] == 32
-    assert [row["round"] for row in samples] == list(range(1, 33))
-    assert [row["handbacks"] for row in samples] == [6, 5] * 16
-    assert run["full_batches"] == run["final_batches"] == 16
-    assert run["verified_viewers"] == 192 and run["accepted_turn_offers"] == 96
-    assert run["verified_handbacks"] == sum(row["handbacks"] for row in samples) == 176
+    assert run["clean_rounds"] == len(samples) == run["verified_result_sets"] == rounds
+    assert [row["round"] for row in samples] == list(range(1, rounds + 1))
+    assert [row["handbacks"] for row in samples] == [6, 5] * (rounds // 2)
+    assert run["full_batches"] == run["final_batches"] == rounds // 2
+    assert run["verified_viewers"] == rounds * 6 and run["accepted_turn_offers"] == rounds * 3
+    assert run["verified_handbacks"] == sum(row["handbacks"] for row in samples) == rounds * 11 // 2
     assert run["distinct_tests"] == 6
+    if file == "hour":
+        assert run["think_seconds"] == 35 and run["elapsed_ms"] >= 3600000
+        assert all(row["ms"] >= 35000 and row["studio_rss_bytes"] and row["open_files"] for row in samples)
+        assert run["matched_broadcasts"] == rounds
+        assert run["broadcast_updates"] >= rounds * 4 and run["broadcast_frames"] >= rounds * 4
+
+
+def test_waiting_on_one_link_does_not_reserve_a_seat_or_relist_after_restart():
+    lobby = read("stream/lobby.json")
+    assert lobby["hardware"] and lobby["rounds"] == lobby["visitors"] == 2
+    assert lobby["automatic_admissions"] == 0 and lobby["one_step_listing"]
+    assert lobby["retry_after_observed"] and lobby["joined_without_preview"]
+    assert lobby["resume_after_hide"] and lobby["revoked"]
+    restart = read("stream/lobby-restart.json")
+    assert restart["hardware"] and restart["launches"] == 3
+    assert restart["same_waiting_link"] and not restart["listed_on_restart"]
+    assert restart["fresh_private_links"] and restart["played_after_restart"]
+    assert restart["reset_verified"] and restart["offline_revocation"] and not restart["browser_errors"]
 
 
 def test_full_capacity_and_timed_turns():
@@ -210,6 +231,18 @@ def test_stream_viewer_and_compatibility_rehearsals():
     assert link["runs"] == 1 and link["one_way_delay_ms"] == 40
     assert link["mbps_per_direction_per_connection"] == 10
     assert link["viewer_check"]["transport"] == "https" and link["viewer_check"]["websocket"]
+    assert link["viewer_check"]["matching_assets"] == 15
+    assert all(
+        link["viewer_check"][key]
+        for key in ("ready", "same_studio", "viewer_page", "lobby_page", "private_routes_hidden")
+    )
+    assert link["studio_viewer_check"] and link["stream_views_at_check"] == 1
+    assert link["lobby_scan_reserved_seats"] == 0
+    assert link["h264"]["encoder"] == "libx264" and link["h264"]["crf"] == 28
+    assert link["h264"]["pixel_format"] == "yuv420p"
+    for kind in ("waiting_qr", "listed_qr", "qr"):
+        assert link[f"{kind}_widths"] == [1920, 1280, 854]
+        assert link["h264"][f"{kind}_heights"] == [1080, 720, 480]
     assert link["private_routes_absent"] and link["draft_preserved"] and link["same_pixels"]
     assert link["address_limit"] == 429 and link["joined"] == 1
     web = read("stream/browsers.json")

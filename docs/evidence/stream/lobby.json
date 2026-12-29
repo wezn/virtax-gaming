@@ -1,0 +1,11 @@
+{
+  "hardware": true,
+  "rounds": 2,
+  "visitors": 2,
+  "automatic_admissions": 0,
+  "one_step_listing": true,
+  "retry_after_observed": true,
+  "joined_without_preview": true,
+  "resume_after_hide": true,
+  "revoked": true
+}

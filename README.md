@@ -131,6 +131,7 @@ make browser                              # Both games, software path
 .venv/bin/python -m tools.lobby_test --hardware
 .venv/bin/python -m tools.load_test --hardware
 .venv/bin/python -m tools.soak --hardware --stream --rounds 32
+.venv/bin/python -m tools.soak --hardware --stream --rounds 64 --think-seconds 35 --out .build/hour-stream
 .venv/bin/python -m tools.restart_test
 .venv/bin/python -m tools.restart_test --expiry
 .venv/bin/python -m tools.release_test --with-wheels --systemd --hardware
@@ -138,7 +139,7 @@ make browser                              # Both games, software path
 
 The [recorded browser run](docs/evidence/neon/walkthrough.json) on an NVIDIA GB10 captured tick 58 in **1,206 ms**. The three copies took another **5.80 s** to prepare and verify. Browsers joining those prewarmed seats became playable in **57–66 ms over loopback**. The fourth viewer inherited a clean start. These are single-run observations on the development host. See the [measurement protocol and hardware evidence](docs/evidence/README.md) for the exact checks and limits.
 
-In a [32-round GPU rehearsal](docs/evidence/README.md#stream-rehearsal) the studio served **192 player sessions** across successive rooms with three seats. All 176 returns were accounted for in 32 batches. The same six moves produced six distinct tests, including the start and return image hashes. Shutdown left no test machines, disks, networks or checkpoints.
+In a [66-minute GPU rehearsal](docs/evidence/README.md#stream-rehearsal) one studio served **384 scripted viewer sessions across 64 rounds** with three active seats and three viewers waiting per round. All 352 returns reached the correct batch. The same six moves produced six distinct tests, including the start and return image hashes. The read-only stream stayed connected throughout. Shutdown left no test machines, disks, networks or checkpoints.
 
 ## What we built during the Virtax holiday hackathon
 
