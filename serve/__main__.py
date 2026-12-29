@@ -291,10 +291,14 @@ async def service(args, saved=None):
             if stop.is_set():
                 return
             await s.ops.probe()
-            if s.ops.reason:
-                raise RuntimeError("Studio readiness check failed. " + s.ops.reason)
+            if s.ops.startup_issue:
+                raise RuntimeError("Studio readiness check failed. " + s.ops.startup_issue)
             supervisor.notify("READY=1\nSTATUS=Studio ready on loopback")
-            if recover:
+            if s.room and s.room.collection.holding:
+                print(
+                    "Recovered expired room. Retrying the final save with viewer access closed.", flush=True
+                )
+            elif recover:
                 print("Ready. Ctrl-C retains an open room. Use ./ptm stop to remove it.", flush=True)
             else:
                 print("Ready. Press Ctrl-C to close the studio and remove its resources.", flush=True)

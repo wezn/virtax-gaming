@@ -30,6 +30,8 @@ The separate [64-board software exercise](stream/selection.json) used native Sta
 
 The [named starts rehearsal](stream/starts.json) kept three GPU snapshots of two distinct positions. The first came before opening the room. The creator moved on, then saved both the shared starting position and the current game. A private backup occupied 4,285,127,261 bytes. With the original library unavailable, a new studio restored both positions, including the process identifiers and original pixels. The creator used the [private preview](stream/saved-start.png) and undo, then deleted a saved file while its restored copy was running. A new player still received the correct board. The [exercise](../../tools/starts_test.py) runs on the prepared worker with `.venv/bin/python -m tools.starts_test`. Allow enough free space for three copies of the saved games plus room resources.
 
+The [expired room restart drill](stream/final-save.json) kept results storage locked, waited for the timer to expire, then killed only the disposable studio. Recovery brought up the private studio in 2.13 seconds without allocating viewer seats. Old links could not enter. A normal stop was refused, so the operator suspended the protected room. On reopening with storage available, one verified batch contained the submitted note, matching frame hash and replay verdict. The test left no worker resources.
+
 The [browser checks](stream/browsers.json) cover 36 views in each of Chromium, Firefox and WebKit with axe enabled. They found no browser exceptions or automated accessibility violations in the tested views. This run used software rendering on Linux. Manual assistive technology checks and real phones on an external network remain separate checks.
 
 ## Neon Quay at tick 58

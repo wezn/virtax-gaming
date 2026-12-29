@@ -272,7 +272,9 @@ Use `./ptm run --recover` to opt in on a GPU worker. It records the shared start
 ./ptm run --recover --game .build/startrail --port 7850
 ```
 
-On an unexpected process exit, run `./ptm clean` and then the same launch command. Recovery requires the original worker, state directory, port and exact game build. The room opens again from its shared point with a new timer, fresh seats and **joins paused**. Use `./ptm link` and `./ptm wall` for new private URLs. Check the returns, resume joins and issue new passes or choose **Open to chat**. Old credentials cannot resume.
+On an unexpected process exit, run `./ptm clean` and then the same launch command. Recovery requires the original worker, state directory, port and exact game build. A previously active room opens again from its shared point with a new timer, fresh seats and **joins paused**. Use `./ptm link` and `./ptm wall` for new private URLs. Check the returns, resume joins and issue new passes or choose **Open to chat**. Old credentials cannot resume.
+
+If `./ptm recoveries` shows **expired, awaiting final save**, recovery starts the private studio with zero seats and retries the final batch. It does not reopen play. Follow [the storage recovery steps](operations.md#when-results-cannot-be-saved) if the write remains blocked. Use a release with this recovery format before downgrading.
 
 In this mode, Ctrl-C, SIGTERM and `./ptm suspend` release running guests and retain the recoverable room. **End room**, room expiry during operation or `./ptm stop` normally removes that record and its checkpoints. With [automatic batches](replay.md#automatic-batches), the studio saves the last reports first and keeps the room protected if that save fails. To permanently discard a stopped session without reopening it, use `./ptm discard-session SESSION_ID` with an ID from `./ptm recoveries`. Explicit saved pairs remain independent. A suspended session occupies worker disk until resumed or discarded. Recovery cannot replace backups or reconstruct a lost worker volume.
 

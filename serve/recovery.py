@@ -8,11 +8,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from . import results
 from .game import build_id
 from .library import KEY, describe, fingerprint
 from .storage import atomic_json, regular, sync_dir
 
 FORMAT = "moment.room/v1"
+# Older releases must refuse to open this as a playable room after a rollback.
+FINAL = "moment.room-final/v1"
 LEASE = r"ptm-[0-9a-f]{10}"
 
 
@@ -34,6 +37,10 @@ class Snapshot:
         return self.path.stem
 
     @property
+    def final(self):
+        return self.meta["format"] == FINAL
+
+    @property
     def points(self):
         names = [self.meta["begin"]["name"], self.meta["point"]["name"]]
         names.extend(r["point"]["name"] for r in self.meta["reports"])
@@ -51,7 +58,7 @@ class Snapshot:
         state = json.loads(path.read_bytes())
         if (
             not isinstance(state, dict)
-            or state.get("format") != FORMAT
+            or state.get("format") not in (FORMAT, FINAL)
             or state.get("metadata_sha256") != fingerprint(state)
             or state.get("prefix") != path.stem
         ):
@@ -71,6 +78,14 @@ class Snapshot:
                 or len(item.points) != 2 + len(state["reports"])
                 or any(not re.fullmatch(item.prefix + "-p[0-9a-f]{6}", name) for name in item.points)
                 or any(not re.fullmatch(KEY, r["id"]) for r in state["reports"])
+                or len({r["id"] for r in state["reports"]}) != len(state["reports"])
+                or (
+                    item.final
+                    and (
+                        not state["reports"]
+                        or any(r["verification"] not in results.VERDICTS for r in state["reports"])
+                    )
+                )
             ):
                 raise ValueError("Unexpected points or reports in recovery")
             datetime.fromisoformat(state["saved"])
@@ -103,7 +118,10 @@ def for_port(owners, port):
 def listing(owners):
     for item in available(owners):
         m = item.meta
-        print(f"{item.prefix}  port {m['port']}  {m['saved'][:16]} UTC  {len(m['reports'])} reports")
+        status = "  expired, awaiting final save" if item.final else ""
+        print(
+            f"{item.prefix}  port {m['port']}  {m['saved'][:16]} UTC  {len(m['reports'])} reports{status}"
+        )
 
 
 class Journal:
@@ -111,10 +129,11 @@ class Journal:
         self.path = path
         self.port = port
 
-    async def write(self, room, reports, *, auto_collect=None):
+    async def write(self, room, reports, *, auto_collect=None, final=False):
         """Called under the room's handback lock, before acknowledging a return."""
+        reports = list(reports)
         state = {
-            "format": FORMAT,
+            "format": FINAL if final else FORMAT,
             "port": self.port,
             "saved": datetime.now(UTC).isoformat(),
             "prefix": room.engine.prefix,
@@ -129,6 +148,11 @@ class Journal:
                 for r in reports
             ],
         }
+        if final:
+            if not reports or room.active:
+                raise ValueError("Only an expired playtest with pending reports can be finalized")
+            for row, report in zip(state["reports"], reports, strict=True):
+                row["verification"] = results.verdict(report, room.engine.bundle)
         if auto_collect is None:
             auto_collect = getattr(room, "collection", None) and room.collection.enabled
         if auto_collect:

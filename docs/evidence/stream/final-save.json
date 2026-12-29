@@ -1,0 +1,18 @@
+{
+  "timestamp": "2026-12-29T06:12:40.247873+00:00",
+  "startup_ms": [
+    10625,
+    2125,
+    2128
+  ],
+  "hardware": true,
+  "expired": true,
+  "recovered_after_crash": true,
+  "protected_suspend": true,
+  "recovered_seats": 0,
+  "stale_credentials_rejected": true,
+  "blocked_stop": true,
+  "verified_final_batches": 1,
+  "verified_return": true,
+  "remaining_resources": 0
+}

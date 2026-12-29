@@ -16,12 +16,13 @@ import aiohttp
 from serve import recovery
 from serve.game import ROOT
 from serve.results import read_file
+from serve.storage import directory, locked_dir
 from serve.virtax import Virtax
 from tools.prove import ensure, save
 from tools.walkthrough import CLI, port_pair
 
 
-async def test_restart(out):
+async def test_restart(out, *, expiry=False):
     out.mkdir(parents=True, exist_ok=True)
     data = Path(tempfile.mkdtemp(prefix="state-", dir=out))
     env = dict(os.environ, PTM_STATE_DIR=str(data))
@@ -43,6 +44,8 @@ async def test_restart(out):
         "2",
     ]
     private = data / f"studio-{port}.key"
+    if expiry:
+        args.extend(("--minutes", "1"))
     owners = data / "workers"
     auth = None
     prefix = ""
@@ -107,6 +110,90 @@ async def test_restart(out):
         await act("move", token, button=button)
         await act("report", token, note=f"Test route {button}")
 
+    async def expired(log):
+        nonlocal prefix
+        await act("share", prompt="One minute to try this board")
+        await cli("auto-results", "on", "--port", str(port))
+        invitation = (await call("state", auth))["room"]["invite"]
+        ticket = (await call("join", invitation, {}, guest=True))["ticket"]
+        await submit(ticket, 2)
+        room = (await call("state", auth))["room"]
+        returned = room["reports"][0]
+        await act("take", id=returned["id"])
+        await act("test", id=returned["id"])
+        await act("back")
+        original = auth
+        prefix = recovery.for_port(owners, port).prefix
+        store = directory(data / "results")
+        with locked_dir(store):
+            print("Holding results storage through natural expiry and a crash.", flush=True)
+            async with asyncio.timeout(100):
+                while True:
+                    room = (await call("state", auth))["room"]
+                    if room["collection"]["holding"] and not room["seats"]:
+                        break
+                    await asyncio.sleep(0.5)
+            ensure(recovery.for_port(owners, port).final, "Missing terminal recovery record")
+            ensure(not list(store.glob("*.json")), "Saved through a locked directory")
+            await inventory(1, 3, 1)
+            proc.kill()
+            await proc.wait()
+            await cli("clean")
+            await inventory(0, 3, 1)
+            ensure("awaiting final save" in await cli("recoveries"), "Expiry not visible in CLI")
+            state = await start(log)
+            current = state["room"]
+            ensure(
+                current["recovered"]
+                and not current["active"]
+                and not current["seats"]
+                and current["collection"]["holding"]
+                and not current.get("invite"),
+                "Restart created a playable room",
+            )
+            ensure(current["reports"][0]["id"] == returned["id"], "Lost held report")
+            await inventory(1, 3, 1)
+            await call("state", original, code=401)
+            await call("state", ticket, guest=True, code=401)
+            await call("join", invitation, {}, guest=True, code=410)
+            await call("action", auth, {"op": "share"}, code=409)
+            await cli("stop", "--port", str(port), expected=2)
+            ensure(proc.returncode is None and not list(store.glob("*.json")), "Discarded held reports")
+            print("No seats allocated on recovery. Testing a second protected shutdown.", flush=True)
+            await cli("suspend", "--port", str(port))
+            ensure(await proc.wait() == 0 and recovery.for_port(owners, port).final, "Suspension failed")
+            await inventory(0, 3, 1)
+        await start(log)
+        async with asyncio.timeout(55):
+            while (await call("state", auth))["room"]:  # noqa: ASYNC110 - another process
+                await asyncio.sleep(0.2)
+        (record,) = store.glob("*.json")
+        (row,) = read_file(record)["data"]["reports"]
+        ensure(
+            row["note"] == "Test route 2"
+            and row["verification"] == "reproduced"
+            and row["fixture"]["pixels"]["observed"] == returned["handoff"]["sha"],
+            "Final save did not match the original submission",
+        )
+        ensure(not await cli("recoveries"), "Stale terminal record")
+        await cli("stop", "--port", str(port))
+        ensure(await proc.wait() == 0, "Shutdown failed")
+        await inventory(0, 0, 0)
+        results.update(
+            hardware=True,
+            expired=True,
+            recovered_after_crash=True,
+            protected_suspend=True,
+            recovered_seats=0,
+            stale_credentials_rejected=True,
+            blocked_stop=True,
+            verified_final_batches=1,
+            verified_return=True,
+            remaining_resources=0,
+        )
+        save(out / "final-save.json", results)
+        print("Recovered the original note, return frame and verdict in one batch.", flush=True)
+
     async def recover_session(log, old):
         state = await start(log)
         ensure(state["selected"] == staged_id, "Recovery did not select the staged game")
@@ -136,6 +223,8 @@ async def test_restart(out):
         async with aiohttp.ClientSession() as http:
             try:
                 opening = await start(log)
+                if expiry:
+                    return await expired(log)
                 candidate = data / "developer-build"
                 shutil.copytree(ROOT / ".build/startrail", candidate)
                 manifest = candidate / "moment.json"
@@ -275,4 +364,6 @@ async def test_restart(out):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=Path(".build/restart"))
-    asyncio.run(test_restart(parser.parse_args().out.resolve()))
+    parser.add_argument("--expiry", action="store_true", help="Crash during a blocked final save")
+    options = parser.parse_args()
+    asyncio.run(test_restart(options.out.resolve(), expiry=options.expiry))

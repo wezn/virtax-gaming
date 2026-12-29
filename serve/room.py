@@ -142,6 +142,7 @@ class Report:
     kept: int = 0
     results: dict = field(default_factory=dict)
     screens: dict[str, Frame] = field(default_factory=dict)
+    final_verdict: str = ""
 
     def view(self):
         s = self.point.state
@@ -864,11 +865,22 @@ class Studio:
         for data in meta["reports"]:
             returned = point(data["point"])
             report = Report(data["id"], data["author"], data["note"], returned, data["when"])
+            if snapshot.final:
+                report.final_verdict = data["verification"]
             if self.bundle:
                 report.route = tuple(v for _, v in returned.commands[len(shared.commands) :])
             with contextlib.suppress(ValueError, OSError):
                 report.kept = library.Archive.read(report.id).meta["bytes"]
             room.reports[report.id] = report
+        if snapshot.final:
+            # A pending final write is a private recovery operation. There
+            # is no admission window, timer reset or pool of viewer guests.
+            room.preparing = False
+            room.collection.holding = room.collection.final_recorded = True
+            room.collection.retry_at = time.monotonic()
+            self.ops.event("recovered expired room")
+            self.notify()
+            return
         # A failure here keeps the original protected points for another attempt.
         await room.prepare()
         log.info("Recovered %d reports at tick %s. Joins paused.", len(room.reports), shared.state["tick"])
@@ -1499,7 +1511,7 @@ class Studio:
 
     async def maintain_room(self):
         r = self.room
-        if not r or self.archived:
+        if not r or self.archived or self.ops.draining:
             return
         if r.closed:
             if not self.busy and self.ops.reachable and time.monotonic() >= r.cleanup_after:

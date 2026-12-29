@@ -23,6 +23,7 @@ KEY = r"[a-f0-9]{16}"
 MAX_SETS = 256
 MAX_SIZE = 96 << 10
 NAMES = {cases.SCHEMA: "neon-quay", replay.FORMAT: "replay", TRACE: "inputs"}
+VERDICTS = ("untested", "fixed", "failed", "diverged", "reproduced")
 
 
 def pack_json(value):
@@ -31,6 +32,20 @@ def pack_json(value):
 
 def identity(data):
     return hashlib.sha256(pack_json(data)).hexdigest()[:16]
+
+
+def verdict(report, game):
+    if report.final_verdict:
+        return report.final_verdict
+    original = report.results.get("original", {})
+    patch = report.results.get("patched", {})
+    if report.results.get("diverged"):
+        return "diverged"
+    if game and original.get("passed"):
+        return "reproduced"
+    if patch.get("tested"):
+        return "fixed" if patch.get("passed") and patch["blocked"] == patch["tested"] else "failed"
+    return "untested"
 
 
 def capture(room, request, *, final=False):
@@ -61,25 +76,13 @@ def capture(room, request, *, final=False):
             raise Refused(
                 "Could not validate a return. Its playable copy is still available.", 503
             ) from exc
-        original = report.results.get("original", {})
-        patch = report.results.get("patched", {})
-        if report.results.get("diverged"):
-            verification = "diverged"
-        elif game and original.get("passed"):
-            verification = "reproduced"
-        elif patch.get("tested"):
-            verification = (
-                "fixed" if patch.get("passed") and patch["blocked"] == patch["tested"] else "failed"
-            )
-        else:
-            verification = "untested"
         rows.append(
             {
                 "id": report.id,
                 "author": report.author,
                 "note": report.note,
                 "when": report.when,
-                "verification": verification,
+                "verification": verdict(report, game),
                 "fixture": fixture,
             }
         )
@@ -150,7 +153,7 @@ def validate(meta, key):
                 or len(row["note"]) > 240
                 or not isinstance(row["author"], str)
                 or type(row["when"]) is not int
-                or row["verification"] not in ("untested", "fixed", "failed", "diverged", "reproduced")
+                or row["verification"] not in VERDICTS
                 or item["format"] != kind
                 or item["game_sha256"] != example["game_sha256"]
                 or item["start"] != example["start"]

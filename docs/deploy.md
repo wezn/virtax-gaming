@@ -99,6 +99,8 @@ Before posting a link, check `/ready` from the external network. Verify that `/s
 
 ## Upgrade and rollback
 
+Check `"$APP/ptm" recoveries` before changing versions. Finish any **expired, awaiting final save** entry with the current release. Older releases cannot load that record or manage [saved test history](replay.md#compare-saved-reports). Keep a [verified backup](backup.md) and the release that wrote it.
+
 1. End the room or suspend it. Stop the service. If you have saved games or results, [back them up and verify the copy](backup.md). Keep a separate private backup of `studio.toml`. A protected room also depends on the local recovery journal and live worker restore points. Use **Keep run** for a separate archive pair.
 2. Verify and extract the next archive in a new private directory as above. Run `/usr/bin/python3 "$SRC/deploy/install.py" --root "$APP"`. The existing settings and monitoring key remain in place. A live studio holds an activation lock. The installer checks the configuration and any protected game build before atomically switching `current`.
 3. Repeat the user service installation commands to pick up any unit changes. Confirm `ptm version` and `ptm health`. Use `ptm check-viewer --require-https` for a [remote viewer site](operations.md#check-the-viewer-site). Check saves and reconnect with fresh links.

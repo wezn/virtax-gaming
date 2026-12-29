@@ -146,7 +146,7 @@ class Operations:
         )
 
     @property
-    def reason(self):
+    def startup_issue(self):
         s = self.studio
         if self.draining:
             return "Studio shutting down"
@@ -160,13 +160,18 @@ class Operations:
             return "Waiting for worker cleanup"
         if s.room and s.room.closed and not s.archived:
             return "Finishing room cleanup"
-        if s.room and s.room.collection.holding:
-            return "Expired room awaiting results storage"
         if s.source and (s.source.dead or s.source.broken):
             return "Restore the source game"
         if s.room and s.room.active and all(seat.op == "offline" for seat in s.room.seats):
             return "All seats unavailable"
         return ""
+
+    @property
+    def reason(self):
+        issue = self.startup_issue
+        if not issue and self.studio.room and self.studio.room.collection.holding:
+            return "Expired room awaiting results storage"
+        return issue
 
     def event(self, name):
         self.events.appendleft({"time": round(time.time() * 1000), "event": name})

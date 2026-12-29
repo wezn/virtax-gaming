@@ -256,6 +256,8 @@ class Gateway:
     async def admit(self, req):
         token = bearer(req)
         body = await payload(req)
+        if self.ops.draining:
+            raise Refused("The studio is shutting down.", 503)
         r = self.studio.room
         if r is None:
             raise Refused("This playtest has ended.", 410)
@@ -279,6 +281,10 @@ class Gateway:
         if p:
             p.actions.check()
         data = await payload(req)
+        # Reading the body yields. A stop request may have closed admission
+        # since the middleware checked, before this command became pending.
+        if self.ops.draining:
+            raise Refused("The studio is shutting down.", 503)
         key = request_key(req.headers.get("Idempotency-Key"))
         receipts = (p or self.studio).receipts
         start = time.monotonic()
@@ -459,11 +465,21 @@ class Gateway:
         token = bearer(req)
         if self.auth(token) is not None or self.stop is None:
             raise Refused("Creator access required.", 403)
+        room = self.studio.room
+        if (room and room.pending) or self.studio.busy in (
+            "share",
+            "end",
+            "keep",
+            "save-results",
+            "collect-results",
+            "auto-results",
+            "dismiss",
+        ):
+            raise Refused("Wait for the current playtest operation to finish before shutting down.")
         if req.path == "/api/suspend":
-            if not self.studio.journal or not self.studio.room or not self.studio.room.active:
-                raise Refused("Suspending requires an active room started with --recover.")
+            if not self.studio.journal or not room or not (room.active or room.collection.final_recorded):
+                raise Refused("Suspending requires a protected room started with --recover.")
         else:
-            room = self.studio.room
             if room and not room.closed and (room.collection.enabled or room.collection.holding):
                 await self.studio.command(token, {"op": "end", "room": room.access.id})
                 self.auth(token)

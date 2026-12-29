@@ -188,6 +188,12 @@ def test_incomplete_saves_and_restarts_preserved_submissions():
     assert recovery["protected_removal_blocked"] and recovery["auto_collection_preserved"]
     assert recovery["next_return_recovered"] and recovery["final_batch_verified"]
     assert recovery["remaining_resources"] == 0
+    held = read("stream/final-save.json")
+    assert held["hardware"] and held["expired"] and held["recovered_after_crash"]
+    assert held["stale_credentials_rejected"] and held["blocked_stop"] and held["protected_suspend"]
+    assert held["recovered_seats"] == held["remaining_resources"] == 0
+    assert held["verified_final_batches"] == 1 and held["verified_return"]
+    assert len(held["startup_ms"]) == 3 and all(t > 0 for t in held["startup_ms"])
 
 
 def test_stream_viewer_and_compatibility_rehearsals():

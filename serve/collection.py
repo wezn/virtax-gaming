@@ -22,6 +22,7 @@ class Collection:
     collected: int = 0
     retry_at: float = 0
     holding: bool = False
+    final_recorded: bool = False
 
     def view(self):
         return {
@@ -88,6 +89,20 @@ async def persist(data):
         raise Refused("Could not verify saved results. The returns have not been cleared.", 503) from exc
 
 
+async def protect_expired(studio, room):
+    """Write the terminal state before saving so a crash cannot reopen this room."""
+    if not studio.journal or room.collection.final_recorded or room.active:
+        return
+    try:
+        await studio.journal.write(room, room.reports.values(), final=True)
+        room.collection.final_recorded = True
+    except (OSError, ValueError):
+        # The prior protected points are still usable. Results storage can be
+        # healthy even when the worker lease directory is out of space.
+        studio.ops.event("final recovery write failed")
+        log.error("Could not mark the expired room. A restart may recover it with joins paused.")
+
+
 async def hold(studio, room):
     """After expiry, release player resources but keep the unsaved reports protected."""
     if room.collection.holding:
@@ -140,11 +155,15 @@ async def before_end(studio, body):
     try:
         async with room.return_lock:
             data = results.capture(room, selection(room), final=True)
+            await protect_expired(studio, room)
             key = await persist(data)
     except (Refused, InUse, StorageFull):
         if setting.enabled or not room.active:
             setting.failed(studio)
         if not room.active:
+            if not setting.final_recorded:
+                async with room.return_lock:
+                    await protect_expired(studio, room)
             await hold(studio, room)
         raise
     setting.saved(len(data["reports"]))

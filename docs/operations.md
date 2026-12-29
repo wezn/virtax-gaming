@@ -44,7 +44,13 @@ While no room is open, `ptm_new_room_seats` estimates how many player copies the
 
 At expiry, a failed final save closes player access and releases the seats. The studio keeps the unsaved reports and their checkpoints and blocks new rooms. Readiness drops and `ptm_unsaved_results` counts the held reports. Keep the studio running. Free space or delete an old set in **Results**. Choose **Retry saving**, run `./ptm save-end` or let the studio retry every 30 seconds. **Discard unsaved reports** requires confirmation and permanently removes the held returns.
 
-`./ptm stop` refuses to close a room with automatic batches when its final save fails. Use `--recover` to protect against interruptions. Without recovery, a signal allows only a best-effort final write and a forced exit can lose unsaved reports. Exercise the failure path on a disposable room with `.venv/bin/python -m tools.collection_test --hardware --expiry`.
+`./ptm stop` and `./ptm suspend` refuse to interrupt a return in progress. Wait for confirmation and check the report count. In manual mode, save any reports you want to keep before a normal stop. A room with automatic batches refuses to stop if the final save fails.
+
+With `--recover`, the studio records expiry before the final write. If you need to pause a blocked save, use `./ptm suspend`. Check for **expired, awaiting final save** in `./ptm recoveries`. Restart with the original configuration. The operator can reach the studio while viewer readiness stays down. The studio recreates no seats, retries the batch and clears the recovery record after success. A retry can reuse an identical batch if the process died just after writing it. Older releases cannot reopen this recovery format. Finish the save before rolling back.
+
+If the recovery directory is also unwritable, the event **final recovery write failed** means the last durable record may still describe a playable room. Keep the studio running while repairing storage. After a crash, check the paused room and use `./ptm save-end` before sharing again. Without recovery, a signal allows only a best-effort final write and a forced exit can lose unsaved reports.
+
+Exercise the browser retry with `.venv/bin/python -m tools.collection_test --hardware --expiry`. Use `.venv/bin/python -m tools.restart_test --expiry` to interrupt a blocked save, restart the private studio, suspend and recover it on the GPU worker. Both commands use disposable state.
 
 ## Check the viewer site
 

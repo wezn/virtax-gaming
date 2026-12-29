@@ -118,6 +118,7 @@ make browser                              # Both games, software path
 .venv/bin/python -m tools.load_test --hardware
 .venv/bin/python -m tools.soak --hardware --stream --rounds 32
 .venv/bin/python -m tools.restart_test
+.venv/bin/python -m tools.restart_test --expiry
 .venv/bin/python -m tools.release_test --with-wheels --systemd --hardware
 ```
 
