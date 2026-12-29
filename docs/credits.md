@@ -10,6 +10,8 @@ The hardware path depends on the [ARM64 and GPU extension](https://github.com/we
 
 The Python application uses aiohttp, Pillow, [Prometheus client](https://prometheus.github.io/client_python/) for metrics and [Segno](https://segno.readthedocs.io/) for local QR generation. Development and testing use pytest, pytest-asyncio, Ruff, clang-format, Playwright, Chromium and [ZXing-C++](https://github.com/zxing-cpp/zxing-cpp) to verify scannable broadcast frames. See [pyproject.toml](../pyproject.toml) and [uv.lock](../uv.lock). Additional tools for reproducing the HTTPS check and the film include Caddy, OpenSSL and FFmpeg.
 
+The optional offline release includes the unmodified Python runtime wheels selected with [packaging](https://github.com/pypa/packaging) and uv. Find the exact versions in `wheelhouse/requirements.txt` and the corresponding package metadata and license files in each wheel's `.dist-info` directory. The source repository contains no vendored wheels.
+
 ## Bundled fonts
 
 The browser serves Latin WOFF2 files locally. Each is distributed under the SIL Open Font License 1.1, included beside the font.

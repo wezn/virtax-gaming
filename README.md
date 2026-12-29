@@ -53,7 +53,7 @@ The app starts on loopback. Use `./ptm wall` for an OBS Browser Source and `./pt
 
 For a stream, `./ptm run --recover` protects the shared moment and submitted games against an interrupted studio. [Recovery instructions](docs/setup.md#protect-a-room-during-an-interruption) explain what stays on the worker and how to resume with new links. **Link options → Show QR in OBS** offers the HTTPS player link on screen for up to two minutes.
 
-For a dedicated worker, build a release with `make package` and follow [Install and upgrade](docs/deploy.md). The installed launcher keeps a private configuration, library and recovery directory across upgrades. It includes a user service, a viewer-only Caddy configuration and a rollback command. [Operating a live playtest](docs/operations.md) covers readiness, Prometheus and recovery procedures.
+For a dedicated worker, build a release with `make package` or use `make package-offline` to include the locked Python wheels. Follow [Install and upgrade](docs/deploy.md). The installed launcher keeps a private configuration, library and recovery directory across upgrades. It includes a user service, a viewer-only Caddy configuration and a rollback command. [Operating a live playtest](docs/operations.md) covers readiness, Prometheus and recovery procedures.
 
 Use `./ptm backup DIRECTORY` to make a verified private copy of saved games and results. [Rehearse recovery](docs/backup.md) before relying on an archive.
 
@@ -105,7 +105,7 @@ make browser                              # Both games, software path
 .venv/bin/python -m tools.load_test --hardware
 .venv/bin/python -m tools.soak --hardware --rounds 12
 .venv/bin/python -m tools.restart_test
-.venv/bin/python -m tools.release_test --systemd --hardware
+.venv/bin/python -m tools.release_test --with-wheels --systemd --hardware
 ```
 
 The [recorded browser run](docs/evidence/neon/walkthrough.json) on an NVIDIA GB10 captured tick 58 in **1,206 ms**. The three copies took another **5.80 s** to prepare and verify. Browsers joining those prewarmed seats became playable in **57–66 ms over loopback**. The fourth viewer inherited a clean start. These are single-run observations on the development host. See the [measurement protocol and hardware evidence](docs/evidence/README.md) for the exact checks and limits.

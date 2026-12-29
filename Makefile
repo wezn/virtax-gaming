@@ -7,7 +7,7 @@ PYTHON ?= .venv/bin/python
 G := .build/game
 S := .build/startrail
 
-.PHONY: all game setup test browser lint clean package test-release
+.PHONY: all game setup test browser lint clean package package-offline test-release
 all: game
 game: $(G)/quay $(G)/quay.atlas $(G)/gate.so $(G)/quay.frag $(G)/tide.frag $(S)/game $(S)/board.frag $(S)/moment.json
 setup:
@@ -31,6 +31,8 @@ test: game
 	$(PYTHON) -m pytest
 package: game
 	$(PYTHON) -m tools.package
+package-offline: game
+	$(PYTHON) -m tools.package --with-wheels
 test-release: game
 	$(PYTHON) -m tools.release_test
 browser: game

@@ -7,11 +7,13 @@ import io
 import json
 import platform
 import subprocess
+import sys
 import tarfile
 import tomllib
 from pathlib import Path
 
 from serve.game import ASSETS, ROOT
+from tools import wheels
 from tools.stage import PIN
 
 
@@ -67,13 +69,15 @@ def source_revision():
     )
 
 
-def pack(out):
+def pack(out, *, with_wheels=False, cache=wheels.CACHE, download=True):
     source = {}
     for path in files(ROOT):
         if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(ROOT):
             raise ValueError(f"Missing or invalid release file: {path.name}")
         source[path.relative_to(ROOT).as_posix()] = path.read_bytes()
     version = tomllib.loads(source["pyproject.toml"].decode())["project"]["version"]
+    if with_wheels:
+        source.update(wheels.bundle(source["uv.lock"], cache, download))
     meta = {
         "format": "moment.release/v1",
         "version": version,
@@ -82,9 +86,13 @@ def pack(out):
         "revision": source_revision(),
         "files": {name: hashlib.sha256(raw).hexdigest() for name, raw in source.items()},
     }
+    if with_wheels:
+        meta["wheel_python"] = f"{sys.version_info.major}.{sys.version_info.minor}"
     manifest = (json.dumps(meta, sort_keys=True, indent=2) + "\n").encode()
     source["release.json"] = manifest
     release = version + "-" + hashlib.sha256(manifest).hexdigest()[:12]
+    if with_wheels:
+        release += "-offline-py" + meta["wheel_python"].replace(".", "")
     out.mkdir(parents=True, exist_ok=True)
     target = out / f"play-this-moment-{release}-linux-{platform.machine()}.tar.gz"
     with (
@@ -109,4 +117,24 @@ def pack(out):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / ".build/releases")
-    print(pack(parser.parse_args().out))
+    parser.add_argument(
+        "--with-wheels", action="store_true", help="Bundle the locked runtime wheels for this host"
+    )
+    parser.add_argument("--wheel-cache", type=Path, default=wheels.CACHE)
+    parser.add_argument(
+        "--no-download", action="store_true", help="Only use previously verified local wheels"
+    )
+    args = parser.parse_args()
+    if args.no_download and not args.with_wheels:
+        parser.error("--no-download requires --with-wheels")
+    try:
+        print(
+            pack(
+                args.out,
+                with_wheels=args.with_wheels,
+                cache=args.wheel_cache,
+                download=not args.no_download,
+            )
+        )
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        sys.exit("package: " + str(exc))

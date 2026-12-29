@@ -17,6 +17,19 @@ make test-release
 
 The build writes a versioned archive and checksum to `.build/releases`. Keep the checksum with a trusted record of the commit. Verify the digest against that record **before** extracting or executing the installer. A checksum shipped beside an archive detects corruption but cannot identify its publisher. Inspect `release.json` for the pinned worker revision, app commit and per-file SHA-256 digests. A dirty build is labeled `development`.
 
+### Prepare an offline installation
+
+Use `make package-offline` on a connected build host with the same Linux architecture, system Python minor version and compatible C libraries as the target. This produces an archive marked `offline-py312` or `offline-py313`. It includes the compatible runtime wheels, their embedded licenses and a list of exact package versions and hashes. It excludes the development tools. The builder checks the size and digest of every wheel against `uv.lock` and caches the verified files under `.build/runtime-wheels`.
+
+To rebuild without fetching anything after the first build, run the following in the prepared checkout.
+
+```sh
+.venv/bin/python -m tools.package --with-wheels --no-download
+.venv/bin/python -m tools.release_test --with-wheels --no-download
+```
+
+The target still needs system Python, uv, the graphics libraries and a prepared worker, including its guest image and Mesa archive for GPU mode. The installer always installs embedded wheels with the network index and uv cache disabled. It rejects a Python minor version mismatch, missing files, unlisted wheels or changed bytes. Use `/usr/bin/python3` for installation since that is also the installed launcher interpreter.
+
 ## First installation
 
 Run these commands in a private directory containing the chosen archive and its checksum. Set `ARTIFACT` to the exact filename printed by the build. Each extraction needs a fresh staging directory.
@@ -30,12 +43,12 @@ tar -xzf "$ARTIFACT" -C "$STAGE"
 SRC="$STAGE/play-this-moment"
 cp "$SRC/deploy/studio.toml" "$STAGE/studio.toml"
 "${EDITOR:-vi}" "$STAGE/studio.toml"
-python3 "$SRC/deploy/install.py" --root "$APP" --config "$STAGE/studio.toml"
+/usr/bin/python3 "$SRC/deploy/install.py" --root "$APP" --config "$STAGE/studio.toml"
 "$APP/ptm" version
 "$APP/ptm" preflight
 ```
 
-Choose an absolute, dedicated path without symlinks or spaces. An existing empty directory must be owned by you and have mode 0700. The installer creates one environment per release using locked runtime wheels. Add `--offline` if they are already in the local uv cache. The package contains the dependency lock, so a fresh cache requires access to the wheel index. The installer never enables a service or changes the worker.
+Choose an absolute, dedicated path without symlinks or spaces. An existing empty directory must be owned by you and have mode 0700. The installer creates one environment per release using locked runtime wheels. The smaller `make package` archive needs access to the wheel index or a warm uv cache. Add `--offline` to require local wheels. The installer never enables a service or changes the worker.
 
 Keep all settings in `$APP/studio.toml`. Unknown and missing fields are errors. Set `game` to `"neon-quay"`, `"startrail"` or the full path of a trusted [kit build](../sdk/README.md). Keep the build immutable during a playtest. Set `backend = "preview"` for a local software rehearsal. Configure the worker and Mesa paths before using `"gpu"`. Both listeners stay on loopback. To begin, leave `viewer_url` empty and `max_per_ip` at zero. See [settings and host sizing](setup.md#launch-on-virtax) for limits.
 
@@ -77,7 +90,7 @@ Before posting a link, check `/ready` from the external network. Verify that `/s
 ## Upgrade and rollback
 
 1. End the room or suspend it. Stop the service. If you have saved games or results, [back them up and verify the copy](backup.md). Keep a separate private backup of `studio.toml`. A protected room also depends on the local recovery journal and live worker restore points. Use **Keep run** for a separate archive pair.
-2. Verify and extract the next archive in a new private directory as above. Run `python3 "$SRC/deploy/install.py" --root "$APP"`. The existing settings and monitoring key remain in place. A live studio holds an activation lock. The installer checks the configuration and any protected game build before atomically switching `current`.
+2. Verify and extract the next archive in a new private directory as above. Run `/usr/bin/python3 "$SRC/deploy/install.py" --root "$APP"`. The existing settings and monitoring key remain in place. A live studio holds an activation lock. The installer checks the configuration and any protected game build before atomically switching `current`.
 3. Repeat the user service installation commands to pick up any unit changes. Confirm `ptm version` and `ptm health`. Use `ptm check-viewer --require-https` for a [remote viewer site](operations.md#check-the-viewer-site). Check saves and reconnect with fresh links.
 4. To revert, stop the service and run `"$APP/ptm" rollback`. The launcher verifies the previous release and switches back. Reinstall its unit and repeat the readiness check. The private state directory stays in place. Retain the previous release and a compatible settings backup until the new version is proven.
 
@@ -85,4 +98,6 @@ An interrupted installer may leave an incomplete inactive directory. Preserve th
 
 ## Rehearse a failure
 
-In a development checkout with a warm uv cache, run `.venv/bin/python -m tools.release_test --systemd --hardware`. This creates a private test installation, rejects a modified package and bad configuration, installs a second version, rolls back, exercises the admission and metrics routes, terminates just the disposable service process, verifies the supervised recovery and removes its own installation on success. Omit `--hardware` for software replay or both flags to skip the user manager and crash test. No unit is enabled. The report is `.build/release-test/release.json`.
+Run `.venv/bin/python -m tools.release_test --with-wheels --systemd --hardware` from the development checkout. The rehearsal installs into a private directory with an empty package cache, rejects a modified wheel, a changed document and a bad configuration, upgrades and rolls back. It joins the game as a player, sends a return, restores its results from backup and compares the exported tests. It then kills the disposable service process and checks that the supervisor recovers the shared game, submitted frame and private note with fresh credentials. It removes its test installation on success.
+
+Omit `--hardware` for a software rehearsal. Software rooms end on restart and saved results persist. Omit `--systemd` to skip the user manager and crash test. Omit `--with-wheels` to test the smaller archive with a warm uv cache. No unit is enabled. The report is `.build/release-test/release.json`.

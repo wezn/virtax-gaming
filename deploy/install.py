@@ -14,6 +14,52 @@ from pathlib import Path
 from launcher import activate, change_lock, profile, verify
 
 
+def environment(target, offline):
+    uv = shutil.which("uv")
+    if not uv:
+        raise RuntimeError("Install uv to create the release environment")
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("UV_", "PYTHON")) and key != "VIRTUAL_ENV"
+    }
+
+    def run(*args):
+        subprocess.run([uv, "--no-config", *args], cwd=target, env=env, check=True)
+
+    pins = target / "wheelhouse/requirements.txt"
+    if pins.is_file():
+        flags = ["--offline", "--no-cache", "--no-python-downloads"]
+        run("venv", *flags, "--python", sys.executable, ".venv")
+        python = target / ".venv/bin/python"
+        run(
+            "pip",
+            "install",
+            *flags,
+            "--python",
+            python,
+            "--no-build",
+            "--no-index",
+            "--find-links",
+            pins.parent,
+            "--require-hashes",
+            "-r",
+            pins,
+        )
+        run("pip", "check", *flags, "--python", python)
+    else:
+        run(
+            "sync",
+            "--frozen",
+            "--no-dev",
+            "--no-build",
+            "--no-python-downloads",
+            "--python",
+            sys.executable,
+            *(["--offline"] if offline else []),
+        )
+
+
 def install(source, root, config, offline):
     if (
         not root.is_absolute()
@@ -63,30 +109,9 @@ def install(source, root, config, offline):
                         if name in ("deploy/launcher.py", ".build/game/quay", ".build/startrail/game")
                         else 0o600
                     )
-                uv = shutil.which("uv")
-                if not uv:
-                    raise RuntimeError("Install uv to create the release environment")
-                env = {
-                    key: value
-                    for key, value in os.environ.items()
-                    if not key.startswith(("UV_", "PYTHON")) and key != "VIRTUAL_ENV"
-                }
-                subprocess.run(
-                    [
-                        uv,
-                        "sync",
-                        "--frozen",
-                        "--no-dev",
-                        "--no-build",
-                        "--no-python-downloads",
-                        "--python",
-                        sys.executable,
-                        *(["--offline"] if offline else []),
-                    ],
-                    cwd=target,
-                    env=env,
-                    check=True,
-                )
+                if verify(target) != tag:
+                    raise ValueError("Release changed during installation")
+                environment(target, offline)
             activate(root, target)
         except BaseException:
             if not existed and (root / "current").resolve() != target:
@@ -102,7 +127,7 @@ if __name__ == "__main__":
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--config", type=Path)
     parser.add_argument(
-        "--offline", action="store_true", help="Require locked wheels in the local uv cache"
+        "--offline", action="store_true", help="Use embedded wheels or require a warm local uv cache"
     )
     args = parser.parse_args()
     try:

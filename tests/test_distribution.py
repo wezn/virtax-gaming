@@ -1,0 +1,132 @@
+"""Platform selection, reproducible offline packages and installed verification."""
+
+import hashlib
+import io
+import json
+import platform
+import sys
+import tomllib
+from copy import deepcopy
+
+import pytest
+from packaging.requirements import Requirement
+from packaging.tags import Tag, sys_tags
+
+from deploy.launcher import verify
+from serve.game import ROOT
+from tools import wheels
+
+TAGS = [Tag("cp312", "cp312", "linux_aarch64"), Tag("py3", "none", "any")]
+PAYLOAD = b"locked wheel content"
+SHA = hashlib.sha256(PAYLOAD).hexdigest()
+BASE = "https://files.pythonhosted.org/packages/12/34/aa/"
+NATIVE = "example-1.0-cp312-cp312-linux_aarch64.whl"
+PORTABLE = "example-1.0-py3-none-any.whl"
+SPEC = {
+    "name": "example",
+    "version": "1.0",
+    "source": {"registry": "https://pypi.org/simple"},
+    "wheels": [
+        {"hash": f"sha256:{SHA}", "size": len(PAYLOAD), "url": BASE + name} for name in (PORTABLE, NATIVE)
+    ],
+}
+
+
+def test_distribution_uses_the_locked_runtime_only():
+    lock = tomllib.loads((ROOT / "uv.lock").read_text())
+    selected = wheels.select(lock, wheels.requirements(), sys_tags())
+    assert {"aiohttp", "pillow", "segno", "prometheus-client", "yarl"} < set(selected)
+    assert not {"pytest", "packaging", "playwright", "ruff"}.intersection(selected)
+    assert ("typing-extensions" in selected) == (sys.version_info < (3, 13))
+
+
+def test_preferred_tag_markers_and_hashed_requirements(tmp_path, monkeypatch):
+    deps = [Requirement("example==1.0"), Requirement("other==1.0 ; python_version < '2'")]
+    lock = {"package": [SPEC]}
+    assert wheels.select(lock, deps, TAGS)["example"][1] == NATIVE
+    assert wheels.select(lock, deps, TAGS[1:])["example"][1] == PORTABLE
+    monkeypatch.setattr(wheels, "requirements", lambda: deps)
+    monkeypatch.setattr(wheels, "sys_tags", lambda: TAGS)
+    monkeypatch.setattr(wheels, "tomllib", type("Lock", (), {"loads": lambda _: lock}))
+    monkeypatch.setattr(wheels, "urlopen", lambda url, timeout: io.BytesIO(PAYLOAD))
+    bundle = wheels.bundle(b"", tmp_path)
+    assert bundle == {
+        "wheelhouse/" + NATIVE: PAYLOAD,
+        "wheelhouse/requirements.txt": f"example==1.0 --hash=sha256:{SHA}\n".encode(),
+    }
+    monkeypatch.setattr(wheels, "urlopen", lambda *a, **kw: pytest.fail("unexpected network"))
+    assert wheels.bundle(b"", tmp_path, download=False) == bundle
+    (tmp_path / NATIVE).write_bytes(b"X" * len(PAYLOAD))
+    with pytest.raises(ValueError, match="verification failed"):
+        wheels.bundle(b"", tmp_path)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"url": "https://example.invalid/" + NATIVE},
+        {"url": BASE + "../" + NATIVE},
+        {"url": BASE + NATIVE.replace("1.0", "1.1")},
+        {"url": BASE + NATIVE.replace("example", "another")},
+        {"hash": "sha256:123"},
+        {"size": 0},
+        {"size": 129 << 20},
+    ],
+)
+def test_bad_wheel_metadata(changes):
+    spec = deepcopy(SPEC)
+    spec["wheels"][1].update(changes)
+    with pytest.raises(ValueError):
+        wheels.select({"package": [spec]}, [Requirement("example==1.0")], TAGS)
+
+
+def test_unsupported_or_ambiguous_wheels():
+    dep = [Requirement("example==1.0")]
+    with pytest.raises(ValueError, match="No compatible"):
+        wheels.select({"package": [SPEC]}, dep, [Tag("cp311", "cp311", "win_amd64")])
+    for packages in ([], [SPEC, SPEC], [SPEC | {"source": {"path": "./local"}}]):
+        with pytest.raises(ValueError, match="Expected one"):
+            wheels.select({"package": packages}, dep, TAGS)
+
+
+def test_cache_is_verified_before_and_after_download(tmp_path, monkeypatch):
+    wheel = SPEC["wheels"][1]
+    with pytest.raises(ValueError, match="Missing cached"):
+        wheels.fetch(tmp_path, NATIVE, wheel, False)
+    monkeypatch.setattr(wheels, "urlopen", lambda url, timeout: io.BytesIO(PAYLOAD + b"x"))
+    with pytest.raises(ValueError, match="verification failed"):
+        wheels.fetch(tmp_path, NATIVE, wheel, True)
+    assert not list(tmp_path.iterdir())
+    (tmp_path / NATIVE).symlink_to("missing")
+    with pytest.raises(ValueError, match="Symlink"):
+        wheels.fetch(tmp_path, NATIVE, wheel, True)
+
+
+def test_installer_rejects_wrong_python_and_unlisted_or_changed_wheels(tmp_path):
+    folder = tmp_path / "wheelhouse"
+    folder.mkdir()
+    info = tmp_path / "release.json"
+    files = {"wheelhouse/" + NATIVE: SHA, "wheelhouse/requirements.txt": SHA}
+    for name in files:
+        (tmp_path / name).write_bytes(PAYLOAD)
+    meta = {
+        "format": "moment.release/v1",
+        "architecture": platform.machine(),
+        "version": "1.0.0",
+        "files": files,
+    }
+    for config in (meta, meta | {"wheel_python": "3.9"}):
+        info.write_text(json.dumps(config))
+        with pytest.raises(ValueError, match="Python"):
+            verify(tmp_path)
+    meta["wheel_python"] = f"{sys.version_info.major}.{sys.version_info.minor}"
+    info.write_text(json.dumps(meta))
+    assert verify(tmp_path).startswith("1.0.0-")
+    extra = folder / PORTABLE
+    extra.write_bytes(PAYLOAD)
+    with pytest.raises(ValueError, match="Unexpected"):
+        verify(tmp_path)
+    extra.unlink()
+    (folder / NATIVE).write_bytes(PAYLOAD[:-1])
+    with pytest.raises(ValueError, match="verification failed"):
+        verify(tmp_path)

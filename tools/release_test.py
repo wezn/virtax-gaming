@@ -13,6 +13,7 @@ import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
 from serve.game import ROOT, milliseconds
@@ -21,6 +22,7 @@ from tools.package import pack
 from tools.prove import ensure, save
 from tools.stage import STAGE
 from tools.walkthrough import port_pair
+from tools.wheels import CACHE
 
 
 def run(*args, expect=0, timeout=180):
@@ -33,17 +35,61 @@ def run(*args, expect=0, timeout=180):
     return result.stdout.strip()
 
 
-def release_test(out, systemd=False, hardware=False):
+def return_and_restore(opener, cli, path, port, viewer, invitation):
+    def send(listener, key, endpoint, **payload):
+        req = Request(
+            f"http://127.0.0.1:{listener}/api/{endpoint}",
+            data=json.dumps(payload).encode(),
+            headers={
+                "Authorization": "Bearer " + key,
+                "Content-Type": "application/json",
+                "Idempotency-Key": secrets.token_hex(16),
+            },
+        )
+        with opener.open(req, timeout=120) as response:
+            return json.load(response)
+
+    ticket = send(viewer, urlsplit(invitation).fragment, "join")["ticket"]
+    send(viewer, ticket, "action", op="move", button=3)
+    send(viewer, ticket, "action", op="report", note="Test the supervised restart")
+    room = json.loads(run(cli, "status"))["room"]
+    (report,) = room["reports"]
+    key = urlsplit(run(cli, "link")).fragment
+    record = send(
+        port, key, "action", op="save-results", room=room["access"]["id"], reports=[report["id"]]
+    )["id"]
+    backup = path / "private-backup"
+    before = path / "before.zip"
+    after = path / "after.zip"
+    run(cli, "export-results", record, before)
+    meta = json.loads(run(cli, "backup", backup))
+    ensure(
+        meta["result_sets"] == 1 and meta == json.loads(run(cli, "verify-backup", backup)),
+        "Installed backup verification failed",
+    )
+    run(cli, "forget-results", record)
+    plan = json.loads(run(cli, "restore", backup, "--dry-run"))
+    ensure(plan["new_result_sets"] == 1 and not run(cli, "results"), "Restore dry run changed state")
+    ensure(json.loads(run(cli, "restore", backup)) == plan | {"dry_run": False}, "Restore failed")
+    run(cli, "export-results", record, after)
+    ensure(before.read_bytes() == after.read_bytes(), "Restored fixture changed")
+    return report
+
+
+def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CACHE, download=True):
     out.mkdir(exist_ok=True, parents=True)
     # Retain the disposable directory on failure for diagnosis and exact lease cleanup.
     path = Path(tempfile.mkdtemp(prefix="rehearsal-", dir=out)).resolve()
     print("Disposable install", path, flush=True)
     root = path / "instance"
     cli = root / "ptm"
-    package = pack(path)
+    package = pack(path, with_wheels=with_wheels, cache=cache, download=download)
     raw = package.read_bytes()
     checksum = hashlib.sha256(raw).hexdigest()
-    ensure(pack(path).read_bytes() == raw, "Release bytes changed on a second build")
+    ensure(
+        pack(path, with_wheels=with_wheels, cache=cache, download=False).read_bytes() == raw,
+        "Release bytes changed on a second build",
+    )
     ensure(
         package.with_suffix(".gz.sha256").read_text().split() == [checksum, package.name],
         "Wrong release checksum",
@@ -75,6 +121,8 @@ def release_test(out, systemd=False, hardware=False):
         settings = re.sub(rf"^{name} = .*", lambda _, line=line: line, settings, flags=re.M)
     config.write_text(settings)
     install = ["/usr/bin/python3", source / "deploy/install.py", "--root", root, "--offline"]
+    if with_wheels:
+        install = ["env", f"XDG_CACHE_HOME={path}/empty-cache", *install]
     run(*install, "--config", config)
     first = run(cli, "version")
     ensure(first in package.name, "Different release activated")
@@ -85,6 +133,15 @@ def release_test(out, systemd=False, hardware=False):
     old_key = key.read_bytes()
     ensure(len(old_key) == 43 and key.stat().st_mode & 0o077 == 0, "Monitoring key permissions")
     ensure(root.stat().st_mode & 0o077 == 0, "Install permissions")
+    if with_wheels:
+        wheels = sorted((source / "wheelhouse").glob("*.whl"))
+        ensure(wheels and not (path / "empty-cache/uv").exists(), "Expected a cache-free install")
+        wheel = wheels[0]
+        saved = wheel.read_bytes()
+        wheel.write_bytes(saved[:-1])
+        run(*install, expect=1)
+        wheel.write_bytes(saved)
+        ensure(run(cli, "version") == first, "Corrupt wheel replaced a good release")
     # Change a document in the disposable release. A stale manifest must fail.
     note = "docs/deploy.md"
     doc = source / note
@@ -139,6 +196,7 @@ def release_test(out, systemd=False, hardware=False):
         "bad_profile_refused": True,
         "rollback": True,
         "preserved_state": True,
+        "embedded_wheels": len(wheels) if with_wheels else 0,
     }
     opener = build_opener(ProxyHandler({}))
 
@@ -207,6 +265,8 @@ def release_test(out, systemd=False, hardware=False):
                 ensure(b"ptm_room_active 1.0" in response.read(), "Metrics authentication")
             room = json.loads(run(cli, "status"))["room"]
             ensure(len(room["seats"]) == 2 and "invite" not in room, "Wrong seat count or status leaked")
+            report = return_and_restore(opener, cli, path, port, viewer, invitation)
+            result["results_round_trip"] = True
             wall = run(cli, "wall")
             run(cli, "rekey", "wall")
             ensure(run(cli, "wall") != wall, "OBS rotation failed")
@@ -244,8 +304,17 @@ def release_test(out, systemd=False, hardware=False):
                         "Supervised restart lost the protected room",
                     )
                     result["room_recovered"] = True
+                    (recovered,) = after["reports"]
+                    ensure(
+                        recovered["id"] == report["id"]
+                        and recovered["handoff"]["sha"] == report["handoff"]["sha"]
+                        and recovered["note"] == report["note"],
+                        "Supervised restart lost the submitted game",
+                    )
+                    result["return_recovered"] = True
                 else:
                     ensure(after is None, "Software session persisted")
+                ensure("Startrail" in run(cli, "results"), "Restart lost saved results")
                 result["new_creator_key"] = True
                 print("Systemd restarted the studio with new credentials", flush=True)
             run(cli, "stop", timeout=240)
@@ -271,6 +340,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--systemd", action="store_true", help="Start and crash a temporary user service")
     parser.add_argument("--hardware", action="store_true", help="Use the local GPU worker")
+    parser.add_argument("--with-wheels", action="store_true", help="Test with an empty package cache")
+    parser.add_argument("--wheel-cache", type=Path, default=CACHE)
+    parser.add_argument("--no-download", action="store_true")
     parser.add_argument("--out", type=Path, default=ROOT / ".build/release-test")
     args = parser.parse_args()
-    release_test(args.out, args.systemd, args.hardware)
+    if args.no_download and not args.with_wheels:
+        parser.error("--no-download requires --with-wheels")
+    release_test(
+        args.out, args.systemd, args.hardware, args.with_wheels, args.wheel_cache, not args.no_download
+    )

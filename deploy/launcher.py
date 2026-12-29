@@ -61,7 +61,22 @@ def verify(release):
         raise ValueError("Choose a release matching this Linux architecture")
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", meta["version"]):
         raise ValueError("Invalid release version")
-    for folder in ("web", "serve", "tools", ".build"):
+    embedded = {name for name in meta["files"] if name.startswith("wheelhouse/")}
+    if embedded or "wheel_python" in meta:
+        if meta.get("wheel_python") != f"{sys.version_info.major}.{sys.version_info.minor}":
+            raise ValueError("Choose an offline release matching the system Python minor version")
+        if (
+            "wheelhouse/requirements.txt" not in embedded
+            or len(embedded) < 2
+            or any(
+                not re.fullmatch(r"wheelhouse/[\w.+-]+\.whl", name)
+                for name in embedded - {"wheelhouse/requirements.txt"}
+            )
+        ):
+            raise ValueError("Invalid offline wheel list")
+    for folder in ("web", "serve", "tools", ".build", "wheelhouse"):
+        if (release / folder).is_symlink():
+            raise ValueError(f"Unexpected symlink at {folder}")
         for path in (release / folder).rglob("*"):
             if path.is_symlink() or (
                 not path.is_dir() and path.relative_to(release).as_posix() not in meta["files"]

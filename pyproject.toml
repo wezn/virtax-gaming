@@ -1,6 +1,6 @@
 [project]
 name = "play-this-moment"
-version = "0.2.0"
+version = "0.3.0"
 description = "Fork a running Virtax game, play it in a browser and return a test."
 requires-python = ">=3.12,<3.14"
 dependencies = [
@@ -12,6 +12,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "packaging>=24,<27",
     "pytest>=8.4,<10",
     "pytest-asyncio>=1,<2",
     "ruff>=0.12,<1",
