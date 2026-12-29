@@ -149,6 +149,10 @@ The local commands below can be used from an operator console. Only the first on
 
 In **Room controls**, use **Pause joins** (`./ptm pause`) to temporarily stop arrivals, including passes. Existing turns and promotions continue. Select **Resume joins** (`./ptm resume`) to admit people again. **Passes only** revokes the chat link. **Open to chat** makes a fresh one. **Reset links** (`./ptm rotate`) replaces the chat link and revokes every unused pass. Run `./ptm share` to read the new public invitation.
 
+**Room time** adds up to ten minutes to the current round. **+2 min** next to a player gives that person extra time. A turn cannot outlive the room. If the room deadline cut a turn short, extending the room lets that player use their remaining allowance. A room lasts at most three hours and a turn at most 30 minutes. Expired turns and issued passes never get extended. Players see a warning in the last minute, including while writing a report.
+
+If an OBS link was disclosed, choose **Stream view → Replace link** and update the OBS Browser Source. For a disclosed creator key, use `./ptm rekey all` on the host. See [replacing credentials](operations.md#replacing-credentials) for the impact on viewers.
+
 To remove someone, release their seat or remove their queue entry. If they still hold a public link, reset links first. A pass grants a turn to its bearer. It does not prove someone's identity. Reconnecting in the same tab within 45 seconds uses the original ticket and keeps the place in line. Waiting users see the shared start. Writing a report keeps a draft in that tab until submission, leaving or switching invitations.
 
 If a browser prevents tab storage, the active page holds its ticket and draft in memory. Keep that page open and use **Retry connection** if prompted. Reloading or closing it loses those values. Once the turn expires, a new invitation may be necessary.

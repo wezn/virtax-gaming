@@ -72,3 +72,12 @@ def test_reconnected_player_returned_the_same_hardware_frame_once():
     assert link["same_pixels"] and link["draft_preserved"]
     assert link["joined"] == link["runs"] == 1
     assert link["handoff"] == read("worker/proof.json")["handoff"]["sha"]
+
+
+def test_repeated_gpu_rooms_finish_cleanly():
+    log = read("soak.json")
+    assert log["hardware"] and log["clean_shutdown"] and not any(log["remaining"].values())
+    assert len(log["completed"]) == log["clean_rounds"] == 12
+    assert log["verified_viewers"] == 2 * log["verified_handbacks"] == 72
+    assert [r["round"] for r in log["completed"]] == list(range(1, 13))
+    assert all(0 < r["report_to_refill_ms"] < r["ms"] for r in log["completed"])

@@ -82,6 +82,8 @@ def scan_card(browser, cli, owner, invite, report):
 
 
 def exercise(caddy, *, hardware=False, constrained=False):
+    if os.sep in caddy:
+        caddy = str(Path(caddy).resolve(strict=True))
     report = {
         "timestamp": datetime.now(UTC).isoformat(),
         "one_way_delay_ms": DELAY_MS if constrained else 0,
@@ -170,9 +172,23 @@ def exercise(caddy, *, hardware=False, constrained=False):
                             ctx = browser.new_context(
                                 ignore_https_errors=True, viewport={"width": 390, "height": 844}
                             )
-                            for path in ("/studio", "/wall", "/api/wall", "/api/case/test"):
+                            for path in (
+                                "/studio",
+                                "/wall",
+                                "/metrics",
+                                "/api/ops",
+                                "/api/library",
+                                "/api/wall",
+                                "/api/case/test",
+                                "/api/replay/test",
+                            ):
                                 ensure(
                                     ctx.request.get(url + path).status == 404, "Private route was reachable"
+                                )
+                            for path in ("/api/rekey", "/api/stop", "/api/suspend"):
+                                ensure(
+                                    ctx.request.post(url + path, data={}).status == 404,
+                                    "Private control was reachable",
                                 )
                             page = ctx.new_page()
                             sockets = []
@@ -237,7 +253,7 @@ def exercise(caddy, *, hardware=False, constrained=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--caddy", default="caddy", help="Caddy executable on PATH or an absolute path")
+    parser.add_argument("--caddy", default="caddy", help="Caddy executable name or path")
     parser.add_argument("--hardware", action="store_true")
     parser.add_argument(
         "--constrained", action="store_true", help="Add delay, limit throughput and test WSS recovery"

@@ -17,7 +17,7 @@ PROBE_INTERVAL = 8
 STALE_SECONDS = 30
 ACTION_NAMES = frozenset(
     "dash pulse retry report move jump share end reset take back present control test dismiss keep "
-    "access card release recover remove-waiter leave lobby open-save close-save verify-save classify forget-save".split()
+    "access card extend release recover remove-waiter leave lobby open-save close-save verify-save classify forget-save".split()
 )
 
 
@@ -140,6 +140,7 @@ class Operations:
             "report",
             "card",
             "access",
+            "extend",
             "open-save",
             "close-save",
             "forget-save",

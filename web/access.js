@@ -15,8 +15,11 @@ export function roomControls(room) {
        ${cmd('revoke', 'Revoke', '', 'plain push', false, `data-id="${e(p.id)}"`)}</li>`
   const place = (p, n) => `<li><span class="mono">#${n + 1}</span><strong>${e(p.name)}</strong>${status(p)}
       ${cmd('remove-confirm', 'Remove', '', 'plain push', false, `data-name="${e(p.name)}"`)}</li>`
-  const seat = (p) => `<li>${i('screen', 16)}<strong>${e(p.name)}</strong>${status(p)}
-    <span class="push">${clock(p.deadline)}</span></li>`
+  const seat = (
+    p,
+  ) => `<li>${i('screen', 16)}<strong>${e(p.name)}</strong>${p.reported ? '<span class="small">Run sent</span>' : status(p)}
+    <span class="push">${clock(p.deadline)}</span>
+    ${p.can_extend ? cmd('extend-turn', '+2 min', '', 'sub', false, `data-name="${e(p.name)}" data-seat="${p.number}" aria-label="Add up to two minutes for ${e(p.name)}"`) : ''}</li>`
   return dialogHTML(
     'Room controls',
     `<div class="roomControls">
@@ -24,6 +27,11 @@ export function roomControls(room) {
         <div class="push">${toggle}</div></div>
       <p class="hint">${access.paused ? 'New arrivals must wait. ' : ''}Players already in the room keep their turns and places in line when you change access.</p>
       <div class="line decisions">${mode}${cmd('rotate-confirm', 'Reset links', 'reset', 'plain')}</div>
+      <section>
+        <div class="line"><strong>Room time</strong><span class="push">${clock(room.expires)}</span>
+        ${room.can_extend ? cmd('extend-room', '+10 min', 'clock', 'sub', false, 'aria-label="Add up to ten minutes to the room"') : ''}</div>
+        <p class="hint">Up to three hours per room and 30 minutes per turn. Pass expiry stays the same.</p>
+      </section>
       <section><div class="line"><strong>Unused passes · ${access.passes.length}</strong>
         <div class="push">${cmd('new-pass', 'New pass', 'share', 'sub', access.paused)}</div></div>
         <p class="hint">One person per link. Valid for up to 10 minutes.</p>

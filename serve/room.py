@@ -26,6 +26,8 @@ log = logging.getLogger(__name__)
 MAX_REPORTS = 6
 MAX_ATTEMPTS = 12
 GRACE = 45
+MAX_ROOM_SECONDS = 180 * 60
+MAX_TURN_SECONDS = 30 * 60
 REPAIR_DELAYS = (5, 15, 45)
 DEFAULT_PROMPT = "I fixed the gate. Can you still dash through it?"
 ALIASES = ("Nova", "Pip", "Echo", "Sol", "Rook", "Ivy", "Finch", "Juno", "Ash", "Ori", "Jet", "Lux")
@@ -79,6 +81,8 @@ class Player:
     reconnects: Window = field(default_factory=lambda: Window(12, 10), repr=False)
     created: float = field(default_factory=time.monotonic)
     until: float = 0
+    seated_at: float = 0
+    turn_end: float = 0
     seat: int = 0
     attempts: int = 0
     sockets: int = 0
@@ -148,6 +152,8 @@ class Room:
         self.seats: list[Seat] = []
         self.reports: dict[str, Report] = {}
         self.until = 0.0
+        self.latest_end = 0.0
+        self.clock_revision = 0
         self.preparing = True
         self.closed = False
         self.cleanup_after = 0.0
@@ -214,7 +220,9 @@ class Room:
         if self.studio.journal and not self.recovered:
             await self.studio.journal.write(self, ())
         self.elapsed_ms = milliseconds(t)
-        self.until = time.monotonic() + self.studio.lifetime
+        opened = time.monotonic()
+        self.until = opened + self.studio.lifetime
+        self.latest_end = opened + MAX_ROOM_SECONDS
         self.preparing = False
         self.notify()
 
@@ -276,8 +284,44 @@ class Room:
             if seat.available:
                 p = self.waiting.popleft()
                 p.seat = seat.number
-                p.until = min(self.until, time.monotonic() + self.limits.turn)
+                p.seated_at = time.monotonic()
+                p.turn_end = p.seated_at + self.limits.turn
+                p.until = min(self.until, p.turn_end)
                 seat.player = p
+        self.notify()
+
+    def extend(self, body):
+        """Extend a live deadline without reviving a ticket or lengthening a pass."""
+        now = time.monotonic()
+        if (
+            not self.active
+            or body.get("room") != self.access.id
+            or type(body.get("revision")) is not int
+            or body["revision"] != self.clock_revision
+        ):
+            raise Refused("The room or its timers changed. Check the current time left.")
+        if body.get("target") == "room":
+            if self.until >= self.latest_end:
+                raise Refused("This room has reached its three-hour limit.")
+            self.until = min(self.latest_end, self.until + 600)
+            for seat in self.seats:
+                p = seat.player
+                if p and not p.reported and not p.expired(now):
+                    p.until = min(self.until, p.turn_end)
+        elif body.get("target") == "turn":
+            slot = body.get("seat")
+            if type(slot) is not int or not 1 <= slot <= len(self.seats):
+                raise Refused("Choose an occupied seat.", 400)
+            p = self.seats[slot - 1].player
+            if not p or body.get("name") != p.name or p.expired(now) or p.reported:
+                raise Refused("This player's turn has ended.")
+            if p.until >= self.until or p.turn_end >= p.seated_at + MAX_TURN_SECONDS:
+                raise Refused("The turn is at the room or player time limit.")
+            p.turn_end = min(p.turn_end + 120, p.seated_at + MAX_TURN_SECONDS)
+            p.until = min(p.turn_end, self.until)
+        else:
+            raise Refused("Choose a room or a turn.", 400)
+        self.clock_revision += 1
         self.notify()
 
     async def refresh(self, seat):
@@ -520,6 +564,7 @@ class Room:
             "tick": self.point.state["tick"],
             "preparing": self.preparing,
             "turn_seconds": self.limits.turn,
+            "clock_revision": self.clock_revision,
         }
         if p:
             info.update(
@@ -551,6 +596,12 @@ class Room:
                 "op": s.op,
                 "attempts": s.player.attempts if s.player else 0,
                 "reported": bool(s.player and s.player.reported),
+                "can_extend": bool(
+                    s.player
+                    and not s.player.reported
+                    and s.player.until < self.until
+                    and s.player.turn_end < s.player.seated_at + MAX_TURN_SECONDS
+                ),
                 "game": s.game.public(),
                 "ready_ms": s.game.ready_ms,
                 "machine": s.game.name,
@@ -559,6 +610,7 @@ class Room:
         ]
         return info | {
             "active": self.active,
+            "can_extend": self.active and self.until < self.latest_end,
             "closing": self.closed and not self.studio.archived,
             "recovered": self.recovered,
             "card_until": until(self.card_until) if self.card else None,
@@ -744,6 +796,29 @@ class Studio:
             if p:
                 return p
         raise Refused("This session is no longer active.", 401)
+
+    def rekey(self, scope, publish_key):
+        """Retire leaked links atomically on the event loop. Keep live player tickets."""
+        if scope not in ("wall", "all") or (self.archived and scope == "wall"):
+            raise Refused("Choose wall or all for an active studio.", 400)
+        wall = new_key()
+        if scope == "all":
+            creator = new_key()
+            # If the file cannot be replaced the existing key must still work.
+            publish_key(creator)
+            self.secret = creator
+            self.receipts = Receipts()
+            self.lobby = None
+            if self.room and not self.archived:
+                access = self.room.access
+                access.change({"action": "rotate", "room": access.id}, self.room.until)
+                access.paused = True
+        self.wall_key = wall
+        self.presenting = ""
+        if self.room:
+            self.room.hide_card()
+        self.ops.event("studio links changed" if scope == "all" else "stream link changed")
+        self.notify()
 
     def find(self, report_id):
         if not self.room or not isinstance(report_id, str) or report_id not in self.room.reports:
@@ -1027,6 +1102,10 @@ class Studio:
             return await self.saved_session.command(self.saved_session.secret, body)
         if op == "lobby":
             return lobby.control(self, body)
+        if op == "extend":
+            if not self.room or self.archived or self.busy == "end":
+                raise Refused("Open a live room first.")
+            return self.room.extend(body)
         if op == "card":
             if (
                 not self.room
@@ -1055,6 +1134,12 @@ class Studio:
             return
         if self.stage != "ready" or self.busy:
             raise Refused("The studio is busy.")
+        if (
+            op in ("end", "release", "recover")
+            and "room" in body
+            and (not self.room or body["room"] != self.room.access.id)
+        ):
+            raise Refused("The playtest has changed. Check the current room.")
         if self.room and self.room.closed and not self.archived and op != "end":
             raise Refused("The room is waiting for worker cleanup.")
         if self.saved_session and self.saved_session.busy:

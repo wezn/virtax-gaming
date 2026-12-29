@@ -9,7 +9,7 @@
 	request_body {
 		max_size 4096
 	}
-	@private path /studio /wall /metrics /api/ops /api/library /api/wall /api/stop /api/suspend /api/case/* /api/replay/*
+	@private path /studio /wall /metrics /api/ops /api/library /api/wall /api/stop /api/suspend /api/rekey /api/case/* /api/replay/*
 	respond @private 404
 	reverse_proxy 127.0.0.1:{$PTM_VIEWER_PORT:7852} {
 		header_up X-PTM-Client-IP {http.request.remote.host}

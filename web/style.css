@@ -840,6 +840,17 @@ h2 .ico {
 .roomControls .timer {
   font-size: 13px;
 }
+.timer.lastMinute {
+  color: #ffbc86;
+}
+#timeWarning {
+  background: #39271e;
+  color: #ffd9b3;
+  padding: 10px 16px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 550;
+}
 em {
   background: #595a67;
   width: 3px;

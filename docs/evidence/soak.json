@@ -1,0 +1,114 @@
+{
+  "timestamp": "2026-12-29T03:50:01.127328+00:00",
+  "hardware": true,
+  "completed": [
+    {
+      "round": 1,
+      "ms": 22197,
+      "warm_ms": 6008,
+      "report_to_refill_ms": 10222,
+      "studio_rss_bytes": 82845696,
+      "open_files": 23
+    },
+    {
+      "round": 2,
+      "ms": 21017,
+      "warm_ms": 5090,
+      "report_to_refill_ms": 10102,
+      "studio_rss_bytes": 80400384,
+      "open_files": 23
+    },
+    {
+      "round": 3,
+      "ms": 20874,
+      "warm_ms": 5664,
+      "report_to_refill_ms": 9529,
+      "studio_rss_bytes": 85000192,
+      "open_files": 23
+    },
+    {
+      "round": 4,
+      "ms": 21311,
+      "warm_ms": 5350,
+      "report_to_refill_ms": 9998,
+      "studio_rss_bytes": 82882560,
+      "open_files": 23
+    },
+    {
+      "round": 5,
+      "ms": 21244,
+      "warm_ms": 5200,
+      "report_to_refill_ms": 10357,
+      "studio_rss_bytes": 84680704,
+      "open_files": 23
+    },
+    {
+      "round": 6,
+      "ms": 21520,
+      "warm_ms": 5811,
+      "report_to_refill_ms": 9971,
+      "studio_rss_bytes": 89137152,
+      "open_files": 23
+    },
+    {
+      "round": 7,
+      "ms": 21920,
+      "warm_ms": 5878,
+      "report_to_refill_ms": 10239,
+      "studio_rss_bytes": 86765568,
+      "open_files": 23
+    },
+    {
+      "round": 8,
+      "ms": 22024,
+      "warm_ms": 5885,
+      "report_to_refill_ms": 10177,
+      "studio_rss_bytes": 87318528,
+      "open_files": 23
+    },
+    {
+      "round": 9,
+      "ms": 21297,
+      "warm_ms": 5982,
+      "report_to_refill_ms": 9608,
+      "studio_rss_bytes": 87605248,
+      "open_files": 23
+    },
+    {
+      "round": 10,
+      "ms": 21287,
+      "warm_ms": 5668,
+      "report_to_refill_ms": 9638,
+      "studio_rss_bytes": 88027136,
+      "open_files": 23
+    },
+    {
+      "round": 11,
+      "ms": 20467,
+      "warm_ms": 5695,
+      "report_to_refill_ms": 9044,
+      "studio_rss_bytes": 92086272,
+      "open_files": 23
+    },
+    {
+      "round": 12,
+      "ms": 21098,
+      "warm_ms": 5879,
+      "report_to_refill_ms": 9618,
+      "studio_rss_bytes": 89923584,
+      "open_files": 23
+    }
+  ],
+  "engine": "Virtax GPU",
+  "verified_viewers": 72,
+  "verified_handbacks": 36,
+  "clean_rounds": 12,
+  "elapsed_ms": 269079,
+  "remaining": {
+    "networks": 0,
+    "machines": 0,
+    "disks": 0,
+    "points": 0
+  },
+  "clean_shutdown": true
+}

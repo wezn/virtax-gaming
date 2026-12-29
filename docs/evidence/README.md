@@ -92,3 +92,9 @@ The [offline checks](../../tests/test_evidence.py) compare the two exported case
 (cd docs && sha256sum --check evidence/SHA256SUMS)
 (cd docs/evidence/worker && sha256sum --check SHA256SUMS)
 ```
+
+## Repeated GPU playtests
+
+The [12-round log](soak.json) records 72 viewer sessions and 36 returns over 269 seconds on the GB10. Each round checked six live connections, concurrent duplicate moves, three submitted games, three clean queue promotions, one takeover and all six revocations. The source remained unchanged. The studio checked worker inventory after each round and again after shutdown. It left zero machines, disks, networks and restore points from that test.
+
+The studio had 23 file descriptors at every post-round sample and its resident memory ranged from 77 to 88 MiB. This measures the Python service alone. The median interval from starting three simultaneous submissions to all three waiting players receiving clean seats was 9.98 seconds on loopback. It includes capture and preparing replacement VMs. [Repeat the protocol](../operations.md#checking-repeat-play) on your own worker to size the room.

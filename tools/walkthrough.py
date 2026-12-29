@@ -37,8 +37,10 @@ def studio(logfile, preview, *, fast=False, game=None, review=None, viewer_url=N
     if fast and preview:
         env["QUAY_FAST"] = "1"
 
-    def cli(cmd):
-        return subprocess.check_output([CLI, cmd, "--port", str(port)], timeout=240, text=True).strip()
+    def cli(cmd, *arguments):
+        return subprocess.check_output(
+            [CLI, cmd, *arguments, "--port", str(port)], timeout=240, text=True
+        ).strip()
 
     with (
         logfile.open("w") as log,

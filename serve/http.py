@@ -67,6 +67,7 @@ class Gateway:
         self.studio = studio
         self.ops = studio.ops
         self.metrics_key = metrics_key
+        self.publish_key = None
         self.origins = origins
         self.viewer_only = viewer_only
         self.viewer_url = viewer_url
@@ -121,6 +122,7 @@ class Gateway:
                     web.get("/metrics", self.metrics),
                     web.post("/api/stop", self.halt),
                     web.post("/api/suspend", self.halt),
+                    web.post("/api/rekey", self.rekey),
                 ]
             )
             if not self.studio.archived:
@@ -322,15 +324,26 @@ class Gateway:
         )
 
     async def catalogue(self, req):
-        if self.auth(bearer(req)) is not None or not self.studio.engine.hardware or self.studio.archived:
+        token = bearer(req)
+        if self.auth(token) is not None or not self.studio.engine.hardware or self.studio.archived:
             raise Refused("A GPU studio is required to manage saved runs.", 403)
         data = await asyncio.to_thread(library.catalogue)
+        self.auth(token)  # The operator may have replaced the creator key during the read.
         if self.studio.room:
             saved = {r["id"]: r["bytes"] for r in data["runs"]}
             for report in self.studio.room.reports.values():
                 report.kept = saved.get(report.id, 0)
             self.studio.notify()
         return web.json_response(data)
+
+    async def rekey(self, req):
+        token = bearer(req)
+        data = await payload(req)
+        if self.auth(token) is not None or not self.publish_key:
+            raise Refused("Local creator access required.", 403)
+        self.studio.rekey(data.get("scope"), self.publish_key)
+        # Never send replacement credentials to the retiring browser.
+        return web.json_response({"ok": True})
 
     async def halt(self, req):
         if self.auth(bearer(req)) is not None or self.stop is None:
@@ -351,6 +364,8 @@ class Gateway:
             event.clear()
             try:
                 if wall:
+                    if not secret_equal(ticket, self.studio.wall_key):
+                        raise Refused("Stream link expired.", 410)
                     data, frames = self.studio.wall()
                 else:
                     data, frames = self.snapshot(self.auth(ticket))

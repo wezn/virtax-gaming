@@ -229,8 +229,13 @@ def test_link_key_lifetime_and_crash_cleanup(tmp_path):
     old = tmp_path / f"studio-{q}.key"
     old.write_text("old")
     with contextlib.ExitStack() as final:
-        publish_key(final, live, "sensitive")
+        replace = publish_key(final, live, "sensitive")
         reap_keys(tmp_path)
         assert live.read_text() == "sensitive" and not old.exists()
+        assert live.stat().st_mode & 0o077 == 0
+        ino = live.stat().st_ino
+        replace("new key")
+        reap_keys(tmp_path)
+        assert live.read_text() == "new key" and live.stat().st_ino != ino
         assert live.stat().st_mode & 0o077 == 0
     assert not live.exists()

@@ -25,6 +25,7 @@ PORT_MODES = {
     "pause",
     "resume",
     "rotate",
+    "rekey",
     "status",
     "health",
     "metrics",

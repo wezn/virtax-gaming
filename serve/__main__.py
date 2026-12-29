@@ -130,13 +130,33 @@ def forget_key(path, secret):
 def publish_key(final, path, secret):
     # The lock follows the inode through the atomic rename. `clean` cannot
     # mistake a draining studio for a crashed one if its port is already free.
-    tmp = tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False)
-    final.callback(tmp.close)
-    fcntl.flock(tmp, fcntl.LOCK_EX)
-    tmp.write(secret)
-    tmp.flush()
-    Path(tmp.name).replace(path)
-    final.callback(forget_key, path, secret)
+    current = None
+
+    def replace(value):
+        nonlocal current, secret
+        tmp = tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False)
+        try:
+            fcntl.flock(tmp, fcntl.LOCK_EX)
+            tmp.write(value)
+            tmp.flush()
+            Path(tmp.name).replace(path)
+        except BaseException:
+            tmp.close()
+            Path(tmp.name).unlink(missing_ok=True)
+            raise
+        previous, current, secret = current, tmp, value
+        if previous:
+            previous.close()
+
+    def close():
+        try:
+            forget_key(path, secret)
+        finally:
+            current.close()
+
+    replace(secret)
+    final.callback(close)
+    return replace
 
 
 def reap_keys(local):
@@ -233,7 +253,7 @@ async def service(args, saved=None):
         studio = await ready_server(private, args.port)
         stack.push_async_callback(studio.cleanup)
         # Stop waits until listeners drain and the backend finishes teardown.
-        publish_key(final, key, s.secret)
+        private.publish_key = publish_key(final, key, s.secret)
         try:
             print(f"{s.engine.label} · {url(args.port)}/studio", flush=True)
             print(f"Get the private creator URL with ./ptm link --port {args.port}", flush=True)
@@ -277,6 +297,18 @@ async def remote(args):
     async with aiohttp.ClientSession(
         headers={"Authorization": "Bearer " + ticket}, raise_for_status=True
     ) as client:
+        if args.mode == "rekey":
+            async with client.post(
+                base + "/api/rekey", json={"scope": args.scope}, allow_redirects=False
+            ) as response:
+                if response.status != 200 or not (await response.json()).get("ok"):
+                    raise RuntimeError("Could not change studio credentials")
+            if args.scope == "all":
+                print("Creator and stream links changed. Use ptm link to reopen the studio.")
+                print("Prior invitations, passes and lobby revoked. Live room joins are paused.")
+            else:
+                print("Stream link changed. Use ptm wall to update OBS.")
+            return 0
         if args.mode in ("health", "metrics"):
             path = "/metrics" if args.mode == "metrics" else "/api/ops"
             async with client.get(base + path, allow_redirects=False) as r:
@@ -433,6 +465,7 @@ def main():
         ("pause", "Pause new arrivals. Existing viewers can still play"),
         ("resume", "Allow new arrivals again"),
         ("rotate", "Revoke all unclaimed links. Existing viewers keep their places"),
+        ("rekey", "Replace OBS or all access links without closing the game"),
         ("status", "Show session state"),
         ("health", "Report studio and worker readiness without credentials or player data"),
         ("metrics", "Print Prometheus metrics for the local studio"),
@@ -463,6 +496,7 @@ def main():
             "pause",
             "resume",
             "rotate",
+            "rekey",
             "stop",
             "suspend",
             "status",
@@ -472,6 +506,10 @@ def main():
             sub.add_argument("--port", type=port, default=7850)
         if name in ("review", "forget", "verify", "discard-session"):
             sub.add_argument("id")
+        if name == "rekey":
+            sub.add_argument(
+                "scope", choices=("wall", "all"), help="OBS only or creator, OBS and invitations"
+            )
         if name == "run":
             sub.add_argument(
                 "--recover",

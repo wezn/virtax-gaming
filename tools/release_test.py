@@ -190,6 +190,18 @@ def release_test(out, systemd=False, hardware=False):
                 ensure(b"ptm_room_active 1.0" in response.read(), "Metrics authentication")
             room = json.loads(run(cli, "status"))["room"]
             ensure(len(room["seats"]) == 2 and "invite" not in room, "Wrong seat count or status leaked")
+            wall = run(cli, "wall")
+            run(cli, "rekey", "wall")
+            ensure(run(cli, "wall") != wall, "OBS rotation failed")
+            run(cli, "rekey", "all")
+            creator = wait_ready(creator)
+            rotated = json.loads(run(cli, "status"))["room"]
+            ensure(
+                rotated["access"]["paused"] and rotated["start"] == room["start"],
+                "Full link reset did not preserve and pause this room",
+            )
+            run(cli, "resume")
+            result["rotation_verified"] = True
             result["seats"] = 2
             result["upgrade_while_live_refused"] = True
             print(

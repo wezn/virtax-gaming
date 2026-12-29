@@ -89,15 +89,34 @@ function modal(html) {
 }
 
 function clocks() {
+  const now = performance.now() + clockOffset
   for (const elem of document.querySelectorAll('[data-until]')) {
-    const t = Math.max(
-      0,
-      Math.ceil((Number(elem.dataset.until) - (performance.now() + clockOffset)) / 1000),
-    )
+    const t = Math.max(0, Math.ceil((Number(elem.dataset.until) - now) / 1000))
     elem.textContent = `${digits(Math.floor(t / 60))}:${digits(t % 60)}`
+    elem.classList.toggle('lastMinute', !broadcast && t <= 60)
   }
+  const room = state?.room
+  const warn =
+    !finished &&
+    !broadcast &&
+    room &&
+    !state.archived &&
+    !room.reported &&
+    (playing
+      ? room.seat && room.deadline - now <= 60000
+      : studio && room.active && room.expires - now <= 60000)
+  const warning = $('#timeWarning')
+  if (warn && warning.hidden) {
+    warning.textContent = playing
+      ? 'Less than a minute left. Send your run before your turn ends.'
+      : 'Less than a minute left. Save returns now or add time in Room controls.'
+    warning.hidden = false
+  } else if (!warn) warning.hidden = true
+  if (warn && popup.open && !popup.contains(warning)) popup.prepend(warning)
+  if (!popup.open && popup.contains(warning)) main.before(warning)
 }
 setInterval(clocks, 1000)
+popup.addEventListener('close', clocks)
 
 function paint(channel, url) {
   for (const img of main.querySelectorAll(`img[data-frame="${channel}"]`))
@@ -109,6 +128,8 @@ function render(s) {
   if (s.retry) return socket.close()
   const before = state
   state = s
+  if (studio && popup.open && $('#modal [data-stream-link]') && before?.wall_key !== s.wall_key)
+    popup.close()
   if (playing && s.room?.reported) tab.removeItem('ptm.draft')
   if (playing && popup.open) updateReportForm()
   if (!before || before.game?.title !== s.game?.title || before.archived !== s.archived) {
@@ -139,6 +160,7 @@ function render(s) {
         JSON.stringify(
           [
             r.access,
+            r.clock_revision,
             r.waiting,
             r.seats.map(({ name, connected, reported }) => [name, connected, reported]),
           ],
@@ -171,6 +193,8 @@ function render(s) {
   }
   if (s.room?.prompt && studio && !s.archived) prompt = s.room.prompt
   if (playing && s.room) {
+    if (before?.room?.deadline && s.room.deadline > before.room.deadline + 1000 && !s.room.reported)
+      toast('The creator gave you more time.')
     const game = s.game?.title || 'Neon Quay'
     document.title = s.room.reported
       ? 'Run sent · ' + game
@@ -260,6 +284,7 @@ function render(s) {
 function end() {
   if (finished) return
   finished = true
+  $('#timeWarning').hidden = true
   clearTimeout(reconnectTimer)
   main.inert = false
   connection.hidden = true
@@ -281,10 +306,12 @@ function end() {
             'Session closed',
             'Your seat expired or the creator ended this room. Ask for a new play link.',
           )
-        : blank(
-            'Studio disconnected',
-            'Run ./ptm link in the project directory to get the current studio URL.',
-          )
+        : broadcast
+          ? blank('Stream view closed', 'Waiting for the creator to update the stream link.')
+          : blank(
+              'Studio disconnected',
+              'Run ./ptm link in the project directory to get the current studio URL.',
+            )
   offerLobby()
   for (const url of channels.values()) URL.revokeObjectURL(url)
   channels.clear()
@@ -302,7 +329,7 @@ function offerLobby() {
 }
 
 function connectionStatus() {
-  if (!retry || finished) {
+  if (!retry || finished || broadcast) {
     connection.hidden = true
     return
   }
@@ -399,8 +426,11 @@ function connect() {
     main.inert = true
     ++retry
     connectionStatus()
-    if (retry <= 10 && navigator.onLine)
-      reconnectTimer = setTimeout(connect, Math.min(4000, 400 * retry) + Math.random() * 350)
+    if ((broadcast || retry <= 10) && navigator.onLine)
+      reconnectTimer = setTimeout(
+        connect,
+        Math.min(broadcast ? 15000 : 4000, 400 * retry) + Math.random() * 350,
+      )
   }
 }
 
@@ -432,6 +462,7 @@ async function api(path, token, data) {
     return await send()
   } catch (error) {
     // One retry for a lost response. Never replay a deliberate rejection.
+    if (path === '/api/rekey') throw error
     if (error.status && ![200, 502, 504].includes(error.status)) throw error
     await new Promise((resolve) => setTimeout(resolve, 350))
     return send()
@@ -655,6 +686,26 @@ async function act(op, button) {
   )
     return savedRuns(op, button.dataset.id)
   if (op === 'access' && state.room?.active) return modal(roomControls(state.room))
+  if ((op === 'extend-room' || op === 'extend-turn') && studio && state.room?.active) {
+    if (manage.busy) return
+    const { access, clock_revision: revision } = state.room
+    manage.busy = true
+    try {
+      const data = {
+        op: 'extend',
+        room: access.id,
+        revision,
+        target: op === 'extend-room' ? 'room' : 'turn',
+      }
+      if (data.target === 'turn')
+        Object.assign(data, { seat: Number(button.dataset.seat), name: button.dataset.name })
+      await api('/api/action', ticket, data)
+      render(await api('/api/state', ticket))
+    } finally {
+      manage.busy = false
+    }
+    return
+  }
   if (op === 'rotate-confirm' || op === 'remove-confirm')
     return modal(confirmAccess(op, button.dataset.name))
   if (
@@ -662,15 +713,34 @@ async function act(op, button) {
   )
     return manage(op, button)
   if (op === 'info') return modal(details(state))
+  if (op === 'wall-reset-confirm')
+    return modal(
+      dialogHTML(
+        'Replace the stream link?',
+        '<p data-stream-link>This closes every connected stream view, including OBS. Update your browser source with the new link. Players and their links stay connected.</p>',
+        cmd('wall', 'Cancel', '', 'plain') + cmd('wall-reset', 'Replace link', 'reset', 'danger'),
+      ),
+    )
+  if (op === 'wall-reset' && studio && !pending) {
+    pending = op
+    try {
+      await api('/api/rekey', ticket, { scope: 'wall' })
+      render(await api('/api/state', ticket))
+      return act('wall')
+    } finally {
+      pending = null
+    }
+  }
   if (op === 'wall') {
     const url = location.origin + '/wall#' + state.wall_key
     return modal(
       dialogHTML(
         'Stream view',
-        `<p>Use this read-only view in a browser window or an OBS Browser Source at 1920 × 1080. During a playtest it shows your source and each player’s copy.</p>
+        `<p data-stream-link>Use this read-only view in a browser window or an OBS Browser Source at 1920 × 1080. During a playtest it shows your source and each player’s copy.</p>
        ${maskedLink('Private OBS link', url)}
        <p class="hint">Keep this link private. Select Show on stream in a returned run to show the takeover and comparisons. Player notes, controls and links stay private.</p>`,
-        `<a href="${e(url)}" class="btn primary" target="_blank" rel="noopener noreferrer">${i('external', 16)}Open stream view</a>`,
+        cmd('wall-reset-confirm', 'Replace link', 'reset', 'plain') +
+          `<a href="${e(url)}" class="btn primary" target="_blank" rel="noopener noreferrer">${i('external', 16)}Open stream view</a>`,
       ),
     )
   }
@@ -812,6 +882,7 @@ async function act(op, button) {
   }
   if (pending || retry) return
   const data = { op }
+  if (state.room && ['end', 'free', 'recover'].includes(op)) data.room = state.room.access.id
   if (op === 'dismiss') data.id = button.dataset.id
   if (op === 'recover') data.seat = Number(button.dataset.seat)
   if (op === 'free')
@@ -937,6 +1008,10 @@ document.addEventListener('keydown', (ev) => {
 
 async function start() {
   if ((!studio && !playing && !broadcast) || !credential) {
+    if (broadcast) {
+      main.innerHTML = blank('Stream view closed', 'Waiting for the creator to update the stream link.')
+      return
+    }
     main.innerHTML = blank(
       'Play This Moment',
       playing

@@ -10,6 +10,71 @@ from serve.admission import MAX_PASSES, Admission, Limits
 from serve.room import GRACE, seat_channel
 
 
+async def test_extending_a_room_respects_each_turn_and_the_original_pass(studio):
+    studio.lifetime = 60
+    studio.limits = Limits(seats=2, queue=2, turn=90)
+    await studio.share("Give them time")
+    room = studio.room
+    a, b, c = (room.admit(room.invite, None) for _ in range(3))
+    before = room.until
+    assert before == a.until == b.until
+    await studio.command(studio.secret, {"op": "access", "room": room.access.id, "action": "pass"})
+    token = next(iter(room.access.passes.values()))
+    assert token.deadline == before
+    base = {"op": "extend", "room": room.access.id, "target": "room", "revision": 0}
+    turn = base | {"target": "turn", "seat": 1, "name": a.name}
+    with reject(400):
+        await studio.command(a.ticket, base)
+    with reject(409):
+        await studio.command(studio.secret, turn)
+    with reject(409):
+        await studio.command(studio.secret, base | {"room": "previous"})
+    await studio.command(studio.secret, base)
+    assert room.until == before + 600 and token.deadline == before
+    assert a.until == a.seated_at + 90 and b.until == b.seated_at + 90
+    assert c.until == c.seated_at == 0
+    with reject(409):
+        await studio.command(studio.secret, base)
+    await studio.command(studio.secret, turn | {"revision": 1})
+    assert a.until == a.seated_at + 210 and b.until == b.seated_at + 90
+    await room.release(a)
+    assert c.seat == 1
+    with reject(409):
+        await studio.command(studio.secret, turn | {"revision": 2})
+    assert c.until == c.seated_at + 90
+    for op in ("release", "recover", "end"):
+        with reject(409):
+            await studio.command(studio.secret, {"op": op, "room": "old", "seat": c.seat})
+    assert c is room.seats[0].player and room.active
+
+
+async def test_time_extension_limits_and_expired_players_never_revive(studio, room):
+    a, b, c = (room.admit(room.invite, None) for _ in range(3))
+    await studio.command(a.ticket, {"op": "dash", "power": 85})
+    await studio.command(a.ticket, {"op": "report"})
+    b.until = time.monotonic() - 1
+    a_deadline, b_deadline = a.until, b.until
+    base = {"op": "extend", "room": room.access.id, "target": "room"}
+    while room.until < room.latest_end:
+        await studio.command(studio.secret, base | {"revision": room.clock_revision})
+    assert (a.until, b.until) == (a_deadline, b_deadline)
+    with reject(409):
+        await studio.command(studio.secret, base | {"revision": room.clock_revision})
+
+    async def add(p):
+        data = base | {"target": "turn", "seat": p.seat, "name": p.name, "revision": room.clock_revision}
+        await studio.command(studio.secret, data)
+
+    for p in (a, b):
+        with reject(409):
+            await add(p)
+    while room.view(None)["seats"][2]["can_extend"]:
+        await add(c)
+    assert c.until == c.seated_at + 1800
+    with reject(409):
+        await add(c)
+
+
 async def test_pass_only_room_reload_and_rotation(studio):
     await studio.command(studio.secret, {"op": "share", "private": True})
     room = studio.room

@@ -40,6 +40,18 @@ Run `.venv/bin/python -m tools.soak --hardware --rounds 12` from a development c
 
 Results go to `.build/soak/soak.json`. Compare the studio's resident memory and open file counts **after** each room closes. This excludes guest RAM and worker processes. Use `ptm_receipts` for read-only result pages and `ptm_pending_returns` for submissions awaiting confirmation. The studio health panel and `./ptm health` expose the same counts.
 
+## Replacing credentials
+
+| Link at risk | Operator action | Effect |
+| --- | --- | --- |
+| Public invitation | `./ptm rotate` | Replaces the invitation, hides the listing and revokes unused passes. |
+| Read-only OBS URL | `./ptm rekey wall` or **Stream view → Replace link** | Disconnects every old OBS source and returns to the grid. Use `./ptm wall` to get the replacement. |
+| Creator URL | `./ptm rekey all` | Replaces the creator and OBS keys, closes the lobby, cancels passes, resets play links, hides the QR card and pauses arrivals. |
+
+After a full reset use `./ptm link` from the trusted host and replace the OBS source. Inspect current players and returns before resuming admissions. The replacement command prints no credentials. Existing seat and queue tickets, submitted games and the private monitoring key remain valid. Remove unwanted players separately. A former credential cannot retrieve the replacements. A reset cannot undo actions already accepted or recover information someone has seen. If the host itself is compromised, isolate it before restoring service.
+
+Run `.venv/bin/python -m tools.operations_test --hardware` to rehearse both resets and the clock controls on loopback. The exercise checks an open note editor, the active player, the queue, the old OBS scene and the replacement studio. It runs in its own disposable studio.
+
 ## If something goes wrong
 
 | Situation | Operator response |
@@ -49,6 +61,6 @@ Results go to `.build/soak/soak.json`. Compare the studio's resident memory and 
 | Occupied game unavailable | Its player can restore the shared start. The studio leaves the occupied seat alone. For a broken source, use Restart. |
 | Storage pressure | Pause joins. Check `./ptm saved`, `./ptm recoveries` and free disk. Preserve important runs. Remove only the copies you deliberately choose to discard. Allow working space in addition to the configured reserve. Other applications and independent studios can consume disk concurrently. |
 | Room cleanup interrupted | Access is revoked first. The studio retries removal when the worker is reachable. Keep the state directory intact and use `./ptm clean` to reconcile abandoned leases after a restart. |
-| Credential disclosed | Reset play links. Remove unwanted seats and waiting entries separately. For an exposed creator or OBS URL, stop and restart the studio. A protected room can be suspended for this purpose. |
+| Credential disclosed | Follow [Replacing credentials](#replacing-credentials) above. |
 
 Keep the studio, worker API, metrics, private archives and OBS listener off the public network. The [viewer proxy](../deploy/Caddyfile) applies a small [request size limit](https://caddyserver.com/docs/caddyfile/directives/request_body), drops cookies and replaces the client address. The application checks the host and origin, rejects compressed inputs, bounds the open sockets and pending handshakes and authenticates the first socket message. Use a dedicated origin and network-level traffic limits appropriate for the stream. Review the [OWASP WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html) for your perimeter. Do not capture authorization headers, socket contents, metrics credentials or private request bodies in proxy logs.
