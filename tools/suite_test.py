@@ -19,7 +19,7 @@ from serve.game import ROOT
 from serve.preview import Preview
 from tools.games_test import pixels
 from tools.prove import ensure, save
-from tools.walkthrough import click, studio
+from tools.walkthrough import action, click, studio
 
 GAME = ROOT / ".build/startrail"
 
@@ -133,6 +133,30 @@ def run(out):
                 admin.locator('[data-do="result-feedback"]').nth(index).click()
                 expect(admin.locator(".resultNote")).to_have_text(f"Private board note {variants[index]}")
                 click(admin, "result-last")
+            action(admin, "result-history-save")
+            admin.wait_for_selector('[data-do="result-history-rerun"]')
+            admin.reload()
+            admin.wait_for_selector('[data-do="share"]:enabled')
+            click(admin, "results")
+            click(admin, "result-history")
+            click(admin, "result-history-open")
+            expect(admin.locator(".resultRow")).to_have_count(count)
+            with admin.expect_download() as download:
+                click(admin, "result-junit")
+            saved = out / "retained.xml"
+            download.value.save_as(saved)
+            ensure(saved.read_bytes() == report.read_bytes(), "Saved JUnit changed")
+            click(admin, "result-history-rerun")
+            expect(admin.locator("#strictPixels")).to_be_checked()
+            click(admin, "result-run")
+            admin.wait_for_selector('[data-do="result-history-save"]', timeout=180000)
+            action(admin, "result-history-save")
+            click(admin, "result-history-compare")
+            expect(admin.locator(".checkDelta")).to_contain_text(
+                f"0 newly failing · 0 fixed · {count} unchanged"
+            )
+            admin.locator('[data-do="result-history-feedback"]').last.click()
+            expect(admin.locator(".resultNote")).to_have_text(f"Private board note {variants[-1]}")
             ensure(initial == pixels(wall) == pixels(admin), "Suite changed the live source")
             for item in (report, archive):
                 data = item.read_bytes()
@@ -151,6 +175,8 @@ def run(out):
             "stop_verified": True,
             "reloaded_while_running": True,
             "matching_junit": True,
+            "retained_junit_identical": True,
+            "unchanged_after_rerun": count,
             "verified_first_and_last_reports": True,
             "unchanged_source": True,
         },

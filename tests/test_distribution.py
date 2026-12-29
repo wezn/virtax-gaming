@@ -5,6 +5,7 @@ import io
 import json
 import platform
 import sys
+import tarfile
 import tomllib
 from copy import deepcopy
 
@@ -15,11 +16,35 @@ from packaging.tags import Tag, sys_tags
 from deploy.launcher import verify
 from serve.game import ROOT
 from tools import wheels
+from tools.upgrade_test import unpack
 
 TAGS = [Tag("cp312", "cp312", "linux_aarch64"), Tag("py3", "none", "any")]
 PAYLOAD = b"locked wheel content"
 SHA = hashlib.sha256(PAYLOAD).hexdigest()
 BASE = "https://files.pythonhosted.org/packages/12/34/aa/"
+
+
+@pytest.mark.parametrize(
+    "name", ["other/installer", "play-this-moment/../escaped", "/absolute", "play-this-moment/link"]
+)
+def test_upgrade_drill_verifies_archive_before_extracting(tmp_path, name):
+    path = tmp_path / "old.tar.gz"
+    with tarfile.open(path, "w:gz") as archive:
+        good = tarfile.TarInfo("play-this-moment/first")
+        archive.addfile(good)
+        entry = tarfile.TarInfo(name)
+        if name.endswith("/link"):
+            entry.type = tarfile.SYMTYPE
+            entry.linkname = "first"
+        archive.addfile(entry)
+    target = tmp_path / "stage"
+    with pytest.raises(ValueError, match="checksum"):
+        unpack(path, SHA, target)
+    with pytest.raises(ValueError, match="Unexpected file"):
+        unpack(path, hashlib.sha256(path.read_bytes()).hexdigest(), target)
+    assert not target.exists()
+
+
 NATIVE = "example-1.0-cp312-cp312-linux_aarch64.whl"
 PORTABLE = "example-1.0-py3-none-any.whl"
 SPEC = {

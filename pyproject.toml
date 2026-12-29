@@ -1,6 +1,6 @@
 [project]
 name = "play-this-moment"
-version = "0.4.0"
+version = "0.5.0"
 description = "Fork a running Virtax game, play it in a browser and return a test."
 requires-python = ">=3.12,<3.14"
 dependencies = [

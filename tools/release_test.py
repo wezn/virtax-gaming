@@ -77,7 +77,7 @@ def return_and_restore(opener, cli, path, port, viewer, invitation):
     return report, record
 
 
-def saved_check(opener, cli, path, port, record, selected):
+def saved_check(opener, cli, path, port, record, selected, *, retain=False):
     key = urlsplit(run(cli, "link")).fragment
     state = json.loads(run(cli, "status"))
     check = post(
@@ -97,8 +97,48 @@ def saved_check(opener, cli, path, port, record, selected):
     ensure(check in run(cli, "history"), "No private test history")
     run(cli, "export-check", check, path / "installed.xml")
     run(cli, "export-check", check, path / "installed.xml", expect=2)
-    run(cli, "forget-check", check)
-    ensure(not run(cli, "history"), "Retained deleted report")
+    if not retain:
+        run(cli, "forget-check", check)
+        ensure(not run(cli, "history"), "Retained deleted report")
+    return check
+
+
+def prepare_profile(source, path, hardware):
+    port, viewer = port_pair()
+    config = path / "config.toml"
+    settings = (source / "deploy/studio.toml").read_text()
+    for name, value in {
+        "port": port,
+        "viewer_port": viewer,
+        "backend": "gpu" if hardware else "preview",
+        "seats": 2,
+        "ready_seconds": 30,
+        "game": "neon-quay",
+        "worker_home": str(HOME),
+        "mesa_dir": str(STAGE),
+    }.items():
+        line = f"{name} = {json.dumps(value)}"
+        settings = re.sub(rf"^{name} = .*", lambda _, line=line: line, settings, flags=re.M)
+    config.write_text(settings)
+    return config, settings, port, viewer
+
+
+def wait_ready(opener, proc, state, port, viewer, previous=None):
+    deadline = time.monotonic() + 180
+    private = state / f"studio-{port}.key"
+    while time.monotonic() < deadline:
+        if proc and proc.poll() is not None:
+            raise RuntimeError("Studio failed. Check the rehearsal log.")
+        try:
+            current = private.read_bytes()
+            if current and current != previous:
+                with opener.open(f"http://127.0.0.1:{viewer}/ready", timeout=2) as response:
+                    if json.load(response)["ready"]:
+                        return current
+        except OSError:
+            pass
+        time.sleep(0.1)
+    raise TimeoutError("Studio did not become ready")
 
 
 def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CACHE, download=True):
@@ -143,22 +183,7 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
                 f"Broken offline link in {document.name}: {link}",
             )
             local_links += 1
-    port, viewer = port_pair()
-    config = path / "config.toml"
-    settings = (source / "deploy/studio.toml").read_text()
-    for name, value in {
-        "port": port,
-        "viewer_port": viewer,
-        "backend": "gpu" if hardware else "preview",
-        "seats": 2,
-        "ready_seconds": 30,
-        "game": "neon-quay",
-        "worker_home": str(HOME),
-        "mesa_dir": str(STAGE),
-    }.items():
-        line = f"{name} = {json.dumps(value)}"
-        settings = re.sub(rf"^{name} = .*", lambda _, line=line: line, settings, flags=re.M)
-    config.write_text(settings)
+    config, settings, port, viewer = prepare_profile(source, path, hardware)
     install = ["/usr/bin/python3", source / "deploy/install.py", "--root", root, "--offline"]
     if with_wheels:
         install = ["env", f"XDG_CACHE_HOME={path}/empty-cache", *install]
@@ -258,23 +283,6 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
     }
     opener = build_opener(ProxyHandler({}))
 
-    def wait_ready(previous=None):
-        deadline = time.monotonic() + 180
-        private = state / f"studio-{port}.key"
-        while time.monotonic() < deadline:
-            if proc and proc.poll() is not None:
-                raise RuntimeError("Studio failed. Check the rehearsal log.")
-            try:
-                current = private.read_bytes()
-                if current and current != previous:
-                    with opener.open(f"http://127.0.0.1:{viewer}/ready", timeout=2) as response:
-                        if json.load(response)["ready"]:
-                            return current
-            except OSError:
-                pass
-            time.sleep(0.1)
-        raise TimeoutError("Studio did not become ready")
-
     proc = None
     with (path / "studio.log").open("w") as log:
         try:
@@ -303,7 +311,7 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
                 )
             else:
                 proc = subprocess.Popen([cli, "start"], stdout=log, stderr=subprocess.STDOUT)
-            creator = wait_ready()
+            creator = wait_ready(opener, proc, state, port, viewer)
             result["startup_ms"] = milliseconds(start)
             ensure(json.loads(run(cli, "health"))["ready"], "Startup failed")
             result["viewer_check"] = json.loads(run(cli, "check-viewer"))
@@ -347,7 +355,7 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
             run(cli, "rekey", "wall")
             ensure(run(cli, "wall") != wall, "OBS rotation failed")
             run(cli, "rekey", "all")
-            creator = wait_ready(creator)
+            creator = wait_ready(opener, proc, state, port, viewer, creator)
             rotated = json.loads(run(cli, "status"))["room"]
             ensure(
                 rotated["access"]["paused"] and rotated["start"] == room["start"],
@@ -364,7 +372,7 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
             if systemd:
                 start = time.monotonic()
                 run("systemctl", "--user", "kill", "--kill-whom=main", "--signal=SIGKILL", unit)
-                wait_ready(creator)
+                wait_ready(opener, proc, state, port, viewer, creator)
                 result["restart_ms"] = milliseconds(start)
                 ensure(
                     run("systemctl", "--user", "show", unit, "-p", "NRestarts", "--value") == "1",

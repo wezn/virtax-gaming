@@ -19,6 +19,8 @@ See the [measured results](evidence/README.md), [runbook](setup.md) and [archite
 
 ## Which games fit
 
+**Signal Cove** is the standalone starter for game developers. It implements the four game hooks in one source file. Its three controls operate the lighthouses in a five-move puzzle. The generator also provides the runtime, a build recipe and a recorded test. [Start a project](../sdk/README.md#start-a-project) to develop it outside the studio checkout.
+
 **Neon Quay** shows how to connect a specific bug to a portable test. The water simulation is on the GPU. A different tide can change the dash outcome. This game includes a deterministic setup sequence, an assertion about gate crossing and a compatible native patch. It produces a small regression file.
 
 **Startrail** shows what the reusable [game kit](../sdk/README.md) does without a special-purpose regression runner. A new GPU game gets a random board. The creator can replay a four-button route from the original board or take over the returned game. It has no save or load function. A move list alone omits the board, so persistent review keeps the two Virtax archives.

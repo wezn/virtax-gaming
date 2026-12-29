@@ -2,9 +2,9 @@
 
 ## Project work
 
-Play This Moment includes the application, games, art, controls and [native game kit](../sdk/README.md). In the source checkout, `game/art.py` draws Neon Quay’s atlas with Pillow. The game renders its harbor and tide with OpenGL. [Startrail](../examples/startrail/game.c) draws the board with [its own shader](../examples/startrail/board.frag). Both games use zlib to check which frame has reached the virtual monitor.
+Play This Moment includes the application, games, art, controls and [native game kit](../sdk/README.md). In the source checkout, `game/art.py` draws Neon Quay’s atlas with Pillow. The game renders its harbor and tide with OpenGL. [Startrail](../examples/startrail/game.c) draws the board with [its own shader](../examples/startrail/board.frag). The [Signal Cove starter](../examples/signal-cove/game.c) uses a [procedural lighthouse scene](../examples/signal-cove/board.frag). All three games use zlib to check which frame has reached the virtual monitor.
 
-The silent walkthrough in the source checkout uses browser footage of these games, captions and diagrams assembled by `tools/capture.py` and `tools/film.py`. The video and production tools stay in the checkout so the runtime package remains small.
+The silent walkthrough in the source checkout uses browser footage of Neon Quay and Startrail, captions and diagrams assembled by `tools/capture.py` and `tools/film.py`. The video and production tools stay in the checkout so the runtime package remains small.
 
 ## Virtualization and system software
 

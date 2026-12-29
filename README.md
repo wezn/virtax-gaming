@@ -140,7 +140,7 @@ In a [32-round GPU rehearsal](docs/evidence/README.md#stream-rehearsal) the stud
 
 ## What we built during the Virtax holiday hackathon
 
-- **This repository, 28–29 December 2026.** The application, room and queue service, capability gateway, browser studio, read-only stream view, both original games and artwork, game kit, private archive library, regression runner, tests and recordings.
+- **This repository, 28–29 December 2026.** The application, room and queue service, capability gateway, browser studio, read-only stream view, three original games and their artwork, game kit, private archive library, regression runner, tests and recordings.
 - **Our worker extension, 26 December 2026.** The [separate ARM64/GPU fork](https://github.com/wezn/virtax-arm64/compare/ead3836fb93e17db9a0b2ba5b8d986d5e0d5b7b4...4790010a339853b9d7a2ed148396d0b271344266) provides the local worker, GPU backend, virtio-gpu display, VirGL restore and VM archives. This application uses its installed interfaces. The games use OpenGL. They do not require game-specific CUDA calls.
 - **Prior and third-party work.** [Upstream Virtax](https://github.com/boxd-sh/virtax/tree/ead3836fb93e17db9a0b2ba5b8d986d5e0d5b7b4), Linux/KVM, Mesa, VirGL, NVIDIA’s driver, Ubuntu and the other dependencies retain their respective terms. See [credits](docs/credits.md).
 

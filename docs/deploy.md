@@ -108,6 +108,18 @@ Check `"$APP/ptm" recoveries` before changing versions. Finish any **expired, aw
 
 An interrupted installer may leave an incomplete inactive directory. Preserve the current and previous releases. If verification fails on retry, inspect the exact inactive directory in `$APP/releases` and move it aside before reinstalling. Never remove the shared state directory to retry an install.
 
+### Test with a previous release
+
+Keep the previous offline archive and its trusted digest. On a matching development host with the new release's wheels already cached, exercise the actual version change in an isolated installation. This starts and stops four private studios on temporary ports. It does not switch the installed service.
+
+```sh
+.venv/bin/python -m tools.upgrade_test "$PREVIOUS_ARCHIVE" --sha256 "$TRUSTED_SHA256" --hardware
+```
+
+The test uses the previous installer, stages a build, returns a game, backs up results, installs the current checkout, rolls back and upgrades again. It verifies that saved test data, exported ZIP and JUnit files, settings and monitoring credentials survive. On hardware it also checks a protected room in each direction, extracts feedback from the older record, verifies a saved VM pair and reopens a named start after reactivation. See `.build/upgrade-test/upgrade.json` for the result. Omit `--hardware` for software rehearsal without protected rooms or VM archives.
+
+This drill targets the 0.4.0 to 0.5.0 upgrade. The older studio cannot use a 0.5.0 named start or test report. Leave those files in place and manage them after returning to the newer release. A previously saved ZIP or JUnit export stays readable separately. Complete any pending final save before switching releases.
+
 ## Rehearse a failure
 
 Run `.venv/bin/python -m tools.release_test --with-wheels --systemd --hardware` from the development checkout. The rehearsal installs into a private directory with an empty package cache, rejects a modified wheel, a changed document and a bad configuration, upgrades and rolls back. It joins the game as a player, sends a return, restores its results from backup and compares the exported tests. It then kills the disposable service process and checks that the supervisor recovers the shared game, submitted frame and private note with fresh credentials. It removes its test installation on success.
