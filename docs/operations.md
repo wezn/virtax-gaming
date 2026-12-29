@@ -11,6 +11,7 @@ Use the [backup and restore procedure](backup.md) for long-term saved games and 
 | `GET /health` | Both listeners | Process is responding. Use for liveness only. |
 | `GET /ready` | Both listeners | HTTP 200 when ready and 503 when startup, drain, a worker failure, a broken source or resource pressure prevents play. A full queue is normal. |
 | `GET /api/ops` | Local, creator credential | Cached worker health and recent operations. Equivalent to `./ptm health`. |
+| `POST /api/check-viewer` | Local, creator credential | Run one anonymous check of the configured viewer site. Accepts an empty JSON object only. |
 | `GET /metrics` | Local, monitoring or creator credential | Prometheus text. `./ptm metrics` uses the local creator key. |
 
 For continuous scraping use a separate key. Create it once in an owned directory outside the checkout. Set `PTM_STATE_DIR` as in [Saved runs and upgrades](setup.md#saved-runs-and-upgrades).
@@ -56,9 +57,13 @@ Exercise the browser retry with `.venv/bin/python -m tools.collection_test --har
 
 ## Check the viewer site
 
+In **Studio health**, choose **Check viewer site**. With HTTPS configured, you can also check from the play link or lobby dialog. The button uses the host's certificate trust and the configured viewer address. It never asks for an invite. Only one check runs at a time, with up to three checks per 30 seconds from the studio UI. A local pass only verifies a rehearsal on this computer.
+
 Run `./ptm check-viewer --require-https` on the studio host after startup and before sharing a link. For a rehearsal with a separate loopback viewer port, omit `--require-https`. For a private certificate authority, pass its trusted CA bundle with `--ca-file FILE`. The command uses the running studio's configured address. It sends no credentials or cookies to the viewer site, takes no seat and rejects redirects.
 
-The check compares a public instance ID returned by the two health probes, reads readiness, checks the player page and its response headers, expects private routes to return 404 and confirms the WebSocket opens and rejects an anonymous message. It prints JSON and exits 0 when ready, 1 when the site works but the studio is unavailable and 2 on a configuration or transport failure. Keep the `X-PTM-Instance` header intact on `/health`. It grants no access and rotates at startup.
+Both checks compare a public instance ID returned by the two health probes and read readiness. They verify the player and lobby pages, their response headers and the bytes of the studio's scripts and styles. They expect private routes to return 404 and confirm the WebSocket opens and rejects an anonymous message. If a file differs, purge stale caches and disable page injection or asset rewriting on the viewer origin.
+
+The CLI prints JSON and exits 0 when ready, 1 when the site works but the studio is unavailable and 2 on a configuration or transport failure. Keep the `X-PTM-Instance` header intact on `/health`. It grants no access and rotates at startup.
 
 This checks connectivity from the host. Before inviting chat, also use an actual pass from the intended viewer network. A host-side probe cannot confirm another network's DNS, firewall, bandwidth or device behavior.
 

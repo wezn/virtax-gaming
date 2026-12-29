@@ -31,11 +31,22 @@ def port_pair():
 
 @contextlib.contextmanager
 def studio(
-    logfile, preview, *, fast=False, game=None, review=None, viewer_url=None, options=(), state_dir=None
+    logfile,
+    preview,
+    *,
+    fast=False,
+    game=None,
+    review=None,
+    viewer_url=None,
+    options=(),
+    state_dir=None,
+    ca_file=None,
 ):
     port, viewer = port_pair()
     private = keyfile(port)
     env = os.environ.copy()
+    if ca_file:
+        env["SSL_CERT_FILE"] = str(ca_file)
     if state_dir:
         private = state_dir.resolve() / private.name
         env["PTM_STATE_DIR"] = str(state_dir.resolve())

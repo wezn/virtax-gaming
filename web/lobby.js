@@ -1,5 +1,6 @@
 import { blank, cmd, dialogHTML, escapeHTML as e, i } from './views.js'
 import { tab } from './tab.js'
+import { viewerCheck } from './operations.js'
 
 export function lobbyControls(s, maskedLink) {
   const { lobby, room } = s
@@ -26,6 +27,7 @@ export function lobbyControls(s, maskedLink) {
     `<div data-lobby>
     <p>Pin this link for multiple rounds. Each new room starts hidden.</p>
     ${maskedLink('Lobby link', url)}
+    ${viewerCheck(s.viewer_url, true)}
     ${s.viewer_url.startsWith('https://') ? '' : '<p class="hint">This link works on this computer. Configure an HTTPS viewer origin before inviting chat.</p>'}
     <div class="lobbyChoice">
       <strong class="line">${i(lobby.listed ? 'group' : 'lock', 17)}${lobby.listed ? 'Listed in the lobby' : 'No round listed'}</strong>

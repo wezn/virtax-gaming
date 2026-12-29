@@ -127,7 +127,9 @@ def exercise(caddy, *, hardware=False, constrained=False):
             )
         )
         with (
-            studio(base / "game.log", not hardware, viewer_url=url, options=("--max-per-ip", "1")) as (
+            studio(
+                base / "game.log", not hardware, viewer_url=url, options=("--max-per-ip", "1"), ca_file=cert
+            ) as (
                 cli,
                 viewer,
             ),
@@ -175,6 +177,12 @@ def exercise(caddy, *, hardware=False, constrained=False):
                             action(owner, "share")
                             invite = owner.locator("#invite").input_value()
                             ensure(invite.startswith(url + "/play#"), "Wrong invitation origin")
+                            click(owner, "check-viewer")
+                            expect(owner.locator(".viewerCheck [role=status]")).to_contain_text(
+                                "passed from this host", timeout=38000
+                            )
+                            ensure(json.loads(cli("status"))["room"]["joined"] == 0, "Probe took a seat")
+                            report["studio_viewer_check"] = True
                             invite = scan_card(browser, cli, owner, invite, report)
                             # The cert here is generated for this loopback-only test.
                             ctx = browser.new_context(
@@ -201,7 +209,7 @@ def exercise(caddy, *, hardware=False, constrained=False):
                                 ensure(
                                     ctx.request.get(url + path).status == 404, "Private route was reachable"
                                 )
-                            for path in ("/api/rekey", "/api/stop", "/api/suspend"):
+                            for path in ("/api/rekey", "/api/stop", "/api/suspend", "/api/check-viewer"):
                                 ensure(
                                     ctx.request.post(url + path, data={}).status == 404,
                                     "Private control was reachable",

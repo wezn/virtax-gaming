@@ -257,6 +257,22 @@ button.engine:hover {
 .healthPanel dl {
   margin: 16px 0 0;
 }
+.viewerCheck {
+  margin-top: 10px;
+}
+.viewerCheck .hint {
+  margin: 3px 0 12px;
+  overflow-wrap: anywhere;
+}
+.viewerCheck .hint:empty {
+  display: none;
+}
+.viewerCheck .hint.attention {
+  color: #ffcb8c;
+}
+.viewerCheck .hint.positive {
+  color: var(--accent);
+}
 .gameChoices {
   display: grid;
   gap: 10px;

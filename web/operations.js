@@ -39,7 +39,40 @@ const eventNames = {
   'seat restored': 'Seat restored',
 }
 
-export function healthPanel(status) {
+export function viewerCheck(origin, compact = false) {
+  if (!origin) return ''
+  const remote = origin.startsWith('https://')
+  if (compact && !remote) return ''
+  return `<div class="viewerCheck">
+    ${cmd('check-viewer', 'Check viewer site', 'external', 'textButton')}
+    <p class="hint" role="status">${compact ? '' : remote ? 'Test HTTPS and live play from this host without taking a seat.' : 'Local rehearsal only. Remote play requires an HTTPS viewer address.'}</p>
+  </div>`
+}
+
+export async function runViewerCheck(button, check) {
+  const status = button.closest('.viewerCheck').querySelector('[role="status"]')
+  button.disabled = true
+  status.className = 'hint'
+  status.textContent = 'Checking the player page, lobby and live connection…'
+  try {
+    const result = await check()
+    const local = result.transport === 'loopback'
+    const detail = !result.ready
+      ? 'The viewer site responds, but the studio is unavailable. Check Studio health.'
+      : local
+        ? 'Local check passed. Remote play requires an HTTPS viewer address.'
+        : 'HTTPS, player page, lobby and live connection passed from this host. Try a phone on mobile data before going live.'
+    status.classList.add(result.ready && !local ? 'positive' : 'attention')
+    status.textContent = detail + ' Checked at ' + new Date().toLocaleTimeString() + '.'
+  } catch (error) {
+    status.classList.add('attention')
+    status.textContent = error.message
+  } finally {
+    button.disabled = false
+  }
+}
+
+export function healthPanel(status, origin) {
   const rows = [
     ['Backend', status.engine],
     [
@@ -80,6 +113,7 @@ export function healthPanel(status) {
     `<div class="healthPanel">
       <strong class="line ${status.ready ? 'positive' : 'attention'}">${i(status.ready ? 'check' : 'info', 18)}${e(status.reason || 'Ready to play')}</strong>
       ${status.sizing_warning ? `<p class="attention">${e(status.sizing_warning)}. Free memory or disk before sharing.</p>` : ''}
+      ${viewerCheck(origin)}
       <dl>${rows.map(([key, value]) => `<div><dt>${key}</dt><dd>${e(value)}</dd></div>`).join('')}</dl>
       ${events ? `<h3>Recent activity</h3><ul>${events}</ul>` : ''}
     </div>`,

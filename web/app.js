@@ -13,7 +13,7 @@ import {
 } from './views.js'
 import { confirmAccess, roomControls } from './access.js'
 import { libraryList, libraryRows, savedDetail, forgetConfirm, saveStartDialog } from './library.js'
-import { healthPanel } from './operations.js'
+import { healthPanel, runViewerCheck, viewerCheck } from './operations.js'
 import { chooseGame, gameDetails } from './games.js'
 import { checkProgress } from './checks.js'
 import { confirmEnd, discardHeld, liveResults, resultsController } from './results.js'
@@ -547,7 +547,7 @@ async function api(path, token, data) {
   const start = performance.now()
   const startedAt = Date.now()
   const command = path === '/api/action'
-  const timeout = command ? actionTimeout(data.op) : 12000
+  const timeout = command ? actionTimeout(data.op) : path === '/api/check-viewer' ? 35000 : 12000
   const opts = {
     method: data ? 'POST' : 'GET',
     headers: headers(token),
@@ -577,7 +577,7 @@ async function api(path, token, data) {
       return await send()
     } catch (error) {
       if (error.status && ![200, 502, 504].includes(error.status)) throw error
-      if (!attempt && path !== '/api/rekey' && !finished) {
+      if (!attempt && !['/api/rekey', '/api/check-viewer'].includes(path) && !finished) {
         await new Promise((resolve) => setTimeout(resolve, 350))
         // Completed actions are remembered for 120 s. A sleeping tab can
         // resume much later, even with a paused performance clock.
@@ -609,6 +609,7 @@ function link() {
       `<p data-link>${state.capacity} private ${state.capacity === 1 ? 'copy starts' : 'copies start'} at tick ${state.room.tick}. Anyone with the link can play. ${state.room.queue_limit ? 'Extra viewers join a queue.' : 'There is no waiting list.'}</p>
      ${maskedLink('Player link', url)}
      <p class="hint">${local ? 'This link works on this computer. To invite remote viewers, configure the viewer port and HTTPS origin.' : 'Share this link in chat. Ending the room revokes it for everyone.'}</p>
+     ${viewerCheck(state.viewer_url, true)}
      <div class="cardPrompt">${cmd('lobby', state.lobby?.listed ? 'Listed in lobby' : 'Stream lobby', 'group', 'sub')}
      <p class="hint">Use one pinned link for multiple rounds.</p></div>
      ${
@@ -910,7 +911,9 @@ async function act(op, button) {
     }
     return
   }
-  if (op === 'health' && studio) return modal(healthPanel(await api('/api/ops', ticket)))
+  if (op === 'health' && studio) return modal(healthPanel(await api('/api/ops', ticket), state.viewer_url))
+  if (op === 'check-viewer' && studio)
+    return runViewerCheck(button, () => api('/api/check-viewer', ticket, {}))
   if (
     studio &&
     (op.startsWith('result-') ||

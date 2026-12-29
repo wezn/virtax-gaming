@@ -81,6 +81,8 @@ class Gateway:
         self.handshake_limit = max(20, population)
         self.socket_limit = max(48, population * 3 + 8)
         self.arrivals = Window(max(50, population * 2), 10)
+        self.viewer_checks = Window(3, 30)
+        self.checking_viewer = False
         self.lobby_views = Window(500, 2)
         self.lobby_frames = Window(100, 2)
         self.app = web.Application(
@@ -131,6 +133,7 @@ class Gateway:
                     web.get("/api/history/{key}", self.saved_checks),
                     web.get("/api/history/{key}/junit", self.saved_junit),
                     web.get("/api/ops", self.summary),
+                    web.post("/api/check-viewer", self.check_viewer),
                     web.get("/metrics", self.metrics),
                     web.post("/api/stop", self.halt),
                     web.post("/api/suspend", self.halt),
@@ -207,6 +210,28 @@ class Gateway:
         if self.auth(bearer(req)) is not None:
             raise Refused("Creator access required.", 403)
         return web.json_response(self.ops.summary())
+
+    async def check_viewer(self, req):
+        token = bearer(req)
+        if not secret_equal(token, self.studio.secret):
+            raise Refused("Creator access required.", 403)
+        if req.query_string or await payload(req):
+            raise Refused("Use the configured viewer site.", 400)
+        if self.ops.draining or not secret_equal(token, self.studio.secret):
+            raise Refused("Studio access changed.", 403)
+        if self.checking_viewer:
+            raise Refused("A viewer site check is already running.")
+        self.viewer_checks.check()
+        self.checking_viewer = True
+        try:
+            report = await viewer.check(self.viewer_url, self.studio.instance)
+        except viewer.ViewerProblem as exc:
+            raise Refused(str(exc), 422) from exc
+        except (ValueError, OSError) as exc:
+            raise Refused("Check the viewer address and local certificate trust.", 422) from exc
+        finally:
+            self.checking_viewer = False
+        return web.json_response(report)
 
     async def metrics(self, req):
         token = bearer(req)

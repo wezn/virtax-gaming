@@ -72,6 +72,8 @@ def exercise(browser, engine, out, axe=None):
         admin.keyboard.press("Escape")
         click(admin, "health")
         admin.wait_for_selector(".healthPanel")
+        click(admin, "check-viewer")
+        expect(admin.locator(".viewerCheck [role=status]")).to_contain_text("Local check passed")
         audit(admin, "health", small=True)
         admin.keyboard.press("Escape")
         expect(admin.locator("dialog")).not_to_be_visible()
