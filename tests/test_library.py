@@ -5,7 +5,8 @@ import json
 
 import pytest
 
-from serve import library, virtax
+from serve import library, storage, virtax
+from serve.room import Refused
 
 
 async def test_atomic_saves_and_deletion(studio, room, monkeypatch, tmp_path):
@@ -21,10 +22,11 @@ async def test_atomic_saves_and_deletion(studio, room, monkeypatch, tmp_path):
         def __init__(self):
             self.fault = True
 
-        async def write_archive(self, point, path):
+        async def write_archive(self, point, path, **limits):
             path.write_bytes(b"payload")
             if self.fault and point is r.point:
                 raise OSError("full")
+            return library.digest(path)
 
         async def load_archive(self, path):
             assert path.read_bytes() == b"payload"
@@ -41,6 +43,36 @@ async def test_atomic_saves_and_deletion(studio, room, monkeypatch, tmp_path):
     await studio.command(studio.secret, {"op": "dismiss", "id": r.id})
     assert r.id not in room.reports and r.point.name not in studio.engine.points
     saved = library.Archive.read(r.id)
+    assert saved.verify()
+    with library.open_saved(r.id):
+        with pytest.raises(storage.InUse):
+            library.forget(r.id)
+        with pytest.raises(storage.InUse):
+            library.classify(r.id, "fixed", "New label")
+    library.classify(r.id, "investigating", "Run with a bypass")
+    current = library.Archive.read(r.id)
+    assert current.verify()
+    record = library.catalogue()["runs"][0]
+    assert record["status"] == "investigating" and record["label"] == "Run with a bypass"
+    assert all(field not in record for field in ("start", "run", "archives", "metadata_sha256"))
+    with pytest.raises(Refused):
+        library.manage("forget-save", {"id": r.id, "confirm": "stale"})
+    for part in ("start.vxpt", "run.vxpt"):
+        path = saved.path / part
+        path.write_bytes(b"altered")
+        with pytest.raises(ValueError, match="checksum"):
+            current.verify()
+        path.write_bytes(b"payload")
+    manifest = saved.path / "run.json"
+    manifest.write_text(json.dumps(current.meta | {"note": "changed"}))
+    assert library.catalogue()["unreadable"] == [r.id]
+    with pytest.raises(ValueError, match="checksum"):
+        library.Archive.read(r.id)
+    legacy = saved.meta | {"format": library.LEGACY}
+    del legacy["archives"], legacy["metadata_sha256"]
+    manifest.write_text(json.dumps(legacy))
+    assert library.Archive.read(r.id).verify() is False
+    manifest.write_text(json.dumps(current.meta))
     assert saved.bundle() is None
     assert (await saved.point(recorder, "run")).first == r.point.first
     assert (await saved.point(recorder, "start")).commands == room.point.commands
@@ -55,6 +87,41 @@ async def test_atomic_saves_and_deletion(studio, room, monkeypatch, tmp_path):
     additional.unlink()
     library.forget(r.id)
     assert not list(tmp_path.iterdir())
+
+
+async def test_storage_budget_preserves_live_run(studio, room, monkeypatch, tmp_path):
+    monkeypatch.setattr(library, "LIBRARY", tmp_path)
+    p = room.admit(room.invite, None)
+    await studio.command(p.ticket, {"op": "dash", "power": 75})
+    await studio.command(p.ticket, {"op": "report"})
+    report = room.reports[p.reported]
+    monkeypatch.setattr(library, "usage", lambda: {"available": 0})
+    with pytest.raises(library.StorageFull):
+        await library.keep(studio.engine, room, report)
+    assert not list(tmp_path.iterdir())
+    assert report.point.name in studio.engine.points
+    with storage.locked_dir(tmp_path), pytest.raises(storage.InUse):
+        await library.keep(studio.engine, room, report)
+
+
+def test_configured_storage_requires_private_directories(tmp_path, monkeypatch):
+    owned = tmp_path / "app"
+    owned.mkdir(mode=0o700)
+    assert storage.directory(owned) == owned
+    elsewhere = tmp_path / "redirect"
+    elsewhere.symlink_to(owned)
+    monkeypatch.setattr(library, "LIBRARY", elsewhere)
+    with pytest.raises(ValueError):
+        library.folder("a" * 10)
+    with pytest.raises(ValueError):
+        library.reap_incomplete()
+    owned.chmod(0o755)
+    with pytest.raises(ValueError, match="0700"):
+        storage.directory(owned)
+    assert owned.stat().st_mode & 0o777 == 0o755
+    monkeypatch.setenv("PTM_LIBRARY_GIB", "0")
+    with pytest.raises(ValueError):
+        storage.gib_setting("PTM_LIBRARY_GIB", 64)
 
 
 @pytest.mark.parametrize("key", ["", None, "../anything", "0" * 9, "a" * 11, "fffffffffg"])

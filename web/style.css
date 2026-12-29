@@ -1103,6 +1103,110 @@ dialog h2 {
   font-size: 12.5px;
   margin-top: 13px;
 }
+#library {
+  min-height: 36px;
+  color: var(--ink);
+}
+.storage {
+  padding: 14px;
+  background: #20212a;
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+}
+.storage progress {
+  width: 100%;
+  height: 7px;
+  background: #414353;
+  accent-color: var(--accent);
+}
+.storage .hint,
+.savedDetail .hint {
+  margin-top: 6px;
+}
+#savedSearch,
+.savedDetail input,
+.savedDetail select {
+  display: block;
+  padding: 10px;
+  color: var(--ink);
+  width: 100%;
+  border: 1px solid #40424f;
+  border-radius: 9px;
+  background: #101118;
+  min-width: 0;
+  font: inherit;
+  font-size: 16px;
+}
+#savedSearch {
+  margin-top: 18px;
+}
+.savedDetail select {
+  font-size: 14px;
+  height: 42px;
+}
+.savedDetail .btn {
+  flex: none;
+}
+.savedDetail .line {
+  flex-wrap: wrap;
+}
+.savedDetail select {
+  flex: 1 1 115px;
+}
+.savedDetail .quote {
+  margin: 14px 0;
+  overflow-wrap: anywhere;
+}
+.savedDetail strong {
+  overflow-wrap: anywhere;
+}
+.fileActions {
+  margin-top: 12px;
+}
+.savedRow {
+  padding: 16px 0;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  color: var(--ink);
+}
+.savedRow strong {
+  overflow-wrap: anywhere;
+}
+.savedRow .tag {
+  margin-left: auto;
+  flex: none;
+}
+.savedRow + .savedRow {
+  border-top: 1px solid var(--line);
+}
+.savedRow:hover {
+  color: var(--accent);
+}
+.savedRow p {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 4px;
+}
+@media (max-width: 740px) {
+  #library span {
+    display: none;
+  }
+  #library {
+    width: 33px;
+    justify-content: center;
+  }
+}
+@media (max-width: 430px) {
+  .savedRow .ico {
+    display: none;
+  }
+  .nav:has(#library:not([hidden])) #hardware {
+    display: none;
+  }
+}
 .facts dt {
   flex: none;
 }

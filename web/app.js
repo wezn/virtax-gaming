@@ -11,6 +11,7 @@ import {
   loading,
 } from './views.js'
 import { confirmAccess, roomControls } from './access.js'
+import { libraryList, libraryRows, savedDetail, forgetConfirm } from './library.js'
 
 const $ = (selector) => document.querySelector(selector)
 const main = $('#main'),
@@ -41,6 +42,7 @@ const invitation = (token = state.room.invite) => `${state.viewer_url || locatio
 const headers = (token) => ({ Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' })
 
 $('#shortcuts').innerHTML = i('key', 20)
+$('#library').innerHTML = i('layers', 17) + '<span>Saved runs</span>'
 $('#place').textContent = playing ? 'Playtest' : 'Studio'
 if (broadcast) document.body.classList.add('broadcast')
 if (location.hash) {
@@ -99,10 +101,10 @@ function render(s) {
   state = s
   if (playing && s.room?.reported) sessionStorage.removeItem('ptm.draft')
   if (playing && popup.open) updateReportForm()
-  if (!before && s.game) {
-    document.title = s.game.title + ' · Play This Moment'
-    defaultPrompt = s.game.challenge
-    promptKey = 'ptm.prompt.' + s.game.title
+  if (!before || before.game?.title !== s.game?.title || before.archived !== s.archived) {
+    document.title = (s.game?.title || 'Neon Quay') + ' · Play This Moment'
+    defaultPrompt = s.game?.challenge || 'I fixed the gate. Can you still dash through it?'
+    promptKey = s.game ? 'ptm.prompt.' + s.game.title : 'ptm.prompt'
     prompt = sessionStorage.getItem(promptKey) || defaultPrompt
   }
   if (before?.room && !s.room && popup.open) popup.close()
@@ -146,7 +148,7 @@ function render(s) {
     } else if ($('#modal [data-link]') && (s.room.invite !== before.room.invite || s.room.access.paused))
       popup.close()
   }
-  if (s.room?.prompt && studio) prompt = s.room.prompt
+  if (s.room?.prompt && studio && !s.archived) prompt = s.room.prompt
   if (playing && s.room) {
     const game = s.game?.title || 'Neon Quay'
     document.title = s.room.reported
@@ -168,12 +170,17 @@ function render(s) {
     compare
   if (fingerprint === next) return
   fingerprint = next
+  $('#library').hidden = !(studio && s.hardware && !s.archived && s.stage === 'ready')
+  $('#library').disabled = !!s.busy
   if (!before || before.hardware !== s.hardware) {
     $('#hardware').innerHTML = `<span class="engine ${s.hardware ? 'gpu' : ''}" title="${e(s.engine)}">
         ${i(s.hardware ? 'chip' : 'screen', 16)}${s.hardware ? 'Virtax GPU' : 'Software replay'}</span>`
   }
   let html
   if (s.stage === 'error') html = blank('Startup failed', s.error)
+  else if (s.busy === 'open-save') html = loading('reopen')
+  else if (s.busy === 'close-save')
+    html = blank('Closing the review', 'Returning to your original game.', true)
   else if (s.stage !== 'ready') html = loading(s.stage, s.hardware, s.game?.title || 'Neon Quay')
   else html = broadcast ? wall(s) : playing ? player(s, power) : creator(s, prompt, power, compare)
   const active = main.contains(document.activeElement) && document.activeElement
@@ -383,6 +390,49 @@ async function manage(action, button) {
   }
 }
 
+let library,
+  search = ''
+async function savedRuns(op, id) {
+  if (retry || !studio || pending) return
+  if (op === 'library' || op === 'saved-list') {
+    if (op === 'library') search = ''
+    library = await api('/api/library', ticket)
+    return modal(libraryList(library, search))
+  }
+  const run = library?.runs.find((r) => r.id === id)
+  if (!run) throw Error('This saved run is no longer available.')
+  if (op === 'saved-detail') return modal(savedDetail(run, !!state.room))
+  if (op === 'forget-confirm') return modal(forgetConfirm(run))
+  const data = { op, id }
+  if (op === 'forget-save') data.confirm = id
+  if (op === 'classify') Object.assign(data, { status: $('#runStatus').value, label: $('#runLabel').value })
+  pending = op
+  try {
+    if (op === 'verify-save')
+      modal(
+        dialogHTML(
+          'Verifying files',
+          '<p role="status">Reading both private archives and checking their contents.</p>',
+        ),
+      )
+    if (op === 'open-save') popup.close()
+    await api('/api/action', ticket, data)
+    if (op === 'open-save' || !popup.open) return
+    library = await api('/api/library', ticket)
+    const updated = library.runs.find((r) => r.id === id)
+    if (!updated) return modal(libraryList(library, search))
+    return modal(
+      savedDetail(
+        updated,
+        !!state.room,
+        op === 'verify-save' ? 'Both file checksums match.' : 'Details saved.',
+      ),
+    )
+  } finally {
+    pending = null
+  }
+}
+
 function help() {
   if (state?.game)
     return modal(
@@ -453,6 +503,19 @@ async function act(op, button) {
   }
   if (op === 'reload') return location.reload()
   if (!state || finished) return
+  if (
+    [
+      'library',
+      'saved-list',
+      'saved-detail',
+      'forget-confirm',
+      'forget-save',
+      'classify',
+      'verify-save',
+      'open-save',
+    ].includes(op)
+  )
+    return savedRuns(op, button.dataset.id)
   if (op === 'access' && state.room?.active) return modal(roomControls(state.room))
   if (op === 'rotate-confirm' || op === 'remove-confirm')
     return modal(confirmAccess(op, button.dataset.name))
@@ -565,7 +628,7 @@ async function act(op, button) {
     return modal(
       dialogHTML(
         'Run saved on this host',
-        `<p>After closing the studio, run this command in the same checkout to reopen the private review.</p>
+        `<p>Open Saved runs in the studio to label, verify or reopen this game. You can also start a private review from the terminal.</p>
        <label for="invite">Review command</label><input readonly id="invite" value="./ptm review ${state.focus}">
        <p class="hint">Use ./ptm saved to list runs. Remove this one with ./ptm forget ${state.focus}.</p>`,
       ),
@@ -656,6 +719,10 @@ function updatePower(input) {
 
 document.addEventListener('input', (ev) => {
   if (ev.target.id === 'power') updatePower(ev.target)
+  if (ev.target.id === 'savedSearch') {
+    search = ev.target.value
+    $('#savedRows').innerHTML = libraryRows(library.runs, search)
+  }
   if (playing && ev.target.id === 'message') sessionStorage.setItem('ptm.draft', ev.target.value)
 })
 document.addEventListener('click', (ev) => {

@@ -5,6 +5,7 @@ send input. A separate per-seat lock covers both replacement and reporting.
 """
 
 import asyncio
+import contextlib
 import logging
 import secrets
 import time
@@ -18,6 +19,7 @@ from .admission import MAX_QUEUE as MAX_QUEUE
 from .admission import Admission, Limits, Refused, Window, new_key, secret_equal, until
 from .delivery import Receipts
 from .game import Frame, Game, Point, milliseconds, power_ok
+from .storage import InUse
 
 log = logging.getLogger(__name__)
 MAX_REPORTS = 6
@@ -472,6 +474,8 @@ class Studio:
         self.error = ""
         self.stage = "boot"
         self.archived = False
+        self.saved_session: Studio | None = None
+        self._saved_scope = contextlib.AsyncExitStack()
 
     def notify(self):
         for event in self.events:
@@ -504,6 +508,7 @@ class Studio:
         self.stage = "reopen"
         self.notify()
         meta = saved.meta
+        await asyncio.to_thread(saved.verify)
         self.begin = await saved.point(self.engine, "start")
         run = await saved.point(self.engine, "run")
         self.source = await self.engine.restore(self.begin)
@@ -515,6 +520,36 @@ class Studio:
             report.route = tuple(v for _, v in run.commands[len(self.begin.commands) :])
         self.room.reports[report.id] = report
         await self.review(report)
+
+    async def open_saved(self, key):
+        """A private review has its own worker lease. OBS stays on the live game."""
+        from .virtax import Virtax
+
+        if self.room:
+            raise Refused("End the current room before opening a saved review.")
+        async with contextlib.AsyncExitStack() as scope:
+            try:
+                saved = scope.enter_context(library.open_saved(key))
+                engine = await scope.enter_async_context(
+                    Virtax(self.engine.home, bundle=saved.bundle(), restore_only=True)
+                )
+                review = Studio(engine)
+                review.events = self.events
+                await review.boot(saved)
+            except ValueError as exc:
+                raise Refused(
+                    "Could not verify this saved run. Check its files or use ./ptm verify."
+                ) from exc
+            self._saved_scope = scope.pop_all()
+            self.saved_session = review
+            self.notify()
+
+    async def close_saved(self):
+        try:
+            await self._saved_scope.aclose()
+        finally:
+            self.saved_session = None
+            self.notify()
 
     def authorize(self, ticket):
         if secret_equal(ticket, self.secret):
@@ -639,6 +674,11 @@ class Studio:
         return data, frames
 
     def view(self, player):
+        if player is None and self.saved_session:
+            data, frames = self.saved_session.view(None)
+            data["return_to_studio"] = True
+            data["busy"] = self.busy or data["busy"]
+            return data, frames
         data = {
             "role": "player" if player else "creator",
             "game": self.bundle.public() if self.bundle else None,
@@ -783,6 +823,10 @@ class Studio:
         if p:
             await self.room.action(p, op, body)
             return
+        if self.saved_session and op != "close-save":
+            if self.busy:
+                raise Refused("The studio is busy.")
+            return await self.saved_session.command(self.saved_session.secret, body)
         if op == "card":
             if (
                 not self.room
@@ -811,6 +855,8 @@ class Studio:
             return
         if self.stage != "ready" or self.busy:
             raise Refused("The studio is busy.")
+        if self.saved_session and self.saved_session.busy:
+            raise Refused("Finish the saved review operation first.")
         if self.archived and op not in ("test", "control", "move", "jump", "take"):
             raise Refused("This is a private saved review.")
         self.busy = op
@@ -818,7 +864,19 @@ class Studio:
         try:
             if self.bundle and op in ("dash", "pulse", "jump", "control"):
                 raise Refused("Unsupported action for this game.", 400)
-            if op == "share":
+            if (
+                op in ("open-save", "close-save", "classify", "verify-save", "forget-save")
+                and self.engine.hardware
+            ):
+                if op == "open-save":
+                    await self.open_saved(body.get("id"))
+                elif op == "close-save":
+                    await self.close_saved()
+                else:
+                    await asyncio.to_thread(library.manage, op, body)
+                    if op == "forget-save" and self.room and body["id"] in self.room.reports:
+                        self.room.reports[body["id"]].kept = 0
+            elif op == "share":
                 await self.share(text(body.get("prompt", ""), 112), private=body.get("private", False))
             elif op == "move" and self.bundle:
                 game = self.inspection or self.source
@@ -898,6 +956,10 @@ class Studio:
                     await self.room.release(p)
             else:
                 raise Refused("Unknown studio action.", 400)
+        except library.StorageFull as exc:
+            raise Refused(str(exc), 507) from exc
+        except InUse as exc:
+            raise Refused(str(exc)) from exc
         finally:
             self.busy = ""
             self.notify()

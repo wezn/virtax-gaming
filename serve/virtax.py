@@ -8,11 +8,13 @@ is delegated to the browser.
 import asyncio
 import contextlib
 import fcntl
+import hashlib
 import json
 import logging
 import os
 import re
 import secrets
+import shutil
 import time
 from pathlib import Path
 
@@ -20,11 +22,13 @@ import aiohttp
 
 from tools.stage import verify_stage
 
-from .game import ASSETS, BUILD, PPM_SIZE, ROOT, Game, Point, milliseconds
+from .game import ASSETS, BUILD, PPM_SIZE, Game, Point, milliseconds
+from .library import StorageFull
+from .storage import LOCAL, directory, sync_dir
 
 HOME = Path(os.environ.get("VIRTAX_HOME", Path.home() / "infrastructure/virtax-gpu")).resolve()
 IMAGE = os.environ.get("VIRTAX_IMAGE", "docker.io/library/ubuntu:24.04")
-OWNERS = ROOT / ".local/workers"
+OWNERS = LOCAL / "workers"
 log = logging.getLogger(__name__)
 
 LAUNCH = """cd /opt
@@ -99,7 +103,8 @@ class Virtax:
         try:
             if not self.restore_only:
                 self.stage = await asyncio.to_thread(verify_stage)
-            OWNERS.mkdir(mode=0o700, parents=True, exist_ok=True)
+            directory(LOCAL)
+            directory(OWNERS)
             self.lock = (OWNERS / self.prefix).open("x+")
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.save()
@@ -140,6 +145,7 @@ class Virtax:
             f.flush()
             os.fsync(f.fileno())
         temp.replace(path.with_suffix(".json"))
+        sync_dir(OWNERS)
 
     async def api(self, path="inventory", data=None, *, delete=False, timeout=180):  # noqa: ASYNC109
         method = "DELETE" if delete else "POST" if data is not None else "GET"
@@ -313,7 +319,7 @@ class Virtax:
             await self.remove(vm)
             raise
 
-    async def write_archive(self, point, path):
+    async def write_archive(self, point, path, *, maximum, reserve):
         if point.name not in self.points:
             raise ValueError("Unknown saved point")
         timeout = aiohttp.ClientTimeout(total=600)
@@ -322,11 +328,26 @@ class Virtax:
         ) as response:
             if response.status != 200 or response.content_type != "application/octet-stream":
                 raise RuntimeError("Worker could not export the VM")
+            digest = hashlib.sha256()
             with path.open("xb") as f:
+                check_at = 0
+
+                def append(chunk):
+                    nonlocal check_at
+                    if f.tell() + len(chunk) > maximum:
+                        raise StorageFull("The archive would exceed the storage budget.")
+                    if f.tell() >= check_at:
+                        if shutil.disk_usage(path.parent).free < reserve + (64 << 20):
+                            raise StorageFull("The storage reserve has been reached.")
+                        check_at = f.tell() + (64 << 20)
+                    digest.update(chunk)
+                    f.write(chunk)
+
                 async for block in response.content.iter_chunked(1024 * 1024):
-                    await asyncio.to_thread(f.write, block)
+                    await asyncio.to_thread(append, block)
                 f.flush()
                 await asyncio.to_thread(os.fsync, f.fileno())
+            return digest.hexdigest()
 
     async def load_archive(self, path):
         name = self.reserve("p")

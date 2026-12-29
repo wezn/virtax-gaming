@@ -28,9 +28,9 @@ from .game import ASSETS, BUILD, ROOT
 from .http import Gateway
 from .preview import Preview
 from .room import Studio
+from .storage import LOCAL, directory, regular
 from .virtax import HOME, Virtax
 
-LOCAL = ROOT / ".local"
 CALLER = Path(os.environ.get("PTM_CALLER_DIR", os.getcwd()))
 
 
@@ -140,16 +140,14 @@ def reap_keys(local):
                 path.unlink()
 
 
-async def service(args):
+async def service(args, saved=None):
     limits = Limits(args.seats, args.queue, args.turn_seconds, args.max_per_ip)
     if limits.per_ip and not args.viewer_url:
         raise ValueError("--max-per-ip requires a dedicated --viewer-url proxy that sets X-PTM-Client-IP")
-    saved = library.Archive.read(args.id) if args.mode == "review" else None
     bundle = saved.bundle() if saved else Bundle.read(args.game) if args.game else None
     if not bundle:
         check_build()
     preview = args.mode == "preview"
-    LOCAL.mkdir(mode=0o700, exist_ok=True)
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
@@ -158,6 +156,7 @@ async def service(args):
     async with contextlib.AsyncExitStack() as final, engine, contextlib.AsyncExitStack() as stack:
         audience = args.viewer_url or (url(args.viewer_port) if args.viewer_port else "")
         s = Studio(engine, lifetime=args.minutes * 60, limits=limits, audience=audience)
+        stack.push_async_callback(s.close_saved)
         if args.viewer_port:
             gate = Gateway(s, origins=origins(args.viewer_port) | {audience}, viewer_only=True)
             web_guest = await ready_server(gate, args.viewer_port)
@@ -187,7 +186,7 @@ async def service(args):
 
 async def remote(args):
     key = keyfile(args.port)
-    if not key.exists():
+    if not key.exists() or not regular(key) or key.stat().st_mode & 0o077:
         raise RuntimeError(f"No local studio on port {args.port}. Start ./ptm run first.")
     ticket = key.read_text().strip()
     base = url(args.port)
@@ -242,6 +241,7 @@ async def remote(args):
 
 
 async def run(args):
+    directory(LOCAL)
     if args.mode == "doctor":
         await doctor()
     elif args.mode == "clean":
@@ -250,6 +250,13 @@ async def run(args):
         library.reap_incomplete()
     elif args.mode == "saved":
         library.listing()
+    elif args.mode == "verify":
+        with library.open_saved(args.id) as saved:
+            if not await asyncio.to_thread(saved.verify):
+                raise ValueError(
+                    "This legacy save has no checksums. Reopen it to check its monitor frames."
+                )
+            print(f"{args.id}  Both VM archive checksums match.")
     elif args.mode == "forget":
         library.forget(args.id)
     elif args.mode in ("run", "preview", "review"):
@@ -259,7 +266,11 @@ async def run(args):
             raise ValueError("The viewer port must be different from the studio port")
         if not 1 <= args.minutes <= 180:
             raise ValueError("Use a playtest duration of 1 to 180 minutes")
-        await service(args)
+        if args.mode == "review":
+            with library.open_saved(args.id) as saved:
+                await service(args, saved)
+        else:
+            await service(args)
     elif args.mode == "check":
         check_build()
         case = cases.read(args.file)
@@ -289,6 +300,7 @@ def main():
         ("preview", "Start a software replay studio"),
         ("review", "Reopen a saved start and playable return on this worker"),
         ("saved", "List private saves on disk"),
+        ("verify", "Check the integrity of both VM archives without starting a guest"),
         ("forget", "Delete the private archive pair for one run"),
         ("link", "Print the private creator URL"),
         ("wall", "Print the local read-only URL for OBS"),
@@ -320,7 +332,7 @@ def main():
             "status",
         ):
             sub.add_argument("--port", type=port, default=7850)
-        if name in ("review", "forget"):
+        if name in ("review", "forget", "verify"):
             sub.add_argument("id")
         if name == "review":
             sub.set_defaults(

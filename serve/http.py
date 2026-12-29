@@ -9,7 +9,7 @@ import time
 
 from aiohttp import WSMsgType, web
 
-from . import cases
+from . import cases, library
 from .admission import Window
 from .delivery import request_key
 from .game import ROOT
@@ -74,6 +74,7 @@ class Gateway:
                     web.get("/wall", self.index),
                     web.get("/api/wall", self.live),
                     web.get("/api/case/{id}", self.case),
+                    web.get("/api/library", self.catalogue),
                     web.post("/api/stop", self.halt),
                 ]
             )
@@ -177,14 +178,26 @@ class Gateway:
     async def case(self, req):
         if self.auth(bearer(req)) is not None:
             raise Refused("Creator access required.", 403)
-        report = self.studio.find(req.match_info["id"])
-        custom = self.studio.bundle
+        studio = self.studio.saved_session or self.studio
+        report = studio.find(req.match_info["id"])
+        custom = studio.bundle
         export = cases.trace if custom else cases.export
-        case = export(self.studio.room.point, report.point)
+        case = export(studio.room.point, report.point)
         filename = "inputs" if custom else "neon-quay"
         return web.json_response(
             case, headers={"Content-Disposition": f'attachment; filename="{filename}-{report.id}.json"'}
         )
+
+    async def catalogue(self, req):
+        if self.auth(bearer(req)) is not None or not self.studio.engine.hardware or self.studio.archived:
+            raise Refused("A GPU studio is required to manage saved runs.", 403)
+        data = await asyncio.to_thread(library.catalogue)
+        if self.studio.room:
+            saved = {r["id"]: r["bytes"] for r in data["runs"]}
+            for report in self.studio.room.reports.values():
+                report.kept = saved.get(report.id, 0)
+            self.studio.notify()
+        return web.json_response(data)
 
     async def halt(self, req):
         if self.auth(bearer(req)) is not None or self.stop is None:

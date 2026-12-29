@@ -68,6 +68,9 @@ The app requests two vCPUs, 768 MiB RAM and a 1.5 GiB disk per VM. A complete te
 | `VIRTAX_HOME` | Installed profile, normally `~/infrastructure/virtax-gpu`. Contains private worker credentials. |
 | `VIRTAX_MESA` | Directory with `manifest.json` and `guest.tar`. Defaults to `$VIRTAX_SRC/worker/gpu/.build/mesa`. |
 | `VIRTAX_IMAGE` | Compatible ARM64 Ubuntu image, default `docker.io/library/ubuntu:24.04`. |
+| `PTM_STATE_DIR` | Absolute, private directory for studio keys, worker leases and archives. Defaults to `.local` in the checkout. Use the same directory for all operator commands. |
+| `PTM_LIBRARY_GIB` | Maximum total size of stored VM archive pairs, default 64 GiB. |
+| `PTM_RESERVE_GIB` | Free space to keep on the host, default 4 GiB. |
 | `--game DIRECTORY` | Trusted SDK game. Omit it for Neon Quay. See [the kit](../sdk/README.md). |
 | `--minutes 45` | Lifetime of each shared room. Accepts 1 to 180 minutes. |
 | `--seats 3` | Number of verified player copies to prepare, from 1 to 8. Every copy is a VM in hardware mode. |
@@ -134,12 +137,29 @@ For a dedicated Caddy origin serving viewers directly, `--max-per-ip 2` allows t
 
 To exercise the configured maximum locally, run `.venv/bin/python -m tools.load_test --hardware`. It starts a disposable eight-seat room with 64 waiting players. It measures connection and turn times, verifies a fresh start for the next eight and checks all 72 tickets close. Choose a smaller room when faster sharing is important. The worker prepares one copy at a time.
 
+## Saved runs and upgrades
+
+Before the first launch of a long-lived installation, choose a directory outside the code checkout. Run each operator command under the service account with the same setting. The launcher creates an absent directory with mode 0700. If the path already exists it must belong to that account and be private.
+
+```sh
+export PTM_STATE_DIR="$HOME/.local/state/play-this-moment"
+export PTM_LIBRARY_GIB=64
+export PTM_RESERVE_GIB=4
+./ptm saved
+```
+
+To move an existing installation, stop all studios and resolve abandoned sessions first. Copy the private state directory with ownership and permissions preserved. Check saved IDs and verify the copied archives before removing any original. Do not share state between different workers.
+
+Open a returned game and choose **Keep run** to retain a private copy. The **Saved runs** button lists completed saves. Search by label, note, game or ID. Assign an investigation status and select **Save details**. **Verify files** rereads both archives and compares their SHA-256 checksums. Older saves without checksums can still be opened. The checksums detect accidental corruption. Treat all files in this directory as trusted host data.
+
+After ending the current room, use **Open review**. The review has its own private worker session. The stream continues to show your original source. Close the review to return to the same source. The terminal equivalents are `./ptm saved`, `./ptm verify ID` and `./ptm review ID`. The library refuses to remove or relabel a pair while it is being reviewed. **Delete** or `./ptm forget ID` permanently deletes that saved pair. A quota failure leaves live returns available. No automatic eviction occurs.
+
 ## Operations and recovery
 
 - `./ptm status` shows session details without the owner, invitation or OBS credentials. Player notes are visible to the creator.
 - `./ptm stop` or Ctrl-C shuts down the studio. Normal teardown removes the session's worker resources. The worker itself remains running.
 - `./ptm clean` recovers abandoned worker leases, stale studio keys and incomplete saves in this checkout. It skips active leases. A mismatched network serial stops cleanup. Check the worker inventory and the log if a worker call fails.
-- **Keep run** retains two complete archive files and private metadata under `.local/library/`. `./ptm saved` lists completed saves. `./ptm review ID` reimports them for private review. `./ptm forget ID` permanently removes that pair. Stop a review before forgetting its source.
+- Every retained run includes two complete archive files and private metadata under `$PTM_STATE_DIR/library/` (default `.local/library/`).
 - **Returned runs** holds six live reports. To free a place, use the trash button next to a run and confirm **Remove run**. Removing an unsaved return permanently loses that playable copy. Use **Keep run** first if you need it later. Removing a live return leaves saved files alone. A player with the send dialog open can keep writing while the inbox is full. Sending becomes available automatically as soon as a place opens.
 - Keep archives on a trusted host. They contain RAM, game files and the report note. Match the original host kernel, GPU, runtime and driver. An incompatible restore fails closed. Never post an archive, disclose a studio key or commit the `.local` directory.
 - A failed monitor read makes that copy unavailable for further inputs or captures. Restore the source, retry a seat or reopen the returned run. If GPU capture is unavailable, restart from a shorter session. The renderer uses a bounded journal.

@@ -19,6 +19,15 @@
         <div class="brand"><img width="32" height="32" src="/icon.svg" alt="" />Play This Moment</div>
         <span class="breadcrumb" id="place">Studio</span>
         <div class="spacer"></div>
+        <button
+          type="button"
+          id="library"
+          class="textButton"
+          data-do="library"
+          title="Saved runs"
+          aria-label="Saved runs"
+          hidden
+        ></button>
         <div id="hardware"></div>
         <button
           type="button"
@@ -31,7 +40,7 @@
       </div>
     </header>
     <main class="wrap" id="main" tabindex="-1"><div class="blank">Connecting to the studio…</div></main>
-    <dialog id="dialog"><div id="modal"></div></dialog>
+    <dialog id="dialog" aria-labelledby="dialogTitle"><div id="modal"></div></dialog>
     <div id="toast" role="status" aria-live="polite" hidden></div>
     <noscript>This playtest needs JavaScript to receive game frames and send controls.</noscript>
   </body>

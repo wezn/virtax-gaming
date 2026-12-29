@@ -300,7 +300,8 @@ function reviewTitle(s, report) {
     `aria-pressed="${live}" title="${live ? 'OBS is showing this review. Return to the player grid.' : 'Send the game and comparisons to OBS. The note stays private.'}"`,
   )
   const right = s.archived
-    ? cmd('take', 'Reset takeover', 'reset', 'sub', s.busy, `data-id="${report.id}"`)
+    ? cmd('take', 'Reset takeover', 'reset', 'sub', s.busy, `data-id="${report.id}"`) +
+      (s.return_to_studio ? cmd('close-save', 'Back to studio', 'back', 'primary', s.busy) : '')
     : tool('access', 'Room controls', 'group') +
       present +
       (s.hardware
@@ -540,7 +541,7 @@ export function player(s, power) {
 }
 
 export function dialogHTML(heading, content, footer = '') {
-  return `<div class="panelHead"><h2>${heading}</h2>${tool('close', 'Close dialog', 'cross')}</div>
+  return `<div class="panelHead"><h2 id="dialogTitle">${heading}</h2>${tool('close', 'Close dialog', 'cross')}</div>
    <div class="dialogBody">${content}</div>${footer ? `<div class="modalActions">${footer}</div>` : ''}`
 }
 export function details(s) {

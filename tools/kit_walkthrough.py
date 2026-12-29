@@ -133,6 +133,8 @@ def exercise(out, *, preview=False, pics_class=Pictures, archive=False):
             click(admin, "end-confirm")
             action(admin, "end")
             expect(phone.locator(".blank")).to_contain_text("Session closed")
+            if archive:
+                check_library(admin, wall, r["id"], status, report, out)
             ensure(not errors, f"Browser errors {errors}")
         finally:
             browser.close()
@@ -145,6 +147,51 @@ def exercise(out, *, preview=False, pics_class=Pictures, archive=False):
     save(out / "walkthrough.json", report)
     print("Verified two players on the same board, a four-step handback and exact replay.", out)
     return report
+
+
+def check_library(admin, wall, key, status, report, out):
+    """Read, tag, verify and open the save without changing the live source or the OBS audience."""
+    before = status()["source"]
+    expect(wall.locator(".solo img")).to_have_count(1)
+    link = wall.locator(".solo img").get_attribute("src")
+    click(admin, "library")
+    admin.fill("#savedSearch", "Not a known local run")
+    expect(admin.locator("#savedRows")).to_contain_text("No saved runs")
+    admin.fill("#savedSearch", key)
+    click(admin, "saved-detail")
+    admin.fill("#runLabel", "Inspect tile route")
+    admin.select_option("#runStatus", "investigating")
+    action(admin, "classify")
+    expect(admin.locator(".savedDetail")).to_contain_text("Details saved")
+    expect(admin.locator("#runStatus")).to_have_value("investigating")
+    action(admin, "verify-save")
+    expect(admin.locator(".savedDetail")).to_contain_text("Both file checksums match")
+    for width in (320, 390, 1280):
+        admin.set_viewport_size({"width": width, "height": 880})
+        ensure(
+            admin.evaluate("""() => {
+          const d = document.querySelector("dialog")
+          return d.scrollWidth <= d.clientWidth && document.documentElement.scrollWidth <= innerWidth
+        }"""),
+            "Library overflow",
+        )
+    admin.screenshot(path=out / "run-details.png")
+    click(admin, "forget-confirm")
+    admin.get_by_role("button", name="Cancel", exact=True).click()
+    action(admin, "open-save")
+    admin.wait_for_selector('[data-do="close-save"]:enabled')
+    reviewed = status()
+    ensure(
+        reviewed["archived"] and reviewed["inspection"]["sha"] == report["handoff"]["sha"],
+        "Saved game mismatch",
+    )
+    ensure(wall.locator(".solo img").get_attribute("src") == link, "The saved game leaked to OBS")
+    locked = subprocess.run([CLI, "forget", key], capture_output=True, timeout=15)
+    ensure(locked.returncode == 2 and b"in use" in locked.stderr, "Unlocked review")
+    action(admin, "close-save")
+    admin.wait_for_selector('[data-do="share"]:enabled')
+    ensure(status()["source"]["sha"] == before["sha"], "Source changed during private review")
+    report.update(library_tagged=True, archive_verified=True, private_review=True)
 
 
 def reopen(key, out, pics, report):

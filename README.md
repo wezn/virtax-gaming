@@ -55,7 +55,7 @@ A playtest needs two different moments. The first capture keeps the creator's st
 
 ![The OBS comparison shows the original bypass alongside the fix that blocks all 19 settings.](docs/evidence/neon/on-stream.png)
 
-**Startrail** uses the [native game kit](sdk/README.md). Its randomly generated board lives in a GL texture. It supports multi-step routes and has no application save or load code. Use **Keep run** in the GPU studio to preserve both VM snapshots privately, then `./ptm saved` and `./ptm review ID` to reopen them after a restart. Each pair takes several GiB. A downloaded move trace alone cannot reconstruct a random board.
+**Startrail** uses the [native game kit](sdk/README.md). Its randomly generated board lives in a GL texture. It supports multi-step routes and has no application save or load code. Use **Keep run** in the GPU studio to preserve both VM snapshots privately. Open [Saved runs](docs/setup.md#saved-runs-and-upgrades) to label, verify and revisit them after a restart. Each pair takes several GiB. A downloaded move trace alone cannot reconstruct a random board.
 
 ```sh
 ./ptm run --game .build/startrail
