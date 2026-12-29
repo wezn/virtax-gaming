@@ -84,6 +84,8 @@ function toast(text, sticky = false) {
 }
 
 function modal(html) {
+  if (finished) return
+  const switching = popup.open
   $('#modal').innerHTML = html
   if (!popup.open) popup.showModal()
   popup.scrollTop = 0
@@ -92,6 +94,12 @@ function modal(html) {
   if (input) {
     input.focus()
     input.select()
+  } else if (switching) {
+    const title = popup.querySelector('#dialogTitle')
+    if (title) {
+      title.tabIndex = -1
+      title.focus({ preventScroll: true })
+    }
   }
 }
 
@@ -131,6 +139,7 @@ function paint(channel, url) {
 }
 
 function render(s) {
+  if (finished || (s.revision && s.revision < state?.revision)) return
   if (s.ended) return end()
   if (s.retry) return socket.close()
   const before = state
@@ -226,7 +235,7 @@ function render(s) {
   // Image updates never replace the range control as someone is dragging.
   const next =
     JSON.stringify(s, (k, v) =>
-      ['frames', 'sha', 'deadline', 'expires', 'timings'].includes(k) ? undefined : v,
+      ['frames', 'sha', 'deadline', 'expires', 'timings', 'revision'].includes(k) ? undefined : v,
     ) +
     prompt +
     compare
@@ -242,7 +251,7 @@ function render(s) {
     const kind = studio ? 'button' : 'span'
     $('#hardware').innerHTML =
       `<${kind} class="engine ${s.hardware ? 'gpu' : ''} ${s.warning ? 'attention' : ''}"
-      ${studio ? 'type="button" data-do="health" title="Studio health" aria-label="Studio health"' : ''}>
+      ${studio ? `type="button" data-do="health" title="Studio health" aria-label="${s.hardware ? 'Virtax GPU' : 'Software replay'} · Studio health"` : ''}>
         ${i(s.warning ? 'info' : s.hardware ? 'chip' : 'screen', 16)}<span>${s.hardware ? 'Virtax GPU' : 'Software replay'}</span></${kind}>`
   }
   let html
@@ -458,15 +467,27 @@ function requestId() {
 }
 
 async function api(path, token, data) {
+  const start = performance.now()
+  const startedAt = Date.now()
+  const command = path === '/api/action'
+  // An archive transfer can stream two large VM snapshots. Ordinary moves,
+  // joins and status reads must return control to the user much sooner.
+  const timeout = !command
+    ? 12000
+    : ['keep', 'open-save', 'verify-save', 'close-save'].includes(data.op)
+      ? 1500000
+      : ['test', 'control', 'end', 'share'].includes(data.op)
+        ? 240000
+        : 75000
   const opts = {
     method: data ? 'POST' : 'GET',
     headers: headers(token),
     redirect: 'error',
     body: data ? JSON.stringify(data) : undefined,
   }
-  if (path === '/api/action') opts.headers['Idempotency-Key'] = requestId()
+  if (command) opts.headers['Idempotency-Key'] = requestId()
   const send = async () => {
-    const response = await fetch(path, opts)
+    const response = await fetch(path, { ...opts, signal: AbortSignal.timeout(timeout) })
     if (
       response.ok &&
       path.endsWith('/download') &&
@@ -481,14 +502,24 @@ async function api(path, token, data) {
     }
     return result
   }
-  try {
-    return await send()
-  } catch (error) {
-    // One retry for a lost response. Never replay a deliberate rejection.
-    if (path === '/api/rekey') throw error
-    if (error.status && ![200, 502, 504].includes(error.status)) throw error
-    await new Promise((resolve) => setTimeout(resolve, 350))
-    return send()
+  for (let attempt = 0; ; ++attempt) {
+    try {
+      return await send()
+    } catch (error) {
+      if (error.status && ![200, 502, 504].includes(error.status)) throw error
+      if (!attempt && path !== '/api/rekey' && !finished) {
+        await new Promise((resolve) => setTimeout(resolve, 350))
+        // Completed actions are remembered for 120 s. A sleeping tab can
+        // resume much later, even with a paused performance clock.
+        const elapsed = Date.now() - startedAt
+        if (!finished && elapsed >= 0 && elapsed < 90000 && performance.now() - start < 90000) continue
+      }
+      throw Error(
+        command || path === '/api/rekey'
+          ? 'Could not confirm that action. Check the current game before trying again.'
+          : 'Could not reach the studio. Check your connection and try again.',
+      )
+    }
   }
 }
 
@@ -968,6 +999,7 @@ async function act(op, button) {
 
 function updatePower(input) {
   power = Number(input.value)
+  input.setAttribute('aria-valuetext', power + '%')
   $('#strength').value = power + '%'
   $('#fill').value = power - 10
 }

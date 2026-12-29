@@ -1,0 +1,167 @@
+"""Run one complete playtest in each selected browser, optionally with local axe-core checks."""
+
+import argparse
+import tempfile
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+from serve.game import ROOT
+from tools.prove import ensure, save
+from tools.walkthrough import action, click, studio
+
+
+def exercise(browser, engine, out, axe=None):
+    errors, violations, checked = [], [], []
+
+    def page(url, width):
+        p = browser.new_page(viewport={"width": width, "height": 846}, reduced_motion="reduce")
+        p.set_default_timeout(30000)
+        p.on("pageerror", lambda e: errors.append(e.name))
+        if axe:
+            p.add_init_script(path=axe)
+        p.goto(url)
+        p.wait_for_function("!location.hash")
+        return p
+
+    def audit(p, name, *, small=False):
+        p.evaluate("document.fonts.ready")
+        original = p.viewport_size
+        if small:
+            for width in (320, 375, 568, 768, 1024):
+                p.set_viewport_size({"width": width, "height": 800})
+                fits = p.evaluate("""() => document.documentElement.scrollWidth <= innerWidth + 1 &&
+                    [...document.querySelectorAll('dialog[open],button')].every(el =>
+                    !el.getClientRects().length || el.scrollWidth <= el.clientWidth + 2)""")
+                if not fits:
+                    violations.append({"view": name, "rule": "horizontal-overflow", "width": width})
+            p.set_viewport_size(original)
+        if axe:
+            issues = p.evaluate("""async () => {
+               const {violations} = await axe.run(document, {
+                 runOnly: {type: 'tag', values: ['wcag2a','wcag2aa','wcag21a','wcag21aa','wcag22aa']},
+                 resultTypes: ['violations']
+               })
+               return violations.map(i=>({rule:i.id,targets:i.nodes.map(n=>n.target.join(' '))}))
+            }""")
+            violations.extend({"view": name, **issue} for issue in issues)
+        checked.append(name)
+        if engine == "chromium":
+            p.screenshot(path=out / (name + ".png"), animations="disabled")
+
+    out.mkdir(parents=True, exist_ok=True)
+    with (
+        tempfile.TemporaryDirectory(dir=out) as state,
+        studio(
+            out / "studio.log",
+            True,
+            fast=True,
+            options=("--seats", "1", "--queue", "2"),
+            state_dir=Path(state),
+        ) as (cli, _),
+    ):
+        admin = page(cli("link"), 1280)
+        admin.wait_for_selector('[data-do="share"]:enabled')
+        frame = admin.locator("img[data-frame='0']")
+        expect(frame).to_have_js_property("naturalWidth", 640)
+        audit(admin, "studio", small=True)
+        click(admin, "health")
+        admin.wait_for_selector(".healthPanel")
+        audit(admin, "health", small=True)
+        admin.keyboard.press("Escape")
+        expect(admin.locator("dialog")).not_to_be_visible()
+        lobby = page(cli("lobby"), 390)
+        lobby.wait_for_selector(".lobbyWait")
+        audit(lobby, "lobby", small=True)
+        invite = cli("share")
+        cli("list-room")
+        lobby.wait_for_selector("#enterRound:enabled")
+        audit(lobby, "listed", small=True)
+        lobby.locator("#enterRound").click()
+        lobby.wait_for_selector("#power:enabled")
+        active = lobby
+        queued = page(invite, 375)
+        queued.wait_for_selector(".queue")
+        audit(queued, "queued", small=True)
+        wall = page(cli("wall"), 1504)
+        expect(wall.locator(".tile")).to_have_count(2)
+        audit(wall, "wall")
+        audit(active, "player", small=True)
+        active.locator("#power").focus()
+        for _ in range(6):
+            active.keyboard.press("ArrowRight")
+        expect(active.locator("#power")).to_have_value("85")
+        active.locator('[data-do="dash"]').focus()
+        active.keyboard.press("Enter")
+        active.wait_for_selector('[data-do="report-note"]:enabled')
+        audit(active, "return", small=True)
+        click(active, "report-note")
+        expect(active.locator("#message")).to_be_focused()
+        note = "Text stays in the private studio."
+        active.fill("#message", note)
+        audit(active, "draft", small=True)
+        active.reload()
+        active.wait_for_selector('[data-do="report-note"]:enabled')
+        click(active, "report-note")
+        expect(active.locator("#message")).to_have_value(note)
+        action(active, "report")
+        expect(active.locator(".submitted")).to_contain_text("Run sent")
+        queued.wait_for_selector("#power:enabled")
+        audit(active, "sent", small=True)
+        audit(queued, "promoted")
+        expect(queued.locator("#power")).to_have_value("55")
+        click(admin, "access")
+        admin.wait_for_selector(".roomControls")
+        audit(admin, "controls", small=True)
+        click(admin, "close")
+        audit(admin, "live", small=True)
+        action(admin, "take")
+        admin.wait_for_selector('[data-do="test"]:enabled')
+        audit(admin, "review", small=True)
+        expect(wall.locator("body")).not_to_contain_text(note)
+        action(admin, "back")
+        click(admin, "results")
+        action(admin, "save-results")
+        expect(admin.locator(".resultRow")).to_have_count(1)
+        audit(admin, "results", small=True)
+        click(admin, "close")
+        click(admin, "end-confirm")
+        action(admin, "end")
+        expect(queued.locator(".blank")).to_contain_text("Session closed")
+        audit(queued, "closed", small=True)
+        for p in (queued, active, admin, wall):
+            p.close()
+    report = {
+        "browser": engine,
+        "version": browser.version,
+        "checked": checked,
+        "axe": bool(axe),
+        "violations": violations,
+        "errors": errors,
+    }
+    save(out / "compatibility.json", report)
+    print(
+        f"{engine} {browser.version} checked {len(checked)} views. {len(violations)} issues, {len(errors)} exceptions.",
+        flush=True,
+    )
+    return not errors and not violations
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--engines", nargs="+", choices=("chromium", "firefox", "webkit"), default=["chromium"]
+    )
+    parser.add_argument("--out", type=Path, default=ROOT / ".build/compatibility")
+    parser.add_argument("--axe", type=Path, help="Path to a local axe.min.js")
+    args = parser.parse_args()
+    failed = []
+    with sync_playwright() as pw:
+        for name in args.engines:
+            browser = getattr(pw, name).launch()
+            try:
+                if not exercise(browser, name, args.out.resolve() / name, args.axe):
+                    failed.append(name)
+            finally:
+                browser.close()
+    ensure(not failed, "See compatibility reports for " + ", ".join(failed))

@@ -347,3 +347,98 @@ async def test_lobby_rechecks_access_and_never_follows_a_new_round(studio, room)
         with pytest.raises(Refused):
             await show()
         assert studio.lobby == link
+
+
+async def test_pending_socket_reserves_capacity_before_upgrade(studio, monkeypatch):
+    from aiohttp import web
+
+    gate = Gateway(studio, origins=set(), viewer_only=True)
+    gate.socket_limit = 1
+    opening = asyncio.Event()
+    proceed = asyncio.Event()
+    prepare = web.WebSocketResponse.prepare
+
+    async def hold(ws, req):
+        opening.set()
+        await proceed.wait()
+        return await prepare(ws, req)
+
+    monkeypatch.setattr(web.WebSocketResponse, "prepare", hold)
+    async with TestClient(TestServer(gate.app)) as client:
+        gate.origins.add(str(client.make_url("/")).rstrip("/"))
+        async with asyncio.timeout(4):
+            first = asyncio.ensure_future(client.ws_connect("/api/live"))
+            await opening.wait()
+            try:
+                assert gate.pending == len(gate.sockets) == 1
+                with pytest.raises(WSServerHandshakeError) as info:
+                    await client.ws_connect("/api/live")
+                assert info.value.status == 429
+            finally:
+                proceed.set()
+            ws = await first
+            await ws.send_str(new_key())
+            assert await ws.receive_json() == {"ended": True}
+            await ws.close()
+    assert gate.pending == 0 and not gate.sockets
+
+
+async def test_creator_http_and_socket_updates_share_order_but_viewers_cannot_observe_it(studio, room):
+    async with client(studio, private=True) as local, client(studio) as guest:
+        before = await (await local.get("/api/state", headers=auth(studio.secret))).json()
+        async with local.ws_connect("/api/live") as creator:
+            data, _ = await initial(creator, studio.secret)
+            after = await (await local.get("/api/state", headers=auth(studio.secret))).json()
+            assert before["revision"] < data["revision"] < after["revision"]
+            player = await join(guest, room.invite)
+            update = await creator.receive_json()
+            assert update["revision"] > after["revision"]
+            token = player["ticket"]
+            assert "revision" not in await (await guest.get("/api/state", headers=auth(token))).json()
+            async with guest.ws_connect("/api/live") as ws:
+                assert "revision" not in (await initial(ws, token))[0]
+
+
+async def test_a_slow_writer_receives_the_latest_frame_without_blocking_other_inputs(studio, room):
+    a, b = [room.admit(room.invite, None) for _ in range(2)]
+    event, stalled, resume, latest = (asyncio.Event() for _ in range(4))
+    gate = Gateway(studio, origins=set(), viewer_only=True)
+    packets = []
+    images = []
+
+    class Slow:
+        closed = False
+
+        async def send_json(self, data):
+            packets.append(data)
+
+        async def send_bytes(self, raw):
+            images.append(raw)
+            if len(images) == 1:
+                stalled.set()
+                await resume.wait()
+            else:
+                latest.set()
+                self.closed = True
+
+    studio.events.add(event)
+    task = asyncio.create_task(gate.push(Slow(), a.ticket, event, False))
+    try:
+        async with asyncio.timeout(6):
+            event.set()
+            await stalled.wait()
+            await asyncio.gather(
+                studio.command(a.ticket, {"op": "dash", "power": 85}),
+                studio.command(b.ticket, {"op": "dash", "power": 55}),
+            )
+            assert room.seats[1].game.state["outcome"] == "blocked"
+            resume.set()
+            await latest.wait()
+            await task
+    finally:
+        studio.events.discard(event)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert len(packets) == len(images) == 2
+    assert images[-1][1:] == room.seats[0].game.frame.jpeg
+    assert packets[-1]["room"]["game"]["sha"] == room.seats[0].game.frame.sha

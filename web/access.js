@@ -19,7 +19,7 @@ export function roomControls(room) {
     p,
   ) => `<li>${i('screen', 16)}<strong>${e(p.name)}</strong>${p.reported ? '<span class="small">Run sent</span>' : status(p)}
     <span class="push">${clock(p.deadline)}</span>
-    ${p.can_extend ? cmd('extend-turn', '+2 min', '', 'sub', false, `data-name="${e(p.name)}" data-seat="${p.number}" aria-label="Add up to two minutes for ${e(p.name)}"`) : ''}</li>`
+    ${p.can_extend ? cmd('extend-turn', '+2 min', '', 'sub', false, `data-name="${e(p.name)}" data-seat="${p.number}" aria-label="+2 min for ${e(p.name)}"`) : ''}</li>`
   return dialogHTML(
     'Room controls',
     `<div class="roomControls">
@@ -29,7 +29,7 @@ export function roomControls(room) {
       <div class="line decisions">${mode}${cmd('rotate-confirm', 'Reset links', 'reset', 'plain')}</div>
       <section>
         <div class="line"><strong>Room time</strong><span class="push">${clock(room.expires)}</span>
-        ${room.can_extend ? cmd('extend-room', '+10 min', 'clock', 'sub', false, 'aria-label="Add up to ten minutes to the room"') : ''}</div>
+        ${room.can_extend ? cmd('extend-room', '+10 min', 'clock', 'sub', false, 'aria-label="+10 min for the room"') : ''}</div>
         <p class="hint">Up to three hours per room and 30 minutes per turn. Pass expiry stays the same.</p>
       </section>
       <section><div class="line"><strong>Unused passes · ${access.passes.length}</strong>

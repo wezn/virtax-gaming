@@ -68,3 +68,20 @@ Run `.venv/bin/python -m tools.operations_test --hardware` to rehearse both rese
 | Credential disclosed | Follow [Replacing credentials](#replacing-credentials) above. |
 
 Keep the studio, worker API, metrics, private archives and OBS listener off the public network. The [viewer proxy](../deploy/Caddyfile) applies a small [request size limit](https://caddyserver.com/docs/caddyfile/directives/request_body), drops cookies and replaces the client address. The application checks the host and origin, rejects compressed inputs, bounds the open sockets and pending handshakes and authenticates the first socket message. Use a dedicated origin and network-level traffic limits appropriate for the stream. Review the [OWASP WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html) for your perimeter. Do not capture authorization headers, socket contents, metrics credentials or private request bodies in proxy logs.
+
+## Checking the browser experience
+
+`make browser` runs the Chromium workflows in software. The compatibility check covers the studio, health dialog, lobby, play and queue, report drafts across a reload, review, results and room closure. It also checks narrow screens down to 320 CSS pixels. The separate delivery test simulates a stalled join, an older HTTP reply arriving after a newer socket update and a suspended tab waking after a lost move acknowledgement.
+
+To repeat those checks with Playwright's other browser engines and an optional [axe-core](https://github.com/dequelabs/axe-core) audit, run in a development checkout with the Linux browser libraries installed.
+
+```sh
+.venv/bin/python -m playwright install firefox webkit
+npm install --prefix .build/a11y --no-save --ignore-scripts axe-core@4.14.1
+.venv/bin/python -m tools.compatibility --engines chromium firefox webkit \
+  --axe .build/a11y/node_modules/axe-core/axe.min.js
+.venv/bin/python -m tools.delivery_test --browser firefox
+.venv/bin/python -m tools.delivery_test --browser webkit
+```
+
+The report for each engine is under `.build/compatibility`. The audit library is only loaded by the test runner. Automated checks cannot establish accessibility conformance or replace testing with assistive technology and physical devices.

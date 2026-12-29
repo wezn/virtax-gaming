@@ -94,8 +94,8 @@ function controller(g, busy, own, power, attempts = 0, max = 12) {
   <div class="power-group">
    <label for="power"><span>Dash power</span><output for="power" id="strength">${power}%</output></label>
    <div class="slider">
-    <progress id="fill" max="90" value="${power - 10}"></progress>
-    <input id="power" type="range" min="10" max="100" step="5" value="${power}" ${lock(show)}>
+    <progress aria-hidden="true" id="fill" max="90" value="${power - 10}"></progress>
+    <input id="power" type="range" aria-valuetext="${power}%" min="10" max="100" step="5" value="${power}" ${lock(show)}>
    </div>
   </div>
   <button type="button" data-do="dash" class="btn dash" ${lock(show)}>

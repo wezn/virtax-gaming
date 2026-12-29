@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import itertools
 import json
 import logging
 import re
@@ -74,6 +75,8 @@ class Gateway:
         self.stop = stop
         self.sockets = set()
         self.pending = 0
+        # HTTP refreshes and the owner's live socket can arrive out of order.
+        self.revisions = itertools.count(1)
         population = studio.limits.seats + studio.limits.queue
         self.handshake_limit = max(20, population)
         self.socket_limit = max(48, population * 3 + 8)
@@ -299,7 +302,10 @@ class Gateway:
         p = self.auth(bearer(req))
         if p:
             p.reads.check()
-        return web.json_response(self.snapshot(p)[0])
+        data = self.snapshot(p)[0]
+        if p is None:
+            data["revision"] = next(self.revisions)
+        return web.json_response(data)
 
     async def case(self, req):
         if self.auth(bearer(req)) is not None:
@@ -402,7 +408,8 @@ class Gateway:
                 else:
                     data, frames = self.snapshot(self.auth(ticket))
             except Refused:
-                await ws.send_json({"ended": True})
+                async with asyncio.timeout(12):
+                    await ws.send_json({"ended": True})
                 return
             content = json.dumps(data, separators=(",", ":"))
             changes = {
@@ -412,6 +419,8 @@ class Gateway:
             # after its write completes. It can never stall a VM or other clients.
             async with asyncio.timeout(12):
                 if content != previous or changes:
+                    if data["role"] == "creator":
+                        data["revision"] = next(self.revisions)
                     await ws.send_json(
                         data | {"server_time": round(time.time() * 1000), "updates": list(changes)}
                     )
@@ -429,13 +438,15 @@ class Gateway:
         # Reserve before the first await. Count unauthenticated handshakes
         # separately so slow connections cannot take every active slot.
         self.pending += 1
+        self.sockets.add(ws)
         opening = True
         event = asyncio.Event()
         player: Player | None = None
         registered = False
         try:
             await ws.prepare(req)
-            self.sockets.add(ws)
+            if self.ops.draining:
+                return ws
             # The ticket is only in this opening message, never in logs or query strings.
             msg = await ws.receive(timeout=6)
             if msg.type != WSMsgType.TEXT:
@@ -492,6 +503,6 @@ class Gateway:
 
     async def shutdown(self, _):
         await asyncio.gather(
-            *(ws.close(code=1001, message=b"Server stopping") for ws in list(self.sockets)),
+            *(ws.close(code=1001, message=b"Server stopping") for ws in list(self.sockets) if ws.prepared),
             return_exceptions=True,
         )
