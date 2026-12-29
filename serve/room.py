@@ -670,6 +670,7 @@ class Studio:
         self.ops = Operations(self)
         self.journal = recovery.Journal(engine.recovery_file, recovery_port) if recovery_port else None
         self.discard_on_exit = False
+        self.instance = secrets.token_hex(12)  # Public, rotates per process and grants no access.
         self.secret = new_key()
         self.receipts = Receipts()
         self.wall_key = new_key()

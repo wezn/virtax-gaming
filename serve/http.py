@@ -11,7 +11,7 @@ import time
 from aiohttp import WSMsgType, web
 from prometheus_client import CONTENT_TYPE_LATEST
 
-from . import cases, library, lobby, replay, results
+from . import cases, library, lobby, replay, results, viewer
 from .admission import Window
 from .delivery import request_key
 from .game import ROOT
@@ -191,7 +191,7 @@ class Gateway:
             )
 
     async def health(self, _):
-        return web.json_response({"status": "alive"})
+        return web.json_response({"status": "alive"}, headers={viewer.INSTANCE: self.studio.instance})
 
     async def ready(self, _):
         ok = not self.ops.reason

@@ -36,6 +36,14 @@ scrape_configs:
 
 Watch `ptm_ready`, `ptm_worker_probe_age_seconds`, `ptm_worker_disk_free_bytes`, `ptm_offline`, `ptm_waiting` and `ptm_returns`. Use `ptm_admissions_total` to separate new, resumed and refused arrivals. `ptm_action_seconds` measures HTTP actions including the time spent waiting for the worker. Repeated delivery requests count as separate requests even when the game acts once. Frame counters measure JPEG payload sent into the socket. They do not measure browser decode or end-to-end delivery.
 
+## Check the viewer site
+
+Run `./ptm check-viewer --require-https` on the studio host after startup and before sharing a link. For a rehearsal with a separate loopback viewer port, omit `--require-https`. For a private certificate authority, pass its trusted CA bundle with `--ca-file FILE`. The command uses the running studio's configured address. It sends no credentials or cookies to the viewer site, takes no seat and rejects redirects.
+
+The check compares a public instance ID returned by the two health probes, reads readiness, checks the player page and its response headers, expects private routes to return 404 and confirms the WebSocket opens and rejects an anonymous message. It prints JSON and exits 0 when ready, 1 when the site works but the studio is unavailable and 2 on a configuration or transport failure. Keep the `X-PTM-Instance` header intact on `/health`. It grants no access and rotates at startup.
+
+This checks connectivity from the host. Before inviting chat, also use an actual pass from the intended viewer network. A host-side probe cannot confirm another network's DNS, firewall, bandwidth or device behavior.
+
 ## Checking repeat play
 
 Run `.venv/bin/python -m tools.soak --hardware --rounds 12` from a development checkout with a prepared worker. The test uses a disposable studio, a protected room and a single lobby across rounds. Each round fills three seats and three queue places, checks refusal of a seventh arrival, resets invitations, reconnects everyone, sends concurrent duplicate input, submits three games and checks the next three starts. It also checks takeover, read-only results, socket revocation and worker inventory. Omit `--hardware` for a software rehearsal.

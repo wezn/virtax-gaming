@@ -164,6 +164,14 @@ def exercise(caddy, *, hardware=False, constrained=False):
                             owner.set_default_timeout(90000)
                             owner.goto(cli("link"))
                             owner.wait_for_selector("#power:enabled")
+                            check = json.loads(
+                                cli("check-viewer", "--ca-file", str(cert), "--require-https")
+                            )
+                            ensure(
+                                check["ready"] and check["transport"] == "https" and check["websocket"],
+                                "Viewer check failed",
+                            )
+                            report["viewer_check"] = check
                             action(owner, "share")
                             invite = owner.locator("#invite").input_value()
                             ensure(invite.startswith(url + "/play#"), "Wrong invitation origin")

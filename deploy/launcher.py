@@ -28,6 +28,7 @@ PORT_MODES = {
     "rekey",
     "status",
     "health",
+    "check-viewer",
     "metrics",
     "stop",
     "suspend",
@@ -45,6 +46,12 @@ OPTIONS = {
     "reserve_gib",
 }
 STRINGS = {"backend", "game", "viewer_url", "worker_home", "mesa_dir", "image"}
+MANAGEMENT = {
+    "start": "Start the configured studio in the foreground",
+    "preflight": "Verify this release, configuration and listener ports before starting",
+    "version": "Verify the installed files and show the active release ID",
+    "rollback": "Switch to the previous verified release while the studio is stopped",
+}
 
 
 def verify(release):
@@ -108,12 +115,17 @@ def change_lock(root):
 
 
 def invoke(root, release, args):
-    cfg = profile(root / "studio.toml")
     cmd, *tail = args
     state = root / "state"
     env = {
         key: value for key, value in os.environ.items() if not key.startswith(("PYTHON", "PTM_", "VIRTAX_"))
     }
+    if cmd in ("--help", "-h"):
+        env.update(
+            PYTHONNOUSERSITE="1", PYTHONDONTWRITEBYTECODE="1", PTM_INSTALLED_HELP=json.dumps(MANAGEMENT)
+        )
+        return [str(release / ".venv/bin/python"), "-m", "serve", "--help"], env
+    cfg = profile(root / "studio.toml")
     env.update(
         PYTHONNOUSERSITE="1",
         PYTHONDONTWRITEBYTECODE="1",
@@ -149,7 +161,7 @@ def invoke(root, release, args):
         raise ValueError("Use ptm start with studio.toml in an installed release")
     else:
         flags = list(args)
-        if cmd in PORT_MODES and "--port" not in tail:
+        if cmd in PORT_MODES and not any(t == "--port" or t.startswith("--port=") for t in tail):
             flags.extend(("--port", str(cfg["port"])))
     return [str(release / ".venv/bin/python"), "-m", "serve", *flags], env
 
@@ -197,6 +209,11 @@ def main():
         raise ValueError("Run the installed ptm entry point")
     args = sys.argv[1:] or ["--help"]
     command = args[0]
+    if command in MANAGEMENT and len(args) > 1:
+        if len(args) == 2 and args[1] in ("-h", "--help"):
+            print(f"usage: ptm {command}\n\n{MANAGEMENT[command]}.")
+            return
+        raise ValueError(f"ptm {command} takes no arguments. Use ptm {command} --help.")
     if command == "rollback":
         with change_lock(root):
             previous = (root / "previous").resolve()

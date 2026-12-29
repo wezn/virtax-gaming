@@ -22,7 +22,7 @@ from aiohttp import web
 
 from tools.stage import verify_stage
 
-from . import backup, ci, library, recovery, results, supervisor
+from . import backup, ci, library, recovery, results, supervisor, viewer
 from .admission import Limits
 from .bundle import Bundle
 from .game import ASSETS, BUILD, ROOT
@@ -328,6 +328,14 @@ async def remote(args):
             return
         async with client.get(base + "/api/state", allow_redirects=False) as r:
             state = await r.json()
+        if args.mode == "check-viewer":
+            async with client.get(base + "/health", allow_redirects=False) as r:
+                expected = r.headers.get(viewer.INSTANCE)
+            report = await viewer.check(
+                state["viewer_url"], expected, ca_file=args.ca_file, require_https=args.require_https
+            )
+            print(json.dumps(report, indent=2))
+            return 0 if report["ready"] else 1
         if args.mode == "wall":
             if "wall_key" not in state:
                 raise RuntimeError("Private saved reviews cannot be broadcast.")
@@ -467,9 +475,11 @@ async def run(args):
 def main():
     os.umask(0o077)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
-    parser = argparse.ArgumentParser(prog="./ptm", description=__doc__)
+    installed = json.loads(os.environ.get("PTM_INSTALLED_HELP", "{}")) if sys.argv[1:] == ["--help"] else {}
+    parser = argparse.ArgumentParser(prog="ptm" if installed else "./ptm", description=__doc__)
     group = parser.add_subparsers(dest="mode", required=True)
     for name, help_text in [
+        *installed.items(),
         ("run", "Start a Virtax GPU studio"),
         ("preview", "Start a software replay studio"),
         ("review", "Reopen a saved start and playable return on this worker"),
@@ -496,6 +506,7 @@ def main():
         ("rekey", "Replace OBS or all access links without closing the game"),
         ("status", "Show session state"),
         ("health", "Report studio and worker readiness without credentials or player data"),
+        ("check-viewer", "Check the configured viewer site and WebSocket without taking a seat"),
         ("metrics", "Print Prometheus metrics for the local studio"),
         ("stop", "Request shutdown"),
         ("suspend", "Close a protected studio and keep its shared point and submitted runs"),
@@ -508,6 +519,8 @@ def main():
         ("certify", "Test a trusted SDK game through capture, handback and replay"),
         ("prove", "Exercise live GPU capture, branching and regression"),
     ]:
+        if installed and name in ("run", "preview"):
+            continue
         sub = group.add_parser(name, help=help_text)
         if name in (
             "run",
@@ -529,6 +542,7 @@ def main():
             "suspend",
             "status",
             "health",
+            "check-viewer",
             "metrics",
         ):
             sub.add_argument("--port", type=port, default=7850)
@@ -536,6 +550,11 @@ def main():
             sub.add_argument("id")
         if name == "export-results":
             sub.add_argument("out", type=user_path, help="New .zip file")
+        if name == "check-viewer":
+            sub.add_argument(
+                "--require-https", action="store_true", help="Reject loopback-only configuration"
+            )
+            sub.add_argument("--ca-file", type=user_path, help="Trusted CA bundle for a private HTTPS site")
         if name in ("backup", "verify-backup", "restore"):
             sub.add_argument("path", type=user_path, help="Private backup directory")
         if name == "restore":

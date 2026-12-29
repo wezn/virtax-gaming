@@ -103,6 +103,17 @@ def release_test(out, systemd=False, hardware=False):
     run(*install)
     second = run(cli, "version")
     ensure(second != first, "Upgrade inactive")
+    usage = run(cli, "--help")
+    ensure(
+        all(
+            name in usage
+            for name in ("start", "version", "rollback", "preflight", "check-viewer", "backup")
+        ),
+        "Installed help incomplete",
+    )
+    ensure("usage: ptm rollback" in run(cli, "rollback", "--help"), "Missing rollback help")
+    run(cli, "rollback", "unexpected", expect=2)
+    ensure(run(cli, "version") == second, "Help or invalid argument changed the release")
     run(cli, "rollback")
     ensure(run(cli, "version") == first, "Rollback inactive")
     run(cli, "preflight")
@@ -179,6 +190,12 @@ def release_test(out, systemd=False, hardware=False):
             creator = wait_ready()
             result["startup_ms"] = milliseconds(start)
             ensure(json.loads(run(cli, "health"))["ready"], "Startup failed")
+            result["viewer_check"] = json.loads(run(cli, "check-viewer"))
+            ensure(
+                result["viewer_check"]["ready"] and result["viewer_check"]["transport"] == "loopback",
+                "Local viewer check failed",
+            )
+            run(cli, "check-viewer", "--require-https", expect=2)
             run(cli, "rollback", expect=2)
             run(*install, expect=1)
             invitation = run(cli, "share")

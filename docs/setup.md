@@ -121,7 +121,7 @@ Caddy handles [WebSocket upgrades and the original Host header](https://caddyser
 
 Press **S** or **Share with chat**. After verification, copy the **player** link into chat. The CLI equivalent is `./ptm share`. The fragment after `#` must survive the chat platform's link handling. Test from a second browser. Anyone with the invitation can enter until the room ends or fills. End the room to revoke its invitation and all seats.
 
-To check the proxy on loopback without DNS, use `.venv/bin/python -m tools.proxy_test --hardware` with Caddy, OpenSSL and the Playwright browser installed. This uses a temporary self-signed certificate and a disposable test port. Only the isolated test context allows that certificate.
+Before inviting players, check the live proxy with [`./ptm check-viewer --require-https`](operations.md#check-the-viewer-site). To rehearse on loopback without DNS, use `.venv/bin/python -m tools.proxy_test --hardware` with Caddy, OpenSSL and the Playwright browser installed. This uses a temporary self-signed certificate and a disposable test port. Only the isolated test trusts that certificate.
 
 Add `--constrained` to exercise a viewer reconnecting after the test drops the connection with a report open. The [network rehearsal](evidence/README.md#a-viewer-reconnecting-over-https) runs entirely on loopback. Omit `--hardware` for a software rehearsal.
 

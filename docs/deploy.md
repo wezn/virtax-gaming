@@ -43,6 +43,7 @@ Run `"$APP/ptm" start` in the foreground for the first launch. In a second termi
 
 ```sh
 "$APP/ptm" health
+"$APP/ptm" check-viewer
 "$APP/ptm" link
 "$APP/ptm" wall
 "$APP/ptm" pass
@@ -77,7 +78,7 @@ Before posting a link, check `/ready` from the external network. Verify that `/s
 
 1. End the room or suspend it. Stop the service. If you have saved games or results, [back them up and verify the copy](backup.md). Keep a separate private backup of `studio.toml`. A protected room also depends on the local recovery journal and live worker restore points. Use **Keep run** for a separate archive pair.
 2. Verify and extract the next archive in a new private directory as above. Run `python3 "$SRC/deploy/install.py" --root "$APP"`. The existing settings and monitoring key remain in place. A live studio holds an activation lock. The installer checks the configuration and any protected game build before atomically switching `current`.
-3. Repeat the user service installation commands to pick up any unit changes. Confirm `ptm version` and `ptm health`. Check saves and reconnect with fresh links.
+3. Repeat the user service installation commands to pick up any unit changes. Confirm `ptm version` and `ptm health`. Use `ptm check-viewer --require-https` for a [remote viewer site](operations.md#check-the-viewer-site). Check saves and reconnect with fresh links.
 4. To revert, stop the service and run `"$APP/ptm" rollback`. The launcher verifies the previous release and switches back. Reinstall its unit and repeat the readiness check. The private state directory stays in place. Retain the previous release and a compatible settings backup until the new version is proven.
 
 An interrupted installer may leave an incomplete inactive directory. Preserve the current and previous releases. If verification fails on retry, inspect the exact inactive directory in `$APP/releases` and move it aside before reinstalling. Never remove the shared state directory to retry an install.
