@@ -1,0 +1,126 @@
+"""Prove that the separate SDK game supports a multi-input handback. No saved game files."""
+
+import argparse
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+from serve.game import ROOT
+from tools.prove import ensure, save
+from tools.walkthrough import Pictures, action, click, studio
+
+GAME = ROOT / ".build/startrail"
+
+
+def exercise(out, *, preview=False, pics_class=Pictures):
+    out.mkdir(parents=True, exist_ok=True)
+    errors = []
+    report = {"timestamp": datetime.now(UTC).isoformat()}
+    with studio(out / "studio.log", preview, game=GAME) as (cli, viewer), sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        pics = pics_class(out)
+
+        def status():
+            return json.loads(cli("status"))
+
+        def page(url, w=1280, h=880):
+            p = browser.new_page(viewport={"width": w, "height": h})
+            p.on("pageerror", lambda e: errors.append(e.name))
+            p.set_default_timeout(65000)
+            p.goto(url)
+            p.wait_for_selector('[data-do="move"]:enabled')
+            return p
+
+        try:
+            admin = page(cli("link"))
+            expect(admin.locator("h1")).to_have_text("Startrail")
+            pics.still(admin, "studio")
+            action(admin, "move", key="ArrowRight")
+            expect(admin.locator(".padInfo")).to_contain_text("Move 1")
+            action(admin, "share")
+            invite = admin.locator("#invite").input_value()
+            ensure(f":{viewer}/play#" in invite, "Incorrect viewer route")
+            click(admin, "close")
+            initial = status()
+            report["engine"] = initial["engine"]
+            report["start"] = initial["room"]["start"]
+            report["renderer"] = initial["source"]["renderer"]
+            ensure(initial["hardware"] != preview, "Wrong execution backend")
+            for seat in initial["room"]["seats"]:
+                ensure(
+                    seat["game"]["field"] == report["start"]["field"]
+                    and seat["game"]["sha"] == report["start"]["sha"],
+                    "Different boards",
+                )
+            player = page(invite)
+            phone = page(invite, 390, 844)
+            expect(player.locator(".question")).to_contain_text("Every tile")
+            pics.still(phone, "phone")
+            action(phone, "move", key="4")
+            with pics.clip(player, "moves"):
+                for n, key in enumerate(("Up", "Right", "Down", "Right"), 2):
+                    action(player, "move", key="Arrow" + key)
+                    expect(player.locator(".padInfo")).to_contain_text(f"Move {n}")
+            pics.still(player, "route")
+            data = status()
+            seats = data["room"]["seats"]
+            ensure(len({x["game"]["field"] for x in seats}) == 3, "Player routes were not independent")
+            ensure(data["source"]["field"] == report["start"]["field"], "Source board changed")
+            click(player, "report-note")
+            player.fill("#message", "I can reach the center. Can you finish my route?")
+            action(player, "report")
+            admin.wait_for_selector('[data-do="take"]:enabled')
+            action(admin, "take")
+            admin.wait_for_selector('[data-do="move"]:enabled')
+            state = status()
+            r = state["room"]["reports"][0]
+            report["handoff"] = r["handoff"]
+            report["controls"] = state["game"]["controls"]
+            report["buttons"] = r["route"]
+            ensure(r["route"] == [2, 3, 4, 3], "Incorrect input history")
+            ensure(
+                r["handoff"]["sha"] == state["inspection"]["sha"] == seats[0]["game"]["sha"],
+                "Takeover drift",
+            )
+            pics.still(admin, "handback")
+            with pics.clip(admin, "takeover"):
+                action(admin, "move", key="ArrowRight")
+                expect(admin.locator(".padInfo")).to_contain_text("Move 6")
+            report["advanced"] = status()["inspection"]["field"]
+            ensure(report["advanced"] != r["handoff"]["field"], "Unable to continue")
+            with pics.clip(admin, "follow"):
+                action(admin, "test")
+                admin.wait_for_selector(".verdict.pass")
+            pics.still(admin, "replayed")
+            result = status()["room"]["reports"][0]["results"]["original"]
+            ensure(result["frame"] == r["handoff"]["sha"], "Replayed route differs")
+            report["replay"] = result
+            with admin.expect_download() as dl:
+                click(admin, "export")
+            file = out / "inputs.json"
+            dl.value.save_as(file)
+            trace = json.loads(file.read_text())
+            ensure(
+                trace["steps"] == [{"at": i, "button": v} for i, v in enumerate(r["route"], 1)],
+                "Wrong input ticks",
+            )
+            action(admin, "back")
+            click(admin, "end-confirm")
+            action(admin, "end")
+            expect(phone.locator(".blank")).to_contain_text("Session closed")
+            ensure(not errors, f"Browser errors {errors}")
+        finally:
+            browser.close()
+    save(out / "walkthrough.json", report)
+    print("Verified two players on the same board, a four-step handback and exact replay.", out)
+    return report
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, default=ROOT / ".build/startrail-walkthrough")
+    parser.add_argument("--preview", action="store_true")
+    args = parser.parse_args()
+    exercise(args.out, preview=args.preview)

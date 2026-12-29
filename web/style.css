@@ -356,3 +356,16 @@ textarea,#invite{display:block;width:100%;border-radius:8px;background:#101118;b
 .tabs .btn{color:var(--muted);padding-inline:14px;height:32px;font-size:13px;border-radius:7px}
 .tabs .btn.current,.tabs .btn:hover:enabled{background:#323440;color:white}
 .controlHelp{padding:12px 0 0;color:var(--muted);font-size:13px}
+.gamepad .buttons{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:9px}
+.gamepad .btn{padding-inline:14px}
+.gamepad kbd{color:var(--accent);border-color:#426761}
+.padInfo{flex:none}
+.gamepad .btn:active{background:#36463e}
+.testbox p:last-child{margin-bottom:0}
+@media(max-width:720px){
+ .gamepad{flex-direction:column;gap:11px}
+ .gamepad .buttons,.gamepad .padInfo{width:100%}
+ .gamepad .buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .gamepad .btn{font-size:13px;padding:0 6px}
+ .gamepad .padInfo{display:flex;justify-content:space-between;align-items:center}
+}

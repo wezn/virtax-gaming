@@ -31,8 +31,8 @@ export function blank(title,detail,busy=false,button=''){
   <h1>${e(title)}</h1><p>${e(detail)}</p>${button}</div>`
 }
 
-export function loading(stage,hardware){
- const task=stage==='capture'?'Saving the starting point':'Starting Neon Quay'
+export function loading(stage,hardware,name){
+ const task=stage==='capture'?'Saving the starting point':'Starting '+name
  return blank(task,hardware?'Starting a private Virtax game and checking the GPU display.':'Starting the local Mesa renderer.',true)
 }
 
@@ -40,7 +40,7 @@ function monitor(channel,title,game,options={}){
  const {tone='',mask='',buttons='',small=false}=options
  return `<section class="monitor ${tone}">
    <div class="screen">
-    <img data-frame="${channel}" alt="Neon Quay · ${e(title)}" width="640" height="360">
+    <img data-frame="${channel}" alt="${e(title)} game monitor" width="640" height="360">
     <div class="hud"><span class="osd"><span class="signal"></span>${e(title)}</span>
     ${small?'':tool('expand','Toggle fullscreen','expand')}</div>
     ${mask}
@@ -82,9 +82,21 @@ function controller(g,busy,own,power,attempts=0,max=12){
  </div>`
 }
 
+function pads(pack,g,busy,limit){
+ const locked=g.broken||g.outcome!=='ready'||g.tick>=limit
+ const status=g.broken?'Restore the start':g.outcome==='won'?'You won!':g.outcome==='over'?'Run over':g.tick>=limit?'Move limit reached':'Move '+g.tick
+ const arrows={left:'←',right:'→',up:'↑',down:'↓'}
+ const keys=pack.controls.map((key,n)=>cmd('move',
+   `<kbd>${arrows[key.toLowerCase()]||n+1}</kbd>${e(key)}`,'','sub',busy||locked,`data-button="${n+1}"`)).join('')
+ return `<div class="controller gamepad">
+   <div class="padInfo"><strong>${status}</strong><div class="small">Score ${g.score}</div></div>
+   <div class="buttons">${keys}</div>
+ </div>`
+}
+
 function dataStrip(g,hardware){
  return `<div class="dataStrip"><span>${i('layers',15)}Tick <b>${g.tick}</b></span>
-  <span>${i('water',16)}Tide <b>${digits(g.pulses+1)}</b></span>
+  ${g.pulses==null?'':`<span>${i('water',16)}Tide <b>${digits(g.pulses+1)}</b></span>`}
   <span class="field">Field <b>${short(g.field)}</b></span>
   <button class="textButton push" type="button" data-do="info">${i('info',15)}${hardware?'VM details':'Replay details'}</button>
  </div>`
@@ -95,8 +107,8 @@ function reportList(room,busy){
  return `<section class="panel returns">
   <div class="panelHead"><h2>${i('flag')}Returned runs</h2><span class="count">${reports.length}</span></div>
   ${reports.length?reports.map(r=>`<button type="button" class="return" data-do="take" data-id="${r.id}" ${lock(busy)}>
-   <div class="line"><strong>${e(r.author)}</strong><span class="mono">${r.power}%</span>
-    <span class="push small">${r.results.patched?.passed?'Tested':r.outcome==='escaped'?'Bypass':'Blocked'}</span>
+   <div class="line"><strong>${e(r.author)}</strong><span class="mono">${r.route.length?moveCount(r.route.length):r.power+'%'}</span>
+    <span class="push small">${r.route.length?'Score '+r.score:r.results.patched?.passed?'Tested':r.outcome==='escaped'?'Bypass':'Blocked'}</span>
     ${i('arrow',16)}</div>
    ${r.note?`<p>${e(r.note)}</p>`:''}</button>`).join(''):
    `<div class="shelf"><span class="shelfArt">${i('layers',25)}</span>
@@ -104,11 +116,13 @@ function reportList(room,busy){
  </section>`
 }
 
+const moveCount=n=>n+(n===1?' move':' moves')
 function seatRow(n,s,shared,busy){
  const active=s?.name
  let status=shared?'Ready for a player':'Waiting for a link'
  const game=s?.game
  if(active)status=s.reported?'Run sent':s.attempts===0?'Choosing power':(game.outcome==='ready'?'Trying again':game.power+'% · '+(game.outcome==='escaped'?'Escaped':'Blocked'))
+ if(active&&game.score!=null&&!s.reported)status=game.outcome==='won'?'Won':`Move ${game.tick} · Score ${game.score}`
  if(s?.op)status=({dash:'Dashing…',report:'Saving…',retry:'Restoring…',restoring:'Resetting…',offline:'Unavailable'})[s.op]||status
  return `<div class="seat ${active?'active':''}" data-seat="${n}">
    ${s?`<div class="mini"><img data-frame="${n}" alt="Seat ${n}" width="640" height="360"></div>`:avatar(n,true)}
@@ -147,20 +161,21 @@ function title(title,extra,right){
 }
 
 export function creator(s,prompt,power,compare){
- if(s.focus&&s.room)return review(s,compare)
+ if(s.focus&&s.room)return s.game?reviewMoves(s,compare):review(s,compare)
  const r=s.room,g=s.source,b=s.busy,live=r?.invite
  const actions=tool('wall','Stream view for OBS','screen',false) + (live?
    cmd('end-confirm','End room','','sub',b)+cmd('copy','Copy play link','copy','primary',b==='end')+tool('link','Link options','link',b==='end'):
    cmd('share',b==='share'?dots()+'Preparing…':'Share with chat','share','primary',!!b||g.broken||g.outcome!=='ready'))
  const status=live?label('<i></i> Room live','on'):label(r?'Starting':'Private',r?'warm':'')
- return title('Neon Quay',status,actions)+
+ const controls=s.game?pads(s.game,g,b,s.game.source_limit):controller(g,b,true,power)
+ return title(s.game?.title||'Neon Quay',status,actions)+
  `<div class="workspace">
    <div class="primaryCol">
-    ${monitor(0,'Source',g,{buttons:controller(g,b,true,power)})}
+    ${monitor(0,'Source',g,{buttons:controls})}
     <div class="tools">
-     ${cmd('pulse','Stir tide','water','sub',b||g.broken||g.pulses>=6||g.outcome!=='ready')}
+     ${s.game?'':cmd('pulse','Stir tide','water','sub',b||g.broken||g.pulses>=6||g.outcome!=='ready')}
      ${cmd('reset','Restart','reset','plain',b)}
-     <div class="push subtle">${r?`Shared at tick ${r.tick} · ${r.preparing?'Preparing seats':'Source stays independent'}`:'Try to dash past the pink gate.'}</div>
+     <div class="push subtle">${r?`Shared at tick ${r.tick} · ${r.preparing?'Preparing seats':'Source stays independent'}`:s.game?'Make a move or share this start.':'Try to dash past the pink gate.'}</div>
     </div>
     ${dataStrip(g,s.hardware)}
     ${live?`<div class="runFacts">
@@ -171,6 +186,48 @@ export function creator(s,prompt,power,compare){
  </div>`
 }
 
+function reviewMoves(s,compare){
+ const report=s.room.reports.find(x=>x.id===s.focus)
+ const g=s.inspection,b=s.busy,res=report.results
+ if(!g)return blank('Restoring the returned run','Checking the game state and every monitor pixel.',true)
+ const replay=compare!=='run'&&res.original
+ const trial=res.diverged?'Route diverged. The returned copy is still playable.':res.original?.passed?
+    'Same score, game state and monitor pixels.': 'Replaying the route…'
+ const buttons=pads(s.game,g,b,report.handoff.tick+s.game.review_limit)
+ const side=replay?`<section class="panel testView">
+    <span class="eyebrow">Same starting snapshot · ${moveCount(report.route.length)}</span>
+    <div class="pair">
+      <div class="testcol"><h3>Returned</h3>${monitor(8,'Returned',null,{small:true})}</div>
+      <div class="testcol"><h3>Replayed</h3>${monitor(5,'Replayed',null,{small:true})}</div>
+    </div>
+    <div class="verdict ${res.original.passed?'pass':''}">${res.original.passed?i('check'):res.diverged?i('info'):dots()}${trial}</div></section>`:monitor(4,'Returned run',g,{buttons})
+ return title(report.author+'’s run',label('Takeover','on'),cmd('back','Back to studio','back','sub',b))+
+  `<div class="workspace">
+   <div class="primaryCol">
+    ${res.original?`<div class="tabs">
+       ${cmd('show','Takeover','',replay?'':'current',b,'data-view="run"')}
+       ${cmd('show','Replay','',replay?'current':'',b,'data-view="patch"')}</div>`:''}
+    ${side}
+    ${dataStrip(g,s.hardware)}
+   </div>
+   <aside>
+    <section class="panel details">
+     <div class="panelHead"><h2>${i('flag')}Player report</h2>${label('Score '+report.score)}</div>
+     ${report.note?`<p class="quote">“${e(report.note)}”</p>`:''}
+     <dl><div><dt>At capture</dt><dd>Move ${s.room.tick}</dd></div>
+      <div><dt>Returned</dt><dd>Move ${report.handoff.tick}</dd></div>
+      <div><dt>Restored in</dt><dd>${sec(g.ready_ms)}</dd></div></dl>
+    </section>
+    <section class="panel testbox">
+     <h2>${i('compare')}Input trace</h2>
+     <p>${report.route.map(n=>e(s.game.controls[n-1])).join(' · ')}</p>
+     ${cmd('test',b==='test'?dots()+'Replaying…':'Replay moves','play','primary wide',b)}
+     ${cmd('export','Download inputs','download','plain wide',b)}
+     <p class="small">Replay uses the room’s live starting point. The input file records what happened on that board.</p>
+    </section>
+   </aside>
+  </div>`
+}
 function review(s,compare){
  const report=s.room.reports.find(x=>x.id===s.focus), g=s.inspection
  const r=report.results,b=s.busy
@@ -243,12 +300,25 @@ function testView(r,report,control){
 
 export function player(s,power){
  const r=s.room
+ const name=s.game?.title||'Neon Quay'
  if(!r.seat)return `<div class="watching">
-  ${title('Neon Quay',label('Queued','warm'),cmd('leave','Leave queue','exit','plain'))}
+  ${title(name,label('Queued','warm'),cmd('leave','Leave queue','exit','plain'))}
   ${monitor(0,'Shared moment',null,{mask:`<div class="queue"><strong>You’re #${r.position} in line</strong><p>Keep this tab open. The next free copy will load here.</p></div>`})}</div>`
  const g=r.game
  const badge=`<span class="identity">${avatar(r.seat)}${e(r.player)}</span>`
- const head=title('Neon Quay',badge,cmd('leave',r.reported?'Leave':'Leave seat','exit','plain',!!r.op))
+ const head=title(name,badge,cmd('leave',r.reported?'Leave':'Leave seat','exit','plain',!!r.op))
+ if(s.game&&!r.reported){
+   const moved=g.tick-r.tick
+   const limit=Math.min(r.tick+s.game.path_limit,g.tick+r.limit-r.attempts)
+   return `<div class="watching">${head}
+    <p class="question">${i('chat')}<span>“${e(r.prompt)}”</span></p>
+    ${monitor(0,'Your run',g,{buttons:pads(s.game,g,r.op,limit)})}
+    <div class="under"><div class="line actions">
+     ${cmd('retry','Try again','reset','sub',!!r.op||(!moved&&!g.broken)||r.attempts>=r.limit)}
+     ${cmd('report-note','Send run','flag','primary',!!r.op||!moved||g.broken)}
+    </div><div class="line">${moveCount(moved)}<em></em>${i('clock',14)}${timer(r.deadline)}</div></div>
+   </div>`
+ }
  const bottom=r.reported?`<div class="controller submitted"><span class="iconbox">${i('check')}</span><div><strong>Run sent</strong><p>The creator can take over your game. You can close this tab.</p></div></div>`:controller(g,r.op,false,power,r.attempts,r.limit)
  const detail=r.reported?'Thanks for playing.':g.outcome==='ready'?'Choose a power and dash past the pink gate to grab the crystal.':
    g.outcome==='escaped'?'You got through. Send this run so the creator can try it.':
@@ -280,15 +350,15 @@ export function wall(s) {
  const r=s.room
  const tile=(n,name,g,op)=>{
    const waiting=!name
-   const outcome=({ready:'Ready',escaped:'Bypass',blocked:'Blocked'})[g.outcome]
+   const outcome=({ready:g.score==null?'Ready':'Score '+g.score,escaped:'Bypass',blocked:'Blocked',won:'Won',over:'Run over'})[g.outcome]
    const status=op==='report'?'Saving run':op==='restoring'||op==='retry'?'Restoring':op==='offline'?'Offline':g.busy?'Playing':waiting?'Open seat':outcome
    return `<div class="tile ${waiting?'available':''}">
-    <img data-frame="${n}" width="640" height="360" alt="Neon Quay">
+    <img data-frame="${n}" width="640" height="360" alt="Game monitor">
     <div class="score"><strong>${n?avatar(n):i('screen',21)}${e(name||'Seat '+digits(n))}</strong>
      <span class="push ${status==='Bypass'?'gold':''}">${g.power&&!waiting?g.power+'% · ':''}${status}</span></div>
    </div>`
  }
- if (!r) return `<div class="solo"><img data-frame="0" width="640" height="360" alt="Neon Quay"></div>`
+ if (!r) return `<div class="solo"><img data-frame="0" width="640" height="360" alt="Game monitor"></div>`
  return `<div class="multiview">
    <header><div class="brand"><img src="/icon.svg" alt="">Play This Moment</div>
     <span class="mission">${e(r.prompt)}</span>
@@ -296,7 +366,7 @@ export function wall(s) {
    <div class="tiles">${tile(0,'Source',s.source)}
     ${r.seats.map(seat=>tile(seat.number,seat.name,seat.game,seat.op)).join('')}
    </div>
-   <footer><strong>Neon Quay</strong><span>Shared tick ${r.tick}</span>
+   <footer><strong>${e(s.game?.title||'Neon Quay')}</strong><span>Shared tick ${r.tick}</span>
     <span>Field ${short(r.field)}</span><span class="push">${r.runs} ${r.runs===1?'run':'runs'}</span>
     <span>${r.queued} in queue</span></footer>
  </div>`

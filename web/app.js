@@ -6,8 +6,9 @@ const playing = location.pathname === '/play'
 const studio = location.pathname === '/studio'
 const broadcast = location.pathname === '/wall'
 const key = playing ? 'ptm.invite' : broadcast ? 'ptm.wall' : 'ptm.creator'
-const defaultPrompt = 'I fixed the gate. Can you still dash through it?'
-let prompt = sessionStorage.getItem('ptm.prompt') || defaultPrompt
+let defaultPrompt = 'I fixed the gate. Can you still dash through it?'
+let promptKey='ptm.prompt'
+let prompt = sessionStorage.getItem(promptKey) || defaultPrompt
 let credential = location.hash.slice(1) || sessionStorage.getItem(key)
 let ticket, state, timer, socket, fingerprint, pending, retry = 0
 let power = 55
@@ -60,6 +61,12 @@ function render(s) {
   if (s.ended) return end()
   const before = state
   state = s
+  if (!before && s.game) {
+    document.title=s.game.title+' · Play This Moment'
+    defaultPrompt=s.game.challenge
+    promptKey='ptm.prompt.'+s.game.title
+    prompt=sessionStorage.getItem(promptKey)||defaultPrompt
+  }
   if (before?.room && !s.room && popup.open) popup.close()
   if (s.room?.prompt && studio) prompt = s.room.prompt
   if (s.focus !== before?.focus) compare = 'run'
@@ -75,7 +82,7 @@ function render(s) {
   }
   let html
   if (s.stage === 'error') html = blank('Startup failed', s.error)
-  else if (s.stage !== 'ready') html = loading(s.stage, s.hardware)
+  else if (s.stage !== 'ready') html = loading(s.stage, s.hardware, s.game?.title||'Neon Quay')
   else html = broadcast ? wall(s) : playing ? player(s, power) : creator(s, prompt, power, compare)
   const active = main.contains(document.activeElement) && document.activeElement
   const focus = active && (active.id ? '#'+active.id : active.dataset.do && `[data-do="${active.dataset.do}"]`)
@@ -166,6 +173,12 @@ function link() {
 }
 
 function help() {
+  if (state?.game) return modal(dialogHTML('Playing '+e(state.game.title),
+   `<p>${e(state.game.challenge)}</p><dl>
+    ${state.game.controls.map((key,n)=>`<div><dt>${e(key)}</dt><dd><kbd>${n+1}</kbd></dd></div>`).join('')}
+    <div><dt>Try again</dt><dd><kbd>R</kbd></dd></div>
+    <div><dt>Fullscreen</dt><dd><kbd>F</kbd></dd></div></dl>
+    <p>${playing?'Send a run at any time after your first move.':'Share your current move with S. A player’s route can be replayed while the room is open.'}</p>`))
   modal(dialogHTML('Playing Neon Quay',
     `<p>Get the robot past the pink gate. Choose a dash power and try to reach the crystal.</p>
     <dl><div><dt>Change power</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd></div>
@@ -180,7 +193,7 @@ function help() {
 
 function editor(creator) {
   modal(dialogHTML(creator?'Edit challenge':'Send your run',
-    `<p>${creator?'Give players one thing to try. This question stays with the shared moment.':'The creator gets a playable copy of your game and the power you chose. This ends your turn.'}</p>
+    `<p>${creator?'Give players one thing to try. This question stays with the shared moment.':'The creator gets a playable copy of your game and the inputs you used. This ends your turn.'}</p>
       <label for="message">${creator?'Challenge':'Note to the creator (optional)'}</label>
       <textarea id="message" rows="3" maxlength="${creator?112:240}" placeholder="What happened?">${creator?e(prompt):''}</textarea>`,
       cmd('close','Cancel','','plain') + cmd(creator?'save':'report',creator?'Save changes':'Send run',creator?'check':'flag','primary')))
@@ -213,7 +226,7 @@ async function act(op, button) {
   if (op === 'report-note') return editor(false)
   if (op === 'save') {
     prompt = $('#message').value.trim().replace(/\s+/g,' ') || defaultPrompt
-    sessionStorage.setItem('ptm.prompt',prompt)
+    sessionStorage.setItem(promptKey,prompt)
     popup.close()
     return render(state)
   }
@@ -243,7 +256,7 @@ async function act(op, button) {
     const result = await api('/api/case/'+state.focus,ticket)
     const anchor = document.createElement('a')
     anchor.href = URL.createObjectURL(new Blob([JSON.stringify(result,null,2)+'\n'],{type:'application/json'}))
-    anchor.download = 'neon-quay-'+state.focus+'.json'
+    anchor.download = (state.game?'inputs-':'neon-quay-')+state.focus+'.json'
     anchor.click()
     setTimeout(()=>URL.revokeObjectURL(anchor.href),2000)
     return
@@ -253,6 +266,7 @@ async function act(op, button) {
   if (op === 'free') Object.assign(data,{op:'release',seat:Number(button.dataset.seat),name:button.dataset.name})
   if (op === 'share') data.prompt = prompt
   if (op === 'dash') data.power = power
+  if (op === 'move') data.button = Number(button.dataset.button)
   if (op === 'report') data.note = $('#message').value
   if (op === 'take') data.id = button.dataset.id
   if (op === 'test' || op === 'control') data.id = state.focus
@@ -299,6 +313,14 @@ document.addEventListener('keydown',ev => {
     return updatePower(input)
   }
   if (ev.repeat || (ev.code === 'Space' && ev.target.closest('button') && ev.target.matches(':focus-visible'))) return
+  if (state?.game) {
+    let n=Number(ev.key)
+    if (ev.key.startsWith('Arrow')) n=1+state.game.controls.findIndex(c=>c.toLowerCase()===ev.key.slice(5).toLowerCase())
+    if (n>0) {
+      const btn=main.querySelector(`[data-button="${n}"]:not(:disabled)`)
+      if(btn){ev.preventDefault();btn.click();return}
+    }
+  }
   const action = ({' ':state?.focus?'jump':'dash','f':'expand','r':playing?'retry':'reset','s':'share','?':'help'})[ev.key.toLowerCase()]
   if (action) {
     const target = document.querySelector(`[data-do="${action}"]:not(:disabled)`)

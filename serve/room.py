@@ -11,7 +11,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
-from . import cases
+from . import bundle, cases
 from .game import Frame, Game, Point, milliseconds, power_ok
 
 log = logging.getLogger(__name__)
@@ -56,7 +56,7 @@ def point_info(p: Point):
         "tick": p.state["tick"],
         "field": p.state["field"],
         "sha": p.first.sha,
-        "pulses": p.state["pulses"],
+        "pulses": p.state.get("pulses"),
         "capture_ms": p.capture_ms,
         "gpu_bytes": p.gpu_bytes,
         "allocated": p.allocated,
@@ -93,6 +93,7 @@ class Report:
     note: str
     point: Point
     when: int
+    route: tuple[int, ...] = ()
     results: dict = field(default_factory=dict)
     screens: dict[str, Frame] = field(default_factory=dict)
 
@@ -104,8 +105,10 @@ class Report:
             "note": self.note,
             "when": self.when,
             "outcome": s["outcome"],
-            "power": s["power"],
-            "actor": s["actor"],
+            "power": s.get("power"),
+            "actor": s.get("actor"),
+            "route": self.route,
+            "score": s.get("score"),
             "results": self.results,
             "handoff": point_info(self.point),
         }
@@ -227,7 +230,8 @@ class Room:
             raise Refused("Your last move is still in progress.")
         if p.reported:
             raise Refused("This run has already been returned.")
-        if op not in ("dash", "retry", "report"):
+        pack = self.engine.bundle
+        if op not in ("move" if pack else "dash", "retry", "report"):
             raise Refused("Unknown player action.", 400)
         async with seat.lock:
             game = seat.game
@@ -236,17 +240,27 @@ class Room:
                 raise Refused("The last input could not be confirmed. Try again from the shared start.")
             if op == "dash" and (not ready or not power_ok(request.get("power"))):
                 raise Refused("Choose a power from 10 to 100 in steps of 5.", 400)
-            if op != "dash" and ready:
+            moved = game.state["tick"] - self.point.state["tick"]
+            limit = bundle.MAX_PLAY if pack else MAX_ATTEMPTS
+            if pack and op == "move":
+                if not pack.accepts(request.get("button")):
+                    raise Refused("Choose a game button.", 400)
+                if not ready or moved >= bundle.MAX_PATH or p.attempts >= limit:
+                    raise Refused("This route has finished.")
+            if pack and op in ("report", "retry") and not moved and not game.broken:
+                raise Refused("Play a move first.")
+            if not pack and op != "dash" and ready:
                 raise Refused("Play a dash first.")
-            if op == "retry" and p.attempts >= MAX_ATTEMPTS:
+            if op == "retry" and p.attempts >= limit:
                 raise Refused("Attempt limit reached. Send this run or free the seat.")
             seat.op = op
             self.notify()
             try:
-                if op == "dash":
+                if op in ("dash", "move"):
                     p.attempts += 1
-                    await game.act("dash", request["power"])
-                    self.runs += 1
+                    await game.act(op, request["button" if pack else "power"])
+                    if not moved:
+                        self.runs += 1
                 elif op == "retry":
                     await self.refresh(seat)
                 else:
@@ -262,6 +276,8 @@ class Room:
         try:
             handoff = await game.capture()
             report = Report(secrets.token_hex(5), p.name, note, handoff, int(time.time() * 1000))
+            if self.engine.bundle:
+                report.route = tuple(value for _, value in handoff.commands[len(self.point.commands) :])
             self.reports[report.id] = report
             p.reported = report.id
             p.until = min(p.until, time.monotonic() + GRACE)
@@ -288,7 +304,7 @@ class Room:
                 player=p.name,
                 seat=p.seat,
                 attempts=p.attempts,
-                limit=MAX_ATTEMPTS,
+                limit=bundle.MAX_PLAY if self.engine.bundle else MAX_ATTEMPTS,
                 reported=bool(p.reported),
                 position=0 if p.seat else list(self.waiting).index(p) + 1,
                 deadline=until(p.until) if p.until else None,
@@ -335,6 +351,7 @@ class Room:
 class Studio:
     def __init__(self, engine, *, lifetime=2700):
         self.engine = engine
+        self.bundle = engine.bundle
         self.lifetime = lifetime
         self.secret = new_key()
         self.wall_key = new_key()
@@ -390,6 +407,7 @@ class Studio:
         """The local OBS source gets no host authority, player tickets or free-form notes."""
         data = {
             "role": "wall",
+            "game": self.bundle.public() if self.bundle else None,
             "hardware": self.engine.hardware,
             "engine": self.engine.label,
             "stage": self.stage,
@@ -422,6 +440,7 @@ class Studio:
     def view(self, player):
         data = {
             "role": "player" if player else "creator",
+            "game": self.bundle.public() if self.bundle else None,
             "hardware": self.engine.hardware,
             "engine": self.engine.label,
             "stage": self.stage,
@@ -456,6 +475,8 @@ class Studio:
                 }
             if self.focus:
                 report = self.find(self.focus)
+                if self.bundle:
+                    frames[8] = report.point.first
                 for i, k in enumerate(("original", "patched", "cleared"), start=5):
                     if k in report.screens:
                         frames[i] = report.screens[k]
@@ -478,7 +499,7 @@ class Studio:
         if self.room or self.source.state["outcome"] != "ready":
             raise Refused("Start from an open runway with no live room.")
         point = await self.source.capture()
-        self.room = Room(self, point, prompt or DEFAULT_PROMPT)
+        self.room = Room(self, point, prompt or (self.bundle.challenge if self.bundle else DEFAULT_PROMPT))
         self.notify()
         try:
             await self.room.prepare()
@@ -513,7 +534,9 @@ class Studio:
             self.notify()
 
         try:
-            if clear:
+            if self.bundle:
+                await cases.follow(self.engine, self.room.point, report.point, update)
+            elif clear:
                 await cases.without_tide(self.engine, self.room.point, report.point.state["power"], update)
             else:
                 await cases.compare(self.engine, self.room.point, report.point, update)
@@ -538,8 +561,22 @@ class Studio:
         self.busy = op
         self.notify()
         try:
+            if self.bundle and op in ("dash", "pulse", "jump", "control"):
+                raise Refused("Unsupported action for this game.", 400)
             if op == "share":
                 await self.share(text(body.get("prompt", ""), 112))
+            elif op == "move" and self.bundle:
+                game = self.inspection or self.source
+                limit = (
+                    self.find(self.focus).point.state["tick"] + bundle.MAX_REVIEW
+                    if self.inspection
+                    else bundle.MAX_SOURCE
+                )
+                if not self.bundle.accepts(body.get("button")):
+                    raise Refused("Choose a game button.", 400)
+                if game.state["tick"] >= limit or game.state["outcome"] != "ready":
+                    raise Refused("This route has finished.")
+                await game.act("move", body["button"])
             elif op == "end":
                 await self.end()
             elif op == "reset":

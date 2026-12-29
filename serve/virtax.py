@@ -30,7 +30,7 @@ log = logging.getLogger(__name__)
 LAUNCH = """cd /opt
 while ! test -e quay/start; do sleep 0.05; done
 cd quay
-exec ./quay --virtax"""
+exec ./game --virtax"""
 INSTALL = """cd /opt/virtax-mesa
 tar -xf packages.tar --no-same-owner
 rm packages.tar
@@ -40,7 +40,7 @@ apt-get -q update
 apt-get -q -o DPkg::Options::=--force-unsafe-io install --yes libegl1 libgbm1 libgl1-mesa-dri libopengl0
 cd /opt/quay
 tar -xf game.tar --no-same-owner
-chmod 755 quay
+chmod 755 game
 rm game.tar
 touch start
 for i in $(seq 1 500); do test ! -s reply || exit 0; sleep 0.03; done
@@ -61,7 +61,8 @@ class Virtax:
     hardware = True
     label = "Virtax GPU"
 
-    def __init__(self, home=HOME):
+    def __init__(self, home=HOME, *, bundle=None):
+        self.bundle = bundle
         self.home = home
         self.prefix = "ptm-" + secrets.token_hex(5)
         self.lock = None
@@ -222,9 +223,11 @@ class Virtax:
             await self.send(vm, self.stage, "/opt/virtax-mesa/packages.tar")
             with tempfile.TemporaryDirectory() as temp:
                 path = Path(temp) / "game.tar"
-                with tarfile.open(path, "w") as archive:
-                    for item in ASSETS:
-                        archive.add(BUILD / item, arcname=item)
+                root, files = (self.bundle.root, self.bundle.files) if self.bundle else (BUILD, ASSETS)
+                with tarfile.open(path, "w", dereference=True) as archive:
+                    for item in files:
+                        dest = "game" if not self.bundle and item == "quay" else item
+                        archive.add(root / item, arcname=dest, recursive=False)
                 await self.send(vm, path, "/opt/quay/game.tar")
             await self.script(vm, INSTALL, timeout=120)
             game = await Game(self, vm).initialize()

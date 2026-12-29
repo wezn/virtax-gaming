@@ -158,9 +158,12 @@ class Gateway:
         if self.auth(bearer(req)) is not None:
             raise Refused("Creator access required.", 403)
         report = self.studio.find(req.match_info["id"])
-        case = cases.export(self.studio.room.point, report.point)
+        custom = self.studio.bundle
+        export = cases.trace if custom else cases.export
+        case = export(self.studio.room.point, report.point)
+        filename = "inputs" if custom else "neon-quay"
         return web.json_response(
-            case, headers={"Content-Disposition": f'attachment; filename="neon-quay-{report.id}.json"'}
+            case, headers={"Content-Disposition": f'attachment; filename="{filename}-{report.id}.json"'}
         )
 
     async def halt(self, req):

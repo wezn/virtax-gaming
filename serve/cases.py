@@ -166,3 +166,42 @@ async def check_case(engine, case: dict, rule: str):
         await game.close()
         if point is not None:
             await engine.discard(point)
+
+
+def trace(start: Point, attempt: Point):
+    """An SDK trace is scoped to its live start. A new process may generate a new world."""
+    from .bundle import STATE
+
+    if start.build != attempt.build or attempt.commands[: len(start.commands)] != start.commands:
+        raise ValueError("Run did not start at this capture")
+    return {
+        "format": "moment.inputs/v1",
+        "game_sha256": start.build,
+        "start": {key: start.state[key] for key in STATE},
+        "steps": [
+            {"at": start.state["tick"] + index, "button": button}
+            for index, (_, button) in enumerate(attempt.commands[len(start.commands) :])
+        ],
+        "observed": {key: attempt.state[key] for key in STATE},
+        "pixels": {"start": start.first.sha, "observed": attempt.first.sha},
+    }
+
+
+async def follow(engine, start: Point, attempt: Point, update):
+    from .bundle import STATE
+
+    route = trace(start, attempt)
+    copy = await engine.restore(start)
+    try:
+        for step in route["steps"]:
+            if step["at"] != copy.state["tick"] or copy.state["outcome"] != "ready":
+                raise RuntimeError("Cannot issue the next input on the same tick")
+            update("original", copy, None)
+            copy.changed = lambda: update("original", copy, None)
+            await copy.act("move", step["button"])
+        match(attempt.state, copy.state, STATE)
+        if copy.frame.sha != attempt.first.sha:
+            raise RuntimeError("The trace ended on a different display")
+        update("original", copy, {"frame": copy.frame.sha, "tested": len(route["steps"]), "passed": True})
+    finally:
+        await copy.close()

@@ -19,6 +19,7 @@ from aiohttp import web
 from tools.stage import verify_stage
 
 from . import cases
+from .bundle import Bundle
 from .game import ASSETS, BUILD, ROOT
 from .http import Gateway
 from .preview import Preview
@@ -111,13 +112,15 @@ def forget_key(path, secret):
 
 
 async def service(args):
-    check_build()
+    bundle = Bundle.read(args.game) if args.game else None
+    if not bundle:
+        check_build()
     preview = args.mode == "preview"
     LOCAL.mkdir(mode=0o700, exist_ok=True)
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
-    engine = Preview() if preview else Virtax()
+    engine = Preview(bundle=bundle) if preview else Virtax(bundle=bundle)
     key = keyfile(args.port)
     async with contextlib.AsyncExitStack() as final, engine, contextlib.AsyncExitStack() as stack:
         s = Studio(engine, lifetime=args.minutes * 60)
@@ -248,6 +251,7 @@ def main():
         if name in ("run", "preview", "link", "wall", "share", "stop", "status"):
             sub.add_argument("--port", type=port, default=7850)
         if name in ("run", "preview"):
+            sub.add_argument("--game", type=user_path, help="Trusted local moment.game/v1 directory")
             sub.add_argument(
                 "--viewer-port", type=port, help="Separate loopback listener without creator access"
             )

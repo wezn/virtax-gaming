@@ -12,6 +12,8 @@ from typing import Any
 
 from PIL import Image
 
+from .bundle import STATE
+
 log = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / ".build/game"
@@ -34,12 +36,13 @@ def power_ok(p: object) -> bool:
     return type(p) is int and p in POWERS
 
 
-def build_id():
+def build_id(bundle=None):
     """Stable identity of everything shipped at boot, excluding the optional replacement rule."""
     digest = hashlib.sha256()
-    for filename in ASSETS:
+    root, files = (bundle.root, bundle.files) if bundle else (BUILD, ASSETS)
+    for filename in files:
         digest.update(filename.encode() + b"\0")
-        with (BUILD / filename).open("rb") as f:
+        with (root / filename).open("rb") as f:
             digest.update(hashlib.file_digest(f, "sha256").digest())
     return digest.hexdigest()
 
@@ -85,6 +88,7 @@ class Game:
 
     def __init__(self, engine: Any, name: str, commands=()):
         self.engine = engine
+        self.bundle = engine.bundle
         self.name = name
         self.commands = list(commands)
         self.lock = asyncio.Lock()
@@ -109,14 +113,18 @@ class Game:
             self.changed()
 
     async def initialize(self, point: Point | None = None):
-        self.build = point.build if point and self.engine.hardware else build_id()
+        self.build = (
+            point.build
+            if point and self.engine.hardware
+            else await asyncio.to_thread(build_id, self.bundle)
+        )
         if point and self.build != point.build:
             raise RuntimeError("Local game changed during replay. Restart the software studio.")
         if point and self.engine.hardware:
             self.sequence = point.state["seq"]
         await self.act("status", stream=False)
         if point:
-            match(point.state, self.state)
+            match(point.state, self.state, STATE if self.bundle else SAME)
             if self.engine.hardware:
                 match(point.state, self.state, ("nonce", "pid", "renderer"))
             if point.first.sha != self.frame.sha:
@@ -124,7 +132,10 @@ class Game:
         return self
 
     async def act(self, op: str, power: int = 0, *, stream=True):
-        if op not in COMMANDS or (op == "dash" and not power_ok(power)) or (op != "dash" and power != 0):
+        if self.bundle:
+            if not ((op == "move" and self.bundle.accepts(power)) or (op == "status" and power == 0)):
+                raise ValueError("Invalid game button")
+        elif op not in COMMANDS or (op == "dash" and not power_ok(power)) or (op != "dash" and power != 0):
             raise ValueError("Invalid game input")
         async with self.lock:
             if self.dead or self.broken:
@@ -140,7 +151,7 @@ class Game:
                 # while the guest owns the clock. Backpressure drops pictures, never inputs.
                 job = asyncio.create_task(self.engine.input(self.name, self.sequence, op, power))
                 try:
-                    if stream and op in ("dash", "jump", "pulse"):
+                    if stream and op in ("dash", "jump", "pulse", "move"):
                         while not job.done():
                             then = time.monotonic()
                             await self.refresh()
@@ -158,7 +169,7 @@ class Game:
                     self.commands.append((op, power))
                 await self.refresh()
                 self.state = result
-                if op in ("dash", "pulse", "jump"):
+                if op in ("dash", "pulse", "jump", "move"):
                     self.timings = {
                         "duration_ms": milliseconds(start),
                         "first_ms": first or milliseconds(start),
@@ -204,7 +215,8 @@ class Game:
                 self.dead = True
 
     def public(self):
-        return {k: self.state[k] for k in (*WORLD, "rule") if k in self.state} | {
+        observable = STATE if self.bundle else (*WORLD, "rule")
+        return {k: self.state[k] for k in observable if k in self.state} | {
             "busy": self.busy,
             "broken": self.broken,
             "frames": self.frames,

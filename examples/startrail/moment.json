@@ -1,0 +1,7 @@
+{
+    "format": "moment.game/v1",
+    "title": "Startrail",
+    "challenge": "Collect all three stars and reach the portal. Every tile you leave disappears.",
+    "controls": ["Left", "Up", "Right", "Down"],
+    "assets": ["board.frag"]
+}
