@@ -1,0 +1,28 @@
+[Unit]
+Description=Play This Moment studio
+After=virtax-gpu.service
+StartLimitIntervalSec=300
+StartLimitBurst=4
+
+[Service]
+Type=notify
+WorkingDirectory=@ROOT@
+ExecStartPre=@ROOT@/ptm preflight
+ExecStartPre=@ROOT@/ptm clean
+ExecStart=@ROOT@/ptm start
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=12min
+TimeoutStopSec=5min
+WatchdogSec=90s
+UMask=0077
+NoNewPrivileges=yes
+LimitCORE=0
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+PrivateTmp=yes
+TasksMax=512
+
+[Install]
+WantedBy=default.target

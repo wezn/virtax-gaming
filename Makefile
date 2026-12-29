@@ -7,7 +7,7 @@ PYTHON ?= .venv/bin/python
 G := .build/game
 S := .build/startrail
 
-.PHONY: all game setup test browser lint clean
+.PHONY: all game setup test browser lint clean package test-release
 all: game
 game: $(G)/quay $(G)/quay.atlas $(G)/gate.so $(G)/quay.frag $(G)/tide.frag $(S)/game $(S)/board.frag $(S)/moment.json
 setup:
@@ -29,6 +29,10 @@ $(G)/%.frag: game/%.frag | $(G)
 	cp $< $@
 test: game
 	$(PYTHON) -m pytest
+package: game
+	$(PYTHON) -m tools.package
+test-release: game
+	$(PYTHON) -m tools.release_test
 browser: game
 	$(PYTHON) -m tools.walkthrough --preview --out .build/browser-preview
 	$(PYTHON) -m tools.kit_walkthrough --preview --out .build/kit-preview
@@ -37,8 +41,8 @@ browser: game
 	$(PYTHON) -m tools.access_test
 	$(PYTHON) -m tools.load_test
 lint:
-	.venv/bin/ruff check serve tools tests game
-	.venv/bin/ruff format --check serve tools tests game
+	.venv/bin/ruff check serve tools tests game deploy
+	.venv/bin/ruff format --check serve tools tests game deploy
 	.venv/bin/clang-format --dry-run --Werror game/*.[ch] examples/startrail/game.c sdk/*.[ch]
 	sh -n ptm
 clean:

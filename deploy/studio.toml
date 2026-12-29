@@ -1,0 +1,17 @@
+# Copy this file to a private location and use it with deploy/install.py.
+backend = "gpu"     # "gpu" for Virtax, "preview" for headless software replay
+game = "neon-quay"  # "neon-quay", "startrail" or an absolute trusted game directory
+port = 7850
+viewer_port = 7852
+viewer_url = ""     # HTTPS origin without a path, e.g. "https://play.example.com"
+max_per_ip = 0      # Requires the supplied viewer proxy when nonzero
+minutes = 45
+seats = 3
+queue = 12
+turn_seconds = 480
+recover = true      # GPU rooms only
+library_gib = 64
+reserve_gib = 4
+worker_home = "~/infrastructure/virtax-gpu"
+mesa_dir = "~/projects/virtax-gpu/worker/gpu/.build/mesa"
+image = "docker.io/library/ubuntu:24.04"

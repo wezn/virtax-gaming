@@ -21,7 +21,7 @@ from aiohttp import web
 
 from tools.stage import verify_stage
 
-from . import cases, library, recovery
+from . import cases, library, recovery, supervisor
 from .admission import Limits
 from .bundle import Bundle
 from .game import ASSETS, BUILD, ROOT
@@ -179,6 +179,22 @@ async def service(args, saved=None):
     snapshot = recovery.for_port(OWNERS, args.port) if args.mode == "run" else None
     if snapshot and not recover:
         raise RuntimeError("A protected room exists on this port. Use --recover or ./ptm recoveries.")
+    if getattr(args, "check_config", False):
+        with contextlib.ExitStack() as sockets:
+            for listen_port in filter(None, [args.port, args.viewer_port]):
+                sock = sockets.enter_context(socket.socket())
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                sock.bind(("127.0.0.1", listen_port))
+                sock.listen()
+        if not preview:
+            await doctor()
+        if snapshot:
+            await snapshot.check_game(bundle)
+            if snapshot.meta["home"] != str(HOME):
+                raise RuntimeError("Use the original worker for the protected room.")
+        library.usage()
+        print("Studio configuration valid.")
+        return
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
@@ -216,6 +232,12 @@ async def service(args, saved=None):
             if sys.stdout.isatty():
                 print(f"{url(args.port)}/studio#{s.secret}", flush=True)
             await s.boot(saved, snapshot)
+            if stop.is_set():
+                return
+            await s.ops.probe()
+            if s.ops.reason:
+                raise RuntimeError("Studio readiness check failed. " + s.ops.reason)
+            supervisor.notify("READY=1\nSTATUS=Studio ready on loopback")
             if recover:
                 print("Ready. Ctrl-C retains an open room. Use ./ptm stop to remove it.", flush=True)
             else:
@@ -223,8 +245,10 @@ async def service(args, saved=None):
             async with asyncio.TaskGroup() as background:
                 background.create_task(s.maintain(stop))
                 background.create_task(s.ops.watch(stop))
+                background.create_task(supervisor.watchdog(stop))
                 await stop.wait()
                 s.ops.draining = True
+                supervisor.notify("STOPPING=1\nSTATUS=Closing the studio")
                 if s.room:
                     s.room.hide_card()
                 s.notify()
@@ -423,6 +447,11 @@ def main():
                 max_per_ip=0,
             )
         if name in ("run", "preview"):
+            sub.add_argument(
+                "--check-config",
+                action="store_true",
+                help="Check deployment settings and worker without starting a game",
+            )
             sub.add_argument(
                 "--metrics-key-file", type=user_path, help="Optional read-only Prometheus credential file"
             )

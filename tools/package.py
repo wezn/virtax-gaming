@@ -1,0 +1,102 @@
+"""Make an architecture-specific runtime release from an explicit list of application assets."""
+
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import platform
+import subprocess
+import tarfile
+import tomllib
+from pathlib import Path
+
+from serve.game import ASSETS, ROOT
+from tools.stage import PIN
+
+
+def files(root):
+    for name in (
+        "pyproject.toml",
+        "uv.lock",
+        "deploy/Caddyfile",
+        "deploy/studio.toml",
+        "deploy/play-this-moment.service.in",
+        "deploy/install.py",
+        "deploy/launcher.py",
+        "tools/__init__.py",
+        "tools/stage.py",
+        "tools/prove.py",
+        "docs/operations.md",
+        "docs/deploy.md",
+        "docs/setup.md",
+        "sdk/README.md",
+        "docs/credits.md",
+    ):
+        yield root / name
+    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "serve", "web"], cwd=root, text=True)
+    for name in tracked.split("\0"):
+        item = root / name
+        if (item.parent == root / "serve" and item.suffix == ".py") or (
+            item.is_relative_to(root / "web")
+            and (item.suffix in (".html", ".svg", ".css", ".js", ".woff2") or name.endswith("-LICENSE.txt"))
+        ):
+            yield item
+    for name in (*ASSETS, "gate.so"):
+        yield root / ".build/game" / name
+    for name in ("game", "board.frag", "moment.json"):
+        yield root / ".build/startrail" / name
+
+
+def source_revision():
+    clean = not subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)
+    return (
+        subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        if clean
+        else "development"
+    )
+
+
+def pack(out):
+    source = {}
+    for path in files(ROOT):
+        if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(ROOT):
+            raise ValueError(f"Missing or invalid release file: {path.name}")
+        source[path.relative_to(ROOT).as_posix()] = path.read_bytes()
+    version = tomllib.loads(source["pyproject.toml"].decode())["project"]["version"]
+    meta = {
+        "format": "moment.release/v1",
+        "version": version,
+        "architecture": platform.machine(),
+        "worker": PIN,
+        "revision": source_revision(),
+        "files": {name: hashlib.sha256(raw).hexdigest() for name, raw in source.items()},
+    }
+    manifest = (json.dumps(meta, sort_keys=True, indent=2) + "\n").encode()
+    source["release.json"] = manifest
+    release = version + "-" + hashlib.sha256(manifest).hexdigest()[:12]
+    out.mkdir(parents=True, exist_ok=True)
+    target = out / f"play-this-moment-{release}-linux-{platform.machine()}.tar.gz"
+    with (
+        target.open("wb") as dest,
+        gzip.GzipFile(fileobj=dest, filename="", mode="wb", mtime=0) as compressed,
+        tarfile.open(fileobj=compressed, mode="w|") as archive,
+    ):
+        for name, raw in sorted(source.items()):
+            info = tarfile.TarInfo("play-this-moment/" + name)
+            info.size = len(raw)
+            info.mode = (
+                0o755
+                if name in ("deploy/launcher.py", ".build/game/quay", ".build/startrail/game")
+                else 0o644
+            )
+            archive.addfile(info, io.BytesIO(raw))
+    checksum = hashlib.sha256(target.read_bytes()).hexdigest()
+    target.with_name(target.name + ".sha256").write_text(f"{checksum}  {target.name}\n")
+    return target
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, default=ROOT / ".build/releases")
+    print(pack(parser.parse_args().out))

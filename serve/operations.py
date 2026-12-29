@@ -211,9 +211,10 @@ class Operations:
             s.notify()
 
     async def watch(self, stop):
-        while not stop.is_set():
+        if not self.monitoring:
             await self.probe()
+        while not stop.is_set():
             try:
                 await asyncio.wait_for(stop.wait(), PROBE_INTERVAL)
             except TimeoutError:
-                pass
+                await self.probe()

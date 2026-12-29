@@ -1,0 +1,87 @@
+# Installing a single-worker release
+
+Run the studio under the same unprivileged account as the ARM64 GPU worker. The package contains the web client, compiled games, Python application, dependency lock and deployment tools. It does not contain credentials, private state or the Virtax installation.
+
+## Before installing
+
+Use a trusted build of the application on Linux with `/usr/bin/python3` 3.12 or 3.13, [uv](https://docs.astral.sh/uv/) and the [prepared GPU worker and Mesa archive](setup.md#2-prepare-the-real-worker). A local preview requires the Mesa runtime instead of the worker. Build for the CPU architecture, Linux libraries and OS version of the target. Run only trusted, offline games. A GPU guest can submit native work to your graphics driver. This service assumes a dedicated host and one operator.
+
+From a clean, reviewed commit in the source checkout run the following.
+
+```sh
+make setup
+make lint test
+make package
+make test-release
+```
+
+The build writes a versioned archive and checksum to `.build/releases`. Keep the checksum with a trusted record of the commit. Verify the digest against that record **before** extracting or executing the installer. A checksum shipped beside an archive detects corruption but cannot identify its publisher. Inspect `release.json` for the pinned worker revision, app commit and per-file SHA-256 digests. A dirty build is labeled `development`.
+
+## First installation
+
+Run these commands in a private directory containing the chosen archive and its checksum. Set `ARTIFACT` to the exact filename printed by the build. Each extraction needs a fresh staging directory.
+
+```sh
+umask 077
+APP="$HOME/.local/opt/play-this-moment"
+STAGE=$(mktemp -d)
+sha256sum -c "$ARTIFACT.sha256"
+tar -xzf "$ARTIFACT" -C "$STAGE"
+SRC="$STAGE/play-this-moment"
+cp "$SRC/deploy/studio.toml" "$STAGE/studio.toml"
+"${EDITOR:-vi}" "$STAGE/studio.toml"
+python3 "$SRC/deploy/install.py" --root "$APP" --config "$STAGE/studio.toml"
+"$APP/ptm" version
+"$APP/ptm" preflight
+```
+
+Choose an absolute, dedicated path without symlinks or spaces. An existing empty directory must be owned by you and have mode 0700. The installer creates one environment per release using locked runtime wheels. Add `--offline` if they are already in the local uv cache. The package contains the dependency lock, so a fresh cache requires access to the wheel index. The installer never enables a service or changes the worker.
+
+Keep all settings in `$APP/studio.toml`. Unknown and missing fields are errors. Set `game` to `"neon-quay"`, `"startrail"` or the full path of a trusted [kit build](../sdk/README.md). Keep the build immutable during a playtest. Set `backend = "preview"` for a local software rehearsal. Configure the worker and Mesa paths before using `"gpu"`. Both listeners stay on loopback. To begin, leave `viewer_url` empty and `max_per_ip` at zero. See [settings and host sizing](setup.md#launch-on-virtax) for limits.
+
+Run `"$APP/ptm" start` in the foreground for the first launch. In a second terminal set `APP` as above and check the following.
+
+```sh
+"$APP/ptm" health
+"$APP/ptm" link
+"$APP/ptm" wall
+"$APP/ptm" pass
+```
+
+The last three commands print credentials. Keep the first two links private. Use the single-use pass in a separate browser. Send a run, take it over in the studio and end the room. Run `"$APP/ptm" stop` to release the running game. If a GPU room must survive, use `"$APP/ptm" suspend` with `recover = true`.
+
+## Run as a user service
+
+The template expects a working Linux user service manager and a running GPU worker for the hardware backend. Check startup ordering and the worker's unit name on your host. Configure the user session to stay available for the full playtest. The operator decides whether to enable automatic startup on login.
+
+```sh
+systemd-analyze --user verify "$(realpath "$APP/play-this-moment.service")"
+mkdir -p "$HOME/.config/systemd/user"
+install -m 0600 "$APP/play-this-moment.service" "$HOME/.config/systemd/user/play-this-moment.service"
+systemctl --user daemon-reload
+systemctl --user start play-this-moment.service
+"$APP/ptm" health
+```
+
+The [service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) preflights configuration, reconciles abandoned resources, waits for the initial capture and worker probe, then signals readiness. The watchdog checks event-loop responsiveness. Use [readiness and private metrics](operations.md) to monitor actual game availability. Inspect `journalctl --user -u play-this-moment.service` for failures. Repeated failures are limited to four starts per five minutes. Correct the cause before resetting a failed unit.
+
+Use `systemctl --user stop play-this-moment.service` for maintenance. With recovery enabled, SIGTERM preserves the original shared moment and submitted games. Recovery uses the same worker, port and game bytes. The next launch mints fresh links and reopens with new arrivals paused and passes required. Players' unsubmitted progress and positions in line are lost. Ending a room in the studio or using `ptm stop` intentionally clears its protection. See [protected rooms](setup.md#protect-a-room-during-an-interruption).
+
+## Invite external players
+
+Choose your dedicated HTTPS hostname, set `viewer_url` to the exact origin and configure the [Caddy site](../deploy/Caddyfile) as described in [Remote viewers](setup.md#4-invite-remote-viewers). Forward only `viewer_port`. Configure ingress traffic limits, TLS, DNS and logging on your perimeter. For a direct connection through this proxy, set `max_per_ip` if you need it. Keep the worker API, studio, metrics, SSH and OBS controls private.
+
+Before posting a link, check `/ready` from the external network. Verify that `/studio`, `/wall`, `/api/ops` and `/metrics` return 404 on that origin. Claim a test pass through the actual platform, try an input, reload and submit a note. Confirm the creator can take over and the broadcast hides the note. Close that room and generate new links for the stream.
+
+## Upgrade and rollback
+
+1. End the room or suspend it. Stop the service. Verify any important saves with `"$APP/ptm" verify ID`. Keep a private backup of `$APP/state` and `studio.toml` while the studio is stopped. A protected room also depends on live worker restore points. Use **Keep run** for a separate archive pair.
+2. Verify and extract the next archive in a new private directory as above. Run `python3 "$SRC/deploy/install.py" --root "$APP"`. The existing settings and monitoring key remain in place. A live studio holds an activation lock. The installer checks the configuration and any protected game build before atomically switching `current`.
+3. Repeat the user service installation commands to pick up any unit changes. Confirm `ptm version` and `ptm health`. Check saves and reconnect with fresh links.
+4. To revert, stop the service and run `"$APP/ptm" rollback`. The launcher verifies the previous release and switches back. Reinstall its unit and repeat the readiness check. The private state directory stays in place. Retain the previous release and a compatible settings backup until the new version is proven.
+
+An interrupted installer may leave an incomplete inactive directory. Preserve the current and previous releases. If verification fails on retry, inspect the exact inactive directory in `$APP/releases` and move it aside before reinstalling. Never remove the shared state directory to retry an install.
+
+## Rehearse a failure
+
+In a development checkout with a warm uv cache, run `.venv/bin/python -m tools.release_test --systemd --hardware`. This creates a private test installation, rejects a modified package and bad configuration, installs a second version, rolls back, exercises the admission and metrics routes, terminates just the disposable service process, verifies the supervised recovery and removes its own installation on success. Omit `--hardware` for software replay or both flags to skip the user manager and crash test. No unit is enabled. The report is `.build/release-test/release.json`.
