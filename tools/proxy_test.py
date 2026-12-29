@@ -1,6 +1,7 @@
 """Check a viewer browser over loopback-only TLS and WSS through the shipped Caddy configuration."""
 
 import argparse
+import io
 import json
 import os
 import socket
@@ -11,6 +12,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import zxingcpp
+from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
 from serve.game import ROOT
@@ -52,6 +55,30 @@ def reconnect(page, interrupt, sockets, report):
     expect(page.locator("#message")).to_have_value("The gate let me through at 85%.")
     expect(page.locator(".identity")).to_have_text("Nova")
     report.update(same_pixels=True, draft_preserved=True)
+
+
+def scan_card(browser, cli, owner, invite, report):
+    """Decode actual broadcast frames in memory. Never persist a working QR."""
+    wall = browser.new_page()
+    wall.goto(cli("wall"))
+    expect(wall.locator(".tile")).to_have_count(4)
+    expect(wall.locator(".cardCode")).to_have_count(0)
+    action(owner, "show-card")
+    wall.wait_for_selector(".cardCode")
+    wall.evaluate("document.fonts.ready")
+    wall.evaluate("Promise.all([...document.querySelectorAll('.joinCard img')].map(i=>i.decode()))")
+    report["qr_widths"] = []
+    for width in (1920, 1280, 854):
+        wall.set_viewport_size({"width": width, "height": round(width * 9 / 16)})
+        with Image.open(io.BytesIO(wall.screenshot())) as frame:
+            code = zxingcpp.read_barcode(frame, formats=zxingcpp.BarcodeFormat.QRCode)
+        ensure(code and code.text == invite, f"Wrong player QR at {width}px")
+        report["qr_widths"].append(width)
+    action(owner, "hide-card")
+    expect(wall.locator(".tile")).to_have_count(4)
+    expect(wall.locator(".cardCode")).to_have_count(0)
+    wall.close()
+    return code.text
 
 
 def exercise(caddy, *, hardware=False, constrained=False):
@@ -98,7 +125,10 @@ def exercise(caddy, *, hardware=False, constrained=False):
             )
         )
         with (
-            studio(base / "game.log", not hardware, viewer_url=url) as (cli, viewer),
+            studio(base / "game.log", not hardware, viewer_url=url, options=("--max-per-ip", "1")) as (
+                cli,
+                viewer,
+            ),
             viewer_link(viewer, constrained=constrained) as (target, interrupt),
         ):
             env = {
@@ -135,7 +165,7 @@ def exercise(caddy, *, hardware=False, constrained=False):
                             action(owner, "share")
                             invite = owner.locator("#invite").input_value()
                             ensure(invite.startswith(url + "/play#"), "Wrong invitation origin")
-                            click(owner, "close")
+                            invite = scan_card(browser, cli, owner, invite, report)
                             # The cert here is generated for this loopback-only test.
                             ctx = browser.new_context(
                                 ignore_https_errors=True, viewport={"width": 390, "height": 844}
@@ -151,6 +181,16 @@ def exercise(caddy, *, hardware=False, constrained=False):
                             elapsed = observe(page)
                             report.update(browser=browser.version, join_ms=elapsed)
                             ensure(sockets == ["wss"], "Missing secure WebSocket")
+                            limited = ctx.request.post(
+                                url + "/api/join",
+                                data={},
+                                headers={
+                                    "X-PTM-Client-IP": "192.0.2.2",
+                                    "Authorization": "Bearer " + urlsplit(invite).fragment,
+                                },
+                            )
+                            ensure(limited.status == 429, "Proxy address limit did not apply")
+                            report["address_limit"] = limited.status
                             page.locator("#power").fill("85")
                             measure_input(page)
                             action(page, "dash")

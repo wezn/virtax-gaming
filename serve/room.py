@@ -11,6 +11,8 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
+import segno
+
 from . import bundle, cases, library
 from .admission import MAX_QUEUE as MAX_QUEUE
 from .admission import Admission, Limits, Refused, Window, new_key, secret_equal, until
@@ -129,6 +131,9 @@ class Room:
         self.runs = 0
         self.elapsed_ms = 0
         self.pending = 0
+        self.card = ""
+        self.card_until = 0
+        self._hide: asyncio.TimerHandle | None = None
 
     @property
     def invite(self):
@@ -140,6 +145,34 @@ class Room:
 
     def notify(self):
         self.studio.notify()
+
+    def hide_card(self):
+        if self._hide:
+            self._hide.cancel()
+            self._hide = None
+        if self.card:
+            self.card = ""
+            self.card_until = 0
+            self.notify()
+
+    def show_card(self):
+        if (
+            not self.active
+            or self.access.paused
+            or self.access.private
+            or self.studio.focus
+            or not self.studio.audience.startswith("https://")
+        ):
+            raise Refused("Use an open chat link on the configured HTTPS viewer origin.")
+        self.hide_card()
+        # Local generation keeps the link out of third-party QR services.
+        code = segno.make_qr(self.studio.audience + "/play#" + self.invite, error="m")
+        self.card = code.png_data_uri(scale=10, border=4)
+        self.card_until = min(self.until, time.monotonic() + 120)
+        self._hide = asyncio.get_running_loop().call_later(
+            max(0, self.card_until - time.monotonic()), self.hide_card
+        )
+        self.notify()
 
     async def prepare(self):
         t = time.monotonic()
@@ -356,6 +389,9 @@ class Room:
             if p.seat:
                 s = self.seats[p.seat - 1]
                 info.update(game=s.game.public(), op=s.op)
+            else:
+                occupied = [s.player.until for s in self.seats if s.player]
+                info["next_turn"] = until(min(occupied)) if len(occupied) == self.limits.seats else None
             return info
         seats = [
             {
@@ -375,6 +411,7 @@ class Room:
         ]
         return info | {
             "active": self.active,
+            "card_until": until(self.card_until) if self.card else None,
             "invite": self.invite if self.active and not self.access.private else "",
             "access": self.access.view(),
             "waiting": [{"name": p.name, "connected": bool(p.sockets)} for p in self.waiting],
@@ -388,6 +425,7 @@ class Room:
 
     async def close(self):
         self.closed = True
+        self.hide_card()
         self.notify()
         for seat in self.seats:
             async with seat.lock:
@@ -400,11 +438,12 @@ class Room:
 
 
 class Studio:
-    def __init__(self, engine, *, lifetime=2700, limits=None):
+    def __init__(self, engine, *, lifetime=2700, limits=None, audience=""):
         self.engine = engine
         self.bundle = engine.bundle
         self.lifetime = lifetime
         self.limits = limits or Limits()
+        self.audience = audience
         self.secret = new_key()
         self.wall_key = new_key()
         self.room: Room | None = None
@@ -549,6 +588,18 @@ class Studio:
         frames = {0: self.source.frame} if self.source else {}
         r = self.room
         if r and not r.closed and not r.preparing:
+            if r.card and time.monotonic() < r.card_until:
+                data["card"] = {
+                    "qr": r.card,
+                    "until": until(r.card_until),
+                    "prompt": r.prompt,
+                    "playing": sum(s.player is not None for s in r.seats),
+                    "seats": r.limits.seats,
+                    "queued": len(r.waiting),
+                    "tick": r.point.state["tick"],
+                }
+                del data["source"]
+                return data, {0: r.point.first}
             if self.presenting and self.inspection:
                 data["review"], frames = self.review_wall()
                 del data["source"]
@@ -662,6 +713,7 @@ class Studio:
             raise
 
     async def review(self, report):
+        self.room.hide_card()
         await self.leave_review()
         self.focus = report.id
         self.notify()
@@ -717,10 +769,26 @@ class Studio:
         if p:
             await self.room.action(p, op, body)
             return
+        if op == "card":
+            if (
+                not self.room
+                or self.room.access.id != body.get("room")
+                or type(body.get("show")) is not bool
+            ):
+                raise Refused("Open the current room's play link first.")
+            if body["show"]:
+                if self.busy or not secret_equal(body.get("invite"), self.room.invite):
+                    raise Refused("The link changed or the studio is busy.")
+                self.room.show_card()
+            else:
+                self.room.hide_card()
+            return
         if op == "access":
             if not self.room or not self.room.active or self.busy == "end":
                 raise Refused("Open a live room first.")
             result = self.room.access.change(body, self.room.until)
+            if body.get("action") in ("rotate", "pause", "public", "private"):
+                self.room.hide_card()
             self.notify()
             return result
         if op == "present" and body.get("view") == "":

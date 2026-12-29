@@ -87,7 +87,9 @@ Keep the game on the worker. With SSH access, forward the studio port to the mac
 ssh -N -L 127.0.0.1:7850:127.0.0.1:7850 your-worker
 ```
 
-Get the studio URL with `./ptm link` on the worker. For OBS, use **Stream view** in the studio or run `./ptm wall`. Add that private URL as an OBS Browser Source at 1920 × 1080. Before sharing, it shows the source. With an active room it shows a four-way grid. The view has a distinct read-only credential and omits player notes and links. Keep the studio, OBS and worker URLs out of chat.
+Get the studio URL with `./ptm link` on the worker. For OBS, use **Stream view** in the studio or run `./ptm wall`. Add that private URL as an OBS Browser Source at 1920 × 1080. Before sharing, it shows the source. With an active room it shows the source and players in a grid. The view has a distinct read-only credential. Keep the studio, OBS and worker URLs out of chat.
+
+With an HTTPS viewer origin and a public play link, choose **Link options → Show QR in OBS**. The grid switches to the original shared image, challenge and a scannable invitation. The code is generated locally. It grants the same access as posting the play link in chat. Select **Back to grid** to hide it early. It also disappears after two minutes, when you open a return, pause joins, change access or reset links. Hiding the code does not revoke it. If you record the stream, reset the link before publishing the recording. A pass-only room has no QR option.
 
 ### Show a bug and its fix on stream
 

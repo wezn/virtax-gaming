@@ -30,7 +30,7 @@ def port_pair():
 
 
 @contextlib.contextmanager
-def studio(logfile, preview, *, fast=False, game=None, review=None, viewer_url=None):
+def studio(logfile, preview, *, fast=False, game=None, review=None, viewer_url=None, options=()):
     port, viewer = port_pair()
     private = keyfile(port)
     env = os.environ.copy()
@@ -54,6 +54,7 @@ def studio(logfile, preview, *, fast=False, game=None, review=None, viewer_url=N
                 str(viewer),
                 *(["--game", str(game)] if game else []),
                 *(["--viewer-url", viewer_url] if viewer_url else []),
+                *options,
             ],
             stdout=log,
             stderr=subprocess.STDOUT,

@@ -6,6 +6,7 @@ requires-python = ">=3.12,<3.14"
 dependencies = [
     "aiohttp>=3.12,<4",
     "Pillow>=11,<13",
+    "segno>=1.6,<2",
 ]
 
 [dependency-groups]
@@ -15,6 +16,7 @@ dev = [
     "ruff>=0.12,<1",
     "playwright>=1.53,<2",
     "clang-format>=19,<23",
+    "zxing-cpp>=2.3,<4",
 ]
 
 [tool.pytest.ini_options]

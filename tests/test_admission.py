@@ -168,3 +168,37 @@ async def test_expanded_room_keeps_independent_monitor_channels(studio):
     wall, frames = studio.wall()
     assert set(frames) == {0, 1, 2, 3, 9, 10}
     assert all(s["channel"] in frames for s in wall["room"]["seats"])
+
+
+async def test_join_card_requires_public_https_and_explicit_selection(studio, room):
+    player = room.admit(room.invite, None)
+    card = {"op": "card", "show": True, "room": room.access.id, "invite": room.invite}
+    access = {"op": "access", "room": room.access.id}
+    with reject(409):
+        await studio.command(studio.secret, card)
+    studio.audience = "https://players.example"
+    with reject(400):
+        await studio.command(player.ticket, card)
+    with reject(409):
+        await studio.command(studio.secret, card | {"invite": "stale"})
+    assert "card" not in studio.wall()[0]
+    for action in ("pause", "rotate", "private"):
+        card["invite"] = room.invite
+        await studio.command(studio.secret, card)
+        view, frames = studio.wall()
+        image = view["card"]["qr"]
+        assert image.startswith("data:image/png;base64,") and frames == {0: room.point.first}
+        assert image not in json.dumps(studio.view(player)[0])
+        assert "card_until" not in studio.view(player)[0]["room"]
+        await studio.command(studio.secret, access | {"action": action})
+        assert not room.card and room._hide is None and "card" not in studio.wall()[0]
+        if action in ("pause", "private"):
+            with reject(409):
+                await studio.command(studio.secret, card | {"invite": room.invite})
+            await studio.command(
+                studio.secret, access | {"action": "resume" if action == "pause" else "public"}
+            )
+    room.until = time.monotonic() + 0.05
+    await studio.command(studio.secret, card | {"invite": room.invite})
+    await asyncio.sleep(0.08)
+    assert "card" not in studio.wall()[0] and not room.card

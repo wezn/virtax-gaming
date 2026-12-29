@@ -34,7 +34,7 @@ let ticket,
 let power = 55
 let compare = 'run'
 let finished = false
-let clockOffset = 0
+let clockOffset = Date.now() - performance.now()
 const channels = new Map()
 const digits = (n) => String(n).padStart(2, '0')
 const invitation = (token = state.room.invite) => `${state.viewer_url || location.origin}/play#${token}`
@@ -146,6 +146,14 @@ function render(s) {
       popup.close()
   }
   if (s.room?.prompt && studio) prompt = s.room.prompt
+  if (playing && s.room) {
+    const game = s.game?.title || 'Neon Quay'
+    document.title = s.room.reported
+      ? 'Run sent · ' + game
+      : s.room.seat
+        ? 'Your turn · ' + game
+        : `#${s.room.position} in line · ${game}`
+  }
   if (s.focus !== before?.focus) compare = 'run'
   if (s.busy === 'test') compare = 'patch'
   if (s.busy === 'control') compare = 'tide'
@@ -266,6 +274,10 @@ function connect() {
   }
   socket.onclose = () => {
     if (finished) return
+    if (broadcast && state?.card) {
+      fingerprint = ''
+      main.innerHTML = blank('Reconnecting', 'Waiting for the game grid.', true)
+    }
     main.inert = true
     toast('Connection lost. Reconnecting…', true)
     if (++retry > 10) return end()
@@ -304,7 +316,14 @@ function link() {
       'Play link ready',
       `<p data-link>${state.capacity} private ${state.capacity === 1 ? 'copy starts' : 'copies start'} at tick ${state.room.tick}. Anyone with the link can play. ${state.room.queue_limit ? 'Extra viewers join a queue.' : 'There is no waiting list.'}</p>
      ${maskedLink('Player link', url)}
-     <p class="hint">${local ? 'This link works on this computer. To invite remote viewers, configure the viewer port and HTTPS origin.' : 'Share this link in chat. Ending the room revokes it for everyone.'}</p>`,
+     <p class="hint">${local ? 'This link works on this computer. To invite remote viewers, configure the viewer port and HTTPS origin.' : 'Share this link in chat. Ending the room revokes it for everyone.'}</p>
+     ${
+       state.viewer_url.startsWith('https://') && !state.room.card_until
+         ? `<div class="cardPrompt">
+       ${cmd('show-card', 'Show QR in OBS', 'scan', 'sub')}
+       <p class="hint">Replaces the grid for two minutes. Anyone watching can scan the link to join.</p></div>`
+         : ''
+     }`,
       `<a href="${e(url)}" class="btn sub" target="_blank" rel="noopener noreferrer">${i('external', 16)}Open player</a>` +
         cmd('copy', 'Copy play link', 'copy', 'primary'),
     ),
@@ -461,6 +480,13 @@ async function act(op, button) {
     return render(state)
   }
   if (op === 'link') return link()
+  if (op === 'show-card' || op === 'hide-card') {
+    if (retry || !state.room?.active) return
+    const { access, invite } = state.room
+    await api('/api/action', ticket, { op: 'card', show: op === 'show-card', room: access.id, invite })
+    popup.close()
+    return
+  }
   if (op === 'dismiss-confirm') {
     const report = state.room.reports.find((r) => r.id === button.dataset.id)
     if (!report) return

@@ -156,8 +156,8 @@ async def service(args):
     engine = Preview(bundle=bundle) if preview else Virtax(bundle=bundle, restore_only=bool(saved))
     key = keyfile(args.port)
     async with contextlib.AsyncExitStack() as final, engine, contextlib.AsyncExitStack() as stack:
-        s = Studio(engine, lifetime=args.minutes * 60, limits=limits)
         audience = args.viewer_url or (url(args.viewer_port) if args.viewer_port else "")
+        s = Studio(engine, lifetime=args.minutes * 60, limits=limits, audience=audience)
         if args.viewer_port:
             gate = Gateway(s, origins=origins(args.viewer_port) | {audience}, viewer_only=True)
             web_guest = await ready_server(gate, args.viewer_port)

@@ -264,6 +264,9 @@ export function creator(s, prompt, power, compare) {
   const controls = s.game ? pads(s.game, g, b, s.game.source_limit) : controller(g, b, true, power)
   return (
     title(s.game?.title || 'Neon Quay', status, actions) +
+    (r?.card_until
+      ? `<div class="cardLive"><span class="line">${i('scan')} QR on stream ${timer(r.card_until)}</span>${cmd('hide-card', 'Back to grid', 'screen', 'onAir')}</div>`
+      : '') +
     `<div class="workspace">
    <div class="primaryCol">
     ${monitor(0, 'Source', g, { buttons: controls })}
@@ -488,7 +491,9 @@ export function player(s, power) {
   if (!r.seat)
     return `<div class="watching">
   ${title(name, label('Queued', 'warm'), cmd('leave', 'Leave queue', 'exit', 'plain'))}
-  ${monitor(0, 'Shared moment', null, { mask: `<div class="queue"><strong>You’re #${r.position} in line</strong><p>Keep this tab open. The next free copy will load here.</p></div>` })}</div>`
+  ${monitor(0, 'Shared moment', null, { mask: `<div class="queue" role="status"><strong>You’re #${r.position} in line</strong><p>Keep this tab open. Your game will load here.</p></div>` })}
+  <div class="under"><span>${e(r.player)} · ${r.queued} waiting</span>${r.next_turn ? `<span class="line">Next turn ends in ${timer(r.next_turn)}</span>` : '<span>Preparing a fresh game</span>'}</div>
+  <p class="question">${i('chat')}<span>“${e(r.prompt)}”</span></p></div>`
   const g = r.game
   const capacity =
     r.returns_full && !r.reported && r.op !== 'report'
@@ -639,6 +644,24 @@ function onStream(s) {
 }
 
 export function wall(s) {
+  if (s.card) {
+    const c = s.card
+    return `<div class="multiview joinCard">
+     <header><div class="brand"><img src="/icon.svg" alt="">Play This Moment</div>
+       <span class="tag on"><i></i> Live playtest</span></header>
+     <div class="cardScene">
+       <div class="cardGame">
+         <h1>${e(s.game?.title || 'Neon Quay')}</h1>
+         <p>${e(c.prompt)}</p>
+         <img data-frame="0" width="640" height="360" alt="Shared game">
+       </div>
+       <div class="cardCode"><img src="${e(c.qr)}" alt="Scan the player invitation">
+        <strong>Scan to play</strong><span>Join from your browser</span></div>
+     </div>
+     <footer><strong>Tick ${c.tick}</strong><span>${c.playing} of ${c.seats} playing</span>
+       <span>${c.queued} in queue</span><span class="push">Back to grid in ${timer(c.until)}</span></footer>
+    </div>`
+  }
   if (s.review) return onStream(s)
   const r = s.room
   const tile = (n, name, g, op, channel = n) => {

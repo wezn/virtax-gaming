@@ -1640,6 +1640,103 @@ textarea,
   color: var(--ink);
   font-size: 1.15cqw;
 }
+.cardLive,
+.cardPrompt {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.cardLive {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  color: var(--accent);
+  background: var(--on);
+  margin-bottom: 16px;
+  padding: 10px 16px;
+  border-radius: 12px;
+}
+.cardPrompt {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.cardPrompt .hint {
+  margin-top: 0;
+}
+.cardPrompt .btn {
+  flex-shrink: 0;
+}
+@media (max-width: 420px) {
+  .cardPrompt {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+  }
+}
+.joinCard {
+  background: radial-gradient(ellipse at 7% 115%, #293654, transparent 59%), #0f1017;
+}
+.joinCard header,
+.joinCard footer {
+  flex: none;
+  height: 6.3cqw;
+}
+.joinCard header {
+  border-bottom: 1px solid var(--line2);
+}
+.joinCard footer {
+  border-top: 1px solid var(--line2);
+  font-size: 1.25cqw;
+}
+.joinCard footer strong,
+.joinCard .timer {
+  font-size: 1.3cqw;
+}
+.cardScene {
+  display: grid;
+  grid-template-columns: 53cqw 31cqw;
+  gap: 5.6cqw;
+  align-items: center;
+  flex: 1;
+  min-height: 0;
+}
+.cardGame h1 {
+  font: 650 3cqw/1.2 var(--display);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  letter-spacing: -0.11cqw;
+}
+.cardGame p {
+  font: 550 1.45cqw/1.35 var(--sans);
+  margin: 0.6cqw 0 1.9cqw;
+  color: #cfd2e2;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.cardGame img,
+.cardCode img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 1cqw;
+  image-rendering: pixelated;
+}
+.cardCode {
+  display: grid;
+  text-align: center;
+  font-size: 1.32cqw;
+  color: #cfd2e2;
+}
+.cardCode strong {
+  font: 700 2.7cqw/1.3 var(--display);
+  letter-spacing: -0.1cqw;
+  margin: 1.35cqw 0 0.12cqw;
+  color: var(--accent);
+}
 .comparison header {
   border-bottom: 1px solid var(--line);
   height: 5.2cqw;
