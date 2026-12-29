@@ -41,11 +41,13 @@ static void respond(unsigned long long seq) {
     fprintf(file,
             "{\"seq\":%llu,\"error\":\"\",\"nonce\":\"%016" PRIx64 "\",\"pid\":%d,"
             "\"renderer\":\"%s\",\"variant\":%" PRIu32
-            ",\"tick\":%u,\"score\":%d,\"field\":\"%016" PRIx64 "\",\"outcome\":\"%s\"}\n",
+            ",\"tick\":%u,\"score\":%d,\"field\":\"%016" PRIx64 "\",\"outcome\":\"%s\","
+            "\"display_crc32\":%" PRIu32 "}\n",
             seq, nonce, getpid(), renderer, variant, tick, s.score, s.fingerprint,
             s.phase == MOMENT_PLAYING ? "ready"
             : s.phase == MOMENT_WON   ? "won"
-                                      : "over");
+                                      : "over",
+            display_crc32());
     if (fclose(file) || rename("reply.next", "reply"))
         fatal("status publish");
 }

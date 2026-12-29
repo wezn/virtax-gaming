@@ -5,6 +5,7 @@ import hashlib
 import io
 import logging
 import time
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,6 +21,7 @@ BUILD = ROOT / ".build/game"
 ASSETS = ("quay", "tide.frag", "quay.frag", "quay.atlas")
 PPM_HEADER = b"P6\n1280 720\n255\n"
 PPM_SIZE = len(PPM_HEADER) + 1280 * 720 * 3
+DISPLAY_WAIT = 2.0
 POWERS = tuple(range(10, 101, 5))
 COMMANDS = ("status", "pulse", "dash", "jump", "patch", "reset-field")
 # No implementation-specific process IDs in a portable test. Hardware restore also checks those below.
@@ -107,8 +109,33 @@ class Game:
         self.broken = False
         self.timings: dict = {}
 
-    async def refresh(self):
-        raw = await self.engine.screen(self.name)
+    async def final_screen(self, result):
+        """Wait for the guest's last page, even when the input reply beats the scanout."""
+        deadline = time.monotonic() + DISPLAY_WAIT
+        marked = "display_crc32" in result
+        expected = result.get("display_crc32")
+        if marked or "display_crc32" in self.state:
+            if type(expected) is not int or not 0 <= expected <= 0xFFFFFFFF:
+                raise RuntimeError("Missing or invalid final display checksum")
+        previous = None
+        while True:
+            raw = await self.engine.screen(self.name)
+            if len(raw) != PPM_SIZE or not raw.startswith(PPM_HEADER):
+                raise ValueError("Unexpected monitor frame")
+            if marked:
+                if zlib.crc32(memoryview(raw)[len(PPM_HEADER) :]) == expected:
+                    return raw
+            elif not self.engine.hardware or raw == previous:
+                # Legacy kits lack a page marker. Require two stable hardware
+                # reads. The software preview publishes a complete file atomically.
+                return raw
+            if time.monotonic() >= deadline:
+                raise RuntimeError("The monitor did not reach the final game frame")
+            previous = raw
+            await asyncio.sleep(0.01 if marked else 0.04)
+
+    async def refresh(self, *, final=None):
+        raw = await self.engine.screen(self.name) if final is None else await self.final_screen(final)
         sha = hashlib.sha256(raw).hexdigest()
         if self.frame is None or sha != self.frame.sha:
             self.frame = Frame(sha, await asyncio.to_thread(encode, raw))
@@ -174,7 +201,7 @@ class Game:
                     check_reply(self.bundle, result, len(self.commands) + int(op == "move"), self.state)
                 if op != "status":
                     self.commands.append((op, power))
-                await self.refresh()
+                await self.refresh(final=result)
                 self.state = result
                 if op in ("dash", "pulse", "jump", "move"):
                     self.timings = {

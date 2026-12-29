@@ -7,7 +7,7 @@ Play This Moment is a separate application. Its runtime depends on a specific AR
 Use Linux with a C11 compiler, make, Python 3.12 or 3.13, [uv](https://docs.astral.sh/uv/), the EGL and OpenGL development headers, Linux DRM headers and Mesa. On Ubuntu 24.04 the game packages are available with the following command. The app never installs host packages.
 
 ```sh
-sudo apt-get install build-essential linux-libc-dev libdrm-dev libegl-dev libgl-dev \
+sudo apt-get install build-essential linux-libc-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
   libegl-mesa0 libgl1-mesa-dri libgbm1 libopengl0
 ```
 

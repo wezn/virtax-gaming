@@ -291,12 +291,13 @@ static void reply(unsigned long long seq, const char *error) {
             "{\"seq\":%llu,\"error\":\"%s\",\"nonce\":\"%016" PRIx64 "\",\"pid\":%d,"
             "\"renderer\":\"%s\",\"tick\":%d,\"actor\":%d,\"wind\":%d,\"power\":%d,"
             "\"field\":\"%016" PRIx64
-            "\",\"outcome\":\"%s\",\"rule\":\"%s\",\"leaks\":%d,\"pulses\":%d}\n",
+            "\",\"outcome\":\"%s\",\"rule\":\"%s\",\"leaks\":%d,\"pulses\":%d,"
+            "\"display_crc32\":%" PRIu32 "}\n",
             seq, error ? error : "", nonce, getpid(), renderer, tick, x, wind, lastPower, fieldHash,
             mode == Ready     ? "ready"
             : mode == Cleared ? "escaped"
                               : "blocked",
-            patch ? "swept" : "discrete", mask, impulses);
+            patch ? "swept" : "discrete", mask, impulses, display_crc32());
     if (fclose(out) || rename("reply.next", "reply"))
         fatal("reply publish");
 }

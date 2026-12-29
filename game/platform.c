@@ -21,6 +21,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <zlib.h>
 
 // GBM's device is opaque. Only these stable entry points are used.
 struct gbm_device;
@@ -38,6 +39,7 @@ static struct buffer {
 } pages[2];
 static unsigned front;
 static uint32_t crtc;
+static uint8_t rgb[H][W * 3];
 
 _Noreturn void fatal(const char *why) {
     fprintf(stderr, "neon-quay: %s\n", why);
@@ -173,13 +175,12 @@ void present(GLuint framebuffer) {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
     if (card < 0) {
         // Native software preview uses the same world shader and writes atomic PPMs.
-        static uint8_t screen[W * H * 3];
-        glReadPixels(0, 0, W, H, GL_RGB, GL_UNSIGNED_BYTE, screen);
+        glReadPixels(0, 0, W, H, GL_RGB, GL_UNSIGNED_BYTE, rgb);
         FILE *file = fopen("screen.tmp", "wb");
         if (!file)
             fatal("frame output");
         fprintf(file, "P6\n%d %d\n255\n", W, H);
-        if (fwrite(screen, 1, sizeof(screen), file) != sizeof(screen) || fclose(file) ||
+        if (fwrite(rgb, 1, sizeof(rgb), file) != sizeof(rgb) || fclose(file) ||
             rename("screen.tmp", "screen.ppm"))
             fatal("write frame");
         return;
@@ -203,6 +204,23 @@ void present(GLuint framebuffer) {
             return;
     }
     fatal("display flip timed out");
+}
+
+// The host monitor can still be showing a previous page after the guest flip event.
+// At a reply boundary, identify the final page in the monitor's packed RGB order.
+uint32_t display_crc32(void) {
+    if (card >= 0) {
+        const struct buffer *page = &pages[front];
+        for (int y = 0; y < H; y++) {
+            const uint8_t *src = (const uint8_t *)page->addr + y * page->stride;
+            for (int x = 0; x < W; x++, src += 4) {
+                rgb[y][3 * x] = src[2];
+                rgb[y][3 * x + 1] = src[1];
+                rgb[y][3 * x + 2] = src[0];
+            }
+        }
+    }
+    return (uint32_t)crc32(0, (const Bytef *)rgb, sizeof(rgb));
 }
 
 void close_graphics(void) {

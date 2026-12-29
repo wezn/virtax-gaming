@@ -9,5 +9,6 @@ enum { W = 1280, H = 720 };
 _Noreturn void fatal(const char *why);
 const char *open_graphics(bool headless);
 void present(GLuint framebuffer);
+uint32_t display_crc32(void);
 void close_graphics(void);
 uint64_t digest(const void *data, size_t bytes);

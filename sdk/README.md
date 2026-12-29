@@ -54,7 +54,7 @@ Build on the same architecture as the target. This compiles the supplied example
 ```sh
 mkdir -p .build/my-game
 cc -O2 -std=gnu11 -Igame -Isdk sdk/runner.c game/platform.c examples/startrail/game.c \
-  -l:libEGL.so.1 -l:libOpenGL.so.0 -l:libgbm.so.1 -ldl -o .build/my-game/game
+  -l:libEGL.so.1 -l:libOpenGL.so.0 -l:libgbm.so.1 -lz -ldl -o .build/my-game/game
 cp examples/startrail/board.frag examples/startrail/moment.json .build/my-game/
 ./ptm preview --game .build/my-game
 ```

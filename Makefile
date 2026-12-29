@@ -2,7 +2,7 @@ SHELL := /bin/bash
 CC ?= cc
 CFLAGS ?= -O2 -g
 WARN := -std=gnu11 -Wall -Wextra -Werror -ffile-prefix-map="$(CURDIR)"=.
-LIBS := -l:libEGL.so.1 -l:libOpenGL.so.0 -l:libgbm.so.1 -ldl
+LIBS := -l:libEGL.so.1 -l:libOpenGL.so.0 -l:libgbm.so.1 -lz -ldl
 PYTHON ?= .venv/bin/python
 G := .build/game
 S := .build/startrail
