@@ -2,7 +2,7 @@
 
 Give stream chat a playable copy of the game on screen. When someone finds a bug, **open their running game, take the next move, and turn their inputs into a test**.
 
-[Watch the 2m 41s hardware demo](docs/demo.mp4) · [Stream checklist](docs/stream.md) · [Setup and remote players](docs/setup.md) · [Bring a game](sdk/README.md) · [How the GPU fork works](docs/architecture.md) · [Measured runs](docs/evidence/README.md) · [Transcript](docs/transcript.md)
+**[Watch your first playtest in 31 seconds](docs/quick-start.mp4)** · [GPU demo (2m 41s)](docs/demo.mp4) · [Stream checklist](docs/stream.md) · [Setup](docs/setup.md) · [Bring a game](sdk/README.md)
 
 ## Try the whole loop
 
@@ -71,6 +71,8 @@ make -C ../my-game check PTM="$PWD/ptm"
 Share the opening board. In the software preview, press **Left**, then **Center**, and send the run. Take it over in the studio and press **Right** to light all three towers. The GPU game can start on a different puzzle. See the [phone layout](docs/evidence/stream/signal-cove.png) and [GPU replay after a clean rebuild](docs/evidence/README.md#signal-cove-from-a-new-project).
 
 ## Run on Virtax
+
+[Watch the 2m 41s GPU demo](docs/demo.mp4) · [Read the transcript](docs/transcript.md) · [How the GPU fork works](docs/architecture.md) · [Measured runs](docs/evidence/README.md)
 
 Use the [pinned ARM64 GPU fork](https://github.com/wezn/virtax-arm64/tree/4790010a339853b9d7a2ed148396d0b271344266). The [host guide](docs/setup.md#2-prepare-the-real-worker) walks through the required KVM, NVIDIA and VirGL setup. On a prepared worker, run the following in this checkout.
 

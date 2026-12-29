@@ -6,6 +6,8 @@ These are individual runs on 29 December 2026. The host was ARM64 Linux 6.17.0-1
 
 ## One-tab practice in 0.6.0
 
+The [31-second quick start](../quick-start.mp4) follows the local software preview in one browser tab. It includes English captions. [Follow the same steps in writing](../../README.md#try-the-whole-loop) or compare the GPU screenshots below.
+
 [Open the studio](practice/start.png) · [Adjust power](practice/player.png) · [Send a turn](practice/sent.png) · [Take over](practice/handback.png) · [Continue the run](practice/takeover.png) · [Check the fix](practice/patch.png)
 
 In the [GPU rehearsal](practice/gpu.json), a player tried an 85% dash, returned the run at tick 39 and continued to tick 56 in the studio. The first takeover frame matched the returned frame. The patch then stopped all 19 dash settings. The rehearsal also revoked a pass before admission, recovered in the same tab and repeated the handback from an [expanded Startrail game](practice/expanded.png).
@@ -13,6 +15,12 @@ In the [GPU rehearsal](practice/gpu.json), a player tried an 85% dash, returned 
 The [browser checks](practice/browsers.json) cover 51 general screens and 12 practice screens in each of Chromium, Firefox and WebKit. They include keyboard and touch input, native fullscreen, in-page expansion, blocked clipboard and storage access, and checks with axe-core. The phone layouts use emulated viewports. The [HTTPS test](practice/https.json) exercised a real viewer proxy, a dropped connection and a simulated system share picker. It sent no invitation to an external app.
 
 To reproduce the practice flow, use `.venv/bin/python -m tools.practice_test --engines chromium firefox webkit` with the browser engines installed. Add `--axe /path/to/axe.min.js` for the automated accessibility checks. Use `--hardware` on a prepared GPU worker.
+
+## Installing and upgrading 0.6.0
+
+The [release checks and archive digests](practice/acceptance.json) cover application commit `ae06a63b77a0`. Independent clean builds produced identical archives. The standard package ran the software preview. The offline package ran on the GPU using Python 3.12 with 13 embedded wheels and an empty package cache. A forced service restart recovered a protected room, the previously submitted run and the waiting link.
+
+The [upgrade drill](../deploy.md#upgrade-and-rollback) used the 0.5.0 offline release, upgraded to 0.6.0, rolled back and activated 0.6.0 again. The studio recovered a protected room in each direction. The exported tests and JUnit results were byte-for-byte identical. These rehearsals used disposable installations on the development host.
 
 ## Stream rehearsal
 

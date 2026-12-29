@@ -1,0 +1,363 @@
+{
+  "format": "moment.acceptance/v1",
+  "generated_utc": "2026-12-29T20:11:35.550526+00:00",
+  "release": "0.6.0",
+  "revision": "ae06a63b77a0b05eef65e61c9bbf3a8c6a396d97",
+  "worker_revision": "4790010a339853b9d7a2ed148396d0b271344266",
+  "platform": "Linux aarch64 on NVIDIA GB10",
+  "python_tests": {
+    "3.12.3": 322,
+    "3.13.15": 322
+  },
+  "artifacts": {
+    "offline": {
+      "archive": "play-this-moment-0.6.0-e7cbded1dc43-offline-py312-linux-aarch64.tar.gz",
+      "sha256": "a3564ab2c43b5f4bbefc8ae2e7a6731223cedf25b5533d6fdd2d9aee735436ac",
+      "bytes": 10052719,
+      "files": 113,
+      "embedded_wheels": 13
+    },
+    "standard": {
+      "archive": "play-this-moment-0.6.0-e7cb0a9583ef-linux-aarch64.tar.gz",
+      "sha256": "c60b5aa930b876fbf5c512306820965ed905f2f6938bd76fe59f4a7ad3ac698b",
+      "bytes": 506326,
+      "files": 99,
+      "embedded_wheels": 0
+    }
+  },
+  "identical_independent_builds": true,
+  "checks": {
+    "install_offline_gpu": {
+      "timestamp": "2026-12-29T20:06:42.742661+00:00",
+      "hardware": true,
+      "systemd": true,
+      "release": "0.6.0-e7cbded1dc43",
+      "sha256": "a3564ab2c43b5f4bbefc8ae2e7a6731223cedf25b5533d6fdd2d9aee735436ac",
+      "bytes": 10052719,
+      "repeatable": true,
+      "offline_document_links": 93,
+      "starter_project_verified": true,
+      "corrupt_upgrade_refused": true,
+      "bad_profile_refused": true,
+      "rollback": true,
+      "preserved_state": true,
+      "embedded_wheels": 13,
+      "startup_ms": 17557,
+      "viewer_check": {
+        "ready": true,
+        "transport": "loopback",
+        "same_studio": true,
+        "viewer_page": true,
+        "lobby_page": true,
+        "device_check_page": true,
+        "matching_assets": 16,
+        "private_routes_hidden": true,
+        "websocket": true,
+        "elapsed_ms": 24
+      },
+      "selected_game": "Startrail",
+      "live_build_staged": true,
+      "one_step_listing": true,
+      "results_round_trip": true,
+      "rotation_verified": true,
+      "seats": 2,
+      "upgrade_while_live_refused": true,
+      "restart_ms": 11883,
+      "waiting_link_recovered": true,
+      "room_recovered": true,
+      "return_recovered": true,
+      "new_creator_key": true,
+      "final_save_verified": true,
+      "saved_report_verified": true,
+      "saved_start_verified": true,
+      "proof_verified": true,
+      "clean_shutdown": true
+    },
+    "install_standard_preview": {
+      "timestamp": "2026-12-29T20:09:54.778365+00:00",
+      "hardware": false,
+      "systemd": true,
+      "release": "0.6.0-e7cb0a9583ef",
+      "sha256": "c60b5aa930b876fbf5c512306820965ed905f2f6938bd76fe59f4a7ad3ac698b",
+      "bytes": 506326,
+      "repeatable": true,
+      "offline_document_links": 93,
+      "starter_project_verified": true,
+      "corrupt_upgrade_refused": true,
+      "bad_profile_refused": true,
+      "rollback": true,
+      "preserved_state": true,
+      "embedded_wheels": 0,
+      "startup_ms": 1326,
+      "viewer_check": {
+        "ready": true,
+        "transport": "loopback",
+        "same_studio": true,
+        "viewer_page": true,
+        "lobby_page": true,
+        "device_check_page": true,
+        "matching_assets": 16,
+        "private_routes_hidden": true,
+        "websocket": true,
+        "elapsed_ms": 18
+      },
+      "selected_game": "Startrail",
+      "live_build_staged": true,
+      "one_step_listing": true,
+      "results_round_trip": true,
+      "rotation_verified": true,
+      "seats": 2,
+      "upgrade_while_live_refused": true,
+      "restart_ms": 6419,
+      "waiting_link_recovered": true,
+      "new_creator_key": true,
+      "saved_report_verified": true,
+      "clean_shutdown": true
+    },
+    "upgrade": {
+      "timestamp": "2026-12-29T20:08:53.395056+00:00",
+      "hardware": true,
+      "previous_sha256": "b97dcef1bd5229c22cce363556b85e50b64fcfd720b8ff705a95541b5ef5a99e",
+      "candidate_sha256": "a3564ab2c43b5f4bbefc8ae2e7a6731223cedf25b5533d6fdd2d9aee735436ac",
+      "start_ms": [
+        15580,
+        5974,
+        5577,
+        16797
+      ],
+      "previous": "0.5.0-66265aed3ab3",
+      "candidate": "0.6.0-e7cbded1dc43",
+      "legacy_offline_recovery": true,
+      "previous_saved_pair_verified": true,
+      "protected_upgrade": true,
+      "protected_rollback": true,
+      "named_start_reopened": true,
+      "staged_build": true,
+      "backup_compatible": true,
+      "identical_test_zip": true,
+      "identical_junit": true,
+      "rollback": true,
+      "reactivation": true,
+      "settings_preserved": true,
+      "fresh_creator_keys": 4,
+      "clean_shutdown": true,
+      "elapsed_ms": 158299
+    },
+    "first_launch": {
+      "ready_seconds": 1.45,
+      "dependencies_cached": true,
+      "dev_tools_installed": false,
+      "terminal_link_verified": true,
+      "private_passes": 2,
+      "clean_shutdown": true,
+      "default_port": true,
+      "practice": true,
+      "gate_bypassed": true,
+      "jump": true,
+      "test_patch_passed": true
+    },
+    "browsers": {
+      "chromium": {
+        "version": "161.0.8219.4",
+        "general_views": 51,
+        "practice_views": 12,
+        "axe_violations": 0,
+        "page_errors": 0
+      },
+      "firefox": {
+        "version": "162.0.1",
+        "general_views": 51,
+        "practice_views": 12,
+        "axe_violations": 0,
+        "page_errors": 0
+      },
+      "webkit": {
+        "version": "27.2",
+        "general_views": 51,
+        "practice_views": 12,
+        "axe_violations": 0,
+        "page_errors": 0
+      }
+    },
+    "browser_suite": [
+      "practice_test",
+      "walkthrough --preview --out .build/browser-preview",
+      "kit_walkthrough --preview --out .build/kit-preview",
+      "recovery_test",
+      "capacity",
+      "access_test",
+      "turns_test",
+      "operations_test",
+      "delivery_test",
+      "compatibility",
+      "results_test --out .build/results-neon",
+      "results_test --kit --out .build/results-startrail",
+      "collection_test",
+      "backup_test --out .build/backup-preview",
+      "relay_test --out .build/relay-preview",
+      "games_test",
+      "starter_test",
+      "lobby_test",
+      "load_test",
+      "soak --rounds 3 --stream"
+    ],
+    "gpu_practice": {
+      "timestamp": "2026-12-29T20:05:44.864598+00:00",
+      "browser": "chromium",
+      "version": "161.0.8219.4",
+      "hardware": true,
+      "axe": true,
+      "checked": [
+        "start",
+        "setup",
+        "clipboard-denied",
+        "expired",
+        "practice",
+        "unsent",
+        "sent",
+        "handback",
+        "takeover",
+        "patch",
+        "no-storage",
+        "expanded"
+      ],
+      "errors": [],
+      "violations": [],
+      "returned_in_same_tab": true,
+      "reloaded": true,
+      "blocked_storage_fallback": true,
+      "private_clipboard_fallback": true,
+      "expired_pass_recovered": true,
+      "native_fullscreen": true,
+      "expanded_kit_submission": true,
+      "takeover": true,
+      "takeover_frame": "4eb62d685a6ab7bd3ba0930f6a6d7816a506835e9e59feb06926723d90e5812f",
+      "returned_tick": 39,
+      "continued_tick": 56,
+      "patch_verified": true
+    },
+    "private_https_lab": {
+      "timestamp": "2026-12-29T20:02:07.094257+00:00",
+      "one_way_delay_ms": 40,
+      "mbps_per_direction_per_connection": 10,
+      "h264": {
+        "encoder": "libx264",
+        "crf": 28,
+        "pixel_format": "yuv420p",
+        "waiting_qr_heights": [
+          1080,
+          720,
+          480
+        ],
+        "listed_qr_heights": [
+          1080,
+          720,
+          480
+        ],
+        "qr_heights": [
+          1080,
+          720,
+          480
+        ]
+      },
+      "viewer_check": {
+        "ready": true,
+        "transport": "https",
+        "same_studio": true,
+        "viewer_page": true,
+        "lobby_page": true,
+        "device_check_page": true,
+        "matching_assets": 16,
+        "private_routes_hidden": true,
+        "websocket": true,
+        "elapsed_ms": 2149
+      },
+      "waiting_qr_widths": [
+        1920,
+        1280,
+        854
+      ],
+      "pinned_link_copied": true,
+      "share_sheet_simulated": true,
+      "listed_qr_widths": [
+        1920,
+        1280,
+        854
+      ],
+      "lobby_scan_reserved_seats": 0,
+      "studio_viewer_check": true,
+      "stream_views_at_check": 1,
+      "qr_widths": [
+        1920,
+        1280,
+        854
+      ],
+      "device_checks": {
+        "chromium": {
+          "wss": true,
+          "anonymous": true,
+          "preserved_tab": true,
+          "reserved_seats": 0
+        },
+        "firefox": {
+          "wss": true,
+          "anonymous": true,
+          "preserved_tab": true,
+          "reserved_seats": 0
+        },
+        "webkit": {
+          "wss": true,
+          "anonymous": true,
+          "preserved_tab": true,
+          "reserved_seats": 0
+        }
+      },
+      "browser": "161.0.8219.4",
+      "join_ms": 854,
+      "address_limit": 429,
+      "click_to_frame_ms": 243,
+      "reconnect_ms": 758,
+      "same_pixels": true,
+      "draft_preserved": true,
+      "engine": "Virtax GPU",
+      "renderer": "virgl (NVIDIA GB10/PCIe)",
+      "sockets": [
+        "wss",
+        "wss"
+      ],
+      "joined": 1,
+      "runs": 1,
+      "private_routes_absent": true,
+      "handoff": "4eb62d685a6ab7bd3ba0930f6a6d7816a506835e9e59feb06926723d90e5812f"
+    },
+    "lobby": {
+      "hardware": true,
+      "rounds": 2,
+      "visitors": 2,
+      "automatic_admissions": 0,
+      "one_step_listing": true,
+      "retry_after_observed": true,
+      "joined_without_preview": true,
+      "resume_after_hide": true,
+      "revoked": true
+    },
+    "lobby_restart": {
+      "hardware": true,
+      "launches": 3,
+      "same_waiting_link": true,
+      "listed_on_restart": false,
+      "fresh_private_links": true,
+      "played_after_restart": true,
+      "reset_verified": true,
+      "offline_revocation": true,
+      "browser_errors": []
+    },
+    "quick_start": {
+      "file": "quick-start.mp4",
+      "duration_seconds": 31.3,
+      "sha256": "f70e4d4dcc9f55c658a584fd163300829c43417161d9947e06c0d38b1f86abb1",
+      "recording": "Local software preview",
+      "captions": "English"
+    }
+  }
+}
