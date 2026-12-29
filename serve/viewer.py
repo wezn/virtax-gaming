@@ -20,6 +20,7 @@ PRIVATE = (
     "/api/library",
     "/api/results",
     "/api/results/test/download",
+    "/api/results/test/reports/1",
     "/api/checks/test/junit",
     "/api/wall",
     "/api/case/test",

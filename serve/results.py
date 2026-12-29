@@ -17,7 +17,7 @@ from .storage import LOCAL, atomic_json, directory, gib_setting, locked_dir, reg
 
 FOLDER = LOCAL / "results"
 FORMAT = "moment.results/v1"
-SUITE = "moment.suite/v1"  # Temporary, never written to the results directory.
+SUITE = "moment.selection/v1"  # Temporary, never written to the results directory.
 TRACE = "moment.inputs/v1"
 KEY = r"[a-f0-9]{16}"
 MAX_SETS = 256

@@ -71,6 +71,20 @@ async def test_public_proxy_pointed_at_creator_is_rejected(studio):
             await viewer.check(origin, studio.instance)
 
 
+async def test_viewer_check_detects_a_misrouted_feedback_endpoint(studio):
+    gate = Gateway(studio, origins=set(), viewer_only=True)
+
+    async def wrong_listener(_):
+        return web.json_response({})
+
+    gate.app.router.add_get("/api/results/{key}/reports/{number}", wrong_listener)
+    async with TestServer(gate.app) as server:
+        origin = str(server.make_url("/")).rstrip("/")
+        gate.origins.add(origin)
+        with pytest.raises(ValueError, match="404 for /api/results/test/reports/1"):
+            await viewer.check(origin, studio.instance)
+
+
 async def test_websocket_redirect_is_not_followed(studio):
     gate = Gateway(studio, origins=set(), viewer_only=True)
     visited = []
