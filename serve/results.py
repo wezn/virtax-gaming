@@ -32,9 +32,15 @@ def identity(data):
     return hashlib.sha256(pack_json(data)).hexdigest()[:16]
 
 
-def capture(room, request):
+def capture(room, request, *, final=False):
     """Take a consistent, detached copy before yielding to the filesystem."""
-    if not room or not room.active or request.get("room") != room.access.id:
+    if (
+        not room
+        or room.closed
+        or room.preparing
+        or (not final and not room.active)
+        or request.get("room") != room.access.id
+    ):
         raise Refused("Choose the current playtest first.")
     if not room.reports:
         raise Refused("Wait for a player to send a run.")
@@ -43,12 +49,17 @@ def capture(room, request):
     game = room.engine.bundle
     rows = []
     for report in room.reports.values():
-        if not game:
-            fixture = cases.export(room.point, report.point)
-        elif game.replay:
-            fixture = replay.export(game, room.point, report.point)
-        else:
-            fixture = cases.trace(room.point, report.point)
+        try:
+            if not game:
+                fixture = cases.export(room.point, report.point)
+            elif game.replay:
+                fixture = replay.export(game, room.point, report.point)
+            else:
+                fixture = cases.trace(room.point, report.point)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise Refused(
+                "Could not validate a return. Its playable copy is still available.", 503
+            ) from exc
         original = report.results.get("original", {})
         patch = report.results.get("patched", {})
         if report.results.get("diverged"):
@@ -190,6 +201,9 @@ def save(data):
         if path.exists() or path.is_symlink():
             if read_file(path)["data"] != data:
                 raise ValueError("These results conflict with an existing file")
+            # The preceding attempt may have renamed the file successfully
+            # but failed its directory fsync. Retry that barrier before use.
+            sync_dir(FOLDER)
             return key
         if sum(1 for _ in FOLDER.glob("*.json")) >= MAX_SETS:
             raise StorageFull("Results storage is full. Remove a saved set before saving another.")
@@ -201,6 +215,14 @@ def save(data):
         if len(pack_json(meta)) > MAX_SIZE:
             raise ValueError("Result set too large")
         atomic_json(path, meta)
+    return key
+
+
+def save_verified(data):
+    """A destructive operation must see the original reports back from disk first."""
+    key = save(data)
+    if read(key)["data"] != data:
+        raise ValueError("Saved results changed before confirmation")
     return key
 
 
@@ -267,9 +289,11 @@ def catalogue():
 def listing():
     items = catalogue()
     for item in items["sets"]:
-        kind = "tests" if item["runnable"] else "traces"
+        reports = "report" if item["reports"] == 1 else "reports"
+        kind = ("test" if item["runnable"] else "trace") + ("" if item["tests"] == 1 else "s")
         print(
-            f"{item['id']}  {item['saved'][:16]} UTC  {item['title']}  {item['reports']} reports  {item['tests']} {kind}"
+            f"{item['id']}  {item['saved'][:16]} UTC  {item['title']}  "
+            f"{item['reports']} {reports}  {item['tests']} {kind}"
         )
     for key in items["unreadable"]:
         print(f"{key}  Unreadable. Check the private results directory.")

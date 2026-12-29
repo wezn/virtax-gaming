@@ -38,6 +38,14 @@ Watch `ptm_ready`, `ptm_worker_probe_age_seconds`, `ptm_worker_disk_free_bytes`,
 
 While no room is open, `ptm_new_room_seats` estimates how many player copies the current GPU worker can prepare, up to eight. It accounts for the shared capture and reserves. The estimate is unavailable during a room, in saved review, on a stale probe and in software mode. A low estimate appears as a private warning. Current games stay available. See [host sizing](setup.md#launch-on-virtax) for the startup calculation.
 
+## When results cannot be saved
+
+`ptm_auto_results` shows whether this room will save full batches and its final reports. Watch `ptm_results_save_failed` for a failed write. Check disk space, the configured reserve and the 256-set results limit. Use `./ptm results` to review records. Delete only those you can afford to lose. A downloaded test ZIP excludes notes. A [private backup](backup.md) includes them.
+
+At expiry, a failed final save closes player access and releases the seats. The studio keeps the unsaved reports and their checkpoints and blocks new rooms. Readiness drops and `ptm_unsaved_results` counts the held reports. Keep the studio running. Free space or delete an old set in **Results**. Choose **Retry saving**, run `./ptm save-end` or let the studio retry every 30 seconds. **Discard unsaved reports** requires confirmation and permanently removes the held returns.
+
+`./ptm stop` refuses to close a room with automatic batches when its final save fails. Use `--recover` to protect against interruptions. Without recovery, a signal allows only a best-effort final write and a forced exit can lose unsaved reports. Exercise the failure path on a disposable room with `.venv/bin/python -m tools.collection_test --hardware --expiry`.
+
 ## Check the viewer site
 
 Run `./ptm check-viewer --require-https` on the studio host after startup and before sharing a link. For a rehearsal with a separate loopback viewer port, omit `--require-https`. For a private certificate authority, pass its trusted CA bundle with `--ca-file FILE`. The command uses the running studio's configured address. It sends no credentials or cookies to the viewer site, takes no seat and rejects redirects.

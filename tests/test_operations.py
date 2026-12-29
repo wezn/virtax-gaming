@@ -80,6 +80,24 @@ async def test_worker_poll_and_automatic_repair_do_not_reset_an_occupied_game(st
     assert seat.game is not first and seat.game.frame == room.point.first and seat.player is player
 
 
+async def test_probe_ignores_a_guest_stopped_during_normal_seat_turnover(studio, room, monkeypatch):
+    p = room.admit(room.invite, None)
+    first = room.seats[0].game
+    await studio.command(p.ticket, {"op": "dash", "power": 75})
+    remove = studio.engine.remove
+
+    async def retiring(name):
+        await remove(name)
+        if name == first.name:
+            assert not first.dead
+            await studio.ops.probe()
+
+    monkeypatch.setattr(studio.engine, "remove", retiring)
+    await studio.command(p.ticket, {"op": "leave"})
+    assert first.dead and not first.broken and room.seats[0].available
+    assert not any(e["event"] == "game unavailable" for e in studio.ops.events)
+
+
 async def test_retry_budget_and_manual_override(studio, room, monkeypatch):
     seat = room.seats[0]
     attempts = []

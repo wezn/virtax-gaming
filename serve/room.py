@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import segno
 
-from . import bundle, cases, checks, games, library, lobby, recovery, results, sources
+from . import bundle, cases, checks, collection, games, library, lobby, recovery, results, sources
 from .admission import MAX_QUEUE as MAX_QUEUE
 from .admission import Admission, Limits, Refused, Window, new_key, secret_equal, until
 from .delivery import Receipts
@@ -152,6 +152,7 @@ class Room:
         self.waiting: deque[Player] = deque()
         self.seats: list[Seat] = []
         self.reports: dict[str, Report] = {}
+        self.collection = collection.Collection()
         self.until = 0.0
         self.latest_end = 0.0
         self.clock_revision = 0
@@ -230,6 +231,8 @@ class Room:
     def admit(self, invite, existing, *, address=None, budget=None, join_id=None):
         if not self.active:
             raise Refused("This moment has closed. Ask the creator for a new link.", 410)
+        if self.studio.busy == "end":
+            raise Refused("The creator is finishing this playtest.", 409)
         if existing is not None:
             # A consumed pass or rotated public link can still resume exactly
             # the ticket it issued. A stale ticket never joins as a new player.
@@ -502,6 +505,8 @@ class Room:
                 self.notify()
 
     async def report(self, p, game, note):
+        if self.studio.busy == "end":
+            raise Refused("The creator is finishing this playtest.", 409)
         if len(self.unaccepted) >= MAX_REPORTS:
             raise Refused("The studio needs to check recovery storage before accepting another run.", 503)
         if len(self.reports) + self.pending >= MAX_REPORTS:
@@ -542,15 +547,7 @@ class Room:
         async with self.return_lock:
             data = results.capture(self, body)
             batch = list(self.reports.values())
-            try:
-                key = await asyncio.to_thread(results.save, data)
-                stored = await asyncio.to_thread(results.read, key)
-                if stored["data"] != data:
-                    raise ValueError("Saved results changed before confirmation")
-            except (OSError, ValueError) as exc:
-                raise Refused(
-                    "Could not verify saved results. The returns have not been cleared.", 503
-                ) from exc
+            key = await collection.persist(data)
             if not self.active:
                 raise Refused("Results saved. The room has closed.", 410)
             if self.studio.journal:
@@ -563,6 +560,7 @@ class Room:
             # A submission can capture while we write. Its final publication
             # waits for this lock, so it will be part of the next batch.
             self.reports.clear()
+            self.collection.saved(len(batch))
             self.notify()
         await asyncio.gather(
             *(self.engine.retired.abandon(report.point.name, checkpoint=True) for report in batch)
@@ -672,6 +670,7 @@ class Room:
             "warm_ms": self.elapsed_ms,
             "joined": self.count,
             "pending": self.pending,
+            "collection": self.collection.view(),
         }
 
     async def close(self):
@@ -765,6 +764,21 @@ class Studio:
     def finish(self):
         if self.journal and self.discard_on_exit:
             self.journal.clear()
+        if (
+            not self.journal
+            and self.room
+            and not self.room.closed
+            and self.room.collection.enabled
+            and self.room.reports
+        ):
+            # Listeners have drained. A plain SIGTERM has no caller to receive
+            # a save failure. Protected sessions keep their journal instead.
+            try:
+                results.save_verified(
+                    results.capture(self.room, collection.selection(self.room), final=True)
+                )
+            except (ValueError, OSError, Refused, RuntimeError):
+                log.error("Could not save the last batch on shutdown. No recovery journal is enabled.")
 
     async def resume_room(self, snapshot):
         if not self.journal or self.journal.path != snapshot.path:
@@ -783,6 +797,7 @@ class Studio:
         room = self.room = Room(self, shared, meta["prompt"], private=True)
         room.access.paused = True
         room.recovered = True
+        room.collection.enabled = meta.get("auto_collect", False)
         room.count, room.runs = meta["joined"], meta["runs"]
         for data in meta["reports"]:
             returned = point(data["point"])
@@ -953,7 +968,7 @@ class Studio:
         }
         frames = {0: self.source.frame} if self.source else {}
         r = self.room
-        if r and not r.closed and not r.preparing:
+        if r and r.active:
             if r.card and time.monotonic() < r.card_until:
                 data["card"] = {
                     "qr": r.card,
@@ -1223,6 +1238,8 @@ class Studio:
             raise Refused("The playtest has changed. Check the current room.")
         if self.room and self.room.closed and not self.archived and op != "end":
             raise Refused("The room is waiting for worker cleanup.")
+        if self.room and self.room.collection.holding and op not in ("end", "forget-results"):
+            raise Refused("Finish saving the expired room first.")
         if self.saved_session and self.saved_session.busy:
             raise Refused("Finish the saved review operation first.")
         if self.archived and op not in ("test", "control", "move", "jump", "take"):
@@ -1250,6 +1267,8 @@ class Studio:
                 await games.switch(self, body)
             elif op in ("use-view", "use-save", "undo-source"):
                 await sources.apply(self, body)
+            elif op == "auto-results":
+                await collection.configure(self.room, body)
             elif op == "collect-results":
                 if not self.room:
                     raise Refused("Choose a live playtest first.")
@@ -1284,14 +1303,9 @@ class Studio:
                     raise Refused("This route has finished.")
                 await game.act("move", body["button"])
             elif op == "end":
-                if (
-                    self.room
-                    and not self.room.closed
-                    and "reports" in body
-                    and (self.room.pending or body["reports"] != list(reversed(self.room.reports)))
-                ):
-                    raise Refused("Returns changed. Check the latest reports before ending the room.")
+                saved = await collection.before_end(self, body)
                 await self.end()
+                return saved
             elif op == "reset":
                 game = await self.engine.restore(self.begin)
                 game.changed = self.notify
@@ -1367,6 +1381,27 @@ class Studio:
             self.busy = ""
             self.notify()
 
+    async def maintain_room(self):
+        r = self.room
+        if not r or self.archived:
+            return
+        if r.closed:
+            if not self.busy and self.ops.reachable and time.monotonic() >= r.cleanup_after:
+                await self.command(self.secret, {"op": "end"})
+            return
+        if r.preparing:
+            return
+        if not r.active:
+            if not self.busy and not r.pending and (not r.collection.holding or r.collection.due()):
+                await self.command(self.secret, {"op": "end"})
+            return
+        try:
+            await r.expire()
+        finally:
+            await r.repair()
+            if self.room is r:
+                await collection.when_full(self, r, MAX_REPORTS)
+
     async def maintain(self, stop):
         while not stop.is_set():
             try:
@@ -1375,17 +1410,8 @@ class Studio:
             except TimeoutError:
                 pass
             try:
-                r = self.room
-                if r and r.closed and not self.archived and not self.busy and self.ops.reachable:
-                    if time.monotonic() >= r.cleanup_after:
-                        await self.command(self.secret, {"op": "end"})
-                elif r and not r.preparing and not r.closed:
-                    if time.monotonic() >= r.until and not self.busy:
-                        await self.command(self.secret, {"op": "end"})
-                    else:
-                        try:
-                            await r.expire()
-                        finally:
-                            await r.repair()
+                await self.maintain_room()
+            except Refused as exc:
+                log.warning("Room maintenance deferred (%s)", exc.status)
             except Exception:
                 log.exception("Seat maintenance failed")

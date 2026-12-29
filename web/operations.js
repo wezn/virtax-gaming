@@ -22,6 +22,10 @@ const eventNames = {
   'stop-tests': 'Stopping after this test',
   'save-results': 'Playtest results saved',
   'collect-results': 'Results saved and returns cleared',
+  'auto-results': 'Automatic batches updated',
+  'auto collection': 'Full batch saved',
+  'result save failed': 'Check results storage',
+  'final results saved': 'Final batch saved',
   'forget-results': 'Saved results deleted',
   'open-save': 'Private review opened',
   'close-save': 'Private review closed',
@@ -48,6 +52,10 @@ export function healthPanel(status) {
     ['Pending cleanup', status.cleanup_pending],
     ['Playing · Queued', status.playing + ' · ' + status.waiting],
     ['Received · Saving', status.returns + ' · ' + status.pending_returns],
+    ...(status.auto_results || status.results_save_failed
+      ? [['Automatic batches', status.results_save_failed ? 'Save failed' : 'On']]
+      : []),
+    ...(status.unsaved_results ? [['Reports awaiting storage', status.unsaved_results]] : []),
     ['Viewing a result', status.receipts],
     ['Unavailable seats', status.offline],
     ['Connected tabs', status.sockets],

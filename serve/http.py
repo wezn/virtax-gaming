@@ -401,13 +401,19 @@ class Gateway:
         )
 
     async def halt(self, req):
-        if self.auth(bearer(req)) is not None or self.stop is None:
+        token = bearer(req)
+        if self.auth(token) is not None or self.stop is None:
             raise Refused("Creator access required.", 403)
         if req.path == "/api/suspend":
             if not self.studio.journal or not self.studio.room or not self.studio.room.active:
                 raise Refused("Suspending requires an active room started with --recover.")
         else:
+            room = self.studio.room
+            if room and not room.closed and (room.collection.enabled or room.collection.holding):
+                await self.studio.command(token, {"op": "end", "room": room.access.id})
+                self.auth(token)
             self.studio.discard_on_exit = True
+        self.ops.draining = True
         asyncio.get_running_loop().call_later(0.1, self.stop.set)
         return web.json_response({"ok": True})
 

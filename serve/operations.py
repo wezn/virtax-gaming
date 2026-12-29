@@ -20,7 +20,7 @@ ACTION_NAMES = frozenset(
     "dash pulse retry report move jump share end reset take back present control test dismiss keep "
     "access card extend release recover remove-waiter leave lobby open-save close-save verify-save classify "
     "forget-save save-results collect-results forget-results use-save use-view undo-source switch-game "
-    "run-tests stop-tests".split()
+    "run-tests stop-tests auto-results".split()
 )
 
 
@@ -96,6 +96,9 @@ class Operations:
             "returns": "Submitted games still in this room.",
             "receipts": "Finished players viewing a read-only result after seat release.",
             "pending_returns": "Player captures awaiting confirmation.",
+            "auto_results": "Automatic private results collection enabled for the room.",
+            "results_save_failed": "Automatic or final save awaiting retry.",
+            "unsaved_results": "Reports held privately after a failed final save at room expiry.",
             "cleanup_pending": "Retired worker resources awaiting confirmed removal.",
         }.items():
             self.gauges[key] = Gauge("ptm_" + key, help_text, registry=self.registry)
@@ -150,6 +153,8 @@ class Operations:
             return "Waiting for worker cleanup"
         if s.room and s.room.closed and not s.archived:
             return "Finishing room cleanup"
+        if s.room and s.room.collection.holding:
+            return "Expired room awaiting results storage"
         if s.source and (s.source.dead or s.source.broken):
             return "Restore the source game"
         if s.room and s.room.active and all(seat.op == "offline" for seat in s.room.seats):
@@ -185,6 +190,7 @@ class Operations:
             "switch-game",
             "run-tests",
             "stop-tests",
+            "auto-results",
             "test",
             "control",
             "recover",
@@ -194,6 +200,7 @@ class Operations:
     def stats(self):
         s = self.studio
         r = s.room if s.room and s.room.active else None
+        collection = s.room.collection if s.room and not s.room.closed else None
         engines = [s.engine]
         if s.saved_session:
             engines.append(s.saved_session.engine)
@@ -223,6 +230,9 @@ class Operations:
             "returns": len(r.reports) if r else 0,
             "receipts": sum(bool(p.finished) for p in r.players.values()) if r else 0,
             "pending_returns": r.pending if r else 0,
+            "auto_results": bool(collection and collection.enabled),
+            "results_save_failed": bool(collection and collection.retry_at),
+            "unsaved_results": len(s.room.reports) if collection and collection.holding else 0,
         }
 
     def summary(self):
@@ -268,7 +278,15 @@ class Operations:
             self.failures = 0
             self.worker_ok = True
             for game in games:
-                if game and not game.dead and not game.broken and game.name not in running:
+                # A close can stop the guest before the worker confirms disk
+                # removal. Let the operation that owns the lock finish first.
+                if (
+                    game
+                    and not game.dead
+                    and not game.broken
+                    and not game.lock.locked()
+                    and game.name not in running
+                ):
                     game.broken = True
                     self.event("game unavailable")
                     s.notify()

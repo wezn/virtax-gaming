@@ -2322,6 +2322,30 @@ input#invite {
 .currentResults .wide {
   margin-top: 14px;
 }
+.collectionSetting,
+.endReports {
+  border-top: 1px solid var(--line2);
+  padding-top: 16px;
+  margin-top: 16px;
+}
+.collectionSetting .small,
+.collectionSetting .attention {
+  margin-top: 8px;
+}
+.endReports .wide {
+  margin-top: 10px;
+}
+.batchNotice {
+  padding: 10px var(--pad);
+  color: var(--accent);
+  font-size: 13px;
+}
+.batchNotice svg {
+  margin-right: 5px;
+}
+#modal:has(.endReports) .modalActions {
+  flex-wrap: wrap;
+}
 .checkConfirm p + p,
 .checkConfirm dl {
   margin: 14px 0;

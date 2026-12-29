@@ -62,6 +62,7 @@ class Snapshot:
                 type(state["port"]) is not int
                 or type(state["joined"]) is not int
                 or type(state["runs"]) is not int
+                or type(state.get("auto_collect", False)) is not bool
                 or not isinstance(state["prompt"], str)
                 or not isinstance(state["home"], str)
                 or ("switched_from" in state and not re.fullmatch("[a-f0-9]{64}", state["switched_from"]))
@@ -110,7 +111,7 @@ class Journal:
         self.path = path
         self.port = port
 
-    async def write(self, room, reports):
+    async def write(self, room, reports, *, auto_collect=None):
         """Called under the room's handback lock, before acknowledging a return."""
         state = {
             "format": FORMAT,
@@ -128,6 +129,10 @@ class Journal:
                 for r in reports
             ],
         }
+        if auto_collect is None:
+            auto_collect = getattr(room, "collection", None) and room.collection.enabled
+        if auto_collect:
+            state["auto_collect"] = True
         if room.studio.games and room.studio.games.default != room.point.build:
             state["switched_from"] = room.studio.games.default
         state["metadata_sha256"] = fingerprint(state)

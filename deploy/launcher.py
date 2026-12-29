@@ -25,6 +25,8 @@ PORT_MODES = {
     "pause",
     "resume",
     "rotate",
+    "auto-results",
+    "save-end",
     "rekey",
     "status",
     "games",

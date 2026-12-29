@@ -341,14 +341,38 @@ async def remote(args):
                 print(json.dumps(summary, indent=2))
                 return 0 if summary["ready"] else 1
         if args.mode in ("stop", "suspend"):
-            async with client.post(base + "/api/" + args.mode, allow_redirects=False):
-                pass
+            async with client.post(
+                base + "/api/" + args.mode, allow_redirects=False, raise_for_status=False
+            ) as response:
+                result = await response.json()
+                if response.status != 200 or not result.get("ok"):
+                    raise RuntimeError(result.get("error", "The studio refused the shutdown request."))
             async with asyncio.timeout(200):
                 while key.is_file() and key.read_text() == ticket:  # noqa: ASYNC110
                     await asyncio.sleep(0.1)
             return
         async with client.get(base + "/api/state", allow_redirects=False) as r:
             state = await r.json()
+        if args.mode in ("auto-results", "save-end"):
+            room = state.get("room")
+            if not room or state.get("archived") or not (room["active"] or room["collection"]["holding"]):
+                raise RuntimeError("Open a live playtest first.")
+            payload = {"room": room["access"]["id"], "revision": room["collection"]["revision"]}
+            if args.mode == "auto-results":
+                payload.update(op="auto-results", enabled=args.setting == "on")
+            else:
+                payload.update(op="end", save=True, reports=[r["id"] for r in room["reports"]])
+            async with client.post(
+                base + "/api/action", json=payload, allow_redirects=False, raise_for_status=False
+            ) as response:
+                value = await response.json()
+                if not value.get("ok"):
+                    raise RuntimeError(value.get("error", "Could not update the current playtest."))
+            if args.mode == "auto-results":
+                print("Automatic batches", args.setting)
+            else:
+                print("Saved results", value["id"])
+            return 0
         if args.mode == "games":
             if state.get("archived") or not state.get("games"):
                 raise RuntimeError("Close the room and any saved review to see available builds.")
@@ -523,6 +547,8 @@ def main():
         ("verify-backup", "Check all files in a private backup without loading a guest"),
         ("restore", "Restore missing saves and results without overwriting existing data"),
         ("results", "List private playtest results without printing notes"),
+        ("auto-results", "Save and clear full batches and save the last reports on room close"),
+        ("save-end", "Verify current reports in Results and close the room"),
         ("forget-results", "Permanently delete one saved result set by ID"),
         ("export-results", "Write a ZIP of distinct JSON fixtures without private notes"),
         ("verify", "Check the integrity of both VM archives without starting a guest"),
@@ -575,6 +601,8 @@ def main():
             "resume",
             "rotate",
             "rekey",
+            "auto-results",
+            "save-end",
             "stop",
             "suspend",
             "status",
@@ -589,6 +617,8 @@ def main():
             sub.add_argument("id")
         if name == "export-results":
             sub.add_argument("out", type=user_path, help="New .zip file")
+        if name == "auto-results":
+            sub.add_argument("setting", choices=("on", "off"))
         if name == "doctor":
             sub.add_argument(
                 "--seats", type=int, default=3, help="Check resources for this many seats (1-8)"

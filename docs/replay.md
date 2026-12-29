@@ -34,11 +34,23 @@ The runner initializes the declared variant and applies the creator's setup move
 
 ## Saving playtest results
 
-Open **Results** beside **Returned runs** in the studio. Choose **Save reports** before dismissing a return or ending the room. The private record contains the current reports, player aliases, notes, challenge, build ID, inputs, expected observations and any completed checks. It also records how many people joined and how many runs started at the time of saving. Runs include retries. A save does not subscribe to later reports. Save again to record a changed set. Repeating a save with identical data reuses the existing record.
+Open **Results** beside **Returned runs** in the studio. Choose **Save reports** before dismissing a return, or **Save and end** to save the current batch and close the room together. The private record contains the current reports, player aliases, notes, challenge, build ID, inputs, expected observations and any completed checks. It also records how many people joined and how many runs started at the time of saving. Runs include retries. A manual save does not subscribe to later reports. Save again to record a changed set. Repeating a save with identical data reuses the existing record.
 
 You can search saved playtests by game, challenge, build or ID after restarting. A record can outlive its live room, playable archives and the game build. It contains no guest files or memory. For an interactive review after a restart, also select **Keep run** in the GPU studio.
 
 For longer sessions, use **Results → Save and clear returns**. Check the count before confirming. This saves and verifies the selected batch, then releases those playable copies so another six returns can arrive. The room stays open. Use **Keep run** first for any GPU return you want to play again. If the reports changed before confirmation, review the current list and try again. A return submitted while the save is in progress waits for the next batch. If saving or checking the file fails, the live returns stay available.
+
+### Automatic batches
+
+Choose **Results → Set up automatic batches → Turn on** to save every six returns and the remaining reports at room close or expiry. This setting starts off in each new room. It only affects the current playtest. With [room recovery](setup.md#protect-a-room-during-an-interruption) enabled, the same room retains its setting across interruptions.
+
+**Keep run** preserves a playable game. Do this before its batch fills. An open review delays a full batch until you return to the studio. It cannot extend the room timer. Previously saved games stay in the library. Results keep test data and notes only.
+
+The terminal offers the same controls. Use `./ptm auto-results on` to opt in or `./ptm auto-results off` to return to manual saves. With at least one report, `./ptm save-end` verifies the current batch and prints its ID after closing the room. A submission arriving before confirmation can change the selection. Check the reports and retry.
+
+After a failed automatic save the studio keeps the returns. It retries a full inbox every 30 seconds while the room is live. If the last save fails at expiry, player access ends and the studio holds the reports privately for [recovery](operations.md#when-results-cannot-be-saved). In manual mode, an unsuccessful **Save and end** leaves an active room open on its original timer. Retry before it expires.
+
+### Exporting test cases
 
 Use **Download tests** to export distinct JSON cases. If two people submit the same exact case, both reports remain visible with the same test number. Their notes, aliases, the challenge and private studio metadata stay out of the ZIP. The game state and inputs can reveal unreleased mechanics. Review before sharing. Games without the replay contract offer **Download traces** for inspection only.
 

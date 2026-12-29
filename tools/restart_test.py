@@ -14,6 +14,7 @@ import aiohttp
 
 from serve import recovery
 from serve.game import ROOT
+from serve.results import read_file
 from serve.virtax import Virtax
 from tools.prove import ensure, save
 from tools.walkthrough import CLI, port_pair
@@ -113,6 +114,7 @@ async def test_restart(out):
             "Reopened to visitors",
         )
         ensure(room["recovered"] and not room["invite"] and not room["waiting"], "Stale session")
+        ensure(room["collection"]["enabled"] == old["collection"]["enabled"], "Batch setting changed")
         ensure(state["source"]["sha"] == old["start"]["sha"], "Shared point drift")
         ensure(
             all(s["game"]["sha"] == old["start"]["sha"] and not s["name"] for s in room["seats"]),
@@ -134,7 +136,9 @@ async def test_restart(out):
                 await start(log)
                 await act("move", button=1)
                 await act("share", prompt="Finish this route")
+                await cli("auto-results", "on", "--port", str(port))
                 state = await call("state", auth)
+                ensure(state["room"]["collection"]["enabled"], "Batch setting did not apply")
                 old_owner, old_wall = auth, state["wall_key"]
                 invitation = state["room"]["invite"]
                 players = [(await call("join", invitation, {}, guest=True))["ticket"] for _ in range(3)]
@@ -214,7 +218,15 @@ async def test_restart(out):
                 await recover_session(log, later)
                 ensure(batch["id"] in await cli("results"), "Crash lost the saved batch")
                 await cli("forget-results", batch["id"])
-                await act("end")
+                saved_id = (await cli("save-end", "--port", str(port))).split()[-1]
+                listing = await cli("results")
+                ensure(listing.split()[0] == saved_id, "Final results were not listed")
+                (report,) = read_file(data / "results" / f"{saved_id}.json")["data"]["reports"]
+                ensure(
+                    report["id"] == later["reports"][0]["id"] and report["note"] == "Test route 4",
+                    "Final results do not match the recovered return",
+                )
+                await cli("forget-results", saved_id)
                 ensure(not marker.path.exists(), "Ended room still protected")
                 await cli("stop", "--port", str(port))
                 ensure(await proc.wait() == 0, "Studio teardown failed")
@@ -226,6 +238,8 @@ async def test_restart(out):
                     after_dismissal=1,
                     batch_survived_restart=True,
                     next_return_recovered=True,
+                    auto_collection_preserved=True,
+                    final_batch_verified=True,
                     remaining_resources=0,
                 )
                 save(out / "recovery.json", results)

@@ -14,7 +14,9 @@ For a whole stream, choose **Lobby → Create lobby link**. Pin it in chat once.
 
 Between rooms, open **Games** to [change games or builds](docs/setup.md#switch-games-between-rounds). The OBS source and lobby link stay live. Both examples are included. You can add your own trusted builds at launch.
 
-Before you end a room, open **Returned runs → Results**. Save the current reports and notes privately. Between rooms, open a saved playtest and [run its tests against a new build](docs/replay.md#run-saved-tests-in-the-studio). OBS stays on the current game. Download the JUnit report or export the tests as one ZIP for `./ptm suite`. Identical cases run once. Both downloads exclude player aliases and notes.
+Open **Returned runs → Results** to keep reports and notes privately. For a busy stream, enable [automatic batches](docs/replay.md#automatic-batches) for the room. Each six returns are saved and checked before their playable copies are released. The last batch is saved at closing. In manual mode you can choose **Save and end**.
+
+Between rooms, open a saved playtest and [run its tests against a new build](docs/replay.md#run-saved-tests-in-the-studio). OBS stays on the current game. Download the JUnit report or export the tests as one ZIP for `./ptm suite`. Identical cases run once. Both downloads exclude player aliases and notes.
 
 **Pass a game from one round to the next.** Open a Startrail return, play another move if you like and select **Use as source**. The current players keep their games. End that room and share again to let chat continue from the new position. [Reusing a moment](docs/setup.md#start-the-next-playtest-from-a-return) also works with compatible saved snapshots after a studio restart.
 
@@ -101,6 +103,8 @@ make browser                              # Both games, software path
 .venv/bin/python -m tools.access_test --hardware
 .venv/bin/python -m tools.operations_test --hardware
 .venv/bin/python -m tools.results_test --hardware --kit
+.venv/bin/python -m tools.collection_test --hardware
+.venv/bin/python -m tools.collection_test --hardware --expiry
 .venv/bin/python -m tools.backup_test --hardware
 .venv/bin/python -m tools.relay_test --hardware
 .venv/bin/python -m tools.games_test --hardware

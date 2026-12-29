@@ -28,6 +28,8 @@ export function liveResults(state) {
   const count = room.reports.length
   const rows = room.reports.map((r) => r.id).join(',')
   const batch = `data-room="${e(room.access.id)}" data-reports="${e(rows)}"`
+  const mode = room.collection
+  const setting = `data-room="${e(room.access.id)}" data-revision="${mode.revision}"`
   return `<section class="currentResults"><strong>Current playtest</strong>
     ${counts(room.joined, room.runs, count)}
     <p class="hint">${
@@ -40,7 +42,60 @@ export function liveResults(state) {
     }</p>
     ${count ? cmd('save-results', room.pending ? 'Receiving a run…' : 'Save ' + n(count, 'report'), 'layers', 'primary wide', room.pending || state.busy, batch) : ''}
     ${count && !state.focus ? cmd('result-collect', 'Save and clear returns…', 'flag', 'plain wide', room.pending || state.busy, batch) : ''}
+    <section class="collectionSetting">
+      <strong class="line">${i('layers', 16)} Automatic batches ${mode.enabled ? '<span class="positive push">On</span>' : ''}</strong>
+      <p class="hint">${mode.enabled ? 'Every six returns and the final batch are saved privately. Playable copies are cleared after saving.' : 'Save and clear a full inbox while you stream, then save the remaining reports when the room ends.'}</p>
+      ${mode.batches ? `<p class="small">${n(mode.collected, 'report')} saved across ${mode.batches === 1 ? '1 batch' : mode.batches + ' batches'} since opening.</p>` : ''}
+      ${mode.failed ? '<p role="status" class="attention">Save failed. Free space or remove old results, then retry.</p>' : ''}
+      ${cmd(mode.enabled ? 'result-auto-off' : 'result-auto', mode.enabled ? 'Switch to manual' : 'Set up automatic batches…', '', 'sub wide', state.busy, setting)}
+    </section>
     </section>`
+}
+
+export function confirmEnd(room) {
+  const count = room.reports.length
+  const saved = room.collection.enabled
+  const details = `data-room="${e(room.access.id)}" data-revision="${room.collection.revision}" data-reports="${e(room.reports.map((r) => r.id).join(','))}"`
+  return dialogHTML(
+    'End this room?',
+    `<p>This closes the play link and releases the player copies. Only runs saved with <strong>Keep run</strong> remain playable.</p>
+    ${room.pending ? '<p class="capacity">A report is arriving. Review the inbox again before ending.</p>' : ''}
+    ${
+      count
+        ? `<div class="endReports">
+      <strong>${n(count, 'report')} in this batch</strong>
+      <p class="hint">${saved ? 'Automatic batches are on. The last batch will be saved before the room closes.' : 'Save notes and inputs to Results before closing. Existing saves and downloads stay available.'}</p>
+      ${!saved ? cmd('save-end', 'Save and end', 'layers', 'primary wide', room.pending, details) : ''}
+      ${cmd('results', 'Review results', 'flag', 'plain wide')}
+    </div>`
+        : ''
+    }`,
+    cmd('close', 'Keep playing', '', 'plain') +
+      cmd(
+        'end',
+        saved && count ? 'Save and end' : count ? 'End without saving' : 'End room',
+        saved && count ? 'layers' : '',
+        saved && count ? 'primary' : 'danger',
+        room.pending,
+        details,
+      ),
+  )
+}
+
+export function discardHeld(room) {
+  return dialogHTML(
+    'Discard unsaved reports?',
+    `<p>This permanently deletes ${n(room.reports.length, 'unsaved report')} and the corresponding game copies. Previous saves stay on disk.</p>`,
+    cmd('close', 'Cancel', '', 'plain') +
+      cmd(
+        'discard-held',
+        'Discard reports',
+        'trash',
+        'danger',
+        false,
+        `data-room="${e(room.access.id)}" data-reports="${e(room.reports.map((r) => r.id).join(','))}"`,
+      ),
+  )
 }
 
 function rows(items, query) {
@@ -66,9 +121,9 @@ function list(data, state, query) {
     `<div class="resultList">
     <div id="resultLive">${liveResults(state)}</div>
     ${state.check_run && !state.busy ? cmd('result-last', 'View last test run', 'pulse', 'sub wide', false, attrs(state.check_run)) : ''}
-    <div class="line"><strong>Saved playtests</strong><span class="small push">${data.sets.length} / ${data.limit}</span></div>
+    <div class="line"><strong>Saved playtests</strong><span id="resultCount" class="small push">${data.sets.length} / ${data.limit}</span></div>
     ${data.unreadable.length ? `<p role="alert" class="capacity">Check files on this host · ${data.unreadable.map(e).join(', ')}</p>` : ''}
-    ${data.sets.length ? `<input id="resultSearch" type="search" aria-label="Find playtests" value="${e(query)}" placeholder="Find by game, challenge, build or ID" autocomplete="off">` : ''}
+    <input id="resultSearch" type="search" aria-label="Find playtests" value="${e(query)}" placeholder="Find by game, challenge, build or ID" autocomplete="off" ${data.sets.length ? '' : 'hidden'}>
     <div id="resultRows">${rows(data.sets, query)}</div>
     </div>`,
   )
@@ -119,11 +174,25 @@ export function resultsController({ getState, api, modal, dialog, render }) {
   let catalogue,
     current,
     launch,
+    refreshId = 0,
     query = '',
     working = false
   async function show() {
     catalogue = await api('/api/results')
     modal(list(catalogue, getState(), query))
+  }
+  async function refresh() {
+    const target = dialog.querySelector('#resultRows')
+    if (!target || !dialog.open) return
+    const id = ++refreshId
+    const data = await api('/api/results')
+    // A slow catalogue read must not reopen the list over a detail
+    // view, erase the active search or undo a more recent refresh.
+    if (!dialog.open || !target.isConnected || id !== refreshId) return
+    catalogue = data
+    dialog.querySelector('#resultCount').textContent = data.sets.length + ' / ' + data.limit
+    dialog.querySelector('#resultSearch').hidden = !data.sets.length
+    target.innerHTML = rows(data.sets, query)
   }
   async function act(op, button) {
     if (op === 'result-stop') return api('/api/action', { op: 'stop-tests', id: button.dataset.id })
@@ -131,6 +200,38 @@ export function resultsController({ getState, api, modal, dialog, render }) {
     const id = button.dataset.id
     working = true
     try {
+      if (op === 'result-auto') {
+        const { room, revision } = button.dataset
+        return modal(
+          dialogHTML(
+            'Save batches automatically?',
+            `<p>For this room only, save notes, inputs and results on this host whenever six returns arrive. The final batch is saved when you end the room or time runs out.</p>
+           <p class="capacity"><strong>Each verified batch releases its playable copies.</strong> ${getState().hardware ? 'Choose Keep run before a batch fills to preserve a game.' : 'Software preview saves test data only.'}</p>
+           <p class="hint">An open review delays a full batch until you go back to the studio. The room timer still applies. You can switch to manual collection at any time.</p>`,
+            cmd('result-back', 'Cancel', '', 'plain') +
+              cmd(
+                'result-auto-on',
+                'Turn on',
+                'layers',
+                'primary',
+                false,
+                `data-room="${e(room)}" data-revision="${e(revision)}"`,
+              ),
+          ),
+        )
+      }
+      if (op === 'result-auto-on' || op === 'result-auto-off') {
+        const { room, revision } = button.dataset
+        await api('/api/action', {
+          op: 'auto-results',
+          room,
+          revision: Number(revision),
+          enabled: op === 'result-auto-on',
+        })
+        render(await api('/api/state'))
+        if (dialog.open) await show()
+        return
+      }
       if (op === 'result-check') {
         if (current?.id !== id) throw Error('Open the playtest again.')
         const next = checkDialog(current, getState())
@@ -227,5 +328,5 @@ export function resultsController({ getState, api, modal, dialog, render }) {
     query = input.value
     dialog.querySelector('#resultRows').innerHTML = rows(catalogue.sets, query)
   }
-  return { act, search }
+  return { act, search, refresh }
 }

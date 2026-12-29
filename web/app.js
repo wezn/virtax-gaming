@@ -15,7 +15,7 @@ import { libraryList, libraryRows, savedDetail, forgetConfirm } from './library.
 import { healthPanel } from './operations.js'
 import { chooseGame, gameDetails } from './games.js'
 import { checkProgress } from './checks.js'
-import { liveResults, resultsController } from './results.js'
+import { confirmEnd, discardHeld, liveResults, resultsController } from './results.js'
 import { tab } from './tab.js'
 import { sourceChoice } from './sources.js'
 import { lobbyControls, confirmLobby, watchLobby } from './lobby.js'
@@ -96,7 +96,7 @@ function modal(html) {
   if (!popup.open) popup.showModal()
   popup.scrollTop = 0
   clocks()
-  const input = popup.querySelector('textarea, input:not([type="password"])')
+  const input = popup.querySelector('textarea, input:not([type="password"], [hidden], [type="checkbox"])')
   if (input) {
     input.focus()
     input.select()
@@ -130,7 +130,9 @@ function clocks() {
   if (warn && warning.hidden) {
     warning.textContent = playing
       ? 'Less than a minute left. Send your run before your turn ends.'
-      : 'Less than a minute left. Save returns now or add time in Room controls.'
+      : room.collection.enabled
+        ? 'Less than a minute left. Save any playable copies before the final batch.'
+        : 'Less than a minute left. Save returns now or add time in Room controls.'
     warning.hidden = false
   } else if (!warn) warning.hidden = true
   if (warn && popup.open && !popup.contains(warning)) popup.prepend(warning)
@@ -179,7 +181,11 @@ function render(s) {
   )
     popup.close()
   if (studio && s.room && popup.open) {
-    if (before?.room?.access?.id !== s.room.access.id) popup.close()
+    if (
+      before?.room?.access?.id !== s.room.access.id ||
+      before?.room?.collection?.holding !== s.room.collection.holding
+    )
+      popup.close()
     else if ($('#resultLive')) {
       const key = (st) =>
         JSON.stringify([
@@ -187,9 +193,12 @@ function render(s) {
           st.room.pending,
           st.room.joined,
           st.room.runs,
+          st.room.collection,
           st.room.reports.map((r) => r.id),
         ])
       if (key(s) !== key(before)) $('#resultLive').innerHTML = liveResults(s)
+      if (before.room.collection.batches !== s.room.collection.batches)
+        results.refresh().catch(() => toast('Reopen Results to load the latest batch.'))
     } else if ($('#modal .roomControls')) {
       const active = document.activeElement
       const focused = active?.dataset.do
@@ -721,7 +730,7 @@ function editor(creator) {
   modal(
     dialogHTML(
       creator ? 'Edit challenge' : 'Send your run',
-      `<p>${creator ? 'Give players one thing to try. This question stays with the shared moment.' : 'This ends your turn. The creator gets your game and inputs, can keep a copy and can show the gameplay on stream. Your note stays in the studio.'}</p>
+      `<p>${creator ? 'Give players one thing to try. This question stays with the shared moment.' : 'This ends your turn. The creator can save your game, inputs and note and show the gameplay on stream. Your note stays private to the studio. Leave out personal information.'}</p>
       <label for="message">${creator ? 'Challenge' : 'Note to the creator (optional)'}</label>
       <textarea id="message" rows="3" maxlength="${creator ? 112 : 240}" placeholder="What happened?">${creator ? e(prompt) : ''}</textarea>
       ${creator ? '' : '<p class="hint" id="inboxMessage" role="status" hidden>The creator’s inbox is full. Keep this window open. Send run will be available when a place opens.</p>'}`,
@@ -951,25 +960,8 @@ async function act(op, button) {
     }
     return
   }
-  if (op === 'end-confirm')
-    return modal(
-      dialogHTML(
-        'End this room?',
-        '<p>This revokes the link and removes every player copy and unsaved return. Saved runs, saved results and downloaded tests stay on disk.</p>' +
-          (state.room.reports.length
-            ? `<div class="cardPrompt">${cmd('results', 'Review results', 'flag', 'sub')}<p class="hint">Save reports and inputs before ending the room.</p></div>`
-            : ''),
-        cmd('close', 'Keep playing', '', 'plain') +
-          cmd(
-            'end',
-            'End room',
-            'trash',
-            'danger',
-            false,
-            `data-reports="${e(state.room.reports.map((r) => r.id).join(','))}"`,
-          ),
-      ),
-    )
+  if (op === 'end-confirm') return modal(confirmEnd(state.room))
+  if (op === 'discard-confirm') return modal(discardHeld(state.room))
   if (op === 'keep-confirm') {
     const run = state.room.reports.find((r) => r.id === state.focus)
     const estimate = ((state.room.start.allocated + run.handoff.allocated) / 2 ** 30).toFixed(1)
@@ -1026,9 +1018,16 @@ async function act(op, button) {
   }
   if (pending || retry) return
   const data = { op }
-  if (state.room && ['end', 'free', 'recover'].includes(op)) data.room = state.room.access.id
-  if (op === 'end' && button.dataset.reports != null)
-    data.reports = button.dataset.reports ? button.dataset.reports.split(',') : []
+  if (state.room && ['free', 'recover'].includes(op)) data.room = state.room.access.id
+  if (['end', 'save-end', 'discard-held'].includes(op)) {
+    const { room, reports, revision } = button.dataset
+    data.op = 'end'
+    data.room = room || state.room.access.id
+    if (reports != null) data.reports = reports ? reports.split(',') : []
+    if (revision != null) data.revision = Number(revision)
+    if (op === 'save-end') data.save = true
+    if (op === 'discard-held') data.discard = room
+  }
   if (op === 'dismiss') data.id = button.dataset.id
   if (op === 'recover') data.seat = Number(button.dataset.seat)
   if (op === 'free')
@@ -1048,7 +1047,7 @@ async function act(op, button) {
   popup.close()
   pending = op
   try {
-    await api('/api/action', ticket, data)
+    const response = await api('/api/action', ticket, data)
     if (op === 'share') {
       if (!state?.room?.invite) render(await api('/api/state', ticket))
       link()
@@ -1060,7 +1059,10 @@ async function act(op, button) {
     if (op === 'leave') end()
     if (op === 'dismiss') toast('Run removed from the room.')
     if (op === 'keep') return act('saved-link')
-    if (op === 'end') toast('Room closed. The play link has expired.')
+    if (data.op === 'end')
+      toast(
+        response.id ? 'Room closed. Reports saved in Results.' : 'Room closed. The play link has expired.',
+      )
   } catch (err) {
     // Two people can submit the last free place before the socket update arrives.
     if (op === 'report' && !finished && state.room?.seat && !state.room.reported) {

@@ -147,7 +147,15 @@ function reportList(room, busy) {
   return `<section class="panel returns">
   <div class="panelHead"><h2>${i('flag')}Returned runs</h2><span class="count">${reports.length}</span>
     <button type="button" class="textButton push" data-do="results" ${lock(busy)}>Results ${i('arrow', 14)}</button></div>
-  ${room?.returns_full ? '<p role="status" class="capacity">Full. Remove a run or open Results to save and clear this batch. Keep playable copies first.</p>' : ''}
+  ${
+    room?.collection.failed
+      ? '<p role="status" class="capacity">Save failed. Check storage in Results. The studio will retry a full batch.</p>'
+      : room?.collection.enabled
+        ? `<p role="status" class="batchNotice">${i('layers', 15)} Automatic batches · ${room.returns_full ? 'Saving six returns…' : room.collection.collected + ' reports saved'}</p>`
+        : room?.returns_full
+          ? '<p role="status" class="capacity">Full. Remove a run or open Results to save and clear this batch. Keep playable copies first.</p>'
+          : ''
+  }
   ${
     reports.length
       ? reports
@@ -250,6 +258,17 @@ export function creator(s, prompt, power, compare) {
       !!s.busy,
       s.busy ? '' : cmd('end', 'Retry cleanup', 'reset', 'sub'),
     )
+  if (s.room?.collection.holding) {
+    const { reports, access } = s.room
+    return blank(
+      'Play ended · Reports waiting',
+      `The studio could not save ${reports.length === 1 ? 'the last report' : 'the last ' + reports.length + ' reports'}. Player access has ended. Free space or remove old results. The studio will retry every 30 seconds.`,
+      !!s.busy,
+      cmd('end', 'Retry saving', 'layers', 'primary', s.busy, `data-room="${e(access.id)}"`) +
+        cmd('results', 'Manage results', 'flag', 'sub', s.busy) +
+        cmd('discard-confirm', 'Discard unsaved reports…', 'trash', 'plain', s.busy),
+    )
+  }
   if (s.focus && s.room) return s.game ? reviewMoves(s, compare) : review(s, compare)
   const r = s.room,
     g = s.source,
