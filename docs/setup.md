@@ -24,6 +24,8 @@ The preview runs native game processes with Mesa software rendering. It replays 
 
 Stop with Ctrl-C or `./ptm stop`. Use `--port N` consistently for non-default studio ports.
 
+To develop a game in a separate directory, [create an SDK project](../sdk/README.md#start-a-project) with `./ptm new-game ../my-game`. It includes a working puzzle and a replay test.
+
 ## 2. Prepare the real worker
 
 **Already have the GPU worker?** Set `VIRTAX_SRC` to the pinned fork, skip installation and run the commands under **Launch on Virtax**. The app never reinstalls the worker or restarts an existing service.

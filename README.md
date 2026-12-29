@@ -46,6 +46,18 @@ make setup
 
 The software path runs native games in separate Mesa processes and reconstructs their input history. The **Virtax GPU** path below captures the running VM with its graphics state.
 
+## Start your own game
+
+Create a standalone [Signal Cove project](sdk/README.md#start-a-project) after setup. It includes the game source, a shader, runtime, Makefile and replay test. Use a new directory.
+
+```sh
+./ptm new-game ../my-game --title "Harbor Rescue"
+make -C ../my-game check PTM="$PWD/ptm"
+./ptm preview --game ../my-game/build
+```
+
+Share the opening board. In the software preview, press **Left**, then **Center**, and send the run. Take it over in the studio and press **Right** to light all three towers. The GPU game can start on a different puzzle.
+
 ## Run on Virtax
 
 Use the [pinned ARM64 GPU fork](https://github.com/wezn/virtax-arm64/tree/4790010a339853b9d7a2ed148396d0b271344266). The [host guide](docs/setup.md#2-prepare-the-real-worker) walks through the required KVM, NVIDIA and VirGL setup. On a prepared worker, run the following in this checkout.

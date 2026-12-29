@@ -52,13 +52,14 @@ browser: game
 	$(PYTHON) -m tools.backup_test --out .build/backup-preview
 	$(PYTHON) -m tools.relay_test --out .build/relay-preview
 	$(PYTHON) -m tools.games_test
+	$(PYTHON) -m tools.starter_test
 	$(PYTHON) -m tools.lobby_test
 	$(PYTHON) -m tools.load_test
 	$(PYTHON) -m tools.soak --rounds 3 --stream
 lint:
 	.venv/bin/ruff check serve tools tests game deploy
 	.venv/bin/ruff format --check serve tools tests game deploy
-	.venv/bin/clang-format --dry-run --Werror game/*.[ch] examples/startrail/game.c sdk/*.[ch]
+	.venv/bin/clang-format --dry-run --Werror game/*.[ch] examples/*/game.c sdk/*.[ch]
 	sh -n ptm
 clean:
 	rm -rf $(G) $(S)

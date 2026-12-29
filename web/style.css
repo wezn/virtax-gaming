@@ -2161,14 +2161,29 @@ input#invite {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .gamepad .buttons:has(> :nth-child(3):last-child) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .gamepad .buttons > :is(:only-child, :nth-child(5):last-child) {
+    grid-column: 1 / -1;
+  }
   .gamepad .btn {
     font-size: 13px;
-    padding: 0 6px;
+    min-height: 44px;
+    height: auto;
+    padding: 6px;
   }
   .gamepad .padInfo {
     display: flex;
     justify-content: space-between;
     align-items: center;
+  }
+}
+@media (max-width: 380px) {
+  .gamepad .buttons:has(> :nth-child(3):last-child) .btn {
+    flex-direction: column;
+    gap: 4px;
   }
 }
 

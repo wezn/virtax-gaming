@@ -22,7 +22,7 @@ from aiohttp import web
 
 from tools.stage import verify_stage
 
-from . import backup, ci, games, history, library, recovery, results, staging, supervisor, viewer
+from . import backup, ci, games, history, library, recovery, results, staging, starter, supervisor, viewer
 from .admission import Limits, Refused
 from .bundle import Bundle
 from .game import ASSETS, BUILD, ROOT
@@ -586,6 +586,8 @@ async def recover_results(identifier, directory_hint=None):
 
 
 async def run(args):
+    if args.mode == "new-game":
+        return starter.scaffold(args.directory, args.example, args.title)
     if args.mode in ("backup", "verify-backup", "restore"):
         if args.mode == "backup":
             report = backup.create(args.path)
@@ -703,6 +705,7 @@ def main():
         *installed.items(),
         ("run", "Start a Virtax GPU studio"),
         ("preview", "Start a software replay studio"),
+        ("new-game", "Create a standalone SDK game with source, build instructions and a replay test"),
         ("review", "Reopen a saved start and playable return on this worker"),
         ("saved", "List private saves on disk"),
         ("save-start", "Keep a named GPU starting position without waiting for a player"),
@@ -761,6 +764,10 @@ def main():
         if installed and name in ("run", "preview"):
             continue
         sub = group.add_parser(name, help=help_text)
+        if name == "new-game":
+            sub.add_argument("directory", type=user_path, help="New project directory")
+            sub.add_argument("--example", choices=tuple(starter.EXAMPLES), default="signal-cove")
+            sub.add_argument("--title", help="Game title, up to 42 printable characters")
         if name in (
             "run",
             "preview",

@@ -1,0 +1,45 @@
+{
+  "format": "moment.replay/v1",
+  "game_sha256": "dd0b7a501e605c4805975dc414f75916ff2de36fb841ad9505b8eae055edb795",
+  "start": {
+    "tick": 1,
+    "field": "0000000000000026",
+    "score": 2,
+    "outcome": "ready"
+  },
+  "steps": [
+    {
+      "at": 1,
+      "button": 2
+    },
+    {
+      "at": 2,
+      "button": 3
+    }
+  ],
+  "observed": {
+    "tick": 3,
+    "field": "0000000000000017",
+    "score": 3,
+    "outcome": "won"
+  },
+  "pixels": {
+    "start": "c11814a9eb9c3c129a6dcd5d2156909ad2a8c8dfda6b1b2608360a2d72db36de",
+    "observed": "cfd568eb7085d0a1510cd13ad4ce2e0e8ef4653e22a333fa6793a03499cfc121"
+  },
+  "title": "Signal Cove",
+  "controls": [
+    "Left",
+    "Center",
+    "Right"
+  ],
+  "variant": 118626680,
+  "setup": [
+    1
+  ],
+  "expect": {
+    "score": 3,
+    "outcome": "won",
+    "field": "0000000000000017"
+  }
+}

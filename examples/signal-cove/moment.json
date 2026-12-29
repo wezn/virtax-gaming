@@ -1,0 +1,9 @@
+{
+    "format": "moment.game/v1",
+    "title": "Signal Cove",
+    "challenge": "Light all three towers in five moves. Each switch flips its tower and its neighbors.",
+    "controls": ["Left", "Center", "Right"],
+    "turn_limit": 5,
+    "replay": "variant-v1",
+    "assets": ["board.frag"]
+}

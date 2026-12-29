@@ -578,14 +578,22 @@ function playerView(s, power) {
   )
   if (s.game && !r.reported) {
     const moved = g.tick - r.tick
-    const limit = Math.min(r.tick + s.game.path_limit, g.tick + r.limit - r.attempts)
+    const limit = Math.min(
+      r.tick + s.game.path_limit,
+      g.tick + r.limit - r.attempts,
+      s.game.turn_limit ?? Infinity,
+    )
+    const progress =
+      g.outcome === 'ready'
+        ? `${moved} of ${limit - r.tick} ${limit - r.tick === 1 ? 'move' : 'moves'} this run`
+        : `${moved} ${moved === 1 ? 'move' : 'moves'} this run`
     return `<div class="watching">${head}
     <p class="question">${i('chat')}<span>“${e(r.prompt)}”</span></p>
     ${monitor(0, 'Your run', g, { buttons: pads(s.game, g, r.op, limit) })}${capacity}
     <div class="under"><div class="line actions">
      ${cmd('retry', 'Try again', 'reset', 'sub', !!r.op || (!moved && !g.broken) || r.attempts >= r.limit)}
      ${cmd('report-note', 'Send run', 'flag', 'primary', !!r.op || !moved || g.broken)}
-    </div><div class="line">${moved} of ${limit - r.tick} moves this run<em></em>${i('clock', 14)}${timer(r.deadline)}</div></div>
+    </div><div class="line">${progress}<em></em>${i('clock', 14)}${timer(r.deadline)}</div></div>
    </div>`
   }
   const bottom = r.reported

@@ -13,6 +13,7 @@ import tomllib
 from pathlib import Path
 
 from serve.game import ASSETS, ROOT
+from serve.starter import sources
 from tools import wheels
 from tools.stage import PIN
 
@@ -36,14 +37,7 @@ def files(root):
         "docs/setup.md",
         "docs/stream.md",
         "sdk/README.md",
-        "sdk/moment.h",
-        "sdk/runner.c",
-        "game/platform.c",
-        "game/platform.h",
-        "examples/startrail/game.c",
-        "examples/startrail/board.frag",
-        "examples/startrail/moment.json",
-        "examples/startrail/tests/center.json",
+        *sources(),
         "docs/credits.md",
     ):
         yield root / name

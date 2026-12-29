@@ -2,7 +2,23 @@
 
 This kit targets a **trusted, offline, turn-based OpenGL game**. It gives a developer a small porting surface for live playtests. The game handles inputs and drawing. The worker saves and forks the entire running guest. No game-specific serializer runs during capture or restore.
 
-The specimen is [Startrail](../examples/startrail/game.c). Its 7 × 5 board lives in an RGBA8UI texture. The astronaut leaves a disappearing trail. Each hardware boot chooses a layout. Pressing a direction reads the destination tile from OpenGL. A new game with the same move list can have a different layout.
+## Start a project
+
+After [installing the build dependencies](../docs/setup.md#1-build-the-games), choose a new directory. From a development checkout run the following commands.
+
+```sh
+./ptm new-game ../my-game --title "Harbor Rescue"
+make -C ../my-game check PTM="$PWD/ptm"
+./ptm preview --game ../my-game/build
+```
+
+The same generator is available in an installed release. Use the installed `ptm` path in `make check`. To play on an installed studio, run `ptm stage-game ../my-game/build` and select the new build under **Games**. The generator prints commands for your installation. It needs no network, worker or existing studio. It refuses to overwrite a project.
+
+The default example, [Signal Cove](../examples/signal-cove/game.c), has three switches and five moves. Each switch toggles its beacon and the adjacent beacons. In the software preview press **S** at the start. Choose **Open player**, press **Left** and **Center** and send the run. Open the return and press **Right**. On hardware there are four possible initial puzzles. All are solvable in two or three moves.
+
+Edit `game.c`, `board.frag` and `moment.json` in your project. Run `make check` again after changes. It tests the declared controls, capture, handback and replay, then runs the included regression fixture and writes `build/tests.xml`. Save a viewer's **Download replay test** in `tests/` to add a case. The fixture records the original build hash. Its title is adapted to the project name so a renamed build can replay the same case. Changes to the build ID alone do not fail a test.
+
+To start with a game that keeps its board in GPU memory, choose `./ptm new-game ../my-trail --example startrail`. The [Startrail](../examples/startrail/game.c) board lives in a 7 × 5 RGBA8UI texture. The astronaut leaves a disappearing trail. Each hardware boot chooses a layout. Pressing a direction reads the destination tile from OpenGL. A new game with the same move list can have a different layout.
 
 ## Run the example
 
@@ -48,6 +64,8 @@ Start with [the example manifest](../examples/startrail/moment.json). The studio
 ```
 
 Make a flat directory with `moment.json`, an executable named `game` and the files listed in `assets`. Declare one to six unique buttons with short names. Keys 1–6 match the manifest order. Controls named Left, Up, Right or Down also receive arrow keys. The loader accepts up to 96 ordinary asset files and 96 MiB in total. It rejects links, subdirectories, duplicate names and reserved protocol filenames. See [the loader](../serve/bundle.py) for exact limits.
+
+For a game with a fixed move budget, set `"turn_limit": 5` in the manifest. The count includes moves made before sharing. The viewer sees the smaller of the remaining game budget and the studio limit. Return `MOMENT_WON` or `MOMENT_OVER` on or before that final move. If a game still returns `MOMENT_PLAYING` at its declared limit the studio rejects that reply. Omit the field for games without a fixed limit.
 
 Build on the same architecture as the target. This compiles the supplied example from scratch into a different directory.
 

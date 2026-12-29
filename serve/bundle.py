@@ -36,6 +36,7 @@ class Bundle:
     controls: tuple[str, ...]
     files: tuple[str, ...]
     replay: str | None = None
+    turn_limit: int | None = None
 
     def accepts(self, n):
         return type(n) is int and 1 <= n <= len(self.controls)
@@ -46,6 +47,7 @@ class Bundle:
             "challenge": self.challenge,
             "controls": self.controls,
             "replay": self.replay,
+            "turn_limit": self.turn_limit,
             "source_limit": MAX_SOURCE,
             "path_limit": MAX_PATH,
             "review_limit": MAX_REVIEW,
@@ -75,9 +77,12 @@ class Bundle:
         controls = tuple(label(key, 16) for key in controls)
         if data.get("replay") not in (None, REPLAY):
             raise ValueError("Unknown replay contract")
+        turns = data.get("turn_limit")
+        if turns is not None and (type(turns) is not int or not 1 <= turns < 1 << 31):
+            raise ValueError("Expected a positive integer turn_limit")
         if len({key.lower() for key in controls}) != len(controls):
             raise ValueError("Use distinct control names")
-        return cls(root, title, challenge, controls, (), data.get("replay"))
+        return cls(root, title, challenge, controls, (), data.get("replay"), turns)
 
     @classmethod
     def read(cls, folder):
@@ -143,6 +148,10 @@ def observation(data, tick):
 def check_reply(bundle, state, tick, previous):
     if not observation(state, tick):
         raise RuntimeError("Game returned an invalid move count, score, phase or fingerprint.")
+    if bundle.turn_limit is not None and (
+        tick > bundle.turn_limit or (tick == bundle.turn_limit and state["outcome"] == "ready")
+    ):
+        raise RuntimeError("Game continued past the turn_limit declared in moment.json.")
     if bundle.replay:
         variant = state.get("variant")
         if (

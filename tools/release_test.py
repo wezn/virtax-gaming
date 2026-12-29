@@ -203,7 +203,16 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
     ensure(
         all(
             name in usage
-            for name in ("start", "version", "rollback", "preflight", "check-viewer", "backup")
+            for name in (
+                "start",
+                "version",
+                "rollback",
+                "preflight",
+                "check-viewer",
+                "backup",
+                "new-game",
+                "recover-results",
+            )
         ),
         "Installed help incomplete",
     )
@@ -212,6 +221,12 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
     ensure(run(cli, "version") == second, "Help or invalid argument changed the release")
     run(cli, "rollback")
     ensure(run(cli, "version") == first, "Rollback inactive")
+    project = path / "Starter build"
+    instructions = run(cli, "new-game", project, "--title", "First stream")
+    ensure("stage-game" in instructions and str(cli) in instructions, "Wrong installed instructions")
+    run("make", "-C", project, "check", f"PTM={cli}")
+    ensure((project / "build/tests.xml").is_file(), "Installed starter test failed")
+    ensure(run(cli, "version") == first, "Generating a project changed the release")
     preflight = run(cli, "preflight")
     if hardware:
         ensure("New room budget for 2 seats" in preflight, "Preflight ignored the configured capacity")
@@ -234,6 +249,7 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
         "bytes": len(raw),
         "repeatable": True,
         "offline_document_links": local_links,
+        "starter_project_verified": True,
         "corrupt_upgrade_refused": True,
         "bad_profile_refused": True,
         "rollback": True,
