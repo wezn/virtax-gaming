@@ -334,7 +334,7 @@ class Room:
         game.changed = self.notify
         seat.game = game
         if not prior.dead:
-            await prior.close()
+            await prior.retire()
 
     async def replenish(self, seat):
         """Replace a vacated game under the seat lock. Only a verified game can rejoin the queue."""
@@ -501,6 +501,8 @@ class Room:
                 self.notify()
 
     async def report(self, p, game, note):
+        if len(self.unaccepted) >= MAX_REPORTS:
+            raise Refused("The studio needs to check recovery storage before accepting another run.", 503)
         if len(self.reports) + self.pending >= MAX_REPORTS:
             raise Refused("The creator's report shelf is full.")
         self.pending += 1
@@ -513,8 +515,12 @@ class Room:
                 if self.active and self.studio.journal:
                     try:
                         await self.studio.journal.write(self, [*self.reports.values(), report])
+                    except (recovery.UncertainWrite, asyncio.CancelledError):
+                        self.unaccepted.append(handoff)
+                        self.studio.ops.event("recovery write uncertain")
+                        raise
                     except Exception:
-                        await self.engine.discard(handoff)
+                        await self.engine.retired.abandon(handoff.name, checkpoint=True)
                         raise
                 if not self.active:
                     # Closing revokes tickets before it waits for this lock. If it
@@ -535,24 +541,31 @@ class Room:
             journal = self.studio.journal
             if journal:
                 await journal.write(self, [r for r in self.reports.values() if r is not report])
-            try:
+                # The journal has committed the removal. A lost DELETE response
+                # cannot safely be rolled back to a potentially missing point.
+                del self.reports[report.id]
+                await self.engine.retired.abandon(report.point.name, checkpoint=True)
+            else:
                 await self.engine.discard(report.point)
-            except Exception:
-                if journal:
-                    await journal.write(self, self.reports.values())
-                raise
-            del self.reports[report.id]
+                del self.reports[report.id]
 
     async def expire(self):
         before = len(self.access.passes)
         self.access.expire()
         if len(self.access.passes) != before:
             self.notify()
+        failure = None
         for p in list(self.players.values()):
-            if p.expired(time.monotonic()):
-                await self.release(p, only_expired=True)
-            elif self.waiting and p.reported and not p.finished:
-                await self.release(p, receipt=True)
+            try:
+                if p.expired(time.monotonic()):
+                    await self.release(p, only_expired=True)
+                elif self.waiting and p.reported and not p.finished:
+                    await self.release(p, receipt=True)
+            except Exception as exc:
+                # The individual seat has its own repair state. Keep the rest of the queue moving.
+                failure = failure or exc
+        if failure:
+            raise failure
 
     def view(self, p: Player | None):
         info = {
@@ -769,6 +782,7 @@ class Studio:
                 engine = await scope.enter_async_context(
                     Virtax(self.engine.home, bundle=saved.bundle(), restore_only=True)
                 )
+                await scope.enter_async_context(engine.retired.monitor())
                 review = Studio(engine)
                 review.events = self.events
                 await review.boot(saved)
@@ -1204,7 +1218,7 @@ class Studio:
                 game = await self.engine.restore(self.begin)
                 game.changed = self.notify
                 prior, self.source = self.source, game
-                await prior.close()
+                await prior.retire()
             elif op in ("pulse", "dash"):
                 if self.source.state["outcome"] != "ready":
                     raise Refused("Reset the source first.")
@@ -1287,7 +1301,9 @@ class Studio:
                     if time.monotonic() >= r.until and not self.busy:
                         await self.command(self.secret, {"op": "end"})
                     else:
-                        await r.expire()
-                        await r.repair()
+                        try:
+                            await r.expire()
+                        finally:
+                            await r.repair()
             except Exception:
                 log.exception("Seat maintenance failed")

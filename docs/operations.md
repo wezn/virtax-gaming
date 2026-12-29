@@ -42,6 +42,8 @@ Run `.venv/bin/python -m tools.soak --hardware --rounds 12` from a development c
 
 Results go to `.build/soak/soak.json`. Compare the studio's resident memory and open file counts **after** each room closes. This excludes guest RAM and worker processes. Use `ptm_receipts` for read-only result pages and `ptm_pending_returns` for submissions awaiting confirmation. The studio health panel and `./ptm health` expose the same counts.
 
+**Pending cleanup** and `ptm_cleanup_pending` count detached copies or checkpoints awaiting confirmed removal. After a transient error the studio retries with increasing delays of up to one minute. If eight or more resources are pending in one session, the studio blocks new allocations for that session. Check worker reachability and logs. A changed network serial or unexpected ownership stops deletion. Verify the original worker and lease before resuming. Never remove a machine based on its name prefix alone.
+
 ## Replacing credentials
 
 | Link at risk | Operator action | Effect |

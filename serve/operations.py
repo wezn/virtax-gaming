@@ -93,6 +93,7 @@ class Operations:
             "returns": "Submitted games still in this room.",
             "receipts": "Finished players viewing a read-only result after seat release.",
             "pending_returns": "Player captures awaiting confirmation.",
+            "cleanup_pending": "Retired worker resources awaiting confirmed removal.",
         }.items():
             self.gauges[key] = Gauge("ptm_" + key, help_text, registry=self.registry)
 
@@ -117,6 +118,8 @@ class Operations:
             return "Worker unavailable"
         if self.pressure:
             return "Low worker disk space"
+        if s.engine.retired.full:
+            return "Waiting for worker cleanup"
         if s.room and s.room.closed and not s.archived:
             return "Finishing room cleanup"
         if s.source and (s.source.dead or s.source.broken):
@@ -171,6 +174,7 @@ class Operations:
             "worker_memory_available_bytes": self.memory,
             "guests": sum(len(v.machines) for v in engines),
             "points": sum(len(v.points) for v in engines),
+            "cleanup_pending": sum(len(v.retired.pending) for v in engines),
             "sockets": len(s.events),
             "room_active": bool(r),
             "lobby_open": bool(s.lobby),

@@ -132,7 +132,7 @@ async def compare(engine, start: Point, returned: Point, update):
         return all(g.state["rule"] == rule for g, rule in zip(branches, ("discrete", "swept"), strict=True))
     finally:
         for replica in branches:
-            await replica.close()
+            await replica.retire()
 
 
 async def without_tide(engine, start: Point, power: int, update):
@@ -149,7 +149,7 @@ async def without_tide(engine, start: Point, power: int, update):
         await game.act("dash", power)
         update("cleared", game, summary(game) | {"start_field": before})
     finally:
-        await game.close()
+        await game.retire()
 
 
 async def check_case(engine, case: dict, rule: str):
@@ -222,4 +222,4 @@ async def follow(engine, start: Point, attempt: Point, update):
             raise RuntimeError("The trace ended on a different display")
         update("original", copy, {"frame": copy.frame.sha, "tested": len(route["steps"]), "passed": True})
     finally:
-        await copy.close()
+        await copy.retire()

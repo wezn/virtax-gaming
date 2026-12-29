@@ -36,6 +36,7 @@ export function healthPanel(status) {
     ],
     ['Running time', Math.floor(status.uptime_seconds / 60) + 'm ' + (status.uptime_seconds % 60) + 's'],
     ['Games · Checkpoints', status.guests + ' · ' + status.points],
+    ['Pending cleanup', status.cleanup_pending],
     ['Playing · Queued', status.playing + ' · ' + status.waiting],
     ['Received · Saving', status.returns + ' · ' + status.pending_returns],
     ['Viewing a result', status.receipts],

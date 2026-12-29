@@ -221,6 +221,13 @@ class Game:
                 await self.engine.remove(self.name)
                 self.dead = True
 
+    async def retire(self):
+        """Detach a replaced game permanently. Worker errors cannot undo the replacement."""
+        async with self.lock:
+            if not self.dead:
+                self.dead = True
+                await self.engine.retired.abandon(self.name)
+
     def public(self):
         observable = STATE if self.bundle else (*WORLD, "rule")
         return {k: self.state[k] for k in observable if k in self.state} | {

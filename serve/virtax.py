@@ -27,6 +27,7 @@ from . import recovery
 from .bundle import variant_args
 from .game import ASSETS, BUILD, PPM_SIZE, Game, Point, milliseconds
 from .library import StorageFull
+from .retirement import Retirements
 from .storage import GIB, LOCAL, directory, gib_setting, regular, sync_dir
 
 HOME = Path(os.environ.get("VIRTAX_HOME", Path.home() / "infrastructure/virtax-gpu")).resolve()
@@ -94,6 +95,7 @@ class Virtax:
         self.machines = set()
         self.points = set()
         self.writing = 0
+        self.retired = Retirements(self)
 
     @contextlib.contextmanager
     def disk_budget(self, estimate):
@@ -147,7 +149,7 @@ class Virtax:
             self.lock = (OWNERS / self.prefix).open("x+")
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.save()
-            await self.api(
+            created = await self.api(
                 "networks",
                 {
                     "name": self.prefix,
@@ -158,11 +160,13 @@ class Virtax:
                     "vgpu_memory_mib": 256,
                 },
             )
-            net = await self.record("networks", self.prefix)
-            if net["internet"] or not net["display"]:
-                raise RuntimeError("Unexpected network permissions")
-            self.net_serial = net["serial"]
+            if not created.get("serial") or created.get("name") != self.prefix:
+                raise RuntimeError("Unexpected network identity")
+            self.net_serial = created["serial"]
             self.save()
+            net = await self.record("networks", self.prefix)
+            if net["serial"] != self.net_serial or net["internet"] or not net["display"]:
+                raise RuntimeError("Unexpected network permissions")
             return self
         except BaseException:
             await self.__aexit__(None, None, None)
@@ -239,8 +243,15 @@ class Virtax:
             raise RuntimeError(err.decode(errors="replace")[-500:])
 
     def reserve(self, kind):
-        name = self.prefix + "-" + kind + secrets.token_hex(3)
-        (self.points if kind == "p" else self.machines).add(name)
+        self.retired.check()
+        pool = self.points if kind == "p" else self.machines
+        for _ in range(16):
+            name = self.prefix + "-" + kind + secrets.token_hex(3)
+            if name not in pool and name not in self.retired.pending:
+                break
+        else:
+            raise RuntimeError("Could not reserve a unique worker resource")
+        pool.add(name)
         self.save()
         return name
 
@@ -290,7 +301,7 @@ class Virtax:
         except BaseException:
             with contextlib.suppress(Exception):
                 log.error("Guest output: %s", str(await self.api(f"machines/{vm}/logs"))[-900:])
-            await self.remove(vm)
+            await self.retired.abandon(vm)
             raise
 
     async def input(self, vm, seq, op, power):
@@ -334,7 +345,7 @@ class Virtax:
                 raise RuntimeError("Missing graphics checkpoint or scanout")
             return point, record
         except BaseException:
-            await self.discard(point)
+            await self.retired.abandon(point, checkpoint=True)
             raise
 
     @needs_space(2)
@@ -359,7 +370,7 @@ class Virtax:
             )
             return game
         except BaseException:
-            await self.remove(vm)
+            await self.retired.abandon(vm)
             raise
 
     async def write_archive(self, point, path, *, maximum, reserve):
@@ -409,25 +420,34 @@ class Virtax:
                         )
             return name
         except BaseException:
-            await self.discard(name)
+            await self.retired.abandon(name, checkpoint=True)
             raise
 
     async def discard(self, point):
         name = point if isinstance(point, str) else point.name
         if name in self.points:
-            if any(p["name"] == name for p in (await self.api())["points"]):
-                await self.api(f"points/{name}", delete=True)
-            self.points.remove(name)
+            inv = await self.api()
+            self.check_ownership(inv)
+            if any(p["name"] == name for p in inv["points"]):
+                try:
+                    await self.api(f"points/{name}", delete=True)
+                except Exception:
+                    # A lost response must never put an already-deleted point back
+                    # into the recovery journal. Reconcile before reporting failure.
+                    current = await self.api()
+                    self.check_ownership(current)
+                    if any(p["name"] == name for p in current["points"]):
+                        raise
+            self.points.discard(name)
             self.save()
 
     async def remove(self, vm):
         if vm not in self.machines:
             return
         inv = await self.api()
+        self.check_ownership(inv)
         machine = next((m for m in inv["machines"] if m["name"] == vm), None)
         if machine:
-            if machine["network"] != self.prefix or machine["disk"] != vm:
-                raise RuntimeError("Unexpected machine ownership")
             if machine["phase"] != "stopped":
                 await self.api(f"machines/{vm}/force-stop", {})
             await self.api(f"machines/{vm}", delete=True)
@@ -505,10 +525,17 @@ class Virtax:
                 lock.close()
 
     async def validate_ownership(self, snapshot=None):
-        inv = await self.api()
+        return self.check_ownership(await self.api(), snapshot)
+
+    def check_ownership(self, inv, snapshot=None):
         net = next((n for n in inv["networks"] if n["name"] == self.prefix), None)
-        if net and self.net_serial and self.net_serial != net["serial"]:
+        if net and (not self.net_serial or self.net_serial != net["serial"]):
             raise RuntimeError("Network has changed ownership")
+        if not net and (
+            any(m["name"] in self.machines for m in (*inv["machines"], *inv["disks"]))
+            or any(p["name"] in self.points for p in inv["points"])
+        ):
+            raise RuntimeError("Cannot verify resource ownership without the original network")
         for machine in inv["machines"]:
             if machine["name"] in self.machines and (
                 machine["network"] != self.prefix or machine["disk"] != machine["name"]

@@ -1,6 +1,7 @@
 """Recover immutable moments from a stopped GPU studio without persisting browser credentials."""
 
 import asyncio
+import contextlib
 import json
 import re
 from dataclasses import dataclass
@@ -13,6 +14,10 @@ from .storage import atomic_json, regular, sync_dir
 
 FORMAT = "moment.room/v1"
 LEASE = r"ptm-[0-9a-f]{10}"
+
+
+class UncertainWrite(OSError):
+    """A rename may have completed before the final directory sync failed."""
 
 
 def record(point):
@@ -123,7 +128,33 @@ class Journal:
             ],
         }
         state["metadata_sha256"] = fingerprint(state)
-        await asyncio.to_thread(atomic_json, self.path, state)
+
+        def commit():
+            try:
+                atomic_json(self.path, state)
+            except OSError as exc:
+                # If the rename already happened, do not discard any points it
+                # references. A second successful directory sync confirms it.
+                try:
+                    if (
+                        self.path.exists()
+                        and Snapshot.read(self.path).meta["metadata_sha256"] == state["metadata_sha256"]
+                    ):
+                        sync_dir(self.path.parent)
+                        return
+                except (OSError, ValueError) as check:
+                    raise UncertainWrite("Cannot confirm the recovery journal on disk") from check
+                raise exc
+
+        writing = asyncio.create_task(asyncio.to_thread(commit))
+        try:
+            await asyncio.shield(writing)
+        except asyncio.CancelledError:
+            # Keep the handback lock until the writer has finished. A late
+            # rename must never resurrect a room after clear().
+            with contextlib.suppress(Exception):
+                await writing
+            raise
 
     def clear(self):
         if self.path.exists():

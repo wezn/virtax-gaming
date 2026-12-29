@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .bundle import variant_args
 from .game import ASSETS, BUILD, Game, Point, milliseconds
+from .retirement import Retirements
 
 
 class Preview:
@@ -27,6 +28,7 @@ class Preview:
         self.fast = fast
         self.machines = {}
         self.points = set()
+        self.retired = Retirements(self)
 
     async def __aenter__(self):
         self.scratch = tempfile.TemporaryDirectory(prefix="ptm-")
@@ -49,6 +51,7 @@ class Preview:
         return await self._spawn(point, variant)
 
     async def _spawn(self, point, variant):
+        self.retired.check()
         extra = variant_args(self.bundle, variant)
         t = time.monotonic()
         name = "sw-" + secrets.token_hex(4)
@@ -75,7 +78,7 @@ class Preview:
             game.ready_ms = milliseconds(t)
             return game
         except BaseException:
-            await self.remove(name)
+            await self.retired.abandon(name)
             raise
 
     async def wait(self, name, seq):
@@ -102,15 +105,16 @@ class Preview:
         return await asyncio.to_thread((self.root / name / "screen.ppm").read_bytes)
 
     async def capture(self, _):
+        self.retired.check()
         name = "recipe-" + secrets.token_hex(4)
         self.points.add(name)
         return name, {}
 
     async def discard(self, point):
-        self.points.discard(point.name)
+        self.points.discard(point if isinstance(point, str) else point.name)
 
     async def remove(self, name):
-        proc = self.machines.pop(name, None)
+        proc = self.machines.get(name)
         if not proc:
             return
         if proc.returncode is None:
@@ -120,4 +124,6 @@ class Preview:
             except TimeoutError:
                 proc.kill()
                 await proc.wait()
-        shutil.rmtree(self.root / name)
+        if (self.root / name).exists():
+            shutil.rmtree(self.root / name)
+        del self.machines[name]

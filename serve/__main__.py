@@ -241,6 +241,7 @@ async def service(args, saved=None):
         )
         # A standalone archive must never expose a broadcast route, even during boot.
         s.archived = saved is not None
+        await stack.enter_async_context(engine.retired.monitor())
         stack.callback(s.finish)
         stack.push_async_callback(s.close_saved)
         if args.viewer_port:
