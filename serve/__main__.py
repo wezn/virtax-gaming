@@ -22,7 +22,20 @@ from aiohttp import web
 
 from tools.stage import verify_stage
 
-from . import backup, ci, games, history, library, recovery, results, staging, starter, supervisor, viewer
+from . import (
+    backup,
+    ci,
+    games,
+    history,
+    library,
+    lobby,
+    recovery,
+    results,
+    staging,
+    starter,
+    supervisor,
+    viewer,
+)
 from .admission import Limits, Refused
 from .bundle import Bundle
 from .game import ASSETS, BUILD, ROOT
@@ -265,6 +278,9 @@ async def service(args, saved=None):
             recovery_port=args.port if recover else None,
             catalogue=catalogue,
             build_store=store,
+            lobby_file=None
+            if saved
+            else lobby.LobbyFile(LOCAL, args.port, audience or url(args.port), engine.label),
         )
         # A standalone archive must never expose a broadcast route, even during boot.
         s.archived = saved is not None
@@ -488,6 +504,14 @@ async def remote(args):
                         current = (await r.json()).get("lobby")
                 if not current:
                     raise RuntimeError("The lobby is unavailable.")
+                if args.keep and not current["kept"]:
+                    operation = {"op": "lobby", "action": "keep", "lobby": current["id"]}
+                    async with client.post(
+                        base + "/api/action", json=operation, allow_redirects=False, raise_for_status=False
+                    ) as r:
+                        value = await r.json()
+                        if r.status != 200 or not value.get("ok"):
+                            raise RuntimeError(value.get("error", "Could not keep the lobby."))
                 print((state["viewer_url"] or base) + "/lobby#" + current["key"])
             else:
                 if not current:
@@ -611,6 +635,10 @@ async def run(args):
         staging.reap(LOCAL)
         await Virtax.reap()
         library.reap_incomplete()
+    elif args.mode == "close-lobby" and args.offline:
+        with claim_port(args.port):
+            lobby.LobbyFile(LOCAL, args.port, "", "").remove()
+            print("Removed any saved lobby for this studio port.")
     elif args.mode == "staged":
         staging.Store(LOCAL, args.port).listing()
     elif args.mode in ("stage-game", "unstage-game") and args.offline:
@@ -808,6 +836,18 @@ def main():
             sub.add_argument("--port", type=port, default=7850)
         if name == "save-check":
             sub.add_argument("id", nargs="?", help="Require this exact run to still be current")
+        if name == "lobby":
+            sub.add_argument(
+                "--keep",
+                action="store_true",
+                help="Keep the waiting link across studio restarts until revoked",
+            )
+        if name == "close-lobby":
+            sub.add_argument(
+                "--offline",
+                action="store_true",
+                help="Revoke the saved link for this port while the studio is stopped",
+            )
         if name == "save-start":
             sub.add_argument("label", help="Private label, up to 64 printable characters")
             sub.add_argument(

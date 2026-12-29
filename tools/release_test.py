@@ -313,7 +313,14 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
                 proc = subprocess.Popen([cli, "start"], stdout=log, stderr=subprocess.STDOUT)
             creator = wait_ready(opener, proc, state, port, viewer)
             result["startup_ms"] = milliseconds(start)
-            ensure(json.loads(run(cli, "health"))["ready"], "Startup failed")
+            health = json.loads(run(cli, "health"))
+            ensure(
+                health["ready"]
+                and health["results_slots_free"] == 256
+                and health["history_slots_free"] == 128
+                and not health["storage_warnings"],
+                "Startup or storage check failed",
+            )
             result["viewer_check"] = json.loads(run(cli, "check-viewer"))
             ensure(
                 result["viewer_check"]["ready"] and result["viewer_check"]["transport"] == "loopback",
@@ -370,6 +377,10 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
                 flush=True,
             )
             if systemd:
+                pinned = run(cli, "lobby", "--keep")
+                run(cli, "list-room")
+                run(cli, "close-lobby", "--offline", expect=2)
+                ensure(json.loads(run(cli, "status"))["lobby"]["listed"], "Lobby setup failed")
                 start = time.monotonic()
                 run("systemctl", "--user", "kill", "--kill-whom=main", "--signal=SIGKILL", unit)
                 wait_ready(opener, proc, state, port, viewer, creator)
@@ -379,6 +390,16 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
                     "Unexpected restart count",
                 )
                 restarted = json.loads(run(cli, "status"))
+                ensure(
+                    restarted["lobby"]["kept"]
+                    and not restarted["lobby"]["listed"]
+                    and run(cli, "lobby") == pinned
+                    and urlsplit(pinned).fragment not in json.dumps(restarted),
+                    "Restart did not restore only the waiting link",
+                )
+                run(cli, "close-lobby")
+                ensure(not list(state.glob("lobby-*.json")), "Kept a revoked link")
+                result["waiting_link_recovered"] = True
                 after = restarted["room"]
                 if hardware:
                     ensure(

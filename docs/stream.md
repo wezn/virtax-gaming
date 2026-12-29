@@ -21,7 +21,7 @@ Use this after [worker setup](setup.md#2-prepare-the-real-worker). Run commands 
 
 ## Go live
 
-1. Pin the URL from `./ptm lobby` in chat. Share a playable position with **S**. Wait for the copies to warm up, then choose **List this round**. Repeat the listing for each new round.
+1. Pin the URL from `./ptm lobby` in chat. Use [`./ptm lobby --keep`](setup.md#pin-one-link-for-the-stream) if the waiting link should survive studio restarts. Share a playable position with **S**. Wait for the copies to warm up, then choose **List this round**. Repeat the listing for each new round.
 2. Decide which returns to retain. **Keep run** saves a playable copy on the GPU worker. **Results** saves test data and private feedback. For busy rooms, `./ptm auto-results on` saves and clears every six returns and saves the last batch at close. Enable it in each room where you want it. Keep any playable copy **before** the batch fills.
 3. Use `./ptm pause` to stop new arrivals and `./ptm resume` to reopen. If a link leaks, [replace the affected credentials](operations.md#replacing-credentials). A paused room still has a timer.
 4. In manual mode, choose **Save and end** while the room is live to preserve outstanding reports. Between rounds, [stage a trusted build](setup.md#stage-a-build-while-streaming) and use **Results → Combine batches → Review suite → Run tests**. Open **Player reports** on a failure. Choose **Save report** for each build to [compare fixes in Test history](replay.md#compare-saved-reports).
@@ -30,4 +30,4 @@ Use this after [worker setup](setup.md#2-prepare-the-real-worker). Run commands 
 
 - **Normal close.** End the room, run `./ptm close-lobby` and stop the studio with `./ptm stop`. Check `./ptm results` and `./ptm saved`. [Back up](backup.md) what you plan to keep.
 - **Save failed.** Free space or repair the private results directory, then choose **Retry saving**. At expiry a failed automatic save ends viewer access and holds the unsaved reports. [Recovery steps](operations.md#when-results-cannot-be-saved) explain how to finish.
-- **Interruption.** Use `./ptm suspend` to retain a protected room. After a crash follow [room recovery](setup.md#protect-a-room-during-an-interruption) with the same worker, port, state and build. Reopen the creator and OBS links, check the returns and resume joins. Replace the pinned lobby link. Unsubmitted player progress is lost.
+- **Interruption.** Use `./ptm suspend` to retain a protected room. After a crash follow [room recovery](setup.md#protect-a-room-during-an-interruption) with the same worker, port, state and build. Reopen the creator and OBS links, check the returns and resume joins. Replace the pinned link unless you kept it across restarts. Reopen the room to chat and list it when ready. Unsubmitted player progress is lost.

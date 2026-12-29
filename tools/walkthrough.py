@@ -41,8 +41,9 @@ def studio(
     options=(),
     state_dir=None,
     ca_file=None,
+    ports=None,
 ):
-    port, viewer = port_pair()
+    port, viewer = ports or port_pair()
     private = keyfile(port)
     env = os.environ.copy()
     if ca_file:

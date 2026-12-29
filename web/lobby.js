@@ -12,6 +12,11 @@ export function lobbyControls(s, maskedLink) {
       cmd('close', 'Cancel', '', 'plain') + cmd('lobby-open', 'Create lobby link', 'link', 'primary'),
     )
   const url = `${s.viewer_url || location.origin}/lobby#${lobby.key}`
+  const retention = lobby.kept
+    ? '<p class="hint positive">Link kept on this host. After a restart, visitors wait until you list a round.</p>'
+    : lobby.inactive
+      ? '<p class="attention">This link lasts for this session. A saved lobby for this studio port could not load. Check the viewer address and game backend. To retire the old link, stop the studio and run ptm close-lobby --offline on this port.</p>'
+      : `<p class="hint">This link expires when the studio stops.</p>${cmd('lobby-keep-confirm', 'Keep across restarts…', 'layers', 'textButton')}`
   const canList = room?.active && !room.access.private && !room.access.paused && !s.warning
   const hint = lobby.listed
     ? 'Visitors can see the shared start and challenge. Hiding this round leaves direct play links and current turns alone.'
@@ -27,6 +32,7 @@ export function lobbyControls(s, maskedLink) {
     `<div data-lobby>
     <p>Pin this link for multiple rounds. Each new room starts hidden.</p>
     ${maskedLink('Lobby link', url)}
+    ${retention}
     ${viewerCheck(s.viewer_url, true)}
     ${s.viewer_url.startsWith('https://') ? '' : '<p class="hint">This link works on this computer. Configure an HTTPS viewer origin before inviting chat.</p>'}
     <div class="lobbyChoice">
@@ -37,6 +43,14 @@ export function lobbyControls(s, maskedLink) {
     <div class="line lobbyLinks"><a href="${e(url)}" class="textButton" target="_blank" rel="noopener noreferrer">${i('external', 16)}Open lobby</a>
     ${cmd('lobby-confirm', 'Close lobby', '', 'plain push')}</div></div>`,
     cmd('copy-lobby', 'Copy lobby link', 'copy', 'primary'),
+  )
+}
+
+export function keepLobby() {
+  return dialogHTML(
+    'Keep this lobby link?',
+    '<div data-lobby><p>Keep the link pinned in chat through studio restarts. Anyone with this link can see and join future rounds you list here.</p><p class="hint">Only the waiting link is saved on this host. Players need new tickets after a restart. Close the lobby to revoke the link.</p></div>',
+    cmd('lobby', 'Cancel', '', 'plain') + cmd('lobby-keep', 'Keep link', 'layers', 'primary'),
   )
 }
 

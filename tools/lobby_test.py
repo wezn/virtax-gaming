@@ -2,13 +2,112 @@
 
 import argparse
 import json
+import os
+import subprocess
+import tempfile
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
 from serve.game import ROOT
 from tools.prove import ensure, save
-from tools.walkthrough import action, click, studio
+from tools.walkthrough import CLI, action, click, port_pair, studio
+
+
+def restart(out, hardware):
+    """Follow an opt-in lobby link across startup with one waiting phone still connected."""
+    ports = port_pair()
+    with tempfile.TemporaryDirectory(dir=out) as temp, sync_playwright() as pw:
+        state = Path(temp)
+        errors = []
+        browser = pw.chromium.launch()
+
+        def launch(name):
+            return studio(
+                out / (name + ".log"),
+                not hardware,
+                fast=True,
+                options=("--seats", "1"),
+                ports=ports,
+                state_dir=state,
+            )
+
+        def offline(expected):
+            command = [CLI, "close-lobby", "--offline", "--port", str(ports[0])]
+            result = subprocess.run(
+                command, capture_output=True, timeout=10, env=dict(os.environ, PTM_STATE_DIR=temp)
+            )
+            ensure(result.returncode == expected, "Unexpected offline revocation result")
+
+        def tab():
+            page = browser.new_page(viewport={"width": 320, "height": 800})
+            page.set_default_timeout(90000)
+            page.on("pageerror", lambda e: errors.append(e.name))
+            return page
+
+        owner, phone = tab(), tab()
+        with launch("original") as (cli, _):
+            creator, wall = cli("link"), cli("wall")
+            owner.goto(creator)
+            owner.wait_for_selector('[data-do="share"]:enabled')
+            click(owner, "lobby")
+            action(owner, "lobby-open")
+            link = cli("lobby")
+            click(owner, "lobby-keep-confirm")
+            expect(owner.locator("#dialogTitle")).to_contain_text("Keep this lobby link")
+            action(owner, "lobby-keep")
+            expect(owner.locator("[data-lobby]")).to_contain_text("Link kept")
+            ensure(cli("lobby", "--keep") == link, "Keep replaced the existing link")
+            offline(2)
+            invitation = cli("share")
+            cli("list-room")
+            phone.goto(link)
+            expect(phone.locator("#enterRound")).to_be_enabled(timeout=15000)
+            ensure(link.split("#")[1] not in cli("status") + cli("health") + cli("metrics"), "Exposed key")
+        with launch("restart") as (cli, _):
+            owner.goto(cli("link"))
+            owner.wait_for_selector('[data-do="share"]:enabled')
+            ensure(creator != cli("link") and wall != cli("wall"), "Old private link reused")
+            restored = json.loads(cli("status"))["lobby"]
+            ensure(restored["kept"] and not restored["listed"] and cli("lobby") == link, "Lobby changed")
+            expect(phone.locator(".lobbyWait")).to_be_visible(timeout=15000)
+            ensure(cli("share") != invitation, "Old play invitation reused")
+            ensure(not json.loads(cli("status"))["lobby"]["listed"], "Automatically listed a new round")
+            cli("list-room")
+            expect(phone.locator("#enterRound")).to_be_enabled(timeout=15000)
+            phone.locator("#enterRound").click()
+            phone.wait_for_selector("#power:enabled")
+            cli("rekey", "all")
+            ensure(not json.loads(cli("status"))["lobby"], "Full reset kept a link")
+            action(phone, "dash")
+            expect(phone.locator('[data-do="report-note"]')).to_be_visible()
+        with launch("revoked") as (cli, _):
+            owner.goto(cli("link"))
+            owner.wait_for_selector('[data-do="share"]:enabled')
+            ensure(not json.loads(cli("status"))["lobby"], "Revoked lobby returned at startup")
+            phone.goto(link)
+            expect(phone.locator(".blank")).to_contain_text("Lobby closed")
+            ensure(cli("lobby", "--keep") != link, "Recreated an old lobby key")
+        offline(0)
+        ensure(not list(state.glob("lobby-*.json")) and not errors, "Failed to retire lobby")
+        browser.close()
+        save(
+            out / "lobby-restart.json",
+            {
+                "hardware": hardware,
+                "launches": 3,
+                "same_waiting_link": True,
+                "listed_on_restart": False,
+                "fresh_private_links": True,
+                "played_after_restart": True,
+                "reset_verified": True,
+                "offline_revocation": True,
+                "browser_errors": errors,
+            },
+        )
+        print(
+            "One waiting tab across a restart, opt-in relisting, private key rotation and revocation verified."
+        )
 
 
 def check(out, hardware=False):
@@ -137,3 +236,4 @@ if __name__ == "__main__":
     parser.add_argument("--hardware", action="store_true")
     opts = parser.parse_args()
     check(opts.out, opts.hardware)
+    restart(opts.out, opts.hardware)

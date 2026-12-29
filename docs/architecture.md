@@ -49,10 +49,13 @@ The game samples a field checksum for verification and erases the readback buffe
 | --- | --- |
 | Creator | Private studio state, source actions, room administration, takeovers, tests and explicit local retention |
 | Viewer invitation | Admit or resume one browser seat. The invitation never authorizes game commands. |
+| Lobby link | See an explicitly listed round and request entry. A kept link can reopen the waiting page after a restart. |
 | Seat ticket | Only its own game and fixed inputs, a retry, a note with a returned run, or leave |
 | OBS | Separate local read-only socket with the source and up to eight player monitors, or a creator-selected pair of review screens |
 
 Tokens are random URL-safe credentials. The app strips URL fragments into tab storage, uses a bearer header for HTTP and sends a socket credential in its opening message. TLS belongs on the viewer origin. Browser frames never carry worker credentials. The kiosk-style wall has no administration route, control surface or player notes. Only a creator-selected QR card contains a public play invitation. It expires from the wall after two minutes.
+
+Keeping the lobby is optional. A [private file](../serve/lobby.py) stores the waiting link separately from recovery records and backups. Loading it requires the same studio port, viewer origin and backend. The studio creates a fresh management ID on each activation. A listed room needs a separate temporary entry token. That token and the room listing disappear after a restart.
 
 - Rooms last 45 minutes by default. By default three players can play, with twelve more in a FIFO queue. A queued player sees the shared image. A seat lasts at most eight minutes. A disconnected player has 45 seconds to reconnect. A returned run holds a seat for up to another 45 seconds.
 - [Room operations](../serve/room.py) use per-seat locks. Reporting, retry and releasing cannot interleave on the same seat. A released, used seat is replaced from the shared capture before another player enters. The creator can retry a failed replacement without closing the room. Up to six returns can be live at once, including captures in flight. Only the creator can free a place. The studio serializes creator operations.

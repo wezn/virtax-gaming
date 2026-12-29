@@ -759,6 +759,7 @@ class Studio:
         recovery_port=None,
         catalogue=None,
         build_store=None,
+        lobby_file=None,
     ):
         self.engine = engine
         self.games = catalogue
@@ -775,7 +776,8 @@ class Studio:
         self.secret = new_key()
         self.receipts = Receipts()
         self.wall_key = new_key()
-        self.lobby = None
+        self.lobby_file = lobby_file
+        self.lobby = lobby_file.restore() if lobby_file else None
         self.room: Room | None = None
         self.source: Game | None = None
         self.source_version = 0
@@ -962,6 +964,11 @@ class Studio:
         wall = new_key()
         if scope == "all":
             creator = new_key()
+            # Retire the durable waiting link before publishing a successful
+            # reset. A crash between these steps must not revive an old link.
+            if self.lobby_file:
+                self.lobby_file.remove()
+                self.notify()
             # If the file cannot be replaced the existing key must still work.
             publish_key(creator)
             self.secret = creator

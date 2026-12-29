@@ -19,7 +19,7 @@ import { checkProgress } from './checks.js'
 import { confirmEnd, discardHeld, liveResults, resultsController } from './results.js'
 import { tab } from './tab.js'
 import { sourceChoice } from './sources.js'
-import { lobbyControls, confirmLobby, watchLobby } from './lobby.js'
+import { lobbyControls, confirmLobby, keepLobby, watchLobby } from './lobby.js'
 
 const $ = (selector) => document.querySelector(selector)
 const main = $('#main'),
@@ -193,6 +193,7 @@ function render(s) {
     popup.open &&
     $('#modal [data-lobby]') &&
     (before?.lobby?.id !== s.lobby?.id ||
+      before?.lobby?.kept !== s.lobby?.kept ||
       before?.lobby?.listed !== s.lobby?.listed ||
       before?.room?.access?.paused !== s.room?.access?.paused ||
       before?.room?.invite !== s.room?.invite ||
@@ -637,6 +638,7 @@ async function manageLobby(op) {
   if (pending || retry || !studio) return
   if (op === 'lobby') return modal(lobbyControls(state, maskedLink))
   if (op === 'lobby-confirm') return modal(confirmLobby())
+  if (op === 'lobby-keep-confirm') return modal(keepLobby())
   const action = op.slice('lobby-'.length)
   const data = { op: 'lobby', action, lobby: state.lobby?.id }
   if (action === 'list' || action === 'hide') data.room = state.room?.access.id
