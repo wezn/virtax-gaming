@@ -236,6 +236,46 @@ main {
 .gpu .ico {
   color: var(--accent);
 }
+.engine.attention,
+.attention,
+.attention .ico {
+  color: #ffcb8c;
+}
+button.engine {
+  min-height: 32px;
+}
+button.engine:hover {
+  color: var(--ink);
+}
+.serviceWarning {
+  color: #ffcb8c;
+  padding: 12px 16px;
+  margin-top: 16px;
+  background: #30261e;
+  border-radius: 10px;
+}
+.healthPanel dl {
+  margin: 16px 0 0;
+}
+.healthPanel h3 {
+  margin-top: 18px;
+  font-size: 14px;
+  color: var(--ink);
+}
+.healthPanel ul {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+}
+.healthPanel li {
+  font-size: 13px;
+  padding: 3px 0;
+}
+.healthPanel time {
+  font: 500 11px var(--mono);
+  color: var(--muted);
+  margin-right: 12px;
+}
 #shortcuts {
   border: 1px solid var(--line2);
 }
@@ -1207,8 +1247,11 @@ dialog h2 {
   .savedRow .ico {
     display: none;
   }
-  .nav:has(#library:not([hidden])) #hardware {
+  .nav:has(#library:not([hidden])) #hardware .engine span {
     display: none;
+  }
+  .nav:has(#library:not([hidden])) #hardware .engine .ico {
+    display: block;
   }
 }
 .facts dt {

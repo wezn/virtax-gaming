@@ -45,6 +45,11 @@ async def exercise(engine):
                 admin.set_default_timeout(90000)
                 await admin.goto(origin + "/studio#" + studio.secret)
                 await admin.wait_for_selector("#power:enabled")
+                await studio.ops.probe()
+                await admin.locator('[data-do="health"]').first.click()
+                await expect(admin.locator(".healthPanel")).to_contain_text("Ready to play")
+                await check_widths(admin)
+                await admin.locator('[data-do="close"]').first.click()
                 await check_widths(admin)
                 await admin.keyboard.press("s")
                 await admin.wait_for_selector("#invite")
@@ -108,8 +113,26 @@ async def exercise(engine):
                     ensure(first.reported not in room.reports, "Original report still present")
                 await studio.command(studio.secret, {"op": "end"})
                 await expect(queued.locator(".blank")).to_contain_text("Thanks for playing")
+                await studio.share("Check automatic repair")
+                room = studio.room
+                player = room.admit(room.invite, None)
+                empty = room.seats[1]
+                held = room.seats[0]
+                old = held.game
+                await engine.remove(old.name)
+                await engine.remove(empty.game.name)
+                await studio.ops.probe()
+                await room.repair()
+                ensure(old.broken and held.game is old, "Occupied game was replaced")
+                ensure(empty.op == "offline", "Missing game remained available")
+                empty.retry_at = 1
+                await room.repair()
+                ensure(empty.available and empty.game.frame == room.point.first, "Unable to repair a copy")
+                await studio.command(player.ticket, {"op": "retry"})
+                ensure(held.game.frame == room.point.first, "Turn lost after recovery")
+                await studio.end()
                 print(
-                    engine.label, "· seat restored, queue promoted, return replaced without losing a draft"
+                    engine.label, "· manual and automatic repair, queue promotion and report draft verified"
                 )
             finally:
                 await browser.close()

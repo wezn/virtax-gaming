@@ -1,0 +1,48 @@
+# Operating a live playtest
+
+The studio is designed for a single trusted operator on one prepared GPU worker. Run `./ptm health` from that account. For a quick check in the studio, select the engine badge in the top bar. The activity list is local, bounded and reset on restart. The panel does not show note contents or credentials.
+
+## Health and metrics
+
+| Probe | Where | Meaning |
+| --- | --- | --- |
+| `GET /health` | Both listeners | Process is responding. Use for liveness only. |
+| `GET /ready` | Both listeners | HTTP 200 when ready and 503 when startup, drain, a worker failure, a broken source or resource pressure prevents play. A full queue is normal. |
+| `GET /api/ops` | Local, creator credential | Cached worker health and recent operations. Equivalent to `./ptm health`. |
+| `GET /metrics` | Local, monitoring or creator credential | Prometheus text. `./ptm metrics` uses the local creator key. |
+
+For continuous scraping use a separate key. Create it once in an owned directory outside the checkout. Set `PTM_STATE_DIR` as in [Saved runs and upgrades](setup.md#saved-runs-and-upgrades).
+
+```sh
+umask 077
+mkdir -p "$PTM_STATE_DIR"
+.venv/bin/python -c 'import secrets,sys; open(sys.argv[1],"x").write(secrets.token_urlsafe(32))' "$PTM_STATE_DIR/metrics.key"
+./ptm run --recover --metrics-key-file "$PTM_STATE_DIR/metrics.key"
+```
+
+Use a local Prometheus scrape target. The key file path must also be accessible to that process. The monitoring credential cannot control the studio, open sockets, list archives or retrieve player state.
+
+```yaml
+scrape_configs:
+  - job_name: play-this-moment
+    scrape_interval: 15s
+    authorization:
+      credentials_file: /absolute/private/path/metrics.key
+    static_configs:
+      - targets: ['127.0.0.1:7850']
+```
+
+Watch `ptm_ready`, `ptm_worker_probe_age_seconds`, `ptm_worker_disk_free_bytes`, `ptm_offline`, `ptm_waiting` and `ptm_returns`. Use `ptm_admissions_total` to separate new, resumed and refused arrivals. `ptm_action_seconds` measures HTTP actions including the time spent waiting for the worker. Repeated delivery requests count as separate requests even when the game acts once. Frame counters measure JPEG payload sent into the socket. They do not measure browser decode or end-to-end delivery.
+
+## If something goes wrong
+
+| Situation | Operator response |
+| --- | --- |
+| Worker unavailable | Two consecutive failures or a stale inventory check stop new arrivals. Check the worker, disk and memory. Existing players can reconnect. The studio checks every eight seconds. |
+| Vacant seat offline | The studio retries after 5, 15 and 45 seconds, then waits for an operator. Choose the circular arrow after resolving the problem. Only a verified starting image can be promoted. |
+| Occupied game unavailable | Its player can restore the shared start. The studio leaves the occupied seat alone. For a broken source, use Restart. |
+| Storage pressure | Pause joins. Check `./ptm saved`, `./ptm recoveries` and free disk. Preserve important runs. Remove only the copies you deliberately choose to discard. Allow working space in addition to the configured reserve. Other applications and independent studios can consume disk concurrently. |
+| Room cleanup interrupted | Access is revoked first. The studio retries removal when the worker is reachable. Keep the state directory intact and use `./ptm clean` to reconcile abandoned leases after a restart. |
+| Credential disclosed | Reset play links. Remove unwanted seats and waiting entries separately. For an exposed creator or OBS URL, stop and restart the studio. A protected room can be suspended for this purpose. |
+
+Keep the studio, worker API, metrics, private archives and OBS listener off the public network. The [viewer proxy](../deploy/Caddyfile) applies a small [request size limit](https://caddyserver.com/docs/caddyfile/directives/request_body), drops cookies and replaces the client address. The application checks the host and origin, rejects compressed inputs, bounds the open sockets and pending handshakes and authenticates the first socket message. Use a dedicated origin and network-level traffic limits appropriate for the stream. Review the [OWASP WebSocket guidance](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html) for your perimeter. Do not capture authorization headers, socket contents, metrics credentials or private request bodies in proxy logs.

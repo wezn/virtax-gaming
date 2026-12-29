@@ -1,0 +1,219 @@
+"""Bounded, low-cardinality telemetry. No player labels, notes, URLs or worker identities."""
+
+import asyncio
+import logging
+import shutil
+import time
+from collections import deque
+
+from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest
+
+from .storage import GIB, gib_setting
+
+log = logging.getLogger(__name__)
+PROBE_INTERVAL = 8
+STALE_SECONDS = 30
+ACTION_NAMES = frozenset(
+    "dash pulse retry report move jump share end reset take back present control test dismiss keep "
+    "access card release recover remove-waiter leave open-save close-save verify-save classify forget-save".split()
+)
+
+
+class Operations:
+    def __init__(self, studio):
+        self.studio = studio
+        self.draining = False
+        self.monitoring = False
+        self.worker_ok = True
+        self.failures = 0
+        self.checked = 0.0
+        self.free = None
+        self.memory = None
+        self.reserve = gib_setting("PTM_RESERVE_GIB", 4)
+        self.events = deque(maxlen=40)
+        self.registry = CollectorRegistry()
+        self.started = time.monotonic()
+        self.actions = Histogram(
+            "ptm_action_seconds",
+            "Action duration including worker time.",
+            ["role", "action", "result"],
+            buckets=(0.05, 0.1, 0.25, 0.5, 1, 2, 4, 8, 16, 32, 64, 128),
+            registry=self.registry,
+        )
+        self.joins = Counter(
+            "ptm_admissions", "Seat and queue admission requests.", ["result"], registry=self.registry
+        )
+        self.requests = Counter(
+            "ptm_http_requests",
+            "HTTP requests by listener and response class.",
+            ["listener", "result"],
+            registry=self.registry,
+        )
+        self.frames = Counter(
+            "ptm_frames", "JPEG frames sent to browsers.", ["role"], registry=self.registry
+        )
+        self.sent = Counter("ptm_frame_bytes", "Bytes of JPEG data sent.", ["role"], registry=self.registry)
+        self.repairs = Counter(
+            "ptm_seat_repairs", "Unavailable seat repair attempts.", ["result"], registry=self.registry
+        )
+        self.gauges = {}
+        for key, help_text in {
+            "ready": "Whether the studio is ready to play.",
+            "uptime_seconds": "Time since studio startup.",
+            "worker_reachable": "Whether the most recent worker connection is healthy.",
+            "worker_probe_age_seconds": "Time since the last successful inventory check.",
+            "worker_disk_free_bytes": "Available bytes on the worker filesystem.",
+            "worker_memory_available_bytes": "Available worker memory.",
+            "guests": "Guest machines owned by this studio.",
+            "points": "Restore points owned by this studio.",
+            "sockets": "Authenticated browser sockets.",
+            "room_active": "One while a room is live.",
+            "joins_paused": "One while admission is paused.",
+            "seats": "Configured player seats.",
+            "playing": "Occupied seats.",
+            "offline": "Unavailable seats.",
+            "waiting": "Waiting players.",
+            "returns": "Submitted games still in this room.",
+        }.items():
+            self.gauges[key] = Gauge("ptm_" + key, help_text, registry=self.registry)
+
+    @property
+    def reachable(self):
+        if not self.monitoring:
+            return True
+        return self.worker_ok and self.checked > 0 and time.monotonic() - self.checked < STALE_SECONDS
+
+    @property
+    def pressure(self):
+        return self.studio.engine.hardware and self.free is not None and self.free < self.reserve + GIB
+
+    @property
+    def reason(self):
+        s = self.studio
+        if self.draining:
+            return "Studio shutting down"
+        if s.stage != "ready":
+            return "Startup failed" if s.stage == "error" else "Starting the game"
+        if not self.reachable:
+            return "Worker unavailable"
+        if self.pressure:
+            return "Low worker disk space"
+        if s.room and s.room.closed and not s.archived:
+            return "Finishing room cleanup"
+        if s.source and (s.source.dead or s.source.broken):
+            return "Restore the source game"
+        if s.room and s.room.active and all(seat.op == "offline" for seat in s.room.seats):
+            return "All seats unavailable"
+        return ""
+
+    def event(self, name):
+        self.events.appendleft({"time": round(time.time() * 1000), "event": name})
+        log.info("Studio event · %s", name)
+
+    def action(self, role, op, status, elapsed):
+        key = op if isinstance(op, str) and op in ACTION_NAMES else "unknown"
+        self.actions.labels(role, key, status).observe(elapsed)
+        if status == "ok" and key in {
+            "share",
+            "end",
+            "keep",
+            "dismiss",
+            "report",
+            "card",
+            "access",
+            "open-save",
+            "close-save",
+            "forget-save",
+            "test",
+            "control",
+            "recover",
+        }:
+            self.event(key)
+
+    def stats(self):
+        s = self.studio
+        r = s.room if s.room and s.room.active else None
+        engines = [s.engine]
+        if s.saved_session:
+            engines.append(s.saved_session.engine)
+        return {
+            "ready": not self.reason,
+            "uptime_seconds": int(time.monotonic() - self.started),
+            "worker_reachable": self.reachable,
+            "worker_probe_age_seconds": round(time.monotonic() - self.checked, 2) if self.checked else None,
+            "worker_disk_free_bytes": self.free,
+            "worker_memory_available_bytes": self.memory,
+            "guests": sum(len(v.machines) for v in engines),
+            "points": sum(len(v.points) for v in engines),
+            "sockets": len(s.events),
+            "room_active": bool(r),
+            "joins_paused": bool(r and r.access.paused),
+            "seats": s.limits.seats,
+            "playing": sum(seat.player is not None for seat in r.seats) if r else 0,
+            "offline": sum(seat.op == "offline" for seat in r.seats) if r else 0,
+            "waiting": len(r.waiting) if r else 0,
+            "returns": len(r.reports) if r else 0,
+        }
+
+    def summary(self):
+        return self.stats() | {
+            "stage": self.studio.stage,
+            "reason": self.reason,
+            "events": list(self.events),
+            "engine": self.studio.engine.label,
+            "reserve": self.reserve,
+        }
+
+    def prometheus(self):
+        for key, value in self.stats().items():
+            self.gauges[key].set(float("nan") if value is None else value)
+        return generate_latest(self.registry)
+
+    async def probe(self):
+        """One inventory read per studio, never a worker round-trip per health request."""
+        s = self.studio
+        engine = s.engine
+        was = self.reason
+        self.monitoring = True
+        # Compare only games that existed before the request. Concurrent restores
+        # can legitimately publish a newer machine while the inventory is in flight.
+        games = [s.source, s.inspection]
+        if s.room:
+            games.extend(seat.game for seat in s.room.seats)
+        try:
+            if engine.hardware:
+                data = await engine.api(timeout=5)
+                node = data["node"]
+                if not (node["display"] and node["virgl"] and node["vgpu"]):
+                    raise RuntimeError("Worker graphics support unavailable")
+                self.memory = node["available_kib"] * 1024
+                self.free = shutil.disk_usage(engine.home).free
+                running = {m["name"] for m in data["machines"] if m["phase"] in ("running", "paused")}
+            else:
+                running = {name for name, proc in engine.machines.items() if proc.returncode is None}
+                self.free = shutil.disk_usage(engine.root).free
+            self.checked = time.monotonic()
+            self.failures = 0
+            self.worker_ok = True
+            for game in games:
+                if game and not game.dead and not game.broken and game.name not in running:
+                    game.broken = True
+                    self.event("game unavailable")
+                    s.notify()
+        except Exception:
+            self.failures += 1
+            if self.failures >= 2 or not self.checked:
+                self.worker_ok = False
+            if self.failures in (1, 2):
+                log.warning("Worker health probe failed")
+        if self.reason != was:
+            self.event(self.reason or "ready")
+            s.notify()
+
+    async def watch(self, stop):
+        while not stop.is_set():
+            await self.probe()
+            try:
+                await asyncio.wait_for(stop.wait(), PROBE_INTERVAL)
+            except TimeoutError:
+                pass

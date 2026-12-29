@@ -174,6 +174,8 @@ Run `.venv/bin/python -m tools.restart_test` on a prepared worker for a disposab
 
 ## Operations and recovery
 
+- Choose the engine badge in the studio for readiness, worker resources and recent activity. `./ptm health` returns the same information as JSON. Exit status 0 means ready, 1 means running but unavailable and 2 means a configuration or transport error.
+- `GET /health` confirms the listener responds. `GET /ready` returns 503 during startup, shutdown, worker outages, low disk space or when every seat is offline. Neither endpoint returns worker inventory. `./ptm metrics` prints the private Prometheus endpoint. See the [monitoring guide](operations.md).
 - `./ptm status` shows session details without the owner, invitation or OBS credentials. Player notes are visible to the creator.
 - `./ptm stop` or Ctrl-C shuts down the studio. Normal teardown removes the session's worker resources. The worker itself remains running.
 - `./ptm clean` recovers abandoned worker leases, stale studio keys and incomplete saves in this checkout. It skips active leases. A mismatched network serial stops cleanup. Check the worker inventory and the log if a worker call fails.

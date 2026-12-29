@@ -50,9 +50,44 @@ async def check(engine, out):
             p.on("pageerror", lambda err: errors.append(err.name))
             if drop_join:
                 await p.route("**/api/join", lose_reply, times=1)
+                # Hold the opening JPEG after the state has reached the page.
+                # Controls must not become live until both have arrived.
+                held = asyncio.Event()
+                backlog = []
+                released = False
+                await p.add_init_script("""{
+                    const Native = WebSocket
+                    window.WebSocket = class extends Native {
+                      constructor(...args) {
+                        super(...args)
+                        this.addEventListener('message', () => {window.firstUpdate = true})
+                      }
+                    }
+                }""")
+
+                def route_live(route):
+                    server = route.connect_to_server()
+
+                    def incoming(msg):
+                        if not released and (backlog or isinstance(msg, bytes)):
+                            backlog.append((route, msg))
+                            held.set()
+                        else:
+                            route.send(msg)
+
+                    server.on_message(incoming)
+
+                await p.route_web_socket("**/api/live", route_live)
             p.set_default_timeout(45000)
             await p.goto(url)
             await p.wait_for_function("!location.hash")
+            if drop_join:
+                await asyncio.wait_for(held.wait(), 12)
+                await p.wait_for_function("window.firstUpdate === true")
+                await expect(p.locator("#power")).to_have_count(0)
+                released = True
+                for route, msg in backlog:
+                    route.send(msg)
             return p
 
         admin = await page(origin + "/studio#" + s.secret)

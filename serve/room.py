@@ -19,12 +19,14 @@ from .admission import MAX_QUEUE as MAX_QUEUE
 from .admission import Admission, Limits, Refused, Window, new_key, secret_equal, until
 from .delivery import Receipts
 from .game import Frame, Game, Point, milliseconds, power_ok
+from .operations import Operations
 from .storage import InUse
 
 log = logging.getLogger(__name__)
 MAX_REPORTS = 6
 MAX_ATTEMPTS = 12
 GRACE = 45
+REPAIR_DELAYS = (5, 15, 45)
 DEFAULT_PROMPT = "I fixed the gate. Can you still dash through it?"
 ALIASES = ("Nova", "Pip", "Echo", "Sol", "Rook", "Ivy", "Finch", "Juno", "Ash", "Ori", "Jet", "Lux")
 
@@ -85,7 +87,13 @@ class Seat:
     game: Game
     player: Player | None = None
     op: str = ""
+    failures: int = 0
+    retry_at: float = 0
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    @property
+    def available(self):
+        return not self.player and not self.op and not self.game.dead and not self.game.broken
 
 
 @dataclass
@@ -133,6 +141,7 @@ class Room:
         self.until = 0.0
         self.preparing = True
         self.closed = False
+        self.cleanup_after = 0.0
         self.count = 0
         self.runs = 0
         self.elapsed_ms = 0
@@ -185,6 +194,8 @@ class Room:
     async def prepare(self):
         t = time.monotonic()
         # The worker serializes mutations. Make readiness and resource cost explicit.
+        if self.engine.hardware:
+            await self.engine.check_room(self.limits.seats)
         for n in range(1, self.limits.seats + 1):
             replica = await self.engine.restore(self.point)
             replica.changed = self.notify
@@ -218,6 +229,8 @@ class Room:
                     p.reconnects.check()
                     return p
         self.access.validate(invite)
+        if self.studio.ops.reason:
+            raise Refused("The room is temporarily unavailable. Try again shortly.", 503, retry_after=10)
         if budget:
             budget.check()
         identity = None
@@ -225,7 +238,7 @@ class Room:
             identity = self.access.identity(address)
             if sum(p.identity == identity for p in self.players.values()) >= self.limits.per_ip:
                 raise Refused("This network has reached its player limit. Try again later.", 429)
-        vacant = any(not s.player and not s.op and not s.game.dead for s in self.seats)
+        vacant = any(s.available for s in self.seats)
         if len(self.waiting) >= self.limits.queue and not vacant:
             raise Refused("The queue is full. Try the same link a little later.", 429, retry_after=10)
         name = ALIASES[self.count % len(ALIASES)]
@@ -247,7 +260,7 @@ class Room:
         for seat in self.seats:
             if self.closed or not self.waiting or time.monotonic() >= self.until:
                 break
-            if not seat.player and not seat.op and not seat.game.dead:
+            if seat.available:
                 p = self.waiting.popleft()
                 p.seat = seat.number
                 p.until = min(self.until, time.monotonic() + self.limits.turn)
@@ -273,17 +286,54 @@ class Room:
         try:
             await self.refresh(seat)
         except BaseException:
-            seat.op = "offline"
-            self.notify()
+            self.unavailable(seat)
             raise
         seat.op = ""
+        seat.retry_at = 0
+        seat.failures = 0
         self.assign()
+
+    def unavailable(self, seat):
+        seat.op = "offline"
+        seat.failures += 1
+        seat.retry_at = (
+            time.monotonic() + REPAIR_DELAYS[seat.failures - 1]
+            if seat.failures <= len(REPAIR_DELAYS)
+            else 0
+        )
+        self.studio.ops.event("seat offline")
+        self.notify()
 
     async def recover(self, seat):
         async with seat.lock:
             if self.closed or time.monotonic() >= self.until or seat.player or seat.op != "offline":
                 raise Refused("Only an unavailable seat can be restored.")
-            await self.replenish(seat)
+            try:
+                await self.replenish(seat)
+            except Exception:
+                self.studio.ops.repairs.labels("failed").inc()
+                raise
+            self.studio.ops.repairs.labels("ok").inc()
+            self.studio.ops.event("seat restored")
+
+    async def repair(self):
+        for seat in self.seats:
+            if seat.player or seat.lock.locked() or not self.active:
+                continue
+            if not seat.op and (seat.game.dead or seat.game.broken):
+                self.unavailable(seat)
+            if (
+                seat.op == "offline"
+                and seat.retry_at
+                and time.monotonic() >= seat.retry_at
+                and self.studio.ops.reachable
+                and not self.studio.ops.pressure
+                and not self.studio.ops.draining
+            ):
+                try:
+                    await self.recover(seat)
+                except Exception:
+                    log.warning("Seat %d still unavailable", seat.number)
 
     async def release(self, p: Player, *, only_expired=False):
         if self.closed or self.players.get(p.ticket) is not p:
@@ -301,7 +351,13 @@ class Room:
                 return
             del self.players[p.ticket]
             seat.player = None
-            if seat.game.broken or seat.game.state["outcome"] != "ready" or p.attempts:
+            if seat.game.dead or seat.game.broken or seat.game.state["outcome"] != "ready" or p.attempts:
+                if not self.active or self.studio.ops.draining:
+                    self.notify()
+                    return
+                if not self.studio.ops.reachable or self.studio.ops.pressure:
+                    self.unavailable(seat)
+                    return
                 await self.replenish(seat)
             else:
                 self.assign()
@@ -440,6 +496,7 @@ class Room:
                 "channel": seat_channel(s.number),
                 "name": s.player.name if s.player else None,
                 "connected": bool(s.player and s.player.sockets),
+                "retry_at": until(s.retry_at) if s.retry_at else None,
                 "deadline": until(s.player.until) if s.player else None,
                 "op": s.op,
                 "attempts": s.player.attempts if s.player else 0,
@@ -452,6 +509,7 @@ class Room:
         ]
         return info | {
             "active": self.active,
+            "closing": self.closed and not self.studio.archived,
             "recovered": self.recovered,
             "card_until": until(self.card_until) if self.card else None,
             "invite": self.invite if self.active and not self.access.private else "",
@@ -475,6 +533,7 @@ class Room:
         for seat in self.seats:
             async with seat.lock:
                 await seat.game.close()
+                seat.player = None
         for report in self.reports.values():
             await self.engine.discard(report.point)
         await self.engine.discard(self.point)
@@ -489,6 +548,7 @@ class Studio:
         self.lifetime = lifetime
         self.limits = limits or Limits()
         self.audience = audience
+        self.ops = Operations(self)
         self.journal = recovery.Journal(engine.recovery_file, recovery_port) if recovery_port else None
         self.discard_on_exit = False
         self.secret = new_key()
@@ -529,6 +589,7 @@ class Studio:
                 self.notify()
                 self.begin = await self.source.capture()
             self.stage = "ready"
+            self.ops.event("ready")
         except Exception:
             log.exception("Startup failed")
             self.stage = "error"
@@ -765,13 +826,14 @@ class Studio:
         else:
             data.update(
                 busy=self.busy,
-                focus=self.focus,
+                focus="" if self.room and self.room.closed and not self.archived else self.focus,
                 presenting=self.presenting,
                 capacity=self.limits.seats,
                 inspection=None,
                 source=None,
                 archived=self.archived,
                 recoverable=self.journal is not None,
+                warning=self.ops.reason if self.stage == "ready" else "",
             )
             if self.source and self.source.state:
                 s = self.source
@@ -810,11 +872,22 @@ class Studio:
         self.focus = ""
 
     async def end(self):
-        await self.leave_review()
-        if self.room:
-            await self.room.close()
-        self.room = None
-        self.notify()
+        # Revoke credentials before waiting on a review VM or any other
+        # remote cleanup. Every worker removal is safe to retry.
+        self.presenting = ""
+        try:
+            if self.room:
+                await self.room.close()
+            await self.leave_review()
+            self.room = None
+        except Exception as exc:
+            if not self.room or not self.room.closed:
+                raise
+            self.room.cleanup_after = time.monotonic() + 10
+            self.ops.event("cleanup pending")
+            raise Refused("Room closed. The studio will retry worker cleanup.", 503) from exc
+        finally:
+            self.notify()
 
     async def share(self, prompt, *, private=False):
         if type(private) is not bool:
@@ -924,6 +997,8 @@ class Studio:
             return
         if self.stage != "ready" or self.busy:
             raise Refused("The studio is busy.")
+        if self.room and self.room.closed and not self.archived and op != "end":
+            raise Refused("The room is waiting for worker cleanup.")
         if self.saved_session and self.saved_session.busy:
             raise Refused("Finish the saved review operation first.")
         if self.archived and op not in ("test", "control", "move", "jump", "take"):
@@ -1032,15 +1107,23 @@ class Studio:
             self.busy = ""
             self.notify()
 
-    async def maintain(self):
-        while True:
-            await asyncio.sleep(2)
+    async def maintain(self, stop):
+        while not stop.is_set():
+            try:
+                await asyncio.wait_for(stop.wait(), 2)
+                return
+            except TimeoutError:
+                pass
             try:
                 r = self.room
-                if r and not r.preparing and not r.closed:
+                if r and r.closed and not self.archived and not self.busy and self.ops.reachable:
+                    if time.monotonic() >= r.cleanup_after:
+                        await self.command(self.secret, {"op": "end"})
+                elif r and not r.preparing and not r.closed:
                     if time.monotonic() >= r.until and not self.busy:
                         await self.command(self.secret, {"op": "end"})
                     else:
                         await r.expire()
+                        await r.repair()
             except Exception:
                 log.exception("Seat maintenance failed")

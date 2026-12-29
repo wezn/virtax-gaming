@@ -8,6 +8,7 @@ import re
 import time
 
 from aiohttp import WSMsgType, web
+from prometheus_client import CONTENT_TYPE_LATEST
 
 from . import cases, library
 from .admission import Window
@@ -31,10 +32,27 @@ def bearer(req):
 
 
 async def payload(request):
-    if request.content_type != "application/json":
+    if (
+        request.content_type != "application/json"
+        or request.headers.get("Content-Encoding", "identity") != "identity"
+    ):
         raise Refused("JSON required.", 415)
+
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("Duplicate JSON key")
+        return obj
+
+    def reject(_):
+        raise ValueError("Invalid JSON value")
+
     try:
-        data = await request.json()
+        async with asyncio.timeout(8):
+            raw = await request.read()
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=reject)
+    except TimeoutError as exc:
+        raise Refused("Request timed out.", 408) from exc
     except (ValueError, RecursionError, UnicodeError) as e:
         raise Refused("Invalid JSON.", 400) from e
     if not isinstance(data, dict):
@@ -43,8 +61,12 @@ async def payload(request):
 
 
 class Gateway:
-    def __init__(self, studio: Studio, *, origins, viewer_only=False, viewer_url="", stop=None):
+    def __init__(
+        self, studio: Studio, *, origins, viewer_only=False, viewer_url="", stop=None, metrics_key=None
+    ):
         self.studio = studio
+        self.ops = studio.ops
+        self.metrics_key = metrics_key
         self.origins = origins
         self.viewer_only = viewer_only
         self.viewer_url = viewer_url
@@ -55,13 +77,23 @@ class Gateway:
         self.handshake_limit = max(20, population)
         self.socket_limit = max(48, population * 3 + 8)
         self.arrivals = Window(max(50, population * 2), 10)
-        self.app = web.Application(middlewares=[self.guard], client_max_size=4096)
+        self.app = web.Application(
+            middlewares=[self.guard],
+            client_max_size=4096,
+            handler_args={
+                "auto_decompress": False,
+                "keepalive_timeout": 30,
+                "max_headers": 64,
+                "read_bufsize": 16384,
+            },
+        )
         self.app.on_response_prepare.append(self.headers)
         self.app.on_shutdown.append(self.shutdown)
         routes = [
             web.get("/", self.index),
             web.get("/play", self.index),
             web.get("/health", self.health),
+            web.get("/ready", self.ready),
             web.post("/api/join", self.join),
             web.post("/api/action", self.action),
             web.get("/api/state", self.state),
@@ -75,6 +107,8 @@ class Gateway:
                     web.get("/api/wall", self.live),
                     web.get("/api/case/{id}", self.case),
                     web.get("/api/library", self.catalogue),
+                    web.get("/api/ops", self.summary),
+                    web.get("/metrics", self.metrics),
                     web.post("/api/stop", self.halt),
                     web.post("/api/suspend", self.halt),
                 ]
@@ -85,6 +119,9 @@ class Gateway:
         self.app.add_routes(routes)
 
     async def headers(self, _, response):
+        self.ops.requests.labels(
+            "viewer" if self.viewer_only else "local", f"{response.status // 100}xx"
+        ).inc()
         response.headers["Content-Security-Policy"] = POLICY
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -96,15 +133,34 @@ class Gateway:
     @web.middleware
     async def guard(self, request, handler):
         try:
+            if any(
+                len(request.headers.getall(name, ())) > 1
+                for name in (
+                    "Host",
+                    "Origin",
+                    "Authorization",
+                    "Idempotency-Key",
+                    "Content-Type",
+                    "Content-Encoding",
+                    "X-PTM-Client-IP",
+                )
+            ):
+                raise Refused("Repeated request header.", 400)
             origin = request.headers.get("Origin")
             if not any(o.partition("://")[2] == request.host for o in self.origins):
                 raise Refused("Use the configured playtest host.", 403)
             if origin is not None and origin not in self.origins:
                 raise Refused("Unexpected origin.", 403)
+            if self.ops.draining and request.path not in ("/health", "/ready", "/api/ops", "/metrics"):
+                raise Refused("The studio is shutting down.", 503)
             return await handler(request)
         except Refused as err:
             headers = {"Retry-After": str(err.retry_after)} if err.retry_after else None
             return web.json_response({"error": str(err)}, status=err.status, headers=headers)
+        except library.StorageFull:
+            return web.json_response(
+                {"error": "The studio needs more disk space. Try again later."}, status=507
+            )
         except web.HTTPException:
             raise
         except Exception:
@@ -115,7 +171,22 @@ class Gateway:
             )
 
     async def health(self, _):
-        return web.json_response({"status": self.studio.stage, "engine": self.studio.engine.label})
+        return web.json_response({"status": "alive"})
+
+    async def ready(self, _):
+        ok = not self.ops.reason
+        return web.json_response({"ready": ok}, status=200 if ok else 503)
+
+    async def summary(self, req):
+        if self.auth(bearer(req)) is not None:
+            raise Refused("Creator access required.", 403)
+        return web.json_response(self.ops.summary())
+
+    async def metrics(self, req):
+        token = bearer(req)
+        if not secret_equal(token, self.metrics_key) and not secret_equal(token, self.studio.secret):
+            raise Refused("Monitoring access required.", 403)
+        return web.Response(body=self.ops.prometheus(), headers={"Content-Type": CONTENT_TYPE_LATEST})
 
     async def index(self, _):
         return web.FileResponse(WEB / "index.html")
@@ -133,6 +204,13 @@ class Gateway:
         return player
 
     async def join(self, req):
+        try:
+            return await self.admit(req)
+        except Refused as err:
+            self.ops.joins.labels("limited" if err.status == 429 else "refused").inc()
+            raise
+
+    async def admit(self, req):
         token = bearer(req)
         body = await payload(req)
         r = self.studio.room
@@ -141,6 +219,7 @@ class Gateway:
         # Only the dedicated loopback proxy is trusted to replace this
         # header. The local studio doesn't need a proxy to test new seats.
         address = req.headers.get("X-PTM-Client-IP", "") if self.viewer_only else None
+        before = r.count
         p = r.admit(
             token,
             body.get("resume"),
@@ -148,6 +227,7 @@ class Gateway:
             budget=self.arrivals,
             join_id=request_key(body.get("join_id")),
         )
+        self.ops.joins.labels("new" if r.count != before else "resume").inc()
         return web.json_response({"ticket": p.ticket, "name": p.name})
 
     async def action(self, req):
@@ -158,7 +238,16 @@ class Gateway:
         data = await payload(req)
         key = request_key(req.headers.get("Idempotency-Key"))
         receipts = (p or self.studio).receipts
-        result = await receipts.apply(key, self.studio.command, token, data)
+        start = time.monotonic()
+        status = "failed"
+        try:
+            result = await receipts.apply(key, self.studio.command, token, data)
+            status = "ok"
+        except Refused:
+            status = "refused"
+            raise
+        finally:
+            self.ops.action("player" if p else "creator", data.get("op"), status, time.monotonic() - start)
         if p:
             p.seen = time.monotonic()
         return web.json_response({"ok": True} | (result or {}))
@@ -226,15 +315,21 @@ class Gateway:
                 await ws.send_json({"ended": True})
                 return
             content = json.dumps(data, separators=(",", ":"))
+            changes = {
+                n: frame for n, frame in frames.items() if frame and frame.sha != fingerprints.get(n)
+            }
             # One writer per browser. A slow client picks up the newest frame
             # after its write completes. It can never stall a VM or other clients.
             async with asyncio.timeout(12):
-                if content != previous:
-                    await ws.send_json(data | {"server_time": round(time.time() * 1000)})
+                if content != previous or changes:
+                    await ws.send_json(
+                        data | {"server_time": round(time.time() * 1000), "updates": list(changes)}
+                    )
                     previous = content
-                for channel, frame in frames.items():
-                    if frame and frame.sha != fingerprints.get(channel):
-                        await ws.send_bytes(bytes([channel]) + frame.jpeg)
+                for channel, frame in changes.items():
+                    await ws.send_bytes(bytes([channel]) + frame.jpeg)
+                    self.ops.frames.labels(data["role"]).inc()
+                    self.ops.sent.labels(data["role"]).inc(len(frame.jpeg))
                 fingerprints = {n: f.sha for n, f in frames.items() if f}
 
     async def live(self, req):

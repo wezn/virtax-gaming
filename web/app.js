@@ -12,6 +12,7 @@ import {
 } from './views.js'
 import { confirmAccess, roomControls } from './access.js'
 import { libraryList, libraryRows, savedDetail, forgetConfirm } from './library.js'
+import { healthPanel } from './operations.js'
 
 const $ = (selector) => document.querySelector(selector)
 const main = $('#main'),
@@ -91,7 +92,8 @@ function clocks() {
 setInterval(clocks, 1000)
 
 function paint(channel, url) {
-  for (const img of main.querySelectorAll(`img[data-frame="${channel}"]`)) img.src = url
+  for (const img of main.querySelectorAll(`img[data-frame="${channel}"]`))
+    if (img.src !== url) img.src = url
 }
 
 function render(s) {
@@ -172,9 +174,12 @@ function render(s) {
   fingerprint = next
   $('#library').hidden = !(studio && s.hardware && !s.archived && s.stage === 'ready')
   $('#library').disabled = !!s.busy
-  if (!before || before.hardware !== s.hardware) {
-    $('#hardware').innerHTML = `<span class="engine ${s.hardware ? 'gpu' : ''}" title="${e(s.engine)}">
-        ${i(s.hardware ? 'chip' : 'screen', 16)}${s.hardware ? 'Virtax GPU' : 'Software replay'}</span>`
+  if (!before || before.hardware !== s.hardware || before.warning !== s.warning) {
+    const kind = studio ? 'button' : 'span'
+    $('#hardware').innerHTML =
+      `<${kind} class="engine ${s.hardware ? 'gpu' : ''} ${s.warning ? 'attention' : ''}"
+      ${studio ? 'type="button" data-do="health" title="Studio health" aria-label="Studio health"' : ''}>
+        ${i(s.warning ? 'info' : s.hardware ? 'chip' : 'screen', 16)}<span>${s.hardware ? 'Virtax GPU' : 'Software replay'}</span></${kind}>`
   }
   let html
   if (s.stage === 'error') html = blank('Startup failed', s.error)
@@ -183,6 +188,10 @@ function render(s) {
     html = blank('Closing the review', 'Returning to your original game.', true)
   else if (s.stage !== 'ready') html = loading(s.stage, s.hardware, s.game?.title || 'Neon Quay')
   else html = broadcast ? wall(s) : playing ? player(s, power) : creator(s, prompt, power, compare)
+  if (studio && s.warning)
+    html =
+      `<button data-do="health" type="button" class="serviceWarning line">${i('info', 16)}${e(s.warning)} · View status</button>` +
+      html
   const active = main.contains(document.activeElement) && document.activeElement
   const focus =
     active &&
@@ -258,27 +267,41 @@ function connect() {
   )
   socket.binaryType = 'arraybuffer'
   socket.onopen = () => socket.send(ticket)
+  let batch = null
   socket.onmessage = (event) => {
     if (finished) return
+    // Never enable controls for a new turn against the previous turn's
+    // picture. If a connection drops mid-batch, discard the partial update.
+    if (typeof event.data === 'string') {
+      const data = JSON.parse(event.data)
+      if (data.ended || data.retry) return render(data)
+      if (batch) return socket.close()
+      if (data.server_time) {
+        clockOffset = data.server_time - performance.now()
+        delete data.server_time
+      }
+      batch = { data, waiting: new Set(data.updates), frames: new Map() }
+      delete data.updates
+    } else {
+      const n = new Uint8Array(event.data)[0]
+      if (!batch?.waiting.delete(n)) return socket.close()
+      batch.frames.set(n, event.data.slice(1))
+    }
+    if (batch.waiting.size) return
     if (retry) {
       retry = 0
       notice.hidden = true
       main.inert = false
     }
-    if (typeof event.data === 'string') {
-      const data = JSON.parse(event.data)
-      if (data.server_time) {
-        clockOffset = data.server_time - performance.now()
-        delete data.server_time
-      }
-      return render(data)
+    const { data, frames } = batch
+    batch = null
+    for (const [n, bytes] of frames) {
+      const prior = channels.get(n)
+      channels.set(n, URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' })))
+      if (prior) URL.revokeObjectURL(prior)
     }
-    const n = new Uint8Array(event.data)[0]
-    const url = URL.createObjectURL(new Blob([event.data.slice(1)], { type: 'image/jpeg' }))
-    const prior = channels.get(n)
-    channels.set(n, url)
-    paint(n, url)
-    if (prior) URL.revokeObjectURL(prior)
+    render(data)
+    for (const n of frames.keys()) if (channels.has(n)) paint(n, channels.get(n))
   }
   socket.onclose = () => {
     if (finished) return
@@ -503,6 +526,7 @@ async function act(op, button) {
   }
   if (op === 'reload') return location.reload()
   if (!state || finished) return
+  if (op === 'health' && studio) return modal(healthPanel(await api('/api/ops', ticket)))
   if (
     [
       'library',

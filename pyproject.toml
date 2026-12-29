@@ -6,6 +6,7 @@ requires-python = ">=3.12,<3.14"
 dependencies = [
     "aiohttp>=3.12,<4",
     "Pillow>=11,<13",
+    "prometheus-client>=0.22,<1",
     "segno>=1.6,<2",
 ]
 

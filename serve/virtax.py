@@ -8,6 +8,7 @@ is delegated to the browser.
 import asyncio
 import contextlib
 import fcntl
+import functools
 import hashlib
 import json
 import logging
@@ -25,7 +26,7 @@ from tools.stage import verify_stage
 from . import recovery
 from .game import ASSETS, BUILD, PPM_SIZE, Game, Point, milliseconds
 from .library import StorageFull
-from .storage import LOCAL, directory, regular, sync_dir
+from .storage import GIB, LOCAL, directory, gib_setting, regular, sync_dir
 
 HOME = Path(os.environ.get("VIRTAX_HOME", Path.home() / "infrastructure/virtax-gpu")).resolve()
 IMAGE = os.environ.get("VIRTAX_IMAGE", "docker.io/library/ubuntu:24.04")
@@ -62,6 +63,20 @@ done
 cat reply"""
 
 
+def needs_space(gib):
+    """Budget overlapping worker writes, including simultaneous viewer reports."""
+
+    def decorate(method):
+        @functools.wraps(method)
+        async def guarded(self, *args, **kwargs):
+            with self.disk_budget(gib * GIB):
+                return await method(self, *args, **kwargs)
+
+        return guarded
+
+    return decorate
+
+
 class Virtax:
     hardware = True
     label = "Virtax GPU"
@@ -77,6 +92,25 @@ class Virtax:
         self.net_serial = None
         self.machines = set()
         self.points = set()
+        self.writing = 0
+
+    @contextlib.contextmanager
+    def disk_budget(self, estimate):
+        reserve = gib_setting("PTM_RESERVE_GIB", 4)
+        if shutil.disk_usage(self.home).free < reserve + self.writing + estimate:
+            raise StorageFull("Not enough worker disk space for this operation.")
+        self.writing += estimate
+        try:
+            yield
+        finally:
+            self.writing -= estimate
+
+    async def check_room(self, seats):
+        node = (await self.api())["node"]
+        if node["available_kib"] * 1024 < (1 + seats) * GIB:
+            raise RuntimeError("Insufficient worker memory for this many seats. Start with fewer seats.")
+        with self.disk_budget(2 * seats * GIB):
+            pass
 
     async def connect(self):
         address = (self.home / "url").read_text().strip()
@@ -209,6 +243,7 @@ class Virtax:
         self.save()
         return name
 
+    @needs_space(2)
     async def start(self):
         if self.restore_only:
             raise RuntimeError("This session can only review saved runs.")
@@ -284,6 +319,7 @@ class Virtax:
     async def screen(self, vm):
         return await self.renderer(vm, b"P")
 
+    @needs_space(3)
     async def capture(self, vm):
         info = json.loads(await self.renderer(vm, b"I"))
         if not info["checkpointable"]:
@@ -299,6 +335,7 @@ class Virtax:
             await self.discard(point)
             raise
 
+    @needs_space(2)
     async def restore(self, point: Point):
         if point.name not in self.points:
             raise ValueError("Unknown restore point")
@@ -353,6 +390,7 @@ class Virtax:
                 await asyncio.to_thread(os.fsync, f.fileno())
             return digest.hexdigest()
 
+    @needs_space(3)
     async def load_archive(self, path):
         name = self.reserve("p")
         try:

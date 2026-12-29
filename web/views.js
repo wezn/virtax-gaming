@@ -189,7 +189,7 @@ function seatRow(n, s, shared, busy) {
         report: 'Saving…',
         retry: 'Restoring…',
         restoring: 'Resetting…',
-        offline: 'Unavailable',
+        offline: s?.retry_at ? 'Restoring soon' : 'Unavailable',
       }[s.op] || status
   return `<div class="seat ${active ? 'active' : ''}" data-seat="${n}">
    ${s ? `<div class="mini"><img data-frame="${s.channel}" alt="Seat ${n}" width="640" height="360"></div>` : avatar(n, true)}
@@ -240,6 +240,15 @@ function title(title, extra, right) {
 }
 
 export function creator(s, prompt, power, compare) {
+  if (s.room?.closing)
+    return blank(
+      'Room closed',
+      s.busy
+        ? 'Removing the player copies and temporary checkpoints.'
+        : 'The worker could not finish cleanup. The studio will try again automatically.',
+      !!s.busy,
+      s.busy ? '' : cmd('end', 'Retry cleanup', 'reset', 'sub'),
+    )
   if (s.focus && s.room) return s.game ? reviewMoves(s, compare) : review(s, compare)
   const r = s.room,
     g = s.source,

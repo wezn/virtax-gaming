@@ -62,6 +62,17 @@ def check_build():
         raise RuntimeError("Run make game before starting a session.")
 
 
+def monitoring_key(path):
+    if not path:
+        return None
+    if not regular(path) or path.stat().st_mode & 0o077 or path.stat().st_size > 128:
+        raise ValueError("Use a private, owned metrics key file")
+    key = path.read_text().strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", key):
+        raise ValueError("Use a URL-safe, 32-byte random metrics key")
+    return key
+
+
 async def doctor():
     check_build()
     print("Native game and patch present")
@@ -157,6 +168,7 @@ def claim_port(number):
 
 async def service(args, saved=None):
     limits = Limits(args.seats, args.queue, args.turn_seconds, args.max_per_ip)
+    metrics_key = monitoring_key(getattr(args, "metrics_key_file", None))
     if limits.per_ip and not args.viewer_url:
         raise ValueError("--max-per-ip requires a dedicated --viewer-url proxy that sets X-PTM-Client-IP")
     bundle = saved.bundle() if saved else Bundle.read(args.game) if args.game else None
@@ -191,7 +203,9 @@ async def service(args, saved=None):
             gate = Gateway(s, origins=origins(args.viewer_port) | {audience}, viewer_only=True)
             web_guest = await ready_server(gate, args.viewer_port)
             stack.push_async_callback(web_guest.cleanup)
-        private = Gateway(s, origins=origins(args.port), viewer_url=audience, stop=stop)
+        private = Gateway(
+            s, origins=origins(args.port), viewer_url=audience, stop=stop, metrics_key=metrics_key
+        )
         studio = await ready_server(private, args.port)
         stack.push_async_callback(studio.cleanup)
         # Stop waits until listeners drain and the backend finishes teardown.
@@ -206,12 +220,14 @@ async def service(args, saved=None):
                 print("Ready. Ctrl-C retains an open room. Use ./ptm stop to remove it.", flush=True)
             else:
                 print("Ready. Press Ctrl-C to close the studio and remove its resources.", flush=True)
-            sweeper = asyncio.create_task(s.maintain())
-            try:
+            async with asyncio.TaskGroup() as background:
+                background.create_task(s.maintain(stop))
+                background.create_task(s.ops.watch(stop))
                 await stop.wait()
-            finally:
-                sweeper.cancel()
-                await asyncio.gather(sweeper, return_exceptions=True)
+                s.ops.draining = True
+                if s.room:
+                    s.room.hide_card()
+                s.notify()
         finally:
             print("Closing the studio…", flush=True)
     print("Closed.", flush=True)
@@ -229,6 +245,15 @@ async def remote(args):
     async with aiohttp.ClientSession(
         headers={"Authorization": "Bearer " + ticket}, raise_for_status=True
     ) as client:
+        if args.mode in ("health", "metrics"):
+            path = "/metrics" if args.mode == "metrics" else "/api/ops"
+            async with client.get(base + path, allow_redirects=False) as r:
+                if args.mode == "metrics":
+                    print(await r.text(), end="")
+                    return 0
+                summary = await r.json()
+                print(json.dumps(summary, indent=2))
+                return 0 if summary["ready"] else 1
         if args.mode in ("stop", "suspend"):
             async with client.post(base + "/api/" + args.mode, allow_redirects=False):
                 pass
@@ -324,7 +349,7 @@ async def run(args):
 
         await prove(args)
     else:
-        await remote(args)
+        return await remote(args) or 0
     return 0
 
 
@@ -348,6 +373,8 @@ def main():
         ("resume", "Allow new arrivals again"),
         ("rotate", "Revoke all unclaimed links. Existing viewers keep their places"),
         ("status", "Show session state"),
+        ("health", "Report studio and worker readiness without credentials or player data"),
+        ("metrics", "Print Prometheus metrics for the local studio"),
         ("stop", "Request shutdown"),
         ("suspend", "Close a protected studio and keep its shared point and submitted runs"),
         ("recoveries", "List protected studio sessions"),
@@ -372,6 +399,8 @@ def main():
             "stop",
             "suspend",
             "status",
+            "health",
+            "metrics",
         ):
             sub.add_argument("--port", type=port, default=7850)
         if name in ("review", "forget", "verify", "discard-session"):
@@ -394,6 +423,9 @@ def main():
                 max_per_ip=0,
             )
         if name in ("run", "preview"):
+            sub.add_argument(
+                "--metrics-key-file", type=user_path, help="Optional read-only Prometheus credential file"
+            )
             sub.add_argument("--game", type=user_path, help="Trusted local moment.game/v1 directory")
             sub.add_argument(
                 "--viewer-port", type=port, help="Separate loopback listener without creator access"
