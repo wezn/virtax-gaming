@@ -105,7 +105,7 @@ From a [prepared GPU checkout](../setup.md#2-prepare-the-real-worker), run the f
 .venv/bin/python -m tools.recovery_test --hardware
 .venv/bin/python -m tools.capacity --hardware
 .venv/bin/python -m tools.proxy_test --hardware   # requires Caddy and OpenSSL
-.venv/bin/python -m tools.proxy_test --hardware --constrained --out .build/reconnect.json
+.venv/bin/python -m tools.proxy_test --hardware --constrained --encoded-qr --out .build/reconnect.json
 .venv/bin/python -m tools.soak --hardware --stream --rounds 32
 .venv/bin/python -m tools.load_test --hardware
 .venv/bin/python -m tools.turns_test --hardware

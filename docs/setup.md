@@ -133,7 +133,7 @@ Press **S** or **Share with chat**. After verification, copy the **player** link
 
 Before inviting players, check the live proxy with [`./ptm check-viewer --require-https`](operations.md#check-the-viewer-site). To rehearse on loopback without DNS, use `.venv/bin/python -m tools.proxy_test --hardware` with Caddy, OpenSSL and the Playwright browser installed. This uses a temporary self-signed certificate and a disposable test port. Only the isolated test trusts that certificate.
 
-Add `--constrained` to exercise a viewer reconnecting after the test drops the connection with a report open. The network rehearsal runs entirely on loopback. Omit `--hardware` for a software rehearsal. Follow the [stream checklist](stream.md) to test the real viewer path before sharing the lobby.
+Add `--constrained` to exercise a viewer reconnecting after the test drops the connection with a report open. Add `--encoded-qr` with FFmpeg and libx264 installed to decode the waiting link, listed lobby and direct play link from compressed video frames. The network rehearsal runs entirely on loopback. Omit `--hardware` for a software rehearsal. Follow the [stream checklist](stream.md) to test the real viewer path before sharing the lobby.
 
 ## Pin one link for the stream
 

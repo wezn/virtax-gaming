@@ -57,6 +57,48 @@ def reconnect(page, interrupt, sockets, report):
     report.update(same_pixels=True, draft_preserved=True)
 
 
+def transcode(raw, invite):
+    """Check a single encoded frame and its smaller H.264 renditions without writing the link."""
+
+    def ffmpeg(data, *args):
+        return subprocess.run(
+            [
+                "ffmpeg",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-nostdin",
+                "-threads",
+                "2",
+                "-i",
+                "pipe:0",
+                "-frames:v",
+                "1",
+                "-threads",
+                "2",
+                *args,
+                "pipe:1",
+            ],
+            input=data,
+            capture_output=True,
+            check=True,
+            timeout=20,
+        ).stdout
+
+    encoder = ("-pix_fmt", "yuv420p", "-c:v", "libx264", "-crf", "28", "-preset", "fast", "-f", "h264")
+    full = ffmpeg(raw, *encoder)
+    checked = []
+    for width, height in ((1920, 1080), (1280, 720), (854, 480)):
+        video = full if width == 1920 else ffmpeg(full, "-vf", f"scale={width}:{height}", *encoder)
+        png = ffmpeg(video, "-c:v", "png", "-f", "image2pipe")
+        with Image.open(io.BytesIO(png)) as frame:
+            ensure(frame.size == (width, height), "Unexpected encoded size")
+            code = zxingcpp.read_barcode(frame, formats=zxingcpp.BarcodeFormat.QRCode)
+        ensure(code and code.text == invite, f"Unreadable H.264 invitation at {height}p")
+        checked.append(height)
+    return checked
+
+
 def decode(wall, invite, report, field):
     """Decode actual broadcast frames in memory. Never persist a working QR."""
     wall.wait_for_selector(".cardCode")
@@ -65,9 +107,12 @@ def decode(wall, invite, report, field):
     report[field] = []
     for width in (1920, 1280, 854):
         wall.set_viewport_size({"width": width, "height": round(width * 9 / 16)})
-        with Image.open(io.BytesIO(wall.screenshot())) as frame:
+        screenshot = wall.screenshot()
+        with Image.open(io.BytesIO(screenshot)) as frame:
             code = zxingcpp.read_barcode(frame, formats=zxingcpp.BarcodeFormat.QRCode)
         ensure(code and code.text == invite, f"Incorrect invitation at {width}px")
+        if width == 1920 and "h264" in report:
+            report["h264"][field.replace("widths", "heights")] = transcode(screenshot, invite)
         report[field].append(width)
     return code.text
 
@@ -127,7 +172,7 @@ def scan_card(wall, cli, owner, invite, report):
     return opened
 
 
-def exercise(caddy, *, hardware=False, constrained=False):
+def exercise(caddy, *, hardware=False, constrained=False, encoded_qr=False):
     if os.sep in caddy:
         caddy = str(Path(caddy).resolve(strict=True))
     report = {
@@ -135,6 +180,8 @@ def exercise(caddy, *, hardware=False, constrained=False):
         "one_way_delay_ms": DELAY_MS if constrained else 0,
         "mbps_per_direction_per_connection": MBPS if constrained else None,
     }
+    if encoded_qr:
+        report["h264"] = {"encoder": "libx264", "crf": 28, "pixel_format": "yuv420p"}
     port, _ = port_pair()
     url = f"https://localhost:{port}"
     with tempfile.TemporaryDirectory(prefix="ptm-proxy-") as name:
@@ -328,11 +375,16 @@ if __name__ == "__main__":
     parser.add_argument("--caddy", default="caddy", help="Caddy executable name or path")
     parser.add_argument("--hardware", action="store_true")
     parser.add_argument(
+        "--encoded-qr", action="store_true", help="Decode 1080p, 720p and 480p H.264 cards using FFmpeg"
+    )
+    parser.add_argument(
         "--constrained", action="store_true", help="Add delay, limit throughput and test WSS recovery"
     )
     parser.add_argument("--out", type=Path, help="Optional path for measured results")
     args = parser.parse_args()
-    result = exercise(args.caddy, hardware=args.hardware, constrained=args.constrained)
+    result = exercise(
+        args.caddy, hardware=args.hardware, constrained=args.constrained, encoded_qr=args.encoded_qr
+    )
     if args.out:
         args.out.parent.mkdir(exist_ok=True, parents=True)
         save(args.out, result)
