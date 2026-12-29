@@ -4,10 +4,11 @@ import asyncio
 import logging
 import secrets
 import time
+from datetime import UTC, datetime
 
 import aiohttp
 
-from . import cases, ci, replay, results
+from . import cases, ci, history, replay, results
 from .admission import Refused
 from .game import build_id, milliseconds
 from .sizing import InsufficientCapacity
@@ -103,11 +104,15 @@ async def run(studio, body):
             await studio.engine.check_room(1 if pack else 2, captures=0 if pack else 1)
         except InsufficientCapacity as exc:
             raise Refused("Free more worker capacity before running these tests.", 503) from exc
-    tests = [cases.decode_json(raw) for raw in results.fixtures(record)]
+    fixtures = results.fixtures(record)
+    tests = [cases.decode_json(raw) for raw in fixtures]
     prefix = results.NAMES[tests[0]["format"]]
     start = time.monotonic()
     report = studio.check_run = {
         "id": secrets.token_hex(8),
+        "engine": studio.engine.label,
+        "started": datetime.now(UTC).isoformat(),
+        "case_ids": history.case_ids(fixtures),
         "result_id": body["id"],
         "batches": len(record.get("batches", ())) or 1,
         "build": key,

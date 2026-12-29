@@ -1,0 +1,46 @@
+{
+  "current": {
+    "id": "12af1f3c366b60d8",
+    "engine": "Virtax GPU",
+    "started": "2026-12-29T06:05:58.123801+00:00",
+    "batches": 1,
+    "build": "dfdf098a0d1c93fc8c82ba7277c68208c4ebc1ab6f4558520a156a259558b621",
+    "recorded": "f95b5939f459082a5dd20182aff2ac1495f7804a15e0bdb5be6b883465275185",
+    "title": "Startrail",
+    "total": 2,
+    "strict_pixels": false,
+    "status": "failed",
+    "elapsed_ms": 26023,
+    "passed": 1,
+    "failed": 1,
+    "errors": 0
+  },
+  "baseline": {
+    "id": "6f2d6bc06943c692",
+    "engine": "Virtax GPU",
+    "started": "2026-12-29T06:05:34.870599+00:00",
+    "batches": 1,
+    "build": "024c4defe29f65ff7ffca28ffdf71cdd0f95cb865bef308bfab3798b24247064",
+    "recorded": "f95b5939f459082a5dd20182aff2ac1495f7804a15e0bdb5be6b883465275185",
+    "title": "Startrail",
+    "total": 2,
+    "strict_pixels": false,
+    "status": "passed",
+    "elapsed_ms": 22269,
+    "passed": 2,
+    "failed": 0,
+    "errors": 0
+  },
+  "tests": [
+    {
+      "name": "replay-01.json",
+      "before": "passed",
+      "after": "failed"
+    },
+    {
+      "name": "replay-02.json",
+      "before": "passed",
+      "after": "passed"
+    }
+  ]
+}

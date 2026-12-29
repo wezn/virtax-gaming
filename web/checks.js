@@ -3,6 +3,10 @@ import { blank, cmd, dialogHTML, escapeHTML as e, i } from './views.js'
 const short = (id) => `<span class="mono">${e(id.slice(0, 12))}</span>`
 const label = (n) => (n === 1 ? '1 test' : n + ' tests')
 const attr = (id) => `data-id="${e(id)}"`
+const when = (run) =>
+  e(new Date(run.started).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' }))
+const backToRun = (run) => attr(run.id) + (run.baseline ? ` data-reference="${e(run.baseline.id)}"` : '')
+const statusText = { passed: 'Passed', failed: 'Failed', error: 'Error' }
 
 export function checkOption(record, state) {
   if (!record.runnable || state.archived) return ''
@@ -17,10 +21,10 @@ export function checkOption(record, state) {
   </div>`
 }
 
-export function checkDialog(record, state) {
+export function checkDialog(record, state, saved = null) {
   if (!record?.builds?.length || state.room || state.busy)
     throw Error('Choose a compatible build between rooms.')
-  const [candidate] = record.builds
+  const candidate = record.builds.includes(saved?.build) ? saved.build : record.builds[0]
   const option = (key) => {
     const tag =
       key === record.build
@@ -30,7 +34,7 @@ export function checkDialog(record, state) {
           : state.games?.some((game) => game.build === key && game.staged)
             ? ' · Staged'
             : ''
-    return `<option value="${e(key)}">${e(key.slice(0, 12) + tag)}</option>`
+    return `<option value="${e(key)}" ${key === candidate ? 'selected' : ''}>${e(key.slice(0, 12) + tag)}</option>`
   }
   return {
     data: {
@@ -44,6 +48,7 @@ export function checkDialog(record, state) {
       'Run ' + label(record.tests) + '?',
       `<div class="checkConfirm resultDetail">
         <strong>${e(record.title)}</strong>
+        ${saved && saved.build !== candidate ? `<p class="attention">The previous test build ${short(saved.build)} is unavailable. Check the replacement build below.</p>` : ''}
         ${record.batches ? `<p class="small">${record.batches.length} batches · ${record.reports} reports</p>` : ''}
         <dl><div><dt>Recorded build</dt><dd>${short(record.build)}</dd></div>
           ${record.builds.length === 1 ? `<div><dt>Test build</dt><dd>${short(candidate)}</dd></div>` : ''}</dl>
@@ -51,12 +56,14 @@ export function checkDialog(record, state) {
         <p>Each test starts a fresh game. OBS stays on your current source. You can share again when the tests finish.</p>
         ${
           record.supports_pixels
-            ? `<label class="strictCheck"><input type="checkbox" id="strictPixels"> Require identical start and return pixels</label>
+            ? `<label class="strictCheck"><input type="checkbox" id="strictPixels" ${saved?.strict_pixels ? 'checked' : ''}> Require identical start and return pixels</label>
           <p class="hint">Leave this off when comparing different renderers or changes to the artwork.</p>`
             : '<p class="hint">Replay the original dash, then check the patched gate across all 19 power settings.</p>'
         }
       </div>`,
-      cmd('result-open', 'Back', 'back', 'plain', false, attr(record.id)) +
+      (saved
+        ? cmd('result-history-open', 'Back', 'back', 'plain', false, backToRun(saved))
+        : cmd('result-open', 'Back', 'back', 'plain', false, attr(record.id))) +
         cmd('result-run', 'Run tests', 'play', 'primary'),
     ),
   }
@@ -94,12 +101,98 @@ export function checkFeedback(run, detail) {
       <p class="hint">These reports stay private. Test downloads and JUnit exclude player names and notes.</p>
       <div class="resultItems">${detail.reports.map(row).join('')}</div>
     </div>`,
-    cmd('result-last', 'Back to tests', 'back', 'plain', false, attr(run.id)),
+    cmd(
+      run.retained ? 'result-history-open' : 'result-last',
+      'Back to tests',
+      'back',
+      'plain',
+      false,
+      backToRun(run),
+    ),
   )
 }
 
-export function checkReport(run) {
+export function testHistory(data) {
+  const row = (r) => `<button type="button" class="savedRow" data-do="result-history-open" ${attr(r.id)}>
+     <div><strong>${e(r.title)}</strong><p>${when(r)}</p>
+     <p>${short(r.build)} · ${e(r.engine)}${r.strict_pixels ? ' · Exact pixels' : ''}</p></div>
+     <span class="tag ${r.status === 'passed' ? 'positive' : 'bad'}">${r.errors ? r.errors + (r.errors === 1 ? ' error' : ' errors') : r.passed + '/' + r.total + ' passed'}</span>${i('arrow', 16)}
+  </button>`
+  return dialogHTML(
+    'Test history',
+    `<div class="resultList">
+       <div class="line"><strong>Saved reports</strong><span class="small push">${data.runs.length} / ${data.limit}</span></div>
+       ${data.unreadable.length ? `<p class="capacity" role="alert">Unreadable reports on this host · ${data.unreadable.map(e).join(', ')}</p>` : ''}
+       ${data.runs.length ? data.runs.map(row).join('') : '<p class="hint">Run tests in a saved playtest and choose Save report. You can compare results across builds here.</p>'}
+    </div>`,
+    cmd('result-back', 'Results', 'back', 'plain'),
+  )
+}
+
+function comparison(run) {
+  if (!run.comparisons.length)
+    return '<p class="hint">Save another report with the same recorded tests, renderer and image requirements to compare builds.</p>'
+  const ref = run.baseline
+  const days = new Map()
+  for (const r of run.comparisons) {
+    const date = new Date(r.started)
+    const day = date.toLocaleDateString(undefined, { dateStyle: 'medium' })
+    const time = date.toLocaleTimeString(undefined, { hourCycle: 'h23' })
+    if (!days.has(day)) days.set(day, [])
+    days
+      .get(day)
+      .push(
+        `<option value="${e(r.id)}" ${r.id === ref?.id ? 'selected' : ''}>${e(r.build.slice(0, 8))} · ${r.passed}/${r.total} · ${e(time)}</option>`,
+      )
+  }
+  const options = Array.from(
+    days,
+    ([day, rows]) => `<optgroup label="${e(day)}">${rows.join('')}</optgroup>`,
+  ).join('')
+  let change = ''
+  if (ref) {
+    let worse = 0,
+      better = 0,
+      errors = 0
+    run.cases.forEach(({ status }, index) => {
+      const before = run.before[index]
+      if (before === 'error' || status === 'error') errors++
+      else if (before !== status) status === 'passed' ? better++ : worse++
+    })
+    change = `<div role="status" class="checkDelta">
+      <strong>Compared with ${short(ref.build)}</strong>
+      <p class="small">${when(ref)}</p>
+      <p>${worse} newly failing · ${better} fixed · ${run.total - better - worse - errors} unchanged</p>
+      ${errors ? `<p class="attention">${label(errors)} excluded due to replay errors</p>` : ''}
+      ${cmd('result-history-open', 'Clear comparison', 'cross', 'plain', false, attr(run.id))}
+    </div>`
+  }
+  return `<div class="historyCompare">
+    <label for="checkBaseline">Compare with a saved report</label>
+    <div class="line"><select id="checkBaseline">${options}</select>
+    ${cmd('result-history-compare', 'Compare', 'compare', 'sub', false, attr(run.id))}</div>${change}
+  </div>`
+}
+
+export function confirmDeleteReport(run) {
+  return dialogHTML(
+    'Delete saved report?',
+    `<p>Remove the report for ${e(run.title)} on build ${short(run.build)} from ${when(run)}? Saved playtests, game copies and downloaded files stay available.</p>`,
+    cmd('result-history-open', 'Cancel', '', 'plain', false, backToRun(run)) +
+      cmd('result-history-forget', 'Delete report', 'trash', 'danger', false, attr(run.id)),
+  )
+}
+
+export function checkReport(run, canRun = false) {
   const stopped = run.status === 'stopped'
+  const linked = !run.retained || run.linked
+  // Keep ZIP and feedback numbering stable when bringing failures to the top.
+  const priority = (index) => {
+    const status = run.cases[index].status
+    if (status !== 'passed') return run.before?.[index] === 'passed' ? 0 : 1
+    return run.before && run.before[index] !== 'passed' ? 2 : 3
+  }
+  const ordered = [...run.cases.keys()].sort((a, b) => priority(a) - priority(b))
   const row = (item, index) => {
     const test = item.result
     const ok = item.status === 'passed'
@@ -110,11 +203,12 @@ export function checkReport(run) {
       <div class="line">
         <strong>Test ${index + 1}</strong>
         <span class="small">${(item.elapsed_ms / 1000).toFixed(1)}s</span>
-        <strong class="line push ${ok ? 'positive' : 'attention'}">${i(ok ? 'check' : 'info', 15)}${e({ passed: 'Passed', failed: 'Failed', error: 'Error' }[item.status])}</strong>
+        <strong class="line push ${ok ? 'positive' : 'attention'}">${i(ok ? 'check' : 'info', 15)}${e(statusText[item.status])}</strong>
       </div>
+      ${run.before ? `<p class="small">Reference · ${e(statusText[run.before[index]])} → ${e(statusText[item.status])}</p>` : ''}
       ${item.message ? `<p class="attention">${e(item.message)}</p>` : ''}
-      ${trial ? `<p>Original dash ${e(test.original.outcome)} · Patch blocked ${trial.blocked} of ${trial.tested}</p>` : ''}
-      ${test?.observed ? `<p>${test.tested === 1 ? '1 move' : test.tested + ' moves'} · Score ${test.observed.score} · ${e(test.observed.outcome)}</p>` : ''}
+      ${trial ? `<p>Original dash ${e(test.original.outcome)} · Patch blocked ${e(trial.blocked)} of ${e(trial.tested)}</p>` : ''}
+      ${test?.observed ? `<p>${test.tested === 1 ? '1 move' : e(test.tested) + ' moves'} · Score ${e(test.observed.score)} · ${e(test.observed.outcome)}</p>` : ''}
       ${
         test?.mismatches
           ?.filter((k) => k in test.expected)
@@ -125,7 +219,7 @@ export function checkReport(run) {
           .join('') || ''
       }
       ${test ? `<p class="small">${pixels ? 'Both images matched' : !test.initial_frame_equal && !same ? 'Both images changed' : same ? 'Starting image changed' : 'Return image changed'}</p>` : ''}
-      ${cmd('result-feedback', 'Player reports', 'flag', 'plain', false, attr(run.id) + ` data-number="${index + 1}" aria-label="Player reports for test ${index + 1}"`)}
+      ${linked ? cmd(run.retained ? 'result-history-feedback' : 'result-feedback', 'Player reports', 'flag', 'plain', false, attr(run.id) + ` data-number="${index + 1}" aria-label="Player reports for test ${index + 1}"`) : ''}
     </article>`
   }
   return dialogHTML(
@@ -134,12 +228,35 @@ export function checkReport(run) {
       <strong>${e(run.title)}</strong>
       <p class="small">Build ${short(run.build)} · ${(run.elapsed_ms / 1000).toFixed(1)}s</p>
       ${run.build !== run.recorded ? `<p class="small">Recorded on ${short(run.recorded)}</p>` : ''}
-      ${run.batches > 1 ? cmd('result-open', 'View ' + run.batches + ' batches', 'layers', 'sub wide', false, attr(run.result_id)) : ''}
+      ${run.retained ? `<p class="small">Saved · ${when(run)} · ${e(run.engine)}</p>` : ''}
+      <p class="hint">${run.strict_pixels ? 'Identical pixels were required.' : 'Image changes are informational.'}</p>
+      ${!linked ? '<p class="capacity">The original playtest data is unavailable. You can still compare reports and download JUnit.</p>' : ''}
+      ${run.retained && linked && canRun ? cmd('result-history-rerun', 'Rerun tests…', 'play', 'sub wide', false, attr(run.id)) : ''}
+      ${linked && run.batches > 1 ? cmd('result-open', 'View ' + run.batches + ' batches', 'layers', 'sub wide', false, attr(run.result_id)) : ''}
+      ${
+        run.retained
+          ? comparison(run)
+          : stopped
+            ? ''
+            : `<div class="saveReport">${cmd('result-history-save', 'Save report', 'layers', 'sub wide', false, attr(run.id))}
+        <p class="hint">Keep these outcomes on this host. Unsaved reports expire on the next run, game change or restart.</p></div>`
+      }
       ${stopped ? `<p class="attention">${e(run.reason)} · ${run.cases.length} of ${run.total} completed</p>` : ''}
-      <div class="resultItems">${run.cases.map(row).join('')}</div>
-      <p class="hint">${run.strict_pixels ? 'Identical pixels were required.' : 'Image changes are informational.'} This report lasts until the next test run, game change or restart.</p>
+      <div class="resultItems">${ordered.map((index) => row(run.cases[index], index)).join('')}</div>
+      ${run.retained ? cmd('result-history-delete', 'Delete saved report…', 'trash', 'plain', false, attr(run.id)) : ''}
     </div>`,
-    cmd('result-back', 'Results', 'back', 'plain') +
-      (stopped ? '' : cmd('result-junit', 'Download JUnit', 'download', 'primary', false, attr(run.id))),
+    (run.retained
+      ? cmd('result-history', 'History', 'back', 'plain')
+      : cmd('result-back', 'Results', 'back', 'plain')) +
+      (stopped
+        ? ''
+        : cmd(
+            'result-junit',
+            'Download JUnit',
+            'download',
+            'primary',
+            false,
+            attr(run.id) + (run.retained ? ' data-saved="1"' : ''),
+          )),
   )
 }

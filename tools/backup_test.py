@@ -57,6 +57,14 @@ def capture(browser, out, source, hardware):
         action(admin, "back")
         click(admin, "end-confirm")
         action(admin, "end")
+        click(admin, "results")
+        click(admin, "result-open")
+        click(admin, "result-check")
+        admin.check("#strictPixels")
+        action(admin, "result-run")
+        expect(admin.locator("#dialog")).to_contain_text("1 of 1 passed", timeout=20000)
+        action(admin, "result-history-save")
+        admin.wait_for_selector('[data-do="result-history-rerun"]')
         player.close()
         admin.close()
     return run["id"], data
@@ -98,9 +106,13 @@ def exercise(browser, out, hardware):
     key, frames = capture(browser, out, source, hardware)
     ensure(not list((source / "workers").glob("ptm-*")), "Original resources remain")
     result = command(source, "results").split()[0]
+    check = command(source, "history").split()[0]
+    command(source, "export-check", check, "before.xml")
     start = time.monotonic()
     data = json.loads(command(source, "backup", backup.name))
-    ensure(data["runs"] == int(hardware) and data["result_sets"] == 1, "Incomplete backup")
+    ensure(
+        data["runs"] == int(hardware) and data["result_sets"] == data["checks"] == 1, "Incomplete backup"
+    )
     report["backup_ms"] = round((time.monotonic() - start) * 1000)
     report["bytes"] = data["bytes"]
     print(f"Created and checked {data['bytes']} bytes.", flush=True)
@@ -115,6 +127,9 @@ def exercise(browser, out, hardware):
     report["restore_ms"] = round((time.monotonic() - start) * 1000)
     ensure(json.loads(command(fresh, "restore", backup.name))["new_bytes"] == 0, "Retry rewrote files")
     report.update(dry_run=True, verified=True, retry_skipped=True)
+    command(fresh, "export-check", check, "after.xml")
+    ensure((private / "before.xml").read_bytes() == (private / "after.xml").read_bytes(), "JUnit changed")
+    report["saved_junit_identical"] = True
     print("Verified, restored and retried in empty storage.", flush=True)
     if hardware:
         command(fresh, "verify", key)

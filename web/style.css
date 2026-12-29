@@ -1271,6 +1271,7 @@ dialog h2 {
 }
 #savedSearch,
 #resultSearch,
+#checkBaseline,
 #testBuild,
 .savedDetail input,
 .savedDetail select {
@@ -2432,6 +2433,37 @@ input#invite {
 }
 #testBuild {
   margin-bottom: 16px;
+}
+.saveReport,
+.historyCompare,
+.checkDelta {
+  margin: 16px 0;
+}
+.historyCompare .line {
+  margin-top: 6px;
+}
+.historyCompare .btn {
+  flex: none;
+}
+#checkBaseline {
+  padding-inline: 6px;
+}
+.resultDetail > .hint + .wide {
+  margin-top: 12px;
+}
+.checkDelta {
+  border-left: 2px solid var(--lav);
+  padding-left: 12px;
+}
+.checkDelta p,
+.saveReport .hint {
+  margin: 6px 0;
+}
+@media (max-width: 480px) {
+  .historyCompare .line {
+    flex-direction: column;
+    align-items: stretch;
+  }
 }
 .strictCheck input {
   width: 18px;

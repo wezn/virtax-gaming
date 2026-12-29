@@ -43,6 +43,11 @@ def check(browser, out, state, hardware, kit):
     captured = []
     errors = []
 
+    def offline(*args):
+        return subprocess.check_output(
+            [CLI, *args], env=os.environ | {"PTM_STATE_DIR": str(state)}, text=True, timeout=30
+        ).strip()
+
     def page(url):
         p = browser.new_page(viewport={"width": 1280, "height": 900})
         p.set_default_timeout(90000)
@@ -205,6 +210,25 @@ def check(browser, out, state, hardware, kit):
             else:
                 ensure(data["patched"]["blocked"] == 19, "Gate verification incomplete")
         print("Both studio tests passed with a different game on OBS.", flush=True)
+        first = json.loads(cli("status"))["check_run"]["id"]
+        ensure(first in cli("save-check", first), "CLI did not retain the latest run")
+        action(admin, "result-history-save")
+        admin.wait_for_selector('[data-do="result-history-rerun"]')
+        fit(admin, "saved-check")
+        if kit:
+            # A scoring-only comparison needs an independent non-strict baseline.
+            click(admin, "result-history-rerun")
+            expect(admin.locator("#testBuild")).to_have_value(target)
+            expect(admin.locator("#strictPixels")).to_be_checked()
+            admin.uncheck("#strictPixels")
+            action(admin, "result-run")
+            expect(admin.locator("#dialog")).to_contain_text("2 of 2 passed", timeout=15000)
+            baseline = json.loads(cli("status"))["check_run"]["id"]
+            action(admin, "result-history-save")
+            admin.wait_for_selector('[data-do="result-history-rerun"]')
+            expect(admin.locator("#checkBaseline")).to_have_count(0)
+        click(admin, "result-history")
+        expect(admin.locator("#dialogTitle")).to_have_text("Test history")
         click(admin, "result-back")
         click(admin, "result-open")
         if kit:
@@ -240,6 +264,27 @@ def check(browser, out, state, hardware, kit):
             ensure("score" in xml.find("testcase/failure").text, "Missing score regression")
             ensure(pixels(admin) == initial == pixels(wall), "Regression changed the source")
             print("Detected the scoring regression in one route. The other passed.", flush=True)
+            failed_id = json.loads(cli("status"))["check_run"]["id"]
+            action(admin, "result-history-save")
+            expect(admin.locator("#checkBaseline option")).to_have_count(1)
+            expect(admin.locator("#checkBaseline")).to_have_value(baseline)
+            click(admin, "result-history-compare")
+            expect(admin.locator(".checkDelta")).to_contain_text("1 newly failing · 0 fixed · 1 unchanged")
+            fit(admin, "compare-reports")
+            row = admin.locator(".resultRow").filter(has_text="Passed → Failed")
+            expect(row).to_contain_text("Expected score 1, got 2")
+            row.locator('[data-do="result-history-feedback"]').click()
+            expect(admin.locator(".resultNote").first).to_be_visible()
+            click(admin, "result-history-open")
+            expect(admin.locator(".checkDelta")).to_contain_text("1 newly failing")
+            click(admin, "result-history")
+            expect(admin.locator("#dialogTitle")).to_have_text("Test history")
+            fit(admin, "test-history")
+            admin.locator(f'[data-do="result-history-open"][data-id="{baseline}"]').click()
+            click(admin, "result-history-compare")
+            expect(admin.locator(".checkDelta")).to_contain_text("0 newly failing · 1 fixed · 1 unchanged")
+            click(admin, "result-history")
+            expect(admin.locator("#dialogTitle")).to_have_text("Test history")
             click(admin, "result-back")
             click(admin, "result-open")
             click(admin, "result-check")
@@ -258,6 +303,41 @@ def check(browser, out, state, hardware, kit):
         expect(admin.locator('[data-do="result-last"]')).to_have_count(0)
         admin.close()
         wall.close()
+    listing = offline("history")
+    ensure(first in listing and "Same route on my phone." not in listing, "Unexpected history listing")
+    offline("export-check", first, out / "saved.xml")
+    ensure((out / "saved.xml").read_bytes() == report.read_bytes(), "CLI JUnit changed after shutdown")
+    if kit:
+        diff = json.loads(offline("compare-check", failed_id, baseline))
+        ensure(
+            sorted((t["before"], t["after"]) for t in diff["tests"])
+            == [("passed", "failed"), ("passed", "passed")],
+            "Wrong comparison from saved reports",
+        )
+        save(out / "comparison.json", diff)
+        offline("forget-check", baseline)
+        offline("forget-check", failed_id)
+    with studio(out / "history.log", not hardware, fast=True, state_dir=state) as (cli, _):
+        admin = page(cli("link"))
+        admin.wait_for_selector('[data-do="share"]:enabled')
+        click(admin, "results")
+        click(admin, "result-history")
+        click(admin, "result-history-open")
+        expect(admin.locator("#dialog")).to_contain_text("original playtest data is unavailable")
+        expect(admin.locator('[data-do="result-history-rerun"]')).to_have_count(0)
+        expect(admin.locator('[data-do="result-history-feedback"]')).to_have_count(0)
+        with admin.expect_download() as download:
+            click(admin, "result-junit")
+        download.value.save_as(out / "reopened.xml")
+        ensure((out / "reopened.xml").read_bytes() == report.read_bytes(), "Browser JUnit changed")
+        click(admin, "result-history-delete")
+        click(admin, "result-history-open")
+        click(admin, "result-history-delete")
+        action(admin, "result-history-forget")
+        expect(admin.locator("#dialog")).to_contain_text("choose Save report")
+        admin.close()
+    ensure(not offline("history"), "Deleted test report still listed")
+    print("Retained JUnit matched after restart and deletion of the original playtest.", flush=True)
     ensure(
         not list((state / "results").glob("*.json")) and not errors,
         "Unexpected saved file or browser exception",

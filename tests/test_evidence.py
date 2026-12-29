@@ -161,6 +161,20 @@ def test_combined_suites_and_deliberate_score_change():
     (mismatch,) = [item for item in changed if not item["passed"]]
     assert mismatch["mismatches"] == ["score"]
     assert mismatch["expected"]["score"] == 1 and mismatch["observed"]["score"] == 2
+    comparison = read("stream/comparison.json")
+    current, reference = comparison["current"], comparison["baseline"]
+    assert current["recorded"] == reference["recorded"] and current["build"] != reference["build"]
+    assert current["engine"] == reference["engine"] == "Virtax GPU"
+    assert current["strict_pixels"] is reference["strict_pixels"] is False
+    assert reference["passed"] == current["total"] == 2 and current["failed"] == 1
+    assert comparison["tests"] == [
+        {
+            "name": case.get("name"),
+            "before": "passed",
+            "after": "failed" if case.find("failure") is not None else "passed",
+        }
+        for case in broken.findall("testcase")
+    ]
 
 
 def test_incomplete_saves_and_restarts_preserved_submissions():
@@ -185,7 +199,9 @@ def test_stream_viewer_and_compatibility_rehearsals():
     assert link["private_routes_absent"] and link["draft_preserved"] and link["same_pixels"]
     assert link["address_limit"] == 429 and link["joined"] == 1
     web = read("stream/browsers.json")
-    assert len(set(web["views"])) == 32 and "test-feedback" in web["views"]
+    assert len(set(web["views"])) == 36 and {"test-feedback", "history", "compare-reports"} <= set(
+        web["views"]
+    )
     assert {r["browser"] for r in web["browsers"]} == {"chromium", "firefox", "webkit"}
     assert all(r["axe"] and not r["violations"] and not r["errors"] for r in web["browsers"])
 

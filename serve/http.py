@@ -11,7 +11,7 @@ import time
 from aiohttp import WSMsgType, web
 from prometheus_client import CONTENT_TYPE_LATEST
 
-from . import cases, checks, library, lobby, replay, results, sources, viewer
+from . import cases, checks, ci, history, library, lobby, replay, results, sources, viewer
 from .admission import Window
 from .delivery import request_key
 from .game import ROOT
@@ -127,6 +127,9 @@ class Gateway:
                     web.get("/api/results/{key}/reports/{number}", self.result_feedback),
                     web.get("/api/results/{key}/download", self.download_results),
                     web.get("/api/checks/{key}/junit", self.download_junit),
+                    web.get("/api/history", self.saved_checks),
+                    web.get("/api/history/{key}", self.saved_checks),
+                    web.get("/api/history/{key}/junit", self.saved_junit),
                     web.get("/api/ops", self.summary),
                     web.get("/metrics", self.metrics),
                     web.post("/api/stop", self.halt),
@@ -405,8 +408,36 @@ class Gateway:
         if self.auth(bearer(req)) is not None or self.studio.archived:
             raise Refused("Local creator access required.", 403)
         key = req.match_info["key"]
+        return self.junit_file(key, checks.junit(self.studio, key))
+
+    async def history_data(self, req, *, download=False):
+        token = bearer(req)
+        if self.auth(token) is not None or self.studio.archived:
+            raise Refused("Local creator access required.", 403)
+        key = req.match_info.get("key")
+        try:
+            if download:
+                data = await asyncio.to_thread(history.read, key)
+            elif key:
+                data = await asyncio.to_thread(history.detail, key, req.query.get("compare"))
+            else:
+                data = await asyncio.to_thread(history.catalogue)
+        except (ValueError, OSError) as exc:
+            raise Refused("This test report is missing or damaged.", 404) from exc
+        self.auth(token)
+        return data
+
+    async def saved_checks(self, req):
+        return web.json_response(await self.history_data(req))
+
+    async def saved_junit(self, req):
+        report = await self.history_data(req, download=True)
+        return self.junit_file(report["id"], ci.junit_bytes(report))
+
+    @staticmethod
+    def junit_file(key, content):
         return web.Response(
-            body=checks.junit(self.studio, key),
+            body=content,
             content_type="application/xml",
             headers={"Content-Disposition": f'attachment; filename="playtest-check-{key}.xml"'},
         )

@@ -7,6 +7,8 @@ Use a private, encrypted disk with enough free space for a complete copy. Keep a
 | Both VM checkpoints, the report, status, label and metadata for each **Keep run** | Yes |
 | One VM checkpoint, private name and monitor image for each [saved start](setup.md#save-a-start-before-the-stream) | Yes |
 | Every saved **Results** collection, including private notes and test inputs | Yes |
+| [Saved test reports](replay.md#compare-saved-reports), including outcomes and JUnit data | Yes |
+| Unsaved studio test reports and partially completed suites | No |
 | Live or suspended rooms, unsubmitted games, temporary worker resources and leases | No |
 | Studio, player and OBS links, metrics credentials, proxy settings and worker profile | No |
 | Release, staged builds, other games, SDK sources, configuration and exported fixtures outside these stores | No |
@@ -37,9 +39,12 @@ Stop studios using the destination first. Run under the account that will own th
 ./ptm restore "$SNAPSHOT"
 ./ptm saved
 ./ptm results
+./ptm history
 ```
 
-The output gives `new_runs`, `new_result_sets` and `new_bytes`. The counts `runs` and `new_runs` cover all library items. The counts `saved_starts` and `new_starts` show how many of those are single starting positions. Existing byte-identical items are skipped. If any matching ID has different content, including a changed label, the command stops before publishing new items. Recover into a fresh state directory to keep both versions. The tool never replaces a conflicting saved game. Each library item is verified in staging and published as a unit. Each result is written atomically. If a crash occurs between publications, rerun the same restore to add just the missing items. Incomplete VM staging directories can be removed by `ptm clean` after checking [worker recovery](setup.md#protect-a-room-during-an-interruption).
+The output gives `new_runs`, `new_result_sets`, `new_checks` and `new_bytes`. The counts `runs` and `new_runs` cover all library items. The counts `saved_starts` and `new_starts` show how many of those are single starting positions. The counts `checks` and `new_checks` cover test reports. Use a release with test history support to restore backups containing a `checks` directory. Older backups without one remain readable.
+
+Existing byte-identical items are skipped. If any matching ID has different content, including a changed label, the command stops before publishing new items. Recover into a fresh state directory to keep both versions. The tool never replaces a conflicting saved game. Each library item is verified in staging and published as a unit. Each result and each test report is written atomically. If a crash occurs between publications, rerun the same restore to add just the missing items. Incomplete VM staging directories can be removed by `ptm clean` after checking [worker recovery](setup.md#protect-a-room-during-an-interruption).
 
 Check at least one run with `./ptm verify ID`, then use `./ptm review ID` to compare the original start, the return and the next move. Check a result with `./ptm export-results RESULT_ID restored.zip` and [run the suite](replay.md). Newer saves have archive checksums from the time they were saved. `legacy_runs` counts older pairs with only a length check at backup time. Backups hash their current bytes, so those pairs still need a manual review.
 

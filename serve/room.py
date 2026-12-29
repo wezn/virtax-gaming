@@ -14,7 +14,20 @@ from dataclasses import dataclass, field
 
 import segno
 
-from . import bundle, cases, checks, collection, games, library, lobby, recovery, results, sources, staging
+from . import (
+    bundle,
+    cases,
+    checks,
+    collection,
+    games,
+    history,
+    library,
+    lobby,
+    recovery,
+    results,
+    sources,
+    staging,
+)
 from .admission import MAX_QUEUE as MAX_QUEUE
 from .admission import Admission, Limits, Refused, Window, new_key, secret_equal, until
 from .delivery import Receipts
@@ -1309,6 +1322,21 @@ class Studio:
                         self.room.reports[body["id"]].kept = 0
             elif op == "run-tests":
                 return await checks.run(self, body)
+            elif op == "save-check":
+                run = self.check_run
+                if not run or run["id"] != body.get("id"):
+                    raise Refused("This test run is no longer available.")
+                try:
+                    return {"id": await asyncio.to_thread(history.save, run)}
+                except (ValueError, OSError) as exc:
+                    raise Refused(
+                        "Could not verify the report. Download JUnit before starting another run.", 503
+                    ) from exc
+            elif op == "forget-check":
+                try:
+                    await asyncio.to_thread(history.forget, body.get("id"), body.get("confirm"))
+                except (ValueError, OSError) as exc:
+                    raise Refused("This saved test report is unavailable.", 404) from exc
             elif op == "switch-game":
                 await games.switch(self, body)
             elif op == "apply-build":

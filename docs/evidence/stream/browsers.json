@@ -31,7 +31,11 @@
     "confirm-tests",
     "test-report",
     "test-feedback",
-    "reopen-report"
+    "reopen-report",
+    "saved-report",
+    "history",
+    "compare-reports",
+    "delete-report"
   ],
   "browsers": [
     {

@@ -1,5 +1,12 @@
 import { cmd, dialogHTML, escapeHTML as e, i } from './views.js'
-import { checkDialog, checkFeedback, checkOption, checkReport } from './checks.js'
+import {
+  checkDialog,
+  checkFeedback,
+  checkOption,
+  checkReport,
+  confirmDeleteReport,
+  testHistory,
+} from './checks.js'
 import { batchPicker, sameBuild, suiteDetail } from './batches.js'
 
 const n = (count, noun) => count + ' ' + noun + (count === 1 ? '' : 's')
@@ -122,6 +129,7 @@ function list(data, state, query) {
     `<div class="resultList">
     <div id="resultLive">${liveResults(state)}</div>
     ${state.check_run && !state.busy ? cmd('result-last', 'View last test run', 'pulse', 'sub wide', false, attrs(state.check_run)) : ''}
+    ${cmd('result-history', 'Test history', 'clock', 'sub wide')}
     <div class="line"><strong>Saved playtests</strong><span id="resultCount" class="small push">${data.sets.length} / ${data.limit}</span></div>
     ${data.unreadable.length ? `<p role="alert" class="capacity">Check files on this host · ${data.unreadable.map(e).join(', ')}</p>` : ''}
     <input id="resultSearch" type="search" aria-label="Find playtests" value="${e(query)}" placeholder="Find by game, challenge, build or ID" autocomplete="off" ${data.sets.length ? '' : 'hidden'}>
@@ -176,6 +184,7 @@ function detail(r, justSaved, cleared, state, catalogue) {
 export function resultsController({ getState, api, modal, dialog, render }) {
   let catalogue,
     current,
+    historical,
     launch,
     refreshId = 0,
     query = '',
@@ -212,12 +221,56 @@ export function resultsController({ getState, api, modal, dialog, render }) {
     dialog.querySelector('#resultSearch').hidden = !data.sets.length
     target.innerHTML = rows(data.sets, query)
   }
+  async function historyAction(op, button) {
+    const { id, number, reference } = button.dataset
+    const visible = () => dialog.open && button.isConnected
+    if (op === 'result-history' || op === 'result-history-forget') {
+      if (op === 'result-history-forget') await api('/api/action', { op: 'forget-check', id, confirm: id })
+      const data = await api('/api/history')
+      if (visible()) modal(testHistory(data))
+      return
+    }
+    if (['result-history-open', 'result-history-save', 'result-history-compare'].includes(op)) {
+      if (op === 'result-history-save') await api('/api/action', { op: 'save-check', id })
+      const baseline =
+        op === 'result-history-compare' ? dialog.querySelector('#checkBaseline')?.value : reference
+      const run = await api(
+        '/api/history/' + id + (baseline ? '?compare=' + encodeURIComponent(baseline) : ''),
+      )
+      if (visible()) {
+        historical = run
+        const state = getState()
+        modal(checkReport(run, !state.room && !state.busy && !state.archived))
+      }
+      return
+    }
+    if (historical?.id !== id) throw Error('Open this saved report again.')
+    if (op === 'result-history-delete') return modal(confirmDeleteReport(historical))
+    if (op === 'result-history-feedback') {
+      const record = await api(`/api/results/${historical.result_id}/reports/${number}`)
+      if (visible()) modal(checkFeedback(historical, record))
+      return
+    }
+    if (op === 'result-history-rerun') {
+      const record = await api('/api/results/' + historical.result_id)
+      if (!visible()) return
+      if (!record.builds?.length) {
+        current = record
+        return modal(detail(record, false, false, getState(), catalogue))
+      }
+      const next = checkDialog(record, getState(), historical)
+      current = record
+      launch = next.data
+      return modal(next.html)
+    }
+  }
   async function act(op, button) {
     if (op === 'result-stop') return api('/api/action', { op: 'stop-tests', id: button.dataset.id })
     if (working) return
     const id = button.dataset.id
     working = true
     try {
+      if (op.startsWith('result-history')) return await historyAction(op, button)
       if (op === 'result-auto') {
         const { room, revision } = button.dataset
         return modal(
@@ -314,7 +367,7 @@ export function resultsController({ getState, api, modal, dialog, render }) {
         return modal(
           dialogHTML(
             'Delete these results?',
-            '<p>This removes the saved notes and test data for this playtest. Live games, VM archives and downloaded files stay available.</p>',
+            '<p>This removes the saved notes and test data for this playtest. Saved test reports keep their outcomes but lose access to these notes and reruns. Live games, VM archives and downloaded files stay available.</p>',
             cmd('result-open', 'Cancel', '', 'plain', false, attrs({ id })) +
               cmd('forget-results', 'Delete results', 'trash', 'danger', false, attrs({ id })),
           ),
@@ -326,7 +379,8 @@ export function resultsController({ getState, api, modal, dialog, render }) {
       }
       if (op === 'result-download' || op === 'result-junit') {
         const junit = op === 'result-junit'
-        const blob = await api(junit ? '/api/checks/' + id + '/junit' : '/api/results/' + id + '/download')
+        const source = button.dataset.saved ? '/api/history/' : '/api/checks/'
+        const blob = await api(junit ? source + id + '/junit' : '/api/results/' + id + '/download')
         const anchor = document.createElement('a')
         anchor.href = URL.createObjectURL(blob)
         anchor.download = junit

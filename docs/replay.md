@@ -87,7 +87,29 @@ Each distinct case runs in a fresh game with the same assertions as `./ptm suite
 
 The creator's game and undo point stay in place. OBS continues showing the current game. You can share again once testing finishes. **Stop after this test** lets the current game finish and skips any remaining cases. If the worker becomes unavailable, check **Studio health** before retrying.
 
-Open **Results → View last test run** to revisit the report, including after a browser reload. A completed run offers **Download JUnit**. Its test names match the files in **Download tests**. A stopped suite has no JUnit download. Save the report before another run, a game switch, deletion of that playtest or a studio restart. These operations clear the in-memory report. They do not modify other saved playtests.
+Open **Results → View last test run** to revisit the report after a browser reload. A completed run offers **Download JUnit** and **Save report**. Its test numbers match the files in **Download tests** even when failures move to the top. A stopped suite has neither option. Another run, a game switch, deletion of that playtest or a studio restart clears the in-memory report.
+
+## Compare saved reports
+
+1. Run the playtest on a known build and choose **Save report**. This keeps the completed outcomes on the host.
+2. Choose **Rerun tests**, select the next build and keep the same image requirements. Save the second report.
+3. Under **Results → Test history**, open the second report, select the earlier one and choose **Compare**. A previously passing case that now fails counts as newly failing. A failure that now passes counts as fixed. If either run had an error for a case, the comparison excludes that case from those counts.
+
+Reports must use the same recorded build, the same backend (software or Virtax GPU) and the same strict pixel setting. The studio matches the complete set of distinct fixtures by content, including variant, moves, expected values and image hashes. Order and repeated submissions can differ. When reviewing a change, **Player reports** always opens feedback from the report currently on screen.
+
+The host keeps up to 128 saved reports, each at most 256 KiB, under `results/checks` in private state. They include build IDs, timing, assertions and observed game state. They exclude names, notes, prompts, links, VM images and complete replay fixtures. Save the original playtests for reruns and feedback. Deleting those batches leaves the saved outcomes, comparisons and JUnit available. Delete a report separately to remove it from history. [Backups](backup.md) include both stores.
+
+The same actions work on the host. Only `save-check` needs a running studio. Supply its optional run ID from `./ptm status` to reject a newer run. For the other commands use the saved IDs from history.
+
+```sh
+./ptm save-check
+./ptm history
+./ptm compare-check CURRENT_ID REFERENCE_ID
+./ptm export-check CURRENT_ID current.xml
+./ptm forget-check REFERENCE_ID
+```
+
+`compare-check` prints both summaries and the previous and current status of each case as JSON. Use `./ptm suite` for an automated pass or fail exit code.
 
 ## Change the assertion after a fix
 

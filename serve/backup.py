@@ -11,7 +11,7 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import library, results
+from . import history, library, results
 from .storage import LOCAL, atomic_bytes, atomic_json, directory, gib_setting, locked_dir, regular, sync_dir
 
 FORMAT = "moment.backup/v1"
@@ -96,16 +96,33 @@ def pair(folder, key, dest=None):
     return files, legacy
 
 
+def record_types():
+    # Checks share the results lock but have a separate quota. Keep their
+    # backup directory optional so older backups require no migration.
+    return (
+        ("results", results.FOLDER, results.read_file, results.MAX_SETS),
+        ("checks", results.FOLDER / "checks", history.read_file, history.MAX_RUNS),
+    )
+
+
 def scan(home, *, dest=None):
     """Measure every file, checking the original per-save checksums as well."""
     live = dest is not None
     runs = names(home / "library", library.KEY, live=live)
-    sets = names(home / "results", results.KEY + r"\.json", live=live)
-    if not runs and not sets:
+    records = []
+    for kind, folder, read_file, _ in record_types():
+        source = folder if live else home / kind
+        if kind == "checks" and not source.exists() and not source.is_symlink():
+            continue
+        files = names(source, results.KEY + r"\.json", live=live)
+        if kind == "checks" and not live and not files:
+            raise ValueError(f"Invalid number of saved {kind} in backup")
+        records.extend((kind, source / name, read_file) for name in files)
+    if not runs and not records:
         raise ValueError("No saved games or results to back up")
     if dest:
         # Avoid starting a multi-GiB copy that cannot fit. Recheck as it streams.
-        size = sum((home / "results" / name).lstat().st_size for name in sets)
+        size = sum(path.lstat().st_size for _, path, _ in records)
         for key in runs:
             folder = home / "library" / key
             private(folder)
@@ -118,17 +135,22 @@ def scan(home, *, dest=None):
         files, legacy = pair(home / "library" / key, key, target)
         measured["library"][key] = files
         measured["legacy_runs"] += int(legacy)
-    for name in sets:
-        path = home / "results" / name
-        results.read_file(path)
-        measured["results"][name] = stamp(path, dest / "results" / name if dest else None)
+    for kind, path, read_file in records:
+        read_file(path)
+        if dest and kind not in measured:
+            directory(dest / kind)
+        measured.setdefault(kind, {})[path.name] = stamp(path, dest / kind / path.name if dest else None)
     return measured
 
 
+def sizes(data):
+    yield library.LIBRARY, sum(f["size"] for group in data["library"].values() for f in group.values())
+    for kind, folder, *_ in record_types():
+        yield folder, sum(f["size"] for f in data.get(kind, {}).values())
+
+
 def size_of(data):
-    return sum(f["size"] for group in data["library"].values() for f in group.values()) + sum(
-        f["size"] for f in data["results"].values()
-    )
+    return sum(amount for _, amount in sizes(data))
 
 
 def summary(data):
@@ -137,6 +159,7 @@ def summary(data):
         "runs": len(data["library"]),
         "saved_starts": sum("run.vxpt" not in files for files in data["library"].values()),
         "result_sets": len(data["results"]),
+        "checks": len(data.get("checks", {})),
         "bytes": size_of(data),
         "legacy_runs": data["legacy_runs"],
         "metadata_sha256": data["metadata_sha256"],
@@ -177,8 +200,9 @@ def create(path):
             measured = scan(LOCAL, dest=temp)
         meta = {"format": FORMAT, "created": datetime.now(UTC).isoformat(), **measured}
         meta["metadata_sha256"] = library.fingerprint(meta)
-        for sub in ("results", "library"):
-            sync_dir(temp / sub)
+        for sub in ("results", "library", "checks"):
+            if sub in measured:
+                sync_dir(temp / sub)
         atomic_json(temp / MANIFEST, meta)
         if verified(temp) != meta:
             raise ValueError("Backup changed during verification")
@@ -196,8 +220,9 @@ def verified(path):
     check_root(path)
     private(path)
     manifest = path / MANIFEST
+    required = {"library", "results", MANIFEST}
     if (
-        {p.name for p in path.iterdir()} != {"library", "results", MANIFEST}
+        {p.name for p in path.iterdir()} not in (required, required | {"checks"})
         or not regular(manifest)
         or manifest.stat().st_size > MAX_MANIFEST
     ):
@@ -228,21 +253,29 @@ def location(folder):
 
 def plan_restore(meta):
     """Reject the entire operation up front if any existing ID differs or a quota would fail."""
-    missing = {"library": {}, "results": {}}
+    missing = {"library": {}, "results": {}, "checks": {}}
     for name, files in meta["library"].items():
         path = library.LIBRARY / name
         if not path.exists() and not path.is_symlink():
             missing["library"][name] = files
         elif pair(path, name)[0] != files:
             raise ValueError(f"Existing saved run {name} differs. No files replaced.")
-    for name, record in meta["results"].items():
-        path = results.FOLDER / name
-        if not path.exists() and not path.is_symlink():
-            missing["results"][name] = record
-        else:
-            results.read_file(path)
-            if stamp(path) != record:
-                raise ValueError(f"Existing saved results {path.stem} differ. No files replaced.")
+    for kind, folder, read_file, limit in record_types():
+        if not meta.get(kind):
+            continue
+        if folder.exists() or folder.is_symlink():
+            private(folder)
+        for name, record in meta[kind].items():
+            path = folder / name
+            if not path.exists() and not path.is_symlink():
+                missing[kind][name] = record
+            else:
+                read_file(path)
+                if stamp(path) != record:
+                    raise ValueError(f"Existing saved {kind} {path.stem} differ. No files replaced.")
+        if missing[kind] and sum(1 for _ in folder.glob("*.json")) + len(missing[kind]) > limit:
+            label = "result set" if kind == "results" else "test report"
+            raise library.StorageFull(f"Restored {kind} would exceed the {label} limit")
     if missing["library"]:
         added = sum(
             item["size"]
@@ -254,18 +287,14 @@ def plan_restore(meta):
         used = library.usage()["used"] if library.LIBRARY.exists() else 0
         if added + used > limit:
             raise library.StorageFull("Restored runs would exceed PTM_LIBRARY_GIB")
-    if missing["results"]:
-        count = sum(1 for _ in results.FOLDER.glob("*.json"))
-        if count + len(missing["results"]) > results.MAX_SETS:
-            raise library.StorageFull("Restored results would exceed the result set limit")
-    lib, sets = location(library.LIBRARY), location(results.FOLDER)
-    total = size_of(missing)
-    if lib.stat().st_dev == sets.stat().st_dev:
-        space(lib, total)
-    else:
-        records = sum(f["size"] for f in missing["results"].values())
-        space(lib, total - records)
-        space(sets, records)
+    volumes = {}
+    for folder, amount in sizes(missing):
+        if amount:
+            parent = location(folder)
+            dev = parent.stat().st_dev
+            volumes[dev] = (parent, amount + volumes.get(dev, (parent, 0))[1])
+    for parent, amount in volumes.values():
+        space(parent, amount)
     return missing
 
 
@@ -282,18 +311,22 @@ def publish(path, missing):
                 raise ValueError("Saved run changed during restore")
             ready[key] = tmp
         records = {}
-        for name, expected in missing["results"].items():
-            source = path / "results" / name
-            results.read_file(source)
-            raw = source.read_bytes()
-            if len(raw) != expected["size"] or hashlib.sha256(raw).hexdigest() != expected["sha256"]:
-                raise ValueError("Saved results changed during restore")
-            records[name] = raw
+        for kind, folder, read_file, _ in record_types():
+            for name, expected in missing[kind].items():
+                source = path / kind / name
+                read_file(source)
+                raw = source.read_bytes()
+                if len(raw) != expected["size"] or hashlib.sha256(raw).hexdigest() != expected["sha256"]:
+                    raise ValueError(f"Saved {kind} changed during restore")
+                records[folder / name] = raw
+        if missing["checks"]:
+            history.folder()
+            sync_dir(results.FOLDER)
         for key, tmp in ready.items():
             tmp.rename(library.LIBRARY / key)
             sync_dir(library.LIBRARY)
-        for name, raw in records.items():
-            atomic_bytes(results.FOLDER / name, raw)
+        for target, raw in records.items():
+            atomic_bytes(target, raw)
 
 
 def restore(path, *, dry_run=False):
@@ -308,5 +341,6 @@ def restore(path, *, dry_run=False):
             "new_runs": len(missing["library"]),
             "new_starts": sum("run.vxpt" not in files for files in missing["library"].values()),
             "new_result_sets": len(missing["results"]),
+            "new_checks": len(missing["checks"]),
             "new_bytes": size_of(missing),
         }

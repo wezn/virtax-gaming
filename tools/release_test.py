@@ -35,28 +35,29 @@ def run(*args, expect=0, timeout=180):
     return result.stdout.strip()
 
 
-def return_and_restore(opener, cli, path, port, viewer, invitation):
-    def send(listener, key, endpoint, **payload):
-        req = Request(
-            f"http://127.0.0.1:{listener}/api/{endpoint}",
-            data=json.dumps(payload).encode(),
-            headers={
-                "Authorization": "Bearer " + key,
-                "Content-Type": "application/json",
-                "Idempotency-Key": secrets.token_hex(16),
-            },
-        )
-        with opener.open(req, timeout=120) as response:
-            return json.load(response)
+def post(opener, listener, key, endpoint, **payload):
+    req = Request(
+        f"http://127.0.0.1:{listener}/api/{endpoint}",
+        data=json.dumps(payload).encode(),
+        headers={
+            "Authorization": "Bearer " + key,
+            "Content-Type": "application/json",
+            "Idempotency-Key": secrets.token_hex(16),
+        },
+    )
+    with opener.open(req, timeout=120) as response:
+        return json.load(response)
 
-    ticket = send(viewer, urlsplit(invitation).fragment, "join")["ticket"]
-    send(viewer, ticket, "action", op="move", button=3)
-    send(viewer, ticket, "action", op="report", note="Test the supervised restart")
+
+def return_and_restore(opener, cli, path, port, viewer, invitation):
+    ticket = post(opener, viewer, urlsplit(invitation).fragment, "join")["ticket"]
+    post(opener, viewer, ticket, "action", op="move", button=3)
+    post(opener, viewer, ticket, "action", op="report", note="Test the supervised restart")
     room = json.loads(run(cli, "status"))["room"]
     (report,) = room["reports"]
     key = urlsplit(run(cli, "link")).fragment
-    record = send(
-        port, key, "action", op="save-results", room=room["access"]["id"], reports=[report["id"]]
+    record = post(
+        opener, port, key, "action", op="save-results", room=room["access"]["id"], reports=[report["id"]]
     )["id"]
     backup = path / "private-backup"
     before = path / "before.zip"
@@ -73,7 +74,31 @@ def return_and_restore(opener, cli, path, port, viewer, invitation):
     ensure(json.loads(run(cli, "restore", backup)) == plan | {"dry_run": False}, "Restore failed")
     run(cli, "export-results", record, after)
     ensure(before.read_bytes() == after.read_bytes(), "Restored fixture changed")
-    return report
+    return report, record
+
+
+def saved_check(opener, cli, path, port, record, selected):
+    key = urlsplit(run(cli, "link")).fragment
+    state = json.loads(run(cli, "status"))
+    check = post(
+        opener,
+        port,
+        key,
+        "action",
+        op="run-tests",
+        id=record,
+        candidate=selected,
+        build=state["selected"],
+        version=state["source_version"],
+        strict_pixels=True,
+    )["id"]
+    ensure(json.loads(run(cli, "status"))["check_run"]["passed"] == 1, "Installed replay failed")
+    ensure(check in run(cli, "save-check", check), "Wrong saved report")
+    ensure(check in run(cli, "history"), "No private test history")
+    run(cli, "export-check", check, path / "installed.xml")
+    run(cli, "export-check", check, path / "installed.xml", expect=2)
+    run(cli, "forget-check", check)
+    ensure(not run(cli, "history"), "Retained deleted report")
 
 
 def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CACHE, download=True):
@@ -300,7 +325,7 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
             run(cli, "auto-results", "on")
             ensure(json.loads(run(cli, "status"))["room"]["collection"]["enabled"], "No automatic saves")
             ensure(len(room["seats"]) == 2 and "invite" not in room, "Wrong seat count or status leaked")
-            report = return_and_restore(opener, cli, path, port, viewer, invitation)
+            report, record = return_and_restore(opener, cli, path, port, viewer, invitation)
             result["results_round_trip"] = True
             wall = run(cli, "wall")
             run(cli, "rekey", "wall")
@@ -362,6 +387,8 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
                 saved = run(cli, "save-end", timeout=240).split()[-1]
                 ensure(saved in run(cli, "results"), "Missing final installed result set")
                 result["final_save_verified"] = True
+            saved_check(opener, cli, path, port, record, selected)
+            result["saved_report_verified"] = True
             if hardware:
                 current = json.loads(run(cli, "status"))["source"]
                 prepared = run(cli, "save-start", "Installed start", timeout=240).split()[-1]

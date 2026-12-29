@@ -28,6 +28,7 @@ PORT_MODES = {
     "auto-results",
     "save-end",
     "save-start",
+    "save-check",
     "use-start",
     "rekey",
     "status",

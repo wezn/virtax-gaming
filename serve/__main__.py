@@ -22,7 +22,7 @@ from aiohttp import web
 
 from tools.stage import verify_stage
 
-from . import backup, ci, games, library, recovery, results, staging, supervisor, viewer
+from . import backup, ci, games, history, library, recovery, results, staging, supervisor, viewer
 from .admission import Limits, Refused
 from .bundle import Bundle
 from .game import ASSETS, BUILD, ROOT
@@ -370,6 +370,23 @@ async def remote(args):
             return
         async with client.get(base + "/api/state", allow_redirects=False) as r:
             state = await r.json()
+        if args.mode == "save-check":
+            run = state.get("check_run")
+            if not run or run["status"] not in history.COMPLETED:
+                raise RuntimeError("Finish a test run in the studio before saving its report.")
+            if args.id and args.id != run["id"]:
+                raise RuntimeError("That test run is no longer current.")
+            async with client.post(
+                base + "/api/action",
+                json={"op": "save-check", "id": run["id"]},
+                allow_redirects=False,
+                raise_for_status=False,
+            ) as response:
+                result = await response.json()
+                if response.status != 200 or not result.get("ok"):
+                    raise RuntimeError(result.get("error", "Could not save this report."))
+            print("Saved test report", result["id"])
+            return 0
         if args.mode in ("save-start", "use-start"):
             if not state.get("hardware") or state.get("archived") or state.get("stage") != "ready":
                 raise RuntimeError("Open the GPU studio and wait for a playable game.")
@@ -565,6 +582,19 @@ async def run(args):
         library.listing()
     elif args.mode == "results":
         results.listing()
+    elif args.mode == "history":
+        history.listing()
+    elif args.mode == "forget-check":
+        history.forget(args.id, args.id)
+    elif args.mode == "compare-check":
+        print(json.dumps(history.comparison(args.id, args.baseline), indent=2))
+    elif args.mode == "export-check":
+        if args.out.suffix.lower() != ".xml":
+            raise ValueError("Choose a new .xml file.")
+        raw = ci.junit_bytes(history.read(args.id))
+        with args.out.open("xb") as f:
+            f.write(raw)
+        print(f"Wrote JUnit to {args.out}")
     elif args.mode == "forget-results":
         results.forget(args.id, args.id)
     elif args.mode == "export-results":
@@ -637,6 +667,11 @@ def main():
         ("verify-backup", "Check all files in a private backup without loading a guest"),
         ("restore", "Restore missing saves and results without overwriting existing data"),
         ("results", "List private playtest results without printing notes"),
+        ("save-check", "Keep the latest completed studio test report across restarts"),
+        ("history", "List saved test reports by date"),
+        ("compare-check", "Compare saved reports for the same tests and image requirements"),
+        ("export-check", "Write JUnit XML for a saved test report"),
+        ("forget-check", "Permanently delete one saved test report by ID"),
         ("auto-results", "Save and clear full batches and save the last reports on room close"),
         ("save-end", "Verify current reports in Results and close the room"),
         ("forget-results", "Permanently delete one saved result set by ID"),
@@ -684,6 +719,7 @@ def main():
             "review",
             "save-start",
             "use-start",
+            "save-check",
             "link",
             "wall",
             "share",
@@ -711,6 +747,8 @@ def main():
             "metrics",
         ):
             sub.add_argument("--port", type=port, default=7850)
+        if name == "save-check":
+            sub.add_argument("id", nargs="?", help="Require this exact run to still be current")
         if name == "save-start":
             sub.add_argument("label", help="Private label, up to 64 printable characters")
             sub.add_argument(
@@ -724,8 +762,15 @@ def main():
             "discard-session",
             "export-results",
             "forget-results",
+            "compare-check",
+            "export-check",
+            "forget-check",
         ):
             sub.add_argument("id")
+        if name == "compare-check":
+            sub.add_argument("baseline", help="Reference report ID from ptm history")
+        if name == "export-check":
+            sub.add_argument("out", type=user_path, help="New .xml file")
         if name == "export-results":
             sub.add_argument("out", type=user_path, help="New .zip file")
             sub.add_argument(
