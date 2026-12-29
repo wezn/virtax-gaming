@@ -10,6 +10,7 @@ from pathlib import Path
 
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest
 
+from .sizing import RoomBudget
 from .storage import GIB, gib_setting
 
 log = logging.getLogger(__name__)
@@ -79,6 +80,7 @@ class Operations:
             "worker_probe_age_seconds": "Time since the last successful inventory check.",
             "worker_disk_free_bytes": "Available bytes on the worker filesystem.",
             "worker_memory_available_bytes": "Available worker memory.",
+            "new_room_seats": "Estimated seats for the next room while the source is idle.",
             "guests": "Guest machines owned by this studio.",
             "points": "Restore points owned by this studio.",
             "sockets": "Authenticated browser sockets.",
@@ -106,6 +108,31 @@ class Operations:
     @property
     def pressure(self):
         return self.studio.engine.hardware and self.free is not None and self.free < self.reserve + GIB
+
+    @property
+    def new_room_seats(self):
+        s = self.studio
+        if (
+            not s.engine.hardware
+            or not self.reachable
+            or s.stage != "ready"
+            or s.room
+            or s.saved_session
+            or self.free is None
+            or self.memory is None
+        ):
+            return None
+        budget = RoomBudget(s.limits.seats, self.reserve, captures=1)
+        return budget.capacity(self.memory, self.free)
+
+    @property
+    def sizing_warning(self):
+        count = self.new_room_seats
+        if count is None or count >= self.studio.limits.seats:
+            return ""
+        return (
+            f"Low worker resources. Estimated room capacity is {count} of {self.studio.limits.seats} seats"
+        )
 
     @property
     def reason(self):
@@ -175,6 +202,7 @@ class Operations:
             "worker_probe_age_seconds": round(time.monotonic() - self.checked, 2) if self.checked else None,
             "worker_disk_free_bytes": self.free,
             "worker_memory_available_bytes": self.memory,
+            "new_room_seats": self.new_room_seats,
             "guests": sum(len(v.machines) for v in engines),
             "points": sum(len(v.points) for v in engines),
             "cleanup_pending": sum(len(v.retired.pending) for v in engines),
@@ -196,6 +224,7 @@ class Operations:
         return self.stats() | {
             "stage": self.studio.stage,
             "reason": self.reason,
+            "sizing_warning": self.sizing_warning,
             "events": list(self.events),
             "engine": self.studio.engine.label,
             "reserve": self.reserve,
@@ -211,6 +240,7 @@ class Operations:
         s = self.studio
         engine = s.engine
         was = self.reason
+        sizing = self.sizing_warning
         self.monitoring = True
         # Compare only games that existed before the request. Concurrent restores
         # can legitimately publish a newer machine while the inventory is in flight.
@@ -245,6 +275,8 @@ class Operations:
                 log.warning("Worker health probe failed")
         if self.reason != was:
             self.event(self.reason or "ready")
+            s.notify()
+        elif self.sizing_warning != sizing:
             s.notify()
 
     async def watch(self, stop):

@@ -62,6 +62,10 @@ export VIRTAX_SRC="$(realpath ../virtax-gpu)"
 
 The app requests two vCPUs, 768 MiB RAM and a 1.5 GiB disk per VM. A complete test may temporarily run the source, three seats, a takeover and two test copies together. Allow additional space for the initial snapshot, the room capture, the returned runs and transient replacements. Start with several tens of GiB free. The UI estimates disk use before keeping a pair.
 
+Use `./ptm doctor --seats 8` to check the worker without starting a game. Startup budgeting allows 1 GiB of available memory and 2 GiB of free disk for each guest, 1 GiB of memory for overhead and 3 GiB of disk for each capture. A new three-seat room budgets for four guests and two captures, or 5 GiB of available memory and 18 GiB of free disk with the default 4 GiB reserve. The eight-seat figures are 10 GiB and 28 GiB. A protected room reuses its two existing checkpoints. The installed preflight accounts for this when checking a recovery.
+
+The estimate covers opening the room. Allow another 3 GiB per return, more space for optional archive pairs and spare memory for review copies. Resource use can change between checking and sharing. With only the source open, **Studio health** estimates how many seats fit now. The studio rechecks available resources before restoring the player copies.
+
 | Option | Meaning |
 | --- | --- |
 | `VIRTAX_SRC` | Worker checkout. Defaults to the sibling `virtax-gpu`. |

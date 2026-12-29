@@ -28,6 +28,7 @@ from .bundle import variant_args
 from .game import ASSETS, BUILD, PPM_SIZE, Game, Point, milliseconds
 from .library import StorageFull
 from .retirement import Retirements
+from .sizing import GUEST_GIB, POINT_GIB, RoomBudget
 from .storage import GIB, LOCAL, directory, gib_setting, regular, sync_dir
 
 HOME = Path(os.environ.get("VIRTAX_HOME", Path.home() / "infrastructure/virtax-gpu")).resolve()
@@ -110,10 +111,8 @@ class Virtax:
 
     async def check_room(self, seats):
         node = (await self.api())["node"]
-        if node["available_kib"] * 1024 < (1 + seats) * GIB:
-            raise RuntimeError("Insufficient worker memory for this many seats. Start with fewer seats.")
-        with self.disk_budget(2 * seats * GIB):
-            pass
+        budget = RoomBudget(seats, gib_setting("PTM_RESERVE_GIB", 4))
+        budget.check(node["available_kib"] * 1024, shutil.disk_usage(self.home).free - self.writing)
 
     async def connect(self):
         address = (self.home / "url").read_text().strip()
@@ -255,7 +254,7 @@ class Virtax:
         self.save()
         return name
 
-    @needs_space(2)
+    @needs_space(GUEST_GIB)
     async def start(self, *, variant=None):
         if self.restore_only:
             raise RuntimeError("This session can only review saved runs.")
@@ -332,7 +331,7 @@ class Virtax:
     async def screen(self, vm):
         return await self.renderer(vm, b"P")
 
-    @needs_space(3)
+    @needs_space(POINT_GIB)
     async def capture(self, vm):
         info = json.loads(await self.renderer(vm, b"I"))
         if not info["checkpointable"]:
@@ -348,7 +347,7 @@ class Virtax:
             await self.retired.abandon(point, checkpoint=True)
             raise
 
-    @needs_space(2)
+    @needs_space(GUEST_GIB)
     async def restore(self, point: Point):
         if point.name not in self.points:
             raise ValueError("Unknown restore point")
@@ -403,7 +402,7 @@ class Virtax:
                 await asyncio.to_thread(os.fsync, f.fileno())
             return digest.hexdigest()
 
-    @needs_space(3)
+    @needs_space(POINT_GIB)
     async def load_archive(self, path):
         name = self.reserve("p")
         try:

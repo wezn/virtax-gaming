@@ -29,7 +29,8 @@ from .game import ASSETS, BUILD, ROOT
 from .http import Gateway
 from .preview import Preview
 from .room import Studio
-from .storage import LOCAL, directory, regular
+from .sizing import POINT_GIB, RoomBudget
+from .storage import GIB, LOCAL, directory, gib_setting, regular
 from .virtax import HOME, OWNERS, Virtax
 
 CALLER = Path(os.environ.get("PTM_CALLER_DIR", os.getcwd()))
@@ -74,7 +75,8 @@ def monitoring_key(path):
     return key
 
 
-async def doctor():
+async def doctor(seats=3, *, recovering=False):
+    Limits(seats=seats)
     check_build()
     print("Native game and patch present")
     print("Mesa archive", verify_stage())
@@ -89,7 +91,21 @@ async def doctor():
         node = inv["node"]
         print(node["arch"], node["kernel"], "VirGL and display enabled")
         print(len(inv["machines"]), "existing machines")
-        print("Available disk space", shutil.disk_usage(HOME).free // (2**30), "GiB")
+        available = node["available_kib"] * 1024
+        free = shutil.disk_usage(HOME).free
+        budget = RoomBudget(
+            seats, gib_setting("PTM_RESERVE_GIB", 4), source=True, captures=0 if recovering else 2
+        )
+        print(f"Available now · {available / GIB:.1f} GiB memory · {free / GIB:.1f} GiB disk")
+        phase = "Recovery" if recovering else "New room"
+        print(
+            f"{phase} budget for {seats} seats · {budget.memory // GIB} GiB memory · "
+            f"{budget.disk // GIB} GiB disk including the reserve"
+        )
+        print(f"Estimated seat capacity now · {budget.capacity(available, free)}")
+        budget.check(available, free)
+        if free < budget.disk + POINT_GIB * GIB:
+            print(f"Allow another {POINT_GIB} GiB of working space per submitted game.")
         print("This check does not boot a VM. Use ./ptm prove for an end-to-end run.")
     finally:
         await v.client.close()
@@ -213,7 +229,7 @@ async def service(args, saved=None):
                 sock.bind(("127.0.0.1", listen_port))
                 sock.listen()
         if not preview:
-            await doctor()
+            await doctor(limits.seats, recovering=bool(snapshot))
         if snapshot:
             await snapshot.check_game(bundle)
             if snapshot.meta["home"] != str(HOME):
@@ -414,7 +430,7 @@ async def run(args):
         return
     directory(LOCAL)
     if args.mode == "doctor":
-        await doctor()
+        await doctor(args.seats)
     elif args.mode == "recoveries":
         recovery.listing(OWNERS)
     elif args.mode == "discard-session":
@@ -550,6 +566,10 @@ def main():
             sub.add_argument("id")
         if name == "export-results":
             sub.add_argument("out", type=user_path, help="New .zip file")
+        if name == "doctor":
+            sub.add_argument(
+                "--seats", type=int, default=3, help="Check resources for this many seats (1-8)"
+            )
         if name == "check-viewer":
             sub.add_argument(
                 "--require-https", action="store_true", help="Reject loopback-only configuration"

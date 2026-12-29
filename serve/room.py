@@ -20,6 +20,7 @@ from .admission import Admission, Limits, Refused, Window, new_key, secret_equal
 from .delivery import Receipts
 from .game import Frame, Game, Point, milliseconds, power_ok
 from .operations import Operations
+from .sizing import InsufficientCapacity
 from .storage import InUse
 
 log = logging.getLogger(__name__)
@@ -987,7 +988,7 @@ class Studio:
                 use_view=sources.available(self),
                 archived=self.archived,
                 recoverable=self.journal is not None,
-                warning=self.ops.reason if self.stage == "ready" else "",
+                warning=(self.ops.reason or self.ops.sizing_warning) if self.stage == "ready" else "",
             )
             if self.source and self.source.state:
                 s = self.source
@@ -1058,6 +1059,9 @@ class Studio:
         self.notify()
         try:
             await self.room.prepare()
+        except InsufficientCapacity as exc:
+            await self.end()
+            raise Refused(str(exc), 503) from exc
         except BaseException:
             await self.end()
             raise

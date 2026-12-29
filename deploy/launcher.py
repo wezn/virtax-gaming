@@ -176,6 +176,11 @@ def invoke(root, release, args):
         raise ValueError("Use ptm start with studio.toml in an installed release")
     else:
         flags = list(args)
+        if cmd == "prove":
+            # The release tree is immutable. Proof output must survive upgrades.
+            flags[1:1] = ["--out", str(state / "proof")]
+        if cmd == "doctor":
+            flags[1:1] = ["--seats", str(cfg["seats"])]
         if cmd in PORT_MODES and not any(t == "--port" or t.startswith("--port=") for t in tail):
             flags.extend(("--port", str(cfg["port"])))
     return [str(release / ".venv/bin/python"), "-m", "serve", *flags], env

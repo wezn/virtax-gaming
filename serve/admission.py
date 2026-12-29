@@ -8,6 +8,7 @@ from collections import deque
 from dataclasses import dataclass, field
 
 SLOTS = 3
+MAX_SEATS = 8
 MAX_QUEUE = 12
 VIEW_SECONDS = 8 * 60
 MAX_PASSES = 24
@@ -44,7 +45,7 @@ class Limits:
 
     def __post_init__(self):
         for name, value, low, high in (
-            ("seats", self.seats, 1, 8),
+            ("seats", self.seats, 1, MAX_SEATS),
             ("queue", self.queue, 0, 64),
             ("turn length in seconds", self.turn, 60, 1800),
             ("players per IP", self.per_ip, 0, 72),

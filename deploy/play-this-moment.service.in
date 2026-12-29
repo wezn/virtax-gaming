@@ -7,8 +7,8 @@ StartLimitBurst=4
 [Service]
 Type=notify
 WorkingDirectory=@ROOT@
-ExecStartPre=@ROOT@/ptm preflight
 ExecStartPre=@ROOT@/ptm clean
+ExecStartPre=@ROOT@/ptm preflight
 ExecStart=@ROOT@/ptm start
 Restart=on-failure
 RestartSec=5s

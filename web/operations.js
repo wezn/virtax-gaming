@@ -51,6 +51,7 @@ export function healthPanel(status) {
   if (status.worker_memory_available_bytes != null)
     rows.push(['Available memory', gib(status.worker_memory_available_bytes)])
   if (status.worker_disk_free_bytes != null) rows.push(['Free disk', gib(status.worker_disk_free_bytes)])
+  if (status.new_room_seats != null) rows.push(['Estimated seat capacity', String(status.new_room_seats)])
   const events = status.events
     .slice(0, 6)
     .map(
@@ -62,6 +63,7 @@ export function healthPanel(status) {
     'Studio health',
     `<div class="healthPanel">
       <strong class="line ${status.ready ? 'positive' : 'attention'}">${i(status.ready ? 'check' : 'info', 18)}${e(status.reason || 'Ready to play')}</strong>
+      ${status.sizing_warning ? `<p class="attention">${e(status.sizing_warning)}. Free memory or disk before sharing.</p>` : ''}
       <dl>${rows.map(([key, value]) => `<div><dt>${key}</dt><dd>${e(value)}</dd></div>`).join('')}</dl>
       ${events ? `<h3>Recent activity</h3><ul>${events}</ul>` : ''}
     </div>`,

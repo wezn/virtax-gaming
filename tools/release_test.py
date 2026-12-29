@@ -173,7 +173,9 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
     ensure(run(cli, "version") == second, "Help or invalid argument changed the release")
     run(cli, "rollback")
     ensure(run(cli, "version") == first, "Rollback inactive")
-    run(cli, "preflight")
+    preflight = run(cli, "preflight")
+    if hardware:
+        ensure("New room budget for 2 seats" in preflight, "Preflight ignored the configured capacity")
     run(cli, "clean")
     ensure(
         canary.read_text() == "preserved"
@@ -327,6 +329,14 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
                 proc.terminate()
                 proc.wait(timeout=240)
             run(cli, "clean")
+    if hardware:
+        run(cli, "prove", timeout=600)
+        proof = json.loads((state / "proof/proof.json").read_bytes())
+        ensure(
+            not any(proof["remaining"].values()) and run(cli, "version") == first,
+            "Installed proof changed release files or leaked a worker resource",
+        )
+        result["proof_verified"] = True
     ensure(not list((state / "workers").glob("ptm-*")), "Leftover resources in rehearsal state")
     ensure(not list(state.glob("studio-*.key")), "Leftover studio secret")
     result["clean_shutdown"] = True

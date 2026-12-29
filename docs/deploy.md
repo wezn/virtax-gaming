@@ -77,7 +77,9 @@ systemctl --user start play-this-moment.service
 "$APP/ptm" health
 ```
 
-The [service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) preflights configuration, reconciles abandoned resources, waits for the initial capture and worker probe, then signals readiness. The watchdog checks event-loop responsiveness. Use [readiness and private metrics](operations.md) to monitor actual game availability. Inspect `journalctl --user -u play-this-moment.service` for failures. Repeated failures are limited to four starts per five minutes. Correct the cause before resetting a failed unit.
+The [service](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html) reconciles abandoned resources before checking configuration and the [budget for the chosen seat count](setup.md#launch-on-virtax). It waits for the initial capture and worker probe, then signals readiness. The watchdog checks event-loop responsiveness. Use [readiness and private metrics](operations.md) to monitor actual game availability. Inspect `journalctl --user -u play-this-moment.service` for failures. Repeated failures are limited to four starts per five minutes. Correct the cause before resetting a failed unit.
+
+To check the hardware separately while the studio is stopped, run `"$APP/ptm" doctor` and `"$APP/ptm" prove`. The proof exercises the included Neon Quay game and writes its screenshots, portable test and checksums to `$APP/state/proof`. Use `--out DIRECTORY` to keep a separate copy. Keep generated files outside the installed release tree.
 
 Use `systemctl --user stop play-this-moment.service` for maintenance. With recovery enabled, SIGTERM preserves the original shared moment and submitted games. Recovery uses the same worker, port and game bytes. The next launch mints fresh links and reopens with new arrivals paused and passes required. Players' unsubmitted progress and positions in line are lost. Ending a room in the studio or using `ptm stop` intentionally clears its protection. See [protected rooms](setup.md#protect-a-room-during-an-interruption).
 

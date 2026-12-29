@@ -36,6 +36,8 @@ scrape_configs:
 
 Watch `ptm_ready`, `ptm_worker_probe_age_seconds`, `ptm_worker_disk_free_bytes`, `ptm_offline`, `ptm_waiting` and `ptm_returns`. Use `ptm_admissions_total` to separate new, resumed and refused arrivals. `ptm_action_seconds` measures HTTP actions including the time spent waiting for the worker. Repeated delivery requests count as separate requests even when the game acts once. Frame counters measure JPEG payload sent into the socket. They do not measure browser decode or end-to-end delivery.
 
+While no room is open, `ptm_new_room_seats` estimates how many player copies the current GPU worker can prepare, up to eight. It accounts for the shared capture and reserves. The estimate is unavailable during a room, in saved review, on a stale probe and in software mode. A low estimate appears as a private warning. Current games stay available. See [host sizing](setup.md#launch-on-virtax) for the startup calculation.
+
 ## Check the viewer site
 
 Run `./ptm check-viewer --require-https` on the studio host after startup and before sharing a link. For a rehearsal with a separate loopback viewer port, omit `--require-https`. For a private certificate authority, pass its trusted CA bundle with `--ca-file FILE`. The command uses the running studio's configured address. It sends no credentials or cookies to the viewer site, takes no seat and rejects redirects.
