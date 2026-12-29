@@ -91,6 +91,8 @@ Use `systemctl --user stop play-this-moment.service` for maintenance. With recov
 
 ## Invite external players
 
+Use the [stream checklist](stream.md) for a private rehearsal before sharing a lobby link with chat.
+
 Choose your dedicated HTTPS hostname, set `viewer_url` to the exact origin and configure the [Caddy site](../deploy/Caddyfile) as described in [Remote viewers](setup.md#4-invite-remote-viewers). Forward only `viewer_port`. Configure ingress traffic limits, TLS, DNS and logging on your perimeter. For a direct connection through this proxy, set `max_per_ip` if you need it. Keep the worker API, studio, metrics, SSH and OBS controls private.
 
 Before posting a link, check `/ready` from the external network. Verify that `/studio`, `/wall`, `/api/ops` and `/metrics` return 404 on that origin. Claim a test pass through the actual platform, try an input, reload and submit a note. Confirm the creator can take over and the broadcast hides the note. Close that room and generate new links for the stream.

@@ -2,7 +2,9 @@
 
 ## Project work
 
-Play This Moment’s application, games, art, controls and game kit are built in this repository. [Neon Quay’s atlas](../game/art.py) is drawn at build time with Pillow. The native game renders the [harbor](../game/quay.frag) and [tide](../game/tide.frag) with OpenGL. [Startrail](../examples/startrail/) renders its board with its own shader. The [walkthrough](demo.mp4) uses browser footage of these games, captions and diagrams assembled by the [recording](../tools/capture.py) and [editing](../tools/film.py) tools. It is silent.
+Play This Moment includes the application, games, art, controls and [native game kit](../sdk/README.md). In the source checkout, `game/art.py` draws Neon Quay’s atlas with Pillow. The game renders its harbor and tide with OpenGL. [Startrail](../examples/startrail/game.c) draws the board with [its own shader](../examples/startrail/board.frag). Both games use zlib to check which frame has reached the virtual monitor.
+
+The silent walkthrough in the source checkout uses browser footage of these games, captions and diagrams assembled by `tools/capture.py` and `tools/film.py`. The video and production tools stay in the checkout so the runtime package remains small.
 
 ## Virtualization and system software
 

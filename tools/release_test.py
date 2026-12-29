@@ -105,6 +105,19 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
         )
         archive.extractall(path, filter="data")
     source = path / "play-this-moment"
+    ensure((source / "docs/stream.md").is_file(), "Stream checklist missing from release")
+    local_links = 0
+    for document in source.rglob("*.md"):
+        for link in re.findall(r"\]\(([^ )]+)\)", document.read_text()):
+            url = urlsplit(link)
+            if url.scheme or url.netloc or not url.path:
+                continue
+            target = (document.parent / url.path).resolve()
+            ensure(
+                target.is_relative_to(source) and target.is_file(),
+                f"Broken offline link in {document.name}: {link}",
+            )
+            local_links += 1
     port, viewer = port_pair()
     config = path / "config.toml"
     settings = (source / "deploy/studio.toml").read_text()
@@ -195,6 +208,7 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
         "sha256": checksum,
         "bytes": len(raw),
         "repeatable": True,
+        "offline_document_links": local_links,
         "corrupt_upgrade_refused": True,
         "bad_profile_refused": True,
         "rollback": True,
