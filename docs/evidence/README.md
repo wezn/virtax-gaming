@@ -34,7 +34,7 @@ The [named starts rehearsal](stream/starts.json) kept three GPU snapshots of two
 
 The [expired room restart drill](stream/final-save.json) kept results storage locked, waited for the timer to expire, then killed only the disposable studio. Recovery brought up the private studio in 2.13 seconds without allocating viewer seats. Old links could not enter. A normal stop was refused, so the operator suspended the protected room. On reopening with storage available, one verified batch contained the submitted note, matching frame hash and replay verdict. The test left no worker resources.
 
-The [browser checks](stream/browsers.json) cover 38 views in each of Chromium, Firefox and WebKit with axe enabled. They found no browser exceptions or automated accessibility violations in the tested views. This run used software rendering on Linux. Manual assistive technology checks and real phones on an external network remain separate checks.
+The [browser checks](stream/browsers.json) cover 44 views in each of Chromium, Firefox and WebKit with axe enabled. These include keeping a waiting link across restarts, sharing directly to the lobby and checking the stream connection. They found no browser exceptions or automated accessibility violations in the tested views. This run used software rendering on Linux. Manual assistive technology checks and real phones on an external network remain separate checks.
 
 ## Neon Quay at tick 58
 
