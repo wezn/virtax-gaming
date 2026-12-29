@@ -31,12 +31,127 @@ def save_request(room):
     return {"op": "save-results", "room": room.access.id, "reports": list(reversed(room.reports))}
 
 
+def collect_request(room):
+    return save_request(room) | {"op": "collect-results"}
+
+
 async def send(s, power, note):
     room = s.room
     p = room.admit(room.invite, None)
     await s.command(p.ticket, {"op": "dash", "power": power})
     await s.command(p.ticket, {"op": "report", "note": note})
     return p
+
+
+async def test_save_and_clear_a_full_inbox_allows_the_next_return(studio, room):
+    for n in range(6):
+        player = await send(studio, 80, f"Run {n}")
+        await studio.command(player.ticket, {"op": "leave"})
+    next_player = room.admit(room.invite, None)
+    await studio.command(next_player.ticket, {"op": "dash", "power": 85})
+    assert room.view(next_player)["returns_full"]
+    with reject(409):
+        await studio.command(next_player.ticket, {"op": "report"})
+    request = collect_request(room)
+    before = set(studio.engine.points)
+    with reject(400):
+        await studio.command(next_player.ticket, request)
+    saved = await studio.command(studio.secret, request)
+    assert saved["cleared"] == 6 and room.active and not room.reports
+    assert len(before - studio.engine.points) == 6
+    data = results.read(saved["id"])["data"]
+    assert [item["note"] for item in data["reports"]] == [f"Run {n}" for n in range(6)]
+    assert not room.view(next_player)["returns_full"]
+    await studio.command(next_player.ticket, {"op": "report", "note": "new batch"})
+    assert list(room.reports) == [next_player.reported]
+    with reject(409):
+        await studio.command(studio.secret, request)
+    assert studio.find(next_player.reported).note == "new batch"
+
+
+async def test_failed_result_or_journal_write_preserves_playable_returns(studio, room, monkeypatch):
+    player = await send(studio, 85, "Keep this playable")
+    report = studio.find(player.reported)
+    request = collect_request(room)
+
+    class Journal:
+        async def write(self, r, entries):
+            assert not entries
+            assert report.id in r.reports and len(results.catalogue()["sets"]) == 1
+            raise OSError("No space")
+
+    def fail(*args):
+        raise OSError("Unable to confirm local save")
+
+    with monkeypatch.context() as m:
+        m.setattr(results, "read", fail)
+        with reject(503):
+            await studio.command(studio.secret, request)
+    assert studio.find(report.id) is report
+    with monkeypatch.context() as m:
+        m.setattr(studio, "journal", Journal())
+        with reject(503):
+            await studio.command(studio.secret, request)
+    await studio.command(studio.secret, {"op": "take", "id": report.id})
+    assert studio.inspection.frame == report.point.first
+    with reject(409):
+        await studio.command(studio.secret, request)
+    await studio.command(studio.secret, {"op": "back"})
+    saved = await studio.command(studio.secret, request)
+    assert results.read(saved["id"])["data"]["reports"][0]["id"] == report.id
+    assert not room.reports and len(results.catalogue()["sets"]) == 1
+
+
+async def test_new_report_waits_for_batch_commit_and_survives_recovery(studio, room, monkeypatch):
+    first = await send(studio, 85, "First")
+    second = room.admit(room.invite, None)
+    await studio.command(second.ticket, {"op": "dash", "power": 60})
+    entered, resume, captured = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    commits = []
+    original = studio.engine.capture
+
+    async def capture(name):
+        point = await original(name)
+        captured.set()
+        return point
+
+    class Journal:
+        async def write(self, r, entries):
+            commits.append([report.id for report in entries])
+            if not entries:
+                entered.set()
+                await resume.wait()
+
+    with monkeypatch.context() as m:
+        m.setattr(studio, "journal", Journal())
+        m.setattr(studio.engine, "capture", capture)
+        batch = asyncio.create_task(studio.command(studio.secret, collect_request(room)))
+        await asyncio.wait_for(entered.wait(), 5)
+        incoming = asyncio.create_task(studio.command(second.ticket, {"op": "report", "note": "Second"}))
+        await asyncio.wait_for(captured.wait(), 5)
+        assert room.pending == 1 and not incoming.done()
+        resume.set()
+        saved, _ = await asyncio.gather(batch, incoming)
+    assert commits == [[], [second.reported]] and list(room.reports) == [second.reported]
+    assert results.read(saved["id"])["data"]["reports"][0]["id"] == first.reported
+    assert studio.find(second.reported).note == "Second"
+
+
+async def test_failed_checkpoint_cleanup_after_collection_is_retried(studio, room, monkeypatch):
+    p = await send(studio, 70, "A record")
+    name = studio.find(p.reported).point.name
+
+    async def fail(_):
+        raise ConnectionError("Transient worker failure")
+
+    with monkeypatch.context() as m:
+        m.setattr(studio.engine, "discard", fail)
+        saved = await studio.command(studio.secret, collect_request(room))
+    assert not room.reports and results.read(saved["id"])["data"]["reports"][0]["id"] == p.reported
+    assert studio.engine.retired.pending == {name: True}
+    studio.engine.retired.retry_at = 0
+    await studio.engine.retired.retry()
+    assert not studio.engine.retired.pending and name not in studio.engine.points
 
 
 async def test_collections_are_private_and_deduplicate_only_the_executable_test(studio, room, tmp_path):

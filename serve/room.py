@@ -535,6 +535,40 @@ class Room:
         finally:
             self.pending -= 1
 
+    async def collect(self, body):
+        """Persist the exact set the operator confirmed before releasing its playable copies."""
+        if self.studio.focus or self.studio.inspection:
+            raise Refused("Close the current review before clearing returns.")
+        async with self.return_lock:
+            data = results.capture(self, body)
+            batch = list(self.reports.values())
+            try:
+                key = await asyncio.to_thread(results.save, data)
+                stored = await asyncio.to_thread(results.read, key)
+                if stored["data"] != data:
+                    raise ValueError("Saved results changed before confirmation")
+            except (OSError, ValueError) as exc:
+                raise Refused(
+                    "Could not verify saved results. The returns have not been cleared.", 503
+                ) from exc
+            if not self.active:
+                raise Refused("Results saved. The room has closed.", 410)
+            if self.studio.journal:
+                try:
+                    await self.studio.journal.write(self, ())
+                except (OSError, ValueError) as exc:
+                    raise Refused(
+                        "Results saved. Check recovery storage before clearing returns.", 503
+                    ) from exc
+            # A submission can capture while we write. Its final publication
+            # waits for this lock, so it will be part of the next batch.
+            self.reports.clear()
+            self.notify()
+        await asyncio.gather(
+            *(self.engine.retired.abandon(report.point.name, checkpoint=True) for report in batch)
+        )
+        return {"id": key, "cleared": len(batch)}
+
     async def dismiss(self, report):
         # Remove the reference before discarding the checkpoint. Recovery
         # can safely ignore an extra point, never a missing one.
@@ -1209,6 +1243,10 @@ class Studio:
                 await games.switch(self, body)
             elif op in ("use-view", "use-save", "undo-source"):
                 await sources.apply(self, body)
+            elif op == "collect-results":
+                if not self.room:
+                    raise Refused("Choose a live playtest first.")
+                return await self.room.collect(body)
             elif op == "save-results":
                 data = results.capture(self.room, body)
                 try:

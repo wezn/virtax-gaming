@@ -19,7 +19,7 @@ STALE_SECONDS = 30
 ACTION_NAMES = frozenset(
     "dash pulse retry report move jump share end reset take back present control test dismiss keep "
     "access card extend release recover remove-waiter leave lobby open-save close-save verify-save classify "
-    "forget-save save-results forget-results use-save use-view undo-source switch-game".split()
+    "forget-save save-results collect-results forget-results use-save use-view undo-source switch-game".split()
 )
 
 
@@ -176,6 +176,7 @@ class Operations:
             "close-save",
             "forget-save",
             "save-results",
+            "collect-results",
             "forget-results",
             "use-view",
             "use-save",

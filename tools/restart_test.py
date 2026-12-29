@@ -138,9 +138,14 @@ async def test_restart(out):
                 old_owner, old_wall = auth, state["wall_key"]
                 invitation = state["room"]["invite"]
                 players = [(await call("join", invitation, {}, guest=True))["ticket"] for _ in range(3)]
+                ensure((await call("state", auth))["room"]["queued"] == 1, "Missing waiting player")
                 await asyncio.gather(submit(players[0], 2), submit(players[1], 3))
                 before = (await call("state", auth))["room"]
-                ensure(len(before["reports"]) == 2 and before["queued"] == 1, "Setup incomplete")
+                ensure(len(before["reports"]) == 2 and before["joined"] == 3, "Setup incomplete")
+                async with asyncio.timeout(30):
+                    while before["queued"] or any(seat["op"] for seat in before["seats"]):
+                        await asyncio.sleep(0.1)
+                        before = (await call("state", auth))["room"]
                 marker = recovery.for_port(owners, port)
                 prefix = marker.prefix
                 results["returns_before_crash"] = len(before["reports"])
@@ -187,6 +192,28 @@ async def test_restart(out):
                 key = urlsplit(await cli("pass", "--port", str(port))).fragment
                 p = await call("join", key, {}, guest=True)
                 ensure(p["name"] == "Sol", "Reused prior player identity")
+                batch = await act(
+                    "collect-results", room=restored["access"]["id"], reports=[restored["reports"][0]["id"]]
+                )
+                ensure(
+                    batch["cleared"] == 1
+                    and batch["id"] in await cli("results")
+                    and not recovery.for_port(owners, port).meta["reports"],
+                    "Batch was not committed before releasing the returned point",
+                )
+                await submit(p["ticket"], 4)
+                later = (await call("state", auth))["room"]
+                ensure(
+                    len(later["reports"]) == 1 and later["reports"][0]["author"] == "Sol",
+                    "New batch did not accept another player",
+                )
+                proc.kill()
+                await proc.wait()
+                await cli("clean")
+                await inventory(0, 3, 1)
+                await recover_session(log, later)
+                ensure(batch["id"] in await cli("results"), "Crash lost the saved batch")
+                await cli("forget-results", batch["id"])
                 await act("end")
                 ensure(not marker.path.exists(), "Ended room still protected")
                 await cli("stop", "--port", str(port))
@@ -197,10 +224,12 @@ async def test_restart(out):
                     rotated=True,
                     suspended=True,
                     after_dismissal=1,
+                    batch_survived_restart=True,
+                    next_return_recovered=True,
                     remaining_resources=0,
                 )
                 save(out / "recovery.json", results)
-                print("Suspension, dismissal, resume, new player and complete cleanup verified.")
+                print("Suspension, dismissal, saved batch, new return, second crash and cleanup verified.")
             finally:
                 if proc and proc.returncode is None:
                     proc.terminate()

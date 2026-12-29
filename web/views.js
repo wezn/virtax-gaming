@@ -147,7 +147,7 @@ function reportList(room, busy) {
   return `<section class="panel returns">
   <div class="panelHead"><h2>${i('flag')}Returned runs</h2><span class="count">${reports.length}</span>
     <button type="button" class="textButton push" data-do="results" ${lock(busy)}>Results ${i('arrow', 14)}</button></div>
-  ${room?.returns_full ? '<p role="status" class="capacity">Full. Remove a run to let someone else send theirs. Keep any runs you want to revisit first.</p>' : ''}
+  ${room?.returns_full ? '<p role="status" class="capacity">Full. Remove a run or open Results to save and clear this batch. Keep playable copies first.</p>' : ''}
   ${
     reports.length
       ? reports

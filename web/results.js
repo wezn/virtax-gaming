@@ -26,14 +26,19 @@ export function liveResults(state) {
   if (!room?.active) return ''
   const count = room.reports.length
   const rows = room.reports.map((r) => r.id).join(',')
+  const batch = `data-room="${e(room.access.id)}" data-reports="${e(rows)}"`
   return `<section class="currentResults"><strong>Current playtest</strong>
     ${counts(room.joined, room.runs, count)}
     <p class="hint">${
       count
-        ? 'Save the current reports, challenge and private notes. To play a return later, also choose Keep run in its GPU review.'
+        ? 'Save the current reports, challenge and private notes.' +
+          (state.hardware
+            ? ' To play a return later, also choose Keep run in its review.'
+            : ' This software preview saves test data only.')
         : 'When a player sends a run, you can keep the report and inputs here.'
     }</p>
-    ${count ? cmd('save-results', room.pending ? 'Receiving a run…' : 'Save ' + n(count, 'report'), 'layers', 'primary wide', room.pending || state.busy, `data-room="${e(room.access.id)}" data-reports="${e(rows)}"`) : ''}
+    ${count ? cmd('save-results', room.pending ? 'Receiving a run…' : 'Save ' + n(count, 'report'), 'layers', 'primary wide', room.pending || state.busy, batch) : ''}
+    ${count && !state.focus ? cmd('result-collect', 'Save and clear returns…', 'flag', 'plain wide', room.pending || state.busy, batch) : ''}
     </section>`
 }
 
@@ -67,7 +72,7 @@ function list(data, state, query) {
   )
 }
 
-function detail(r, justSaved) {
+function detail(r, justSaved, cleared) {
   const test = r.runnable ? 'Test' : 'Trace'
   const description = r.runnable
     ? 'The ZIP contains one JSON test per distinct case. Run it with ./ptm suite. For a kit game, add --game and the build directory.'
@@ -84,7 +89,7 @@ function detail(r, justSaved) {
       <span class="small ${['fixed', 'reproduced'].includes(item.verification) ? 'positive' : ''}">${e(status[item.verification])}</span></article>`
   }
   return dialogHTML(
-    justSaved ? 'Results saved' : 'Playtest details',
+    cleared ? 'Results saved and returns cleared' : justSaved ? 'Results saved' : 'Playtest details',
     `<div class="resultDetail">
       <strong>${e(r.title)}</strong><p class="small">${date(r)} · ${e(r.engine)}</p>
       <p class="resultPrompt">${e(r.prompt)}</p>
@@ -124,6 +129,26 @@ export function resultsController({ getState, api, modal, dialog }) {
         if (op === 'results') query = ''
         return await show()
       }
+      if (op === 'result-collect') {
+        const { room, reports } = button.dataset
+        const count = reports.split(',').length
+        return modal(
+          dialogHTML(
+            'Save and clear returns?',
+            `<p>Save ${n(count, 'report')} with notes and inputs on this host, then clear these returns so other players can send theirs. The room stays open.</p>
+           <p class="capacity"><strong>Unsaved playable copies will be lost.</strong> ${getState().hardware ? 'To play one later, go back and choose Keep run in its review first.' : 'You cannot reopen a software preview from saved results.'}</p>`,
+            cmd('result-back', 'Back', 'back', 'plain') +
+              cmd(
+                'collect-results',
+                'Save and clear',
+                'layers',
+                'primary',
+                false,
+                `data-room="${e(room)}" data-reports="${e(reports)}"`,
+              ),
+          ),
+        )
+      }
       if (op === 'result-delete') {
         return modal(
           dialogHTML(
@@ -147,7 +172,8 @@ export function resultsController({ getState, api, modal, dialog }) {
         setTimeout(() => URL.revokeObjectURL(anchor.href), 2000)
         return
       }
-      const saved = op === 'save-results'
+      const cleared = op === 'collect-results'
+      const saved = op === 'save-results' || cleared
       const key = saved
         ? (
             await api('/api/action', {
@@ -158,7 +184,7 @@ export function resultsController({ getState, api, modal, dialog }) {
           ).id
         : id
       const record = await api('/api/results/' + key)
-      if (dialog.open) modal(detail(record, saved))
+      if (dialog.open) modal(detail(record, saved, cleared))
     } finally {
       working = false
     }

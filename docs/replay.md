@@ -38,6 +38,8 @@ Open **Results** beside **Returned runs** in the studio. Choose **Save reports**
 
 You can search saved playtests by game, challenge, build or ID after restarting. A record can outlive its live room, playable archives and the game build. It contains no guest files or memory. For an interactive review after a restart, also select **Keep run** in the GPU studio.
 
+For longer sessions, use **Results → Save and clear returns**. Check the count before confirming. This saves and verifies the selected batch, then releases those playable copies so another six returns can arrive. The room stays open. Use **Keep run** first for any GPU return you want to play again. If the reports changed before confirmation, review the current list and try again. A return submitted while the save is in progress waits for the next batch. If saving or checking the file fails, the live returns stay available.
+
 Use **Download tests** to export distinct JSON cases. If two people submit the same exact case, both reports remain visible with the same test number. Their notes, aliases, the challenge and private studio metadata stay out of the ZIP. The game state and inputs can reveal unreleased mechanics. Review before sharing. Games without the replay contract offer **Download traces** for inspection only.
 
 The following commands list result sets and export one without opening a browser. Replace `RESULT_ID` with the ID shown on your machine. Choose a new ZIP filename each time.

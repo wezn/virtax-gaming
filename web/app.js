@@ -794,7 +794,11 @@ async function act(op, button) {
     return
   }
   if (op === 'health' && studio) return modal(healthPanel(await api('/api/ops', ticket)))
-  if (studio && (op.startsWith('result-') || ['results', 'save-results', 'forget-results'].includes(op)))
+  if (
+    studio &&
+    (op.startsWith('result-') ||
+      ['results', 'save-results', 'collect-results', 'forget-results'].includes(op))
+  )
     return results.act(op, button)
   if (
     [
