@@ -1278,6 +1278,19 @@ textarea,
   padding: 0 var(--pad) var(--pad);
   justify-content: flex-end;
 }
+#connection:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  text-align: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  background: #392d22;
+  color: #ffd6ae;
+  font-weight: 700;
+}
 #toast {
   position: fixed;
   left: 50%;

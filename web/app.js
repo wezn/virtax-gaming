@@ -13,10 +13,12 @@ import {
 import { confirmAccess, roomControls } from './access.js'
 import { libraryList, libraryRows, savedDetail, forgetConfirm } from './library.js'
 import { healthPanel } from './operations.js'
+import { tab } from './tab.js'
 
 const $ = (selector) => document.querySelector(selector)
 const main = $('#main'),
   popup = $('#dialog'),
+  connection = $('#connection'),
   notice = $('#toast')
 const playing = location.pathname === '/play'
 const studio = location.pathname === '/studio'
@@ -24,8 +26,8 @@ const broadcast = location.pathname === '/wall'
 const key = playing ? 'ptm.invite' : broadcast ? 'ptm.wall' : 'ptm.creator'
 let defaultPrompt = 'I fixed the gate. Can you still dash through it?'
 let promptKey = 'ptm.prompt'
-let prompt = sessionStorage.getItem(promptKey) || defaultPrompt
-let credential = location.hash.slice(1) || sessionStorage.getItem(key)
+let prompt = tab.getItem(promptKey) || defaultPrompt
+let credential = location.hash.slice(1) || tab.getItem(key)
 let ticket,
   state,
   timer,
@@ -36,6 +38,7 @@ let ticket,
 let power = 55
 let compare = 'run'
 let finished = false
+let reconnectTimer
 let clockOffset = Date.now() - performance.now()
 const channels = new Map()
 const digits = (n) => String(n).padStart(2, '0')
@@ -48,17 +51,17 @@ $('#place').textContent = playing ? 'Playtest' : 'Studio'
 if (broadcast) document.body.classList.add('broadcast')
 if (location.hash) {
   history.replaceState(null, '', location.pathname)
-  if (playing && sessionStorage.getItem(key) !== credential) clearSeat()
-  sessionStorage.setItem(key, credential)
+  if (playing && tab.getItem(key) !== credential) clearSeat()
+  tab.setItem(key, credential)
 }
 window.addEventListener('hashchange', () => {
   if (location.hash) location.reload()
 })
 
 function clearSeat() {
-  sessionStorage.removeItem('ptm.seat')
-  sessionStorage.removeItem('ptm.draft')
-  sessionStorage.removeItem('ptm.join')
+  tab.removeItem('ptm.seat')
+  tab.removeItem('ptm.draft')
+  tab.removeItem('ptm.join')
 }
 
 function toast(text, sticky = false) {
@@ -101,13 +104,13 @@ function render(s) {
   if (s.retry) return socket.close()
   const before = state
   state = s
-  if (playing && s.room?.reported) sessionStorage.removeItem('ptm.draft')
+  if (playing && s.room?.reported) tab.removeItem('ptm.draft')
   if (playing && popup.open) updateReportForm()
   if (!before || before.game?.title !== s.game?.title || before.archived !== s.archived) {
     document.title = (s.game?.title || 'Neon Quay') + ' · Play This Moment'
     defaultPrompt = s.game?.challenge || 'I fixed the gate. Can you still dash through it?'
     promptKey = s.game ? 'ptm.prompt.' + s.game.title : 'ptm.prompt'
-    prompt = sessionStorage.getItem(promptKey) || defaultPrompt
+    prompt = tab.getItem(promptKey) || defaultPrompt
   }
   if (before?.room && !s.room && popup.open) popup.close()
   if (studio && s.room && popup.open) {
@@ -237,6 +240,12 @@ function render(s) {
 function end() {
   if (finished) return
   finished = true
+  clearTimeout(reconnectTimer)
+  main.inert = false
+  connection.hidden = true
+  $('#library').hidden = true
+  $('#hardware').replaceChildren()
+  tab.removeItem(key)
   popup.close()
   notice.hidden = true
   if (playing) clearSeat()
@@ -260,16 +269,57 @@ function end() {
   socket?.close()
 }
 
+function connectionStatus() {
+  if (!retry || finished) {
+    connection.hidden = true
+    return
+  }
+  const paused = retry > 10 || !navigator.onLine
+  const submit = $('#modal [data-do="report"]')
+  if (submit) submit.disabled = true
+  connection.innerHTML = `<span>${
+    !navigator.onLine
+      ? 'Offline. Keep this tab open to reconnect.'
+      : paused
+        ? playing
+          ? 'Connection lost. Your turn may have expired.'
+          : 'Studio connection lost.'
+        : 'Connection lost. Reconnecting…'
+  }</span>${paused ? cmd('reconnect', 'Retry connection', 'reset', 'sub') : ''}`
+  if (popup.open) popup.prepend(connection)
+  else main.before(connection)
+  connection.hidden = false
+}
+popup.addEventListener('close', connectionStatus)
+
+function retryNow() {
+  if (!retry || finished || socket?.readyState !== WebSocket.CLOSED) return
+  clearTimeout(reconnectTimer)
+  retry = 1
+  connectionStatus()
+  connect()
+}
+window.addEventListener('online', retryNow)
+window.addEventListener('offline', () => {
+  if (!finished) socket?.close()
+})
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) retryNow()
+})
+
 function connect() {
   if (finished) return
   socket = new WebSocket(
     `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/${broadcast ? 'wall' : 'live'}`,
   )
+  const current = socket
   socket.binaryType = 'arraybuffer'
-  socket.onopen = () => socket.send(ticket)
+  socket.onopen = () => current.send(ticket)
+  // A proxy can accept the socket without ever forwarding the first full frame.
+  const opening = setTimeout(() => current.close(), 12000)
   let batch = null
   socket.onmessage = (event) => {
-    if (finished) return
+    if (finished || current !== socket) return
     // Never enable controls for a new turn against the previous turn's
     // picture. If a connection drops mid-batch, discard the partial update.
     if (typeof event.data === 'string') {
@@ -288,8 +338,10 @@ function connect() {
       batch.frames.set(n, event.data.slice(1))
     }
     if (batch.waiting.size) return
+    clearTimeout(opening)
     if (retry) {
       retry = 0
+      connectionStatus()
       notice.hidden = true
       main.inert = false
     }
@@ -300,19 +352,23 @@ function connect() {
       channels.set(n, URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' })))
       if (prior) URL.revokeObjectURL(prior)
     }
+    if (!state && tab.temporary && !broadcast)
+      toast('Tab storage is blocked. Keep this page open and avoid reloading.')
     render(data)
     for (const n of frames.keys()) if (channels.has(n)) paint(n, channels.get(n))
   }
   socket.onclose = () => {
-    if (finished) return
+    clearTimeout(opening)
+    if (finished || current !== socket) return
     if (broadcast && state?.card) {
       fingerprint = ''
       main.innerHTML = blank('Reconnecting', 'Waiting for the game grid.', true)
     }
     main.inert = true
-    toast('Connection lost. Reconnecting…', true)
-    if (++retry > 10) return end()
-    setTimeout(connect, Math.min(4000, 400 * retry) + Math.random() * 350)
+    ++retry
+    connectionStatus()
+    if (retry <= 10 && navigator.onLine)
+      reconnectTimer = setTimeout(connect, Math.min(4000, 400 * retry) + Math.random() * 350)
   }
 }
 
@@ -512,19 +568,21 @@ function editor(creator) {
     ),
   )
   if (!creator) {
-    $('#message').value = sessionStorage.getItem('ptm.draft') || ''
+    $('#message').value = tab.getItem('ptm.draft') || ''
     updateReportForm()
   }
 }
 
 async function act(op, button) {
+  if (op === 'reconnect') return retryNow()
   if (op === 'help') return help()
   if (op === 'close') return popup.close()
   if (op === 'join-again') {
     clearSeat()
-    return location.reload()
+    return begin()
   }
-  if (op === 'reload') return location.reload()
+  if (op === 'reload') return begin()
+  if (retry) return
   if (!state || finished) return
   if (op === 'health' && studio) return modal(healthPanel(await api('/api/ops', ticket)))
   if (
@@ -581,7 +639,7 @@ async function act(op, button) {
   if (op === 'report-note') return editor(false)
   if (op === 'save') {
     prompt = $('#message').value.trim().replace(/\s+/g, ' ') || defaultPrompt
-    sessionStorage.setItem(promptKey, prompt)
+    tab.setItem(promptKey, prompt)
     popup.close()
     return render(state)
   }
@@ -747,7 +805,7 @@ document.addEventListener('input', (ev) => {
     search = ev.target.value
     $('#savedRows').innerHTML = libraryRows(library.runs, search)
   }
-  if (playing && ev.target.id === 'message') sessionStorage.setItem('ptm.draft', ev.target.value)
+  if (playing && ev.target.id === 'message') tab.setItem('ptm.draft', ev.target.value)
 })
 document.addEventListener('click', (ev) => {
   const button = ev.target.closest('[data-do]')
@@ -824,27 +882,31 @@ async function start() {
     return
   }
   if (playing) {
-    const resume = sessionStorage.getItem('ptm.seat')
-    const join_id = resume ? null : sessionStorage.getItem('ptm.join') || requestId()
-    if (join_id) sessionStorage.setItem('ptm.join', join_id)
+    const resume = tab.getItem('ptm.seat')
+    const join_id = resume ? null : tab.getItem('ptm.join') || requestId()
+    if (join_id) tab.setItem('ptm.join', join_id)
     const player = await api('/api/join', credential, { resume, join_id })
     ticket = player.ticket
-    sessionStorage.setItem('ptm.seat', ticket)
-    sessionStorage.removeItem('ptm.join')
+    tab.setItem('ptm.seat', ticket)
+    tab.removeItem('ptm.join')
   } else ticket = credential
   connect()
 }
-start().catch((err) => {
-  const stale = playing && err.status === 410 && sessionStorage.getItem('ptm.seat')
-  const closed = err.status === 410
-  main.innerHTML = blank(
-    closed ? 'Link expired' : err.status === 429 ? 'Room at capacity' : 'Unable to join',
-    err.message,
-    false,
-    stale
-      ? cmd('join-again', 'Try a new turn', 'reset', 'sub')
-      : closed
-        ? ''
-        : cmd('reload', 'Try again', 'reset', 'sub'),
-  )
-})
+function begin() {
+  main.innerHTML = blank('Connecting', 'Checking your link…', true)
+  return start().catch((err) => {
+    const stale = playing && err.status === 410 && tab.getItem('ptm.seat')
+    const closed = err.status === 410
+    main.innerHTML = blank(
+      closed ? 'Link expired' : err.status === 429 ? 'Room at capacity' : 'Unable to join',
+      err.message,
+      false,
+      stale
+        ? cmd('join-again', 'Try a new turn', 'reset', 'sub')
+        : closed
+          ? ''
+          : cmd('reload', 'Try again', 'reset', 'sub'),
+    )
+  })
+}
+begin()

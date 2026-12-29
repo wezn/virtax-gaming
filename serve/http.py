@@ -103,8 +103,6 @@ class Gateway:
             routes.extend(
                 [
                     web.get("/studio", self.index),
-                    web.get("/wall", self.index),
-                    web.get("/api/wall", self.live),
                     web.get("/api/case/{id}", self.case),
                     web.get("/api/library", self.catalogue),
                     web.get("/api/ops", self.summary),
@@ -113,6 +111,8 @@ class Gateway:
                     web.post("/api/suspend", self.halt),
                 ]
             )
+            if not self.studio.archived:
+                routes.extend([web.get("/wall", self.index), web.get("/api/wall", self.live)])
         for path in WEB.rglob("*"):
             if path.is_file() and path.suffix in {".js", ".woff2", ".css", ".svg", ".png", ".webp", ".jpg"}:
                 routes.append(web.get("/" + path.relative_to(WEB).as_posix(), self.asset))
@@ -256,7 +256,8 @@ class Gateway:
         data, frames = self.studio.view(p)
         if p is None:
             data["viewer_url"] = self.viewer_url
-            data["wall_key"] = self.studio.wall_key
+            if not self.studio.archived:
+                data["wall_key"] = self.studio.wall_key
         return data, frames
 
     async def state(self, req):

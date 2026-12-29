@@ -45,9 +45,13 @@ async def check(engine, out):
             drops.append(resp.status)
             await route.abort()
 
-        async def page(url, *, phone=False, drop_join=False):
+        async def page(url, *, phone=False, drop_join=False, storage=True):
             p = await browser.new_page(viewport={"width": 390, "height": 844} if phone else None)
             p.on("pageerror", lambda err: errors.append(err.name))
+            if not storage:
+                await p.add_init_script("""Object.defineProperty(window, 'sessionStorage', {
+                    get() { throw new DOMException('Unavailable', 'SecurityError') }
+                })""")
             if drop_join:
                 await p.route("**/api/join", lose_reply, times=1)
                 # Hold the opening JPEG after the state has reached the page.
@@ -171,12 +175,39 @@ async def check(engine, out):
         await click("leave", one)
         await three.wait_for_selector("#power:enabled")
         await expect(three.locator(".identity")).to_have_text("Echo")
+        await click("access")
+        await click("pause", popup)
+        await expect(popup).to_contain_text("New arrivals paused")
+        four = await page(new_link, phone=True, storage=False)
+        await expect(four.locator(".blank")).to_contain_text("paused")
+        await click("resume", popup)
+        await expect(popup).to_contain_text("Open to chat")
+        await click("close", popup)
+        await click("reload", four)
+        await expect(four.locator(".queue")).to_contain_text("#1")
+        await expect(four.locator("#toast")).to_contain_text("storage is blocked")
+        await click("leave", three)
+        await four.wait_for_selector("#power:enabled")
+        await click("dash", four)
+        await click("report-note", four)
+        await four.fill("#message", "Still here after going offline")
+        await four.context.set_offline(True)
+        await expect(four.locator("#connection")).to_contain_text("Offline")
+        await expect(four.locator('[data-do="report"]')).to_be_disabled()
+        await expect(four.locator("main")).to_have_js_property("inert", True)
+        await four.context.set_offline(False)
+        await expect(four.locator("main")).to_have_js_property("inert", False, timeout=15000)
+        await expect(four.locator("#message")).to_have_value("Still here after going offline")
+        await click("report", four)
+        await expect(four.locator(".submitted")).to_contain_text("Run sent", timeout=20000)
+        ensure(s.room.count == 4 and len(s.room.reports) == 2, "Reconnect changed players or reports")
         await click("end-confirm")
         await click("end", popup)
-        await expect(three.locator(".blank")).to_contain_text("Session closed")
+        await expect(four.locator(".blank")).to_contain_text("Thanks for playing")
+        await expect(four.locator("main")).to_have_js_property("inert", False)
         await admin.wait_for_selector('[data-do="share"]:enabled')
         ensure(not errors, f"Browser errors: {errors}")
-        print(engine.label, "· passes, revocation, pausing, queue moderation, draft and reload verified")
+        print(engine.label, "· admission, retries, draft, offline recovery and blocked storage verified")
 
 
 if __name__ == "__main__":

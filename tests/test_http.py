@@ -209,3 +209,13 @@ async def test_return_is_opt_in_and_broadcast_only_gets_selected_screens(studio,
         await studio.command(studio.secret, {"op": "back"})
         assert not studio.presenting and set(studio.wall()[1]) == {0, 1, 2, 3}
         await change(studio.secret, 409)
+
+
+async def test_private_standalone_review_has_no_broadcast(studio):
+    studio.archived = True
+    async with client(studio, private=True) as private:
+        for path in ("/wall", "/api/wall"):
+            assert (await private.get(path)).status == 404
+        response = await private.get("/api/state", headers=auth(studio.secret))
+        assert response.status == 200
+        assert "wall_key" not in await response.json()

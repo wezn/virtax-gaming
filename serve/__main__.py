@@ -213,6 +213,8 @@ async def service(args, saved=None):
             audience=audience,
             recovery_port=args.port if recover else None,
         )
+        # A standalone archive must never expose a broadcast route, even during boot.
+        s.archived = saved is not None
         stack.callback(s.finish)
         stack.push_async_callback(s.close_saved)
         if args.viewer_port:
@@ -288,6 +290,8 @@ async def remote(args):
         async with client.get(base + "/api/state", allow_redirects=False) as r:
             state = await r.json()
         if args.mode == "wall":
+            if "wall_key" not in state:
+                raise RuntimeError("Private saved reviews cannot be broadcast.")
             print(base + "/wall#" + state["wall_key"])
         elif args.mode in ("share", "pass"):
             if state["stage"] != "ready":
