@@ -1,10 +1,11 @@
 {
-  "timestamp": "2026-12-29T06:12:40.247873+00:00",
+  "timestamp": "2026-12-29T07:34:06.460004+00:00",
   "startup_ms": [
-    10625,
-    2125,
-    2128
+    11027,
+    2227,
+    2028
   ],
+  "offline_results_verified": true,
   "hardware": true,
   "expired": true,
   "recovered_after_crash": true,

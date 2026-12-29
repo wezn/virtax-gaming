@@ -1,18 +1,22 @@
 {
-  "timestamp": "2026-12-29T06:07:15.766580+00:00",
+  "timestamp": "2026-12-29T07:35:33.174143+00:00",
   "hardware": true,
-  "backup_ms": 4458,
-  "bytes": 2953495340,
-  "restore_ms": 5573,
+  "results_only_bytes": 2154,
+  "selected_report": true,
+  "selected_batch": true,
+  "backup_ms": 4250,
+  "bytes": 2880361337,
+  "selected_run_bytes": 2880359183,
+  "restore_ms": 5752,
   "dry_run": true,
   "verified": true,
   "retry_skipped": true,
   "saved_junit_identical": true,
   "matched_frames": {
-    "start": "79d320c88ee74fe52c2eb1ab278acc0a3df938566210569f18fb43058caad2c7",
-    "returned": "1c99a263d95be1c4c2fe4c900b2b342a3e215b6ceb08d77fedb34df4ccd2bd61",
-    "continued": "69d2ee5f82d6872748c7f0fa1545ae9eed692839f5867ffd586f8e8eb91272c2"
+    "start": "229dfffbbee25b02e620d75c673f3dac4e2733d83f1ef02e79295aaa83caaa2e",
+    "returned": "8f29cf2d88ed48b35faac0fa33e06811775aad75889e2ea4c4aa31e032402591",
+    "continued": "7dd32f209b9aee54627331a621a64a262313bd147258509089fccce9fb479342"
   },
   "regression_passed": true,
-  "total_ms": 80204
+  "total_ms": 92128
 }

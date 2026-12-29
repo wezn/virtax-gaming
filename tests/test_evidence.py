@@ -95,6 +95,8 @@ def test_backup_drill_verified_three_distinct_screens_and_a_fresh_boot():
     report = read("backup.json")
     assert report["hardware"] and report["verified"] and report["retry_skipped"] and report["dry_run"]
     assert report["regression_passed"] and report["saved_junit_identical"] and report["bytes"] > 0
+    assert report["selected_report"] and report["selected_batch"] and report["results_only_bytes"] > 0
+    assert report["selected_run_bytes"] + report["results_only_bytes"] == report["bytes"]
     assert set(report["matched_frames"]) == {"start", "returned", "continued"}
     assert len(set(report["matched_frames"].values())) == 3
     assert all(len(bytes.fromhex(value)) == 32 for value in report["matched_frames"].values())
@@ -150,6 +152,9 @@ def test_full_capacity_and_timed_turns():
     assert load["active"] == load["promoted"] == len(load["move_ms"]) == 8
     assert load["waiting"] == 64 and load["excess_status"] == 429
     assert load["active"] + load["waiting"] == load["revoked"] == len(load["join_ms"]) == 72
+    assert load["lobby"]["polls"] == 600 and load["lobby"]["limited_polls"] == 100
+    assert load["lobby"]["posters"] == 120 and load["lobby"]["limited_posters"] == 20
+    assert load["lobby"]["admitted"] == load["revoked"] and load["lobby"]["elapsed_ms"] > 0
     assert load["batch_sizes"] == [6, 2] and load["retried"] == 2
     handoff = read("stream/turns.json")
     assert handoff["hardware"] and handoff["clean_shutdown"] and handoff["same_start"]
@@ -213,12 +218,15 @@ def test_incomplete_saves_and_restarts_preserved_submissions():
     )
     recovery = read("stream/recovery.json")
     assert recovery["verified_returns"] == recovery["returns_before_crash"] == 2
+    assert recovery["offline_results_verified"] and recovery["rotated"] and recovery["suspended"]
+    assert recovery["batch_survived_restart"] and recovery["after_dismissal"] == 1
     assert recovery["staged_build_recovered"] and recovery["source_folder_removed"]
     assert recovery["protected_removal_blocked"] and recovery["auto_collection_preserved"]
     assert recovery["next_return_recovered"] and recovery["final_batch_verified"]
     assert recovery["remaining_resources"] == 0
     held = read("stream/final-save.json")
     assert held["hardware"] and held["expired"] and held["recovered_after_crash"]
+    assert held["offline_results_verified"]
     assert held["stale_credentials_rejected"] and held["blocked_stop"] and held["protected_suspend"]
     assert held["recovered_seats"] == held["remaining_resources"] == 0
     assert held["verified_final_batches"] == 1 and held["verified_return"]

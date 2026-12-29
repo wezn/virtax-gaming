@@ -24,7 +24,9 @@ The studio also ran two saved Startrail routes while OBS kept showing Neon Quay.
 
 In [Test history](stream/comparison.png), the creator saved a second, non-strict reference run before checking the scoring change. [The comparison](stream/comparison.json) found one new failure. Selecting the older build and reversing the comparison showed one fix. The strict run stayed out of the reference choices. After removing the original playtest and restarting the studio, the browser and CLI downloads of the strict run still matched the original JUnit file byte for byte.
 
-In a separate [eight-seat exercise](stream/load.json), 72 connections received the start frame. Eight clients moved and 64 waited. The next join received HTTP 429. Six concurrent submissions filled the inbox. After collection the other two players retried successfully. Eight waiting players took fresh seats in order and closing the room revoked all 72 tickets. In [four Chromium contexts](stream/turns.json), a connected viewer missed a ten-second offer, another passed, and the third accepted the same untouched game. A reload kept the original deadline.
+In the [eight-seat exercise](stream/load.json), capture took 1.16 seconds and preparing eight seats took another 14.77 seconds. A burst of 600 lobby polls and 120 preview requests in 53 ms triggered 100 and 20 retry responses respectively. Those requests reserved no places. All 72 subsequent lobby entries received the starting JPEG within 24 ms on loopback. That measures scripted clients receiving bytes, excluding browser rendering.
+
+Eight clients moved and 64 waited. The next join received HTTP 429. Six concurrent submissions filled the inbox. After collection the other two players retried successfully. Eight waiting players took fresh seats in order and closing the room revoked all 72 tickets. In [four Chromium contexts](stream/turns.json), a connected viewer missed a ten-second offer, another passed, and the third accepted the same untouched game. A reload kept the original deadline.
 
 Two failure drills used disposable state. A [locked results directory at expiry](stream/expiry.json) stopped the final save. The room released the seats, held the report and saved it after the lock cleared. A [staged game](stream/recovery.json) survived two forced exits and a suspension with the build’s original folder removed. The studio recovered two submissions, remembered automatic collection, kept a saved batch and recovered a subsequent submission. No resources belonging to the drill remained on the worker.
 
@@ -40,7 +42,7 @@ The [feedback search test](stream/feedback.json) populated all 256 batches with 
 
 The [named starts rehearsal](stream/starts.json) kept three GPU snapshots of two distinct positions. The first came before opening the room. The creator moved on, then saved both the shared starting position and the current game. A private backup occupied 4,285,127,261 bytes. With the original library unavailable, a new studio restored both positions, including the process identifiers and original pixels. The creator used the [private preview](stream/saved-start.png) and undo, then deleted a saved file while its restored copy was running. A new player still received the correct board. The [exercise](../../tools/starts_test.py) runs on the prepared worker with `.venv/bin/python -m tools.starts_test`. Allow enough free space for three copies of the saved games plus room resources.
 
-The [expired room restart drill](stream/final-save.json) kept results storage locked, waited for the timer to expire, then killed only the disposable studio. Recovery brought up the private studio in 2.13 seconds without allocating viewer seats. Old links could not enter. A normal stop was refused, so the operator suspended the protected room. On reopening with storage available, one verified batch contained the submitted note, matching frame hash and replay verdict. The test left no worker resources.
+The [expired room restart drill](stream/final-save.json) kept results storage locked, waited for the timer to expire, then killed only the disposable studio. Recovery brought up the private studio in 2.23 seconds without allocating viewer seats. Old links could not enter. A normal stop was refused, so the operator suspended the protected room. Both restart drills extracted feedback while the studio was stopped with no connection to the worker. Repeating the extraction left the same file and recovery record intact. When storage was available, the expired room finished with one verified batch containing the original note, frame hash and replay verdict. The drill left no worker resources.
 
 The [browser checks](stream/browsers.json) cover 49 views in each of Chromium, Firefox and WebKit with axe enabled. These include keeping a waiting link, sharing directly to the lobby and checking the stream connection. The [device check](stream/connection-check.png) covered a successful handshake, an unavailable studio, an unexpected proxy page and a failed WebSocket. There were no browser exceptions or automated accessibility violations in the tested views. This run used software rendering on Linux. Manual assistive technology checks and real phones on an external network remain separate checks.
 
@@ -123,6 +125,8 @@ From a [prepared GPU checkout](../setup.md#2-prepare-the-real-worker), run the f
 .venv/bin/python -m tools.collection_test --hardware --expiry
 .venv/bin/python -m tools.results_test --hardware --kit
 .venv/bin/python -m tools.restart_test
+.venv/bin/python -m tools.restart_test --expiry
+.venv/bin/python -m tools.backup_test --hardware
 .venv/bin/python -m tools.suite_test
 .venv/bin/python -m tools.feedback_test
 ```
@@ -154,7 +158,9 @@ The studio had 23 file descriptors at every post-round sample and its resident m
 
 ## Restoring a saved Startrail game
 
-The [GB10 recovery drill](backup.json) copied and verified 2,953,495,340 bytes in 4.46 seconds on local storage. With the original directory unavailable, the operator checked the backup, ran a dry run and restored it into empty storage in 5.57 seconds for the restore command alone. A second restore skipped every file. The original shared screen, the submitted game and its next move all matched after importing the pair. JUnit from the restored test report matched the original bytes. An exported regression from the restored results passed in a fresh guest. [Repeat the drill](../backup.md#rehearse-on-a-disposable-studio) on the same worker type.
+The [GB10 recovery drill](backup.json) copied and verified 2,880,361,337 bytes in 4.25 seconds on local storage. The saved game accounted for 2,880,359,183 bytes. A results-only backup of the batch and test report contained 2,154 bytes of data. The operator verified its checksum, restored just the test report, compared the exported JUnit bytes and then added the selected feedback batch.
+
+With the original directory unavailable, the operator checked the full backup, ran a dry run and restored it into empty storage. The restore command took 5.75 seconds. A second restore skipped every file. The original shared screen, the submitted game and its next move all matched after importing the pair. An exported regression from the restored results passed in a fresh guest. [Repeat the drill](../backup.md#rehearse-on-a-disposable-studio) on the same worker type.
 
 ## Starting a second round from a takeover
 

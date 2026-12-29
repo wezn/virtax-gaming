@@ -1,12 +1,13 @@
 {
-  "timestamp": "2026-12-29T05:11:13.636028+00:00",
+  "timestamp": "2026-12-29T07:32:42.866518+00:00",
   "startup_ms": [
-    14161,
-    5776,
-    5773,
-    5369
+    10615,
+    5980,
+    5672,
+    7088
   ],
   "returns_before_crash": 2,
+  "offline_results_verified": true,
   "verified_returns": 2,
   "rotated": true,
   "suspended": true,
