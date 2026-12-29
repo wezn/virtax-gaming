@@ -325,6 +325,7 @@ class Gateway:
         # since the middleware checked, before this command became pending.
         if self.ops.draining:
             raise Refused("The studio is shutting down.", 503)
+        self.auth(token)
         key = request_key(req.headers.get("Idempotency-Key"))
         receipts = (p or self.studio).receipts
         start = time.monotonic()
@@ -414,6 +415,8 @@ class Gateway:
     async def rekey(self, req):
         token = bearer(req)
         data = await payload(req)
+        if self.ops.draining:
+            raise Refused("The studio is shutting down.", 503)
         if self.auth(token) is not None or not self.publish_key:
             raise Refused("Local creator access required.", 403)
         self.studio.rekey(data.get("scope"), self.publish_key)
@@ -529,15 +532,10 @@ class Gateway:
         if self.auth(token) is not None or self.stop is None:
             raise Refused("Creator access required.", 403)
         room = self.studio.room
-        if (room and room.pending) or self.studio.busy in (
-            "share",
-            "end",
-            "keep",
-            "save-results",
-            "collect-results",
-            "auto-results",
-            "dismiss",
-        ):
+        review = self.studio.saved_session
+        # Includes in-progress game swaps, archive writes, test suites and
+        # operations in a private saved review. New commands inherit this guard.
+        if (room and room.pending) or self.studio.busy or (review and review.busy):
             raise Refused("Wait for the current playtest operation to finish before shutting down.")
         if req.path == "/api/suspend":
             if not self.studio.journal or not room or not (room.active or room.collection.final_recorded):
@@ -616,7 +614,7 @@ class Gateway:
                 return ws
             # The ticket is only in this opening message, never in logs or query strings.
             msg = await ws.receive(timeout=6)
-            if msg.type != WSMsgType.TEXT:
+            if self.ops.draining or msg.type != WSMsgType.TEXT:
                 return ws
             ticket = msg.data
             wall = req.path == "/api/wall"

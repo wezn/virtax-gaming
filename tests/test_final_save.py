@@ -3,8 +3,10 @@
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
+from aiohttp import WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
 from test_collection import finish, setting
 from test_http import auth, client
@@ -168,6 +170,27 @@ async def test_shutdown_waits_for_inflight_feedback_in_manual_mode(protected, mo
         assert snap.meta["reports"][0]["note"] == "Still writing" and not snap.final
 
 
+async def test_stop_and_suspend_guard_all_creator_and_saved_review_writes(protected):
+    studio = protected
+    stop = asyncio.Event()
+    gate = Gateway(studio, origins=set(), stop=stop)
+    async with TestClient(TestServer(gate.app)) as web:
+        gate.origins.add(str(web.make_url("/")).rstrip("/"))
+        for op in ("save-start", "switch-game", "save-check", "run-tests", "use-save", "private-review"):
+            if op == "private-review":
+                studio.saved_session = SimpleNamespace(busy="move")
+            else:
+                studio.busy = op
+            for path in ("/api/stop", "/api/suspend"):
+                reply = await web.post(path, headers=auth(studio.secret))
+                assert reply.status == 409
+            assert not studio.ops.draining and not studio.discard_on_exit and not stop.is_set()
+            studio.busy = ""
+            studio.saved_session = None
+        assert (await web.post("/api/suspend", headers=auth(studio.secret))).status == 200
+        await asyncio.wait_for(stop.wait(), 2)
+
+
 async def test_request_still_reading_when_shutdown_starts_cannot_join_or_mutate(protected, monkeypatch):
     studio = protected
     room = studio.room
@@ -176,22 +199,30 @@ async def test_request_still_reading_when_shutdown_starts_cannot_join_or_mutate(
     resume = asyncio.Event()
     stop = asyncio.Event()
     gate = Gateway(studio, origins=set(), stop=stop)
+    keys = []
+    gate.publish_key = keys.append
+    await studio.command(studio.secret, {"op": "lobby", "action": "open"})
     reads = 0
 
     async def slow(req):
         nonlocal reads
         reads += 1
-        if reads == 2:
+        if reads == 4:
             waiting.set()
         await resume.wait()
+        if req.path == "/api/rekey":
+            return {"scope": "all"}
         return {"op": "dash", "power": 85}
 
     monkeypatch.setattr("serve.http.payload", slow)
     async with TestClient(TestServer(gate.app)) as web:
         gate.origins.add(str(web.make_url("/")).rstrip("/"))
+        wall = await web.ws_connect("/api/wall")
         requests = [
             asyncio.create_task(web.post("/api/join", headers=auth(room.invite))),
             asyncio.create_task(web.post("/api/action", headers=auth(p.ticket))),
+            asyncio.create_task(web.post("/api/rekey", headers=auth(studio.secret))),
+            asyncio.create_task(web.post("/api/lobby/enter", headers=auth(studio.lobby.token))),
         ]
         try:
             await asyncio.wait_for(waiting.wait(), 3)
@@ -200,4 +231,7 @@ async def test_request_still_reading_when_shutdown_starts_cannot_join_or_mutate(
             resume.set()
             replies = await asyncio.gather(*requests)
         assert all(reply.status == 503 for reply in replies)
-        assert room.count == 1 and not p.attempts
+        assert room.count == 1 and not p.attempts and not keys
+        await wall.send_str(studio.wall_key)
+        assert (await wall.receive(timeout=3)).type == WSMsgType.CLOSE
+        assert not studio.ops.stream_views
