@@ -254,6 +254,24 @@ button.engine:hover {
   background: #30261e;
   border-radius: 10px;
 }
+.streamConnected [data-do='wall'] {
+  position: relative;
+  color: var(--accent);
+}
+.streamConnected [data-do='wall']::after {
+  content: '';
+  position: absolute;
+  right: 3px;
+  top: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+#streamStatus {
+  font-weight: 600;
+  margin: 16px 0 0;
+}
 .healthPanel dl {
   margin: 16px 0 0;
 }

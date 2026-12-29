@@ -37,6 +37,8 @@ scrape_configs:
 
 Watch `ptm_ready`, `ptm_worker_probe_age_seconds`, `ptm_worker_disk_free_bytes`, `ptm_offline`, `ptm_waiting` and `ptm_returns`. Use `ptm_admissions_total` to separate new, resumed and refused arrivals. `ptm_action_seconds` measures HTTP actions including the time spent waiting for the worker. Repeated delivery requests count as separate requests even when the game acts once. Frame counters measure JPEG payload sent into the socket. They do not measure browser decode or end-to-end delivery.
 
+Use `ptm_stream_views` to catch a disconnected browser source. A connection counts once the studio sends a complete display update over the current read-only link. Closing the connection or replacing that link removes it. Browser previews count too. The studio shows a dot on **Stream view**, a live count in the dialog and a warning if the last view drops during a round. Check the actual picture in OBS separately. `ptm_lobby_kept` and `ptm_recovery_enabled` show whether the pinned link and the room, respectively, are set to survive a restart.
+
 While no room is open, `ptm_new_room_seats` estimates how many player copies the current GPU worker can prepare, up to eight. It accounts for the shared capture and reserves. The estimate is unavailable during a room, in saved review, on a stale probe and in software mode. A low estimate appears as a private warning. Current games stay available. See [host sizing](setup.md#launch-on-virtax) for the startup calculation.
 
 ## Check save capacity
@@ -73,6 +75,8 @@ Exercise the browser retry with `.venv/bin/python -m tools.collection_test --har
 In **Studio health**, choose **Check viewer site**. With HTTPS configured, you can also check from the play link or lobby dialog. The button uses the host's certificate trust and the configured viewer address. It never asks for an invite. Only one check runs at a time, with up to three checks per 30 seconds from the studio UI. A local pass only verifies a rehearsal on this computer.
 
 Run `./ptm check-viewer --require-https` on the studio host after startup and before sharing a link. For a rehearsal with a separate loopback viewer port, omit `--require-https`. For a private certificate authority, pass its trusted CA bundle with `--ca-file FILE`. The command uses the running studio's configured address. It sends no credentials or cookies to the viewer site, takes no seat and rejects redirects.
+
+Once the OBS scene is open, add `--require-stream-view` to check the private display connection as well. The command rechecks studio readiness after the viewer probe, includes `stream_views` in the result and exits with status 1 if the last connection has dropped.
 
 Both checks compare a public instance ID returned by the two health probes and read readiness. They verify the player and lobby pages, their response headers and the bytes of the studio's scripts and styles. They expect private routes to return 404 and confirm the WebSocket opens and rejects an anonymous message. If a file differs, purge stale caches and disable page injection or asset rewriting on the viewer origin.
 

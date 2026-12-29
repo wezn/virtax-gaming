@@ -307,6 +307,7 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False, think_se
                     await asyncio.sleep(0.05)
             ensure(
                 health["ready"]
+                and health["stream_views"] == int(stream)
                 and not health["receipts"]
                 and not health["pending_returns"]
                 and not health["awaiting_start"]

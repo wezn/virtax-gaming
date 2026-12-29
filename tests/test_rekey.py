@@ -46,12 +46,15 @@ async def test_replace_links_revokes_live_sockets_and_preserves_private_games(st
         await rotate(wall, "all", 401)
         admin = await connect("live", owner)
         old = await connect("wall", wall)
+        assert (await admin.receive_json(timeout=3))["stream_views"] == 1
         await rotate(owner, "wall")
         assert await old.receive_json(timeout=3) == {"ended": True}
         assert studio.wall_key != wall and not published and studio.secret == owner
         assert room.invite == invite and not room.access.paused and unused["pass"] in room.access.passes
-        assert (await admin.receive_json(timeout=3))["wall_key"] == studio.wall_key
+        replaced = await admin.receive_json(timeout=3)
+        assert replaced["wall_key"] == studio.wall_key and replaced["stream_views"] == 0
         updated = await connect("wall", studio.wall_key)
+        assert (await admin.receive_json(timeout=3))["stream_views"] == 1
         await rotate(owner, "all")
         assert await updated.receive_json(timeout=3) == {"ended": True}
         assert await admin.receive_json(timeout=3) == {"ended": True}

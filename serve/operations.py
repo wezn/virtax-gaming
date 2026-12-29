@@ -48,6 +48,7 @@ class Operations:
         self.reserve = gib_setting("PTM_RESERVE_GIB", 4)
         self.capacity = None
         self.capacity_lock = asyncio.Lock()
+        self.stream_views = set()
         self.events = deque(maxlen=40)
         self.registry = CollectorRegistry()
         self.started = time.monotonic()
@@ -94,6 +95,9 @@ class Operations:
             "guests": "Guest machines owned by this studio.",
             "points": "Restore points owned by this studio.",
             "sockets": "Authenticated browser sockets.",
+            "stream_views": "Current read-only stream sockets sent at least one complete display update.",
+            "lobby_kept": "Whether the active lobby link is kept across restarts.",
+            "recovery_enabled": "Whether this studio protects the room on the worker.",
             "room_active": "One while a room is live.",
             "lobby_open": "One when a stream lobby link is active.",
             "room_listed": "One when the room is visible through the stream lobby.",
@@ -264,6 +268,9 @@ class Operations:
             "points": sum(len(v.points) for v in engines),
             "cleanup_pending": sum(len(v.retired.pending) for v in engines),
             "sockets": len(s.events),
+            "stream_views": len(self.stream_views),
+            "lobby_kept": bool(s.lobby and s.lobby_file and s.lobby_file.saved),
+            "recovery_enabled": s.journal is not None,
             "room_active": bool(r),
             "lobby_open": bool(s.lobby),
             "room_listed": bool(r and r.access.listing),

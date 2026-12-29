@@ -233,7 +233,8 @@ class Gateway:
             raise Refused("Check the viewer address and local certificate trust.", 422) from exc
         finally:
             self.checking_viewer = False
-        return web.json_response(report)
+        self.auth(token)
+        return web.json_response(report | {"stream_views": len(self.ops.stream_views)})
 
     async def metrics(self, req):
         token = bearer(req)
@@ -334,6 +335,7 @@ class Gateway:
             data["viewer_url"] = self.viewer_url
             if not self.studio.archived:
                 data["wall_key"] = self.studio.wall_key
+                data["stream_views"] = len(self.ops.stream_views)
                 data["lobby"] = lobby.creator(self.studio)
         return data, frames
 
@@ -573,6 +575,16 @@ class Gateway:
                     self.ops.frames.labels(data["role"]).inc()
                     self.ops.sent.labels(data["role"]).inc(len(frame.jpeg))
                 fingerprints = {n: f.sha for n, f in frames.items() if f}
+                # A socket is useful only after the first complete picture.
+                # Rotation can interrupt a write. Never count a retired key.
+                if (
+                    wall
+                    and changes
+                    and event not in self.ops.stream_views
+                    and secret_equal(ticket, self.studio.wall_key)
+                ):
+                    self.ops.stream_views.add(event)
+                    self.studio.notify()
 
     async def live(self, req):
         if self.pending >= self.handshake_limit or len(self.sockets) >= self.socket_limit:
@@ -639,6 +651,9 @@ class Gateway:
                 player.seen = time.monotonic()
                 self.studio.notify()
             self.studio.events.discard(event)
+            if event in self.ops.stream_views:
+                self.ops.stream_views.remove(event)
+                self.studio.notify()
             self.sockets.discard(ws)
             if ws.prepared:
                 await ws.close()

@@ -17,6 +17,12 @@ export function storageNotices(dialog, warnings) {
   }
 }
 
+export function streamStatus(count) {
+  return count
+    ? count + (count === 1 ? ' stream view connected' : ' stream views connected')
+    : 'No stream view connected'
+}
+
 const eventNames = {
   ready: 'Studio ready',
   share: 'Room opened',
@@ -110,6 +116,9 @@ export function healthPanel(status, origin) {
     ['Viewing a result', status.receipts],
     ['Unavailable seats', status.offline],
     ['Connected tabs', status.sockets],
+    ['Stream views', status.stream_views],
+    ['Room recovery', status.recovery_enabled ? 'On' : 'Off'],
+    ...(status.lobby_open ? [['Lobby link', status.lobby_kept ? 'Kept' : 'This session']] : []),
   ]
   if (status.studio_resident_bytes != null)
     rows.push(['Studio memory', Math.round(status.studio_resident_bytes / 2 ** 20) + ' MiB'])

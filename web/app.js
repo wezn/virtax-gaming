@@ -13,7 +13,7 @@ import {
 } from './views.js'
 import { confirmAccess, roomControls } from './access.js'
 import { libraryList, libraryRows, savedDetail, forgetConfirm, saveStartDialog } from './library.js'
-import { healthPanel, runViewerCheck, storageNotices, viewerCheck } from './operations.js'
+import { healthPanel, runViewerCheck, storageNotices, streamStatus, viewerCheck } from './operations.js'
 import { chooseGame, gameDetails } from './games.js'
 import { checkProgress } from './checks.js'
 import { confirmEnd, discardHeld, liveResults, resultsController } from './results.js'
@@ -154,6 +154,16 @@ function render(s) {
   if (s.retry) return socket.close()
   const before = state
   state = s
+  if (studio && s.stream_views !== before?.stream_views) {
+    main.classList.toggle('streamConnected', !!s.stream_views)
+    const status = $('#streamStatus')
+    if (status) {
+      status.textContent = streamStatus(s.stream_views)
+      status.classList.toggle('positive', !!s.stream_views)
+    }
+    if (before?.stream_views && !s.stream_views && s.room?.active && s.wall_key === before.wall_key)
+      toast('Stream view disconnected. Check your OBS source.')
+  }
   if (studio && popup.open) storageNotices(popup, s.storage_warnings)
   if (studio && popup.open && $('#modal [data-stream-link]') && before?.wall_key !== s.wall_key)
     popup.close()
@@ -283,7 +293,9 @@ function render(s) {
   // Image updates never replace the range control as someone is dragging.
   const next =
     JSON.stringify(s, (k, v) =>
-      ['frames', 'sha', 'deadline', 'expires', 'timings', 'revision'].includes(k) ? undefined : v,
+      ['frames', 'sha', 'deadline', 'expires', 'timings', 'revision', 'stream_views'].includes(k)
+        ? undefined
+        : v,
     ) +
     prompt +
     compare
@@ -997,6 +1009,8 @@ async function act(op, button) {
       dialogHTML(
         'Stream view',
         `<p data-stream-link>Use this read-only view in a browser window or an OBS Browser Source at 1920 × 1080. During a playtest it shows your source and each player’s copy.</p>
+       <p id="streamStatus" role="status" class="${state.stream_views ? 'positive' : ''}">${streamStatus(state.stream_views)}</p>
+       <p class="hint">Includes browser previews. Check the picture in OBS before going live.</p>
        ${maskedLink('Private OBS link', url)}
        <p class="hint">Keep this link private. Select Show on stream in a returned run to show the takeover and comparisons. Player notes, controls and links stay private.</p>`,
         cmd('wall-reset-confirm', 'Replace link', 'reset', 'plain') +

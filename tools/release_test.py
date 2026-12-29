@@ -327,6 +327,8 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
                 "Local viewer check failed",
             )
             run(cli, "check-viewer", "--require-https", expect=2)
+            no_wall = json.loads(run(cli, "check-viewer", "--require-stream-view", expect=1))
+            ensure(not no_wall["ready"] and no_wall["stream_views"] == 0, "Missing stream view undetected")
             run(cli, "rollback", expect=2)
             run(*install, expect=1)
             available = json.loads(run(cli, "games"))

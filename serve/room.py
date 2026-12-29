@@ -979,6 +979,7 @@ class Studio:
                 access.change({"action": "rotate", "room": access.id}, self.room.until)
                 access.paused = True
         self.wall_key = wall
+        self.ops.stream_views.clear()
         self.presenting = ""
         if self.room:
             self.room.hide_card()

@@ -228,7 +228,7 @@ function roomPanel(s, prompt) {
   </div>
   <div class="seats">${Array.from({ length: s.capacity }, (_, n) => seatRow(n + 1, r?.seats[n], live, s.busy)).join('')}</div>
   <div class="roomFoot">
-  ${r?.recovered && r.access.paused ? '<p class="resumeNotice" role="status">Recovered from the shared start. Existing links have expired. Choose Room controls to reopen.</p>' : ''}
+  ${r?.recovered && r.access.paused ? '<p class="resumeNotice" role="status">Recovered from the shared start. Previous play links have expired. Choose Room controls to reopen.</p>' : ''}
   ${
     live
       ? `<div class="line"><span>${r.queued} queued</span><em></em><span>${r.runs} ${r.runs === 1 ? 'run' : 'runs'}</span>

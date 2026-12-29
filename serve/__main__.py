@@ -485,6 +485,13 @@ async def remote(args):
             report = await viewer.check(
                 state["viewer_url"], expected, ca_file=args.ca_file, require_https=args.require_https
             )
+            if args.require_stream_view:
+                # Recheck after the network probe. A link may have rotated or
+                # disconnected while the viewer origin was being checked.
+                async with client.get(base + "/api/ops", allow_redirects=False) as r:
+                    status = await r.json()
+                count = status.get("stream_views", 0)
+                report.update(stream_views=count, ready=report["ready"] and status["ready"] and count > 0)
             print(json.dumps(report, indent=2))
             return 0 if report["ready"] else 1
         if args.mode == "wall":
@@ -902,6 +909,11 @@ def main():
         if name in ("switch-game", "unstage-game"):
             sub.add_argument("build", help="Unique build ID prefix of at least 8 hex digits")
         if name == "check-viewer":
+            sub.add_argument(
+                "--require-stream-view",
+                action="store_true",
+                help="Require a read-only stream connection with a complete display update sent",
+            )
             sub.add_argument(
                 "--require-https", action="store_true", help="Reject loopback-only configuration"
             )

@@ -221,6 +221,60 @@ async def test_private_standalone_review_has_no_broadcast(studio):
         assert "wall_key" not in await response.json()
 
 
+async def test_stream_count_waits_for_the_whole_picture_and_excludes_rotated_connections(studio, room):
+    gate = Gateway(studio, origins=set())
+    event, stalled, finish = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    event.set()
+
+    class SlowDisplay:
+        closed = False
+        images = 0
+
+        async def send_json(self, data):
+            assert "stream_views" not in data
+
+        async def send_bytes(self, image):
+            self.images += 1
+            if self.images == len(room.seats) + 1:
+                stalled.set()
+                await finish.wait()
+                self.closed = True
+
+    task = asyncio.create_task(gate.push(SlowDisplay(), studio.wall_key, event, True))
+    await asyncio.wait_for(stalled.wait(), 3)
+    assert not studio.ops.stream_views
+    studio.rekey("wall", lambda _: None)
+    finish.set()
+    await asyncio.wait_for(task, 3)
+    assert not studio.ops.stream_views and studio.ops.stats()["stream_views"] == 0
+
+
+async def test_stream_counts_are_private_and_disconnects_are_removed(studio, room):
+    guest = room.admit(room.invite, None)
+    async with client(studio, private=True) as admin:
+        async with admin.ws_connect("/api/wall") as wall:
+            data, _ = await initial(wall, studio.wall_key)
+            assert "stream_views" not in data
+            assert studio.ops.summary()["stream_views"] == 1
+            assert "ptm_stream_views 1.0" in studio.ops.prometheus().decode()
+            private = await (await admin.get("/api/state", headers=auth(studio.secret))).json()
+            player = await (await admin.get("/api/state", headers=auth(guest.ticket))).json()
+            assert private["stream_views"] == 1 and "stream_views" not in player
+            async with admin.ws_connect("/api/wall") as second:
+                await initial(second, studio.wall_key)
+                assert studio.ops.summary()["stream_views"] == 2
+        changed = asyncio.Event()
+        studio.events.add(changed)
+        try:
+            async with asyncio.timeout(3):
+                while studio.ops.stream_views:
+                    changed.clear()
+                    await changed.wait()
+        finally:
+            studio.events.discard(changed)
+        assert "ptm_stream_views 0.0" in studio.ops.prometheus().decode()
+
+
 async def test_lobby_is_opt_in_and_authority_is_separate(studio, room):
     async with client(studio) as audience, client(studio, private=True) as local:
         creator = auth(studio.secret)

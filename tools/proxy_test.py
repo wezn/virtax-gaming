@@ -63,6 +63,9 @@ def scan_card(browser, cli, owner, invite, report):
     wall.goto(cli("wall"))
     expect(wall.locator(".tile")).to_have_count(4)
     expect(wall.locator(".cardCode")).to_have_count(0)
+    check = json.loads(cli("check-viewer", "--require-https", "--require-stream-view"))
+    ensure(check["stream_views"] == 1 and check["ready"], "Live stream view was not counted")
+    report["stream_views_at_check"] = check["stream_views"]
     action(owner, "show-card")
     wall.wait_for_selector(".cardCode")
     wall.evaluate("document.fonts.ready")
