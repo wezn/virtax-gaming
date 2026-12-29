@@ -120,6 +120,8 @@ The test uses the previous installer, stages a build, returns a game, backs up r
 
 This drill targets the 0.4.0 to 0.5.0 upgrade. The older studio cannot use a 0.5.0 named start or test report. Leave those files in place and manage them after returning to the newer release. A previously saved ZIP or JUnit export stays readable separately. Complete any pending final save before switching releases.
 
+Before rolling back to 0.4.0, retire a [kept lobby](setup.md#pin-one-link-for-the-stream) with `"$APP/ptm" close-lobby` while running 0.5.0. If the service is already stopped, use `"$APP/ptm" close-lobby --offline`. The older release ignores that file. Leaving it in place can reactivate the old waiting link the next time 0.5.0 starts on the same port and viewer origin.
+
 ## Rehearse a failure
 
 Run `.venv/bin/python -m tools.release_test --with-wheels --systemd --hardware` from the development checkout. The rehearsal installs into a private directory with an empty package cache, rejects a modified wheel, a changed document and a bad configuration, upgrades and rolls back. It joins the game as a player, sends a return, restores its results from backup and compares the exported tests. It then kills the disposable service process and checks that the supervisor recovers the shared game, submitted frame and private note with fresh credentials. It removes its test installation on success.

@@ -305,8 +305,12 @@ def check(browser, out, state, hardware, kit):
         wall.close()
     listing = offline("history")
     ensure(first in listing and "Same route on my phone." not in listing, "Unexpected history listing")
-    offline("export-check", first, out / "saved.xml")
-    ensure((out / "saved.xml").read_bytes() == report.read_bytes(), "CLI JUnit changed after shutdown")
+    # Export into this run's private directory. The user-facing CLI correctly
+    # refuses to overwrite an earlier file when rerunning the browser suite.
+    exported = state / "saved.xml"
+    offline("export-check", first, exported)
+    ensure(exported.read_bytes() == report.read_bytes(), "CLI JUnit changed after shutdown")
+    exported.replace(out / "saved.xml")
     if kit:
         diff = json.loads(offline("compare-check", failed_id, baseline))
         ensure(
