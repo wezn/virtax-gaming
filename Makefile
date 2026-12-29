@@ -42,6 +42,7 @@ browser: game
 	$(PYTHON) -m tools.operations_test
 	$(PYTHON) -m tools.results_test --out .build/results-neon
 	$(PYTHON) -m tools.results_test --kit --out .build/results-startrail
+	$(PYTHON) -m tools.backup_test --out .build/backup-preview
 	$(PYTHON) -m tools.lobby_test
 	$(PYTHON) -m tools.load_test
 	$(PYTHON) -m tools.soak --rounds 3

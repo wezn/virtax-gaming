@@ -2,6 +2,8 @@
 
 The studio is designed for a single trusted operator on one prepared GPU worker. Run `./ptm health` from that account. For a quick check in the studio, select the engine badge in the top bar. The activity list is local, bounded and reset on restart. The panel does not show note contents or credentials.
 
+Use the [backup and restore procedure](backup.md) for long-term saved games and playtest results. A suspended room still needs its original worker.
+
 ## Health and metrics
 
 | Probe | Where | Meaning |

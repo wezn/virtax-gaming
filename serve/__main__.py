@@ -22,7 +22,7 @@ from aiohttp import web
 
 from tools.stage import verify_stage
 
-from . import ci, library, recovery, results, supervisor
+from . import backup, ci, library, recovery, results, supervisor
 from .admission import Limits
 from .bundle import Bundle
 from .game import ASSETS, BUILD, ROOT
@@ -394,6 +394,15 @@ async def remote(args):
 
 
 async def run(args):
+    if args.mode in ("backup", "verify-backup", "restore"):
+        if args.mode == "backup":
+            report = backup.create(args.path)
+        elif args.mode == "verify-backup":
+            report = backup.summary(backup.verified(args.path))
+        else:
+            report = backup.restore(args.path, dry_run=args.dry_run)
+        print(json.dumps(report, indent=2))
+        return
     directory(LOCAL)
     if args.mode == "doctor":
         await doctor()
@@ -464,6 +473,9 @@ def main():
         ("preview", "Start a software replay studio"),
         ("review", "Reopen a saved start and playable return on this worker"),
         ("saved", "List private saves on disk"),
+        ("backup", "Make a verified private copy of saved games and result sets"),
+        ("verify-backup", "Check all files in a private backup without loading a guest"),
+        ("restore", "Restore missing saves and results without overwriting existing data"),
         ("results", "List private playtest results without printing notes"),
         ("forget-results", "Permanently delete one saved result set by ID"),
         ("export-results", "Write a ZIP of distinct JSON fixtures without private notes"),
@@ -491,7 +503,7 @@ def main():
         ("doctor", "Check the worker installation"),
         ("clean", "Remove orphaned resources from crashed sessions"),
         ("check", "Run an exported JSON regression"),
-        ("suite", "Run a directory of JSON tests with an optional JUnit report"),
+        ("suite", "Run a directory or ZIP of JSON tests with an optional JUnit report"),
         ("certify", "Test a trusted SDK game through capture, handback and replay"),
         ("prove", "Exercise live GPU capture, branching and regression"),
     ]:
@@ -523,6 +535,12 @@ def main():
             sub.add_argument("id")
         if name == "export-results":
             sub.add_argument("out", type=user_path, help="New .zip file")
+        if name in ("backup", "verify-backup", "restore"):
+            sub.add_argument("path", type=user_path, help="Private backup directory")
+        if name == "restore":
+            sub.add_argument(
+                "--dry-run", action="store_true", help="Check storage and conflicts without writing"
+            )
         if name == "rekey":
             sub.add_argument(
                 "scope", choices=("wall", "all"), help="OBS only or creator, OBS and invitations"

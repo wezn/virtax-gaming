@@ -1,0 +1,17 @@
+{
+  "timestamp": "2026-12-29T04:06:00.067659+00:00",
+  "hardware": true,
+  "backup_ms": 4467,
+  "bytes": 3038915232,
+  "restore_ms": 6223,
+  "dry_run": true,
+  "verified": true,
+  "retry_skipped": true,
+  "matched_frames": {
+    "start": "50f1aab994df4ffa1f43975610235f07e73fbcd471211ddb1b365c12bdf94e5d",
+    "returned": "4d952603b9726764ef163d78bebf05c3c1aeb48180f28b76c019378090372ef4",
+    "continued": "0a9941f5fcfb8a8391db7886d17babae827e33751bf6a97e775f643f6eaee7b6"
+  },
+  "regression_passed": true,
+  "total_ms": 68366
+}

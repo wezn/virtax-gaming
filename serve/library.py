@@ -203,9 +203,15 @@ class Archive:
 
     @classmethod
     def read(cls, key):
-        path = folder(key)
+        return cls.read_directory(folder(key), key)
+
+    @classmethod
+    def read_directory(cls, path, key):
+        """Check one exact pair in the library or a private backup staging area."""
         if (
-            not path.is_dir()
+            not isinstance(key, str)
+            or not re.fullmatch(KEY, key)
+            or not path.is_dir()
             or path.is_symlink()
             or path.stat().st_uid != os.getuid()
             or path.stat().st_mode & 0o077

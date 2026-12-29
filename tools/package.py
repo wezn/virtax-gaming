@@ -28,6 +28,7 @@ def files(root):
         "tools/stage.py",
         "tools/prove.py",
         "docs/operations.md",
+        "docs/backup.md",
         "docs/deploy.md",
         "docs/replay.md",
         "docs/setup.md",

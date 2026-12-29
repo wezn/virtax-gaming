@@ -1,0 +1,51 @@
+# Back up saved games and results
+
+Use a private, encrypted disk with enough free space for a complete copy. Keep a second copy on independent storage. VM archives include guest memory, disks, game assets and the player's note. Restore only trusted backups made by the studio operator. A checksum detects changes and does not prove who made a file.
+
+| Data | Included |
+| --- | --- |
+| Both VM checkpoints, the report, status, label and metadata for each **Keep run** | Yes |
+| Every saved **Results** collection, including private notes and test inputs | Yes |
+| Live or suspended rooms, unsubmitted games, temporary worker resources and leases | No |
+| Studio, player and OBS links, metrics credentials, proxy settings and worker profile | No |
+| Release, games, SDK sources, configuration and exported fixtures outside these stores | No |
+
+Keep a compatible release, trusted game build, worker and settings separately. A suspended room depends on the original worker volume. Use **Keep run** for returns that need to survive loss of that volume. For a small portable test use [Results](replay.md#saving-playtest-results).
+
+## Make a copy
+
+In a checkout, use the same absolute `PTM_STATE_DIR` used by the studio. For an installation, replace `./ptm` with `"$APP/ptm"`. The installed launcher chooses its own state directory. Choose an existing parent directory outside the state tree and a new name for each backup.
+
+```sh
+umask 077
+SNAPSHOT="/mnt/private/ptm-$(date -u +%Y%m%dT%H%M%SZ)"
+./ptm backup "$SNAPSHOT"
+./ptm verify-backup "$SNAPSHOT"
+```
+
+The commands print JSON counts, total payload bytes and a metadata digest. Keep the digest with the independent copy. Verify it again after copying. Preserve ownership and private modes when transferring files. An empty library with no saved results returns an error so a misconfigured state path cannot silently produce an empty backup.
+
+A backup holds read locks during copying. Avoid saving, editing or deleting items during that window. Active gameplay can continue. The command checks space, streams and hashes each file, rereads the staged copy, then renames the directory into place. If a lock is busy or a check fails, fix the issue and retry. The studio never rotates or deletes old backups. A forced power loss can leave an incomplete hidden `.ptm-backup-*` directory beside the chosen destination. Use only a completed directory with a valid manifest.
+
+## Recover
+
+Stop studios using the destination first. Run under the account that will own the data. On a replacement host, prepare a compatible worker, installation and fresh credentials before reopening a game. A dry run checks the entire backup including both snapshots, destination conflicts, available space, library budget and result count. It creates no state files.
+
+```sh
+./ptm restore "$SNAPSHOT" --dry-run
+./ptm restore "$SNAPSHOT"
+./ptm saved
+./ptm results
+```
+
+The output gives `new_runs`, `new_result_sets` and `new_bytes`. Existing byte-identical items are skipped. If any matching ID has different content, including a changed label, the command stops before publishing new items. Recover into a fresh state directory to keep both versions. The tool never replaces a conflicting saved game. Every pair is verified in staging and published together. Each result is written atomically. If a crash occurs between publications, rerun the same restore to add just the missing items. Incomplete VM staging directories can be removed by `ptm clean` after checking [worker recovery](setup.md#protect-a-room-during-an-interruption).
+
+Check at least one run with `./ptm verify ID`, then use `./ptm review ID` to compare the original start, the return and the next move. Check a result with `./ptm export-results RESULT_ID restored.zip` and [run the suite](replay.md). Newer saves have archive checksums from the time they were saved. `legacy_runs` counts older pairs with only a length check at backup time. Backups hash their current bytes, so those pairs still need a manual review.
+
+## Rehearse on a disposable studio
+
+```sh
+.venv/bin/python -m tools.backup_test --hardware
+```
+
+This creates a fresh Startrail game, records a report and both VM snapshots, shuts down the studio and backs them up. It makes the original state unavailable, restores twice into a different directory, opens the game and checks three full monitor hashes. It runs a restored test on a new GPU guest, then removes its disposable data. Keep space for three copies of a pair plus live guest disks. Omit `--hardware` for a results-only software drill. The summary in `.build/backup-test/backup.json` contains no game files, notes or keys.

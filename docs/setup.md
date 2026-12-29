@@ -174,7 +174,7 @@ export PTM_RESERVE_GIB=4
 ./ptm saved
 ```
 
-To move an existing installation, stop all studios and resolve abandoned sessions first. Copy the private state directory with ownership and permissions preserved. Check saved IDs and verify the copied archives before removing any original. Do not share state between different workers.
+To move saved games and results, stop all studios and resolve abandoned sessions first. Use the [verified backup and restore procedure](backup.md), then check saved IDs and open a return before removing any original. Do not share live state between workers.
 
 Open a returned game and choose **Keep run** to retain a private copy. The **Saved runs** button lists completed saves. Search by label, note, game or ID. Assign an investigation status and select **Save details**. **Verify files** rereads both archives and compares their SHA-256 checksums. Older saves without checksums can still be opened. The checksums detect accidental corruption. Treat all files in this directory as trusted host data.
 
