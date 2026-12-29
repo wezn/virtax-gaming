@@ -61,8 +61,9 @@ class Virtax:
     hardware = True
     label = "Virtax GPU"
 
-    def __init__(self, home=HOME, *, bundle=None):
+    def __init__(self, home=HOME, *, bundle=None, restore_only=False):
         self.bundle = bundle
+        self.restore_only = restore_only
         self.home = home
         self.prefix = "ptm-" + secrets.token_hex(5)
         self.lock = None
@@ -96,7 +97,8 @@ class Virtax:
     async def __aenter__(self):
         await self.connect()
         try:
-            self.stage = await asyncio.to_thread(verify_stage)
+            if not self.restore_only:
+                self.stage = await asyncio.to_thread(verify_stage)
             OWNERS.mkdir(mode=0o700, parents=True, exist_ok=True)
             self.lock = (OWNERS / self.prefix).open("x+")
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -198,6 +200,8 @@ class Virtax:
         return name
 
     async def start(self):
+        if self.restore_only:
+            raise RuntimeError("This session can only review saved runs.")
         import tarfile
         import tempfile
 
@@ -307,6 +311,40 @@ class Virtax:
             return game
         except BaseException:
             await self.remove(vm)
+            raise
+
+    async def write_archive(self, point, path):
+        if point.name not in self.points:
+            raise ValueError("Unknown saved point")
+        timeout = aiohttp.ClientTimeout(total=600)
+        async with self.client.get(
+            f"points/{point.name}/archive", allow_redirects=False, timeout=timeout, read_bufsize=1024 * 1024
+        ) as response:
+            if response.status != 200 or response.content_type != "application/octet-stream":
+                raise RuntimeError("Worker could not export the VM")
+            with path.open("xb") as f:
+                async for block in response.content.iter_chunked(1024 * 1024):
+                    await asyncio.to_thread(f.write, block)
+                f.flush()
+                await asyncio.to_thread(os.fsync, f.fileno())
+
+    async def load_archive(self, path):
+        name = self.reserve("p")
+        try:
+            with path.open("rb") as data:
+                async with self.client.post(
+                    f"points/{name}/import/{self.prefix}",
+                    data=data,
+                    allow_redirects=False,
+                    timeout=aiohttp.ClientTimeout(total=600),
+                ) as response:
+                    if response.status != 200 or (await response.json()).get("name") != name:
+                        raise RuntimeError(
+                            "Could not import this archive. Check the worker, kernel and GPU."
+                        )
+            return name
+        except BaseException:
+            await self.discard(name)
             raise
 
     async def discard(self, point):

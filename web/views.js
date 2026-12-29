@@ -32,6 +32,7 @@ export function blank(title,detail,busy=false,button=''){
 }
 
 export function loading(stage,hardware,name){
+ if(stage==='reopen')return blank('Reopening saved game','Importing the two private snapshots and checking their monitor frames.',true)
  const task=stage==='capture'?'Saving the starting point':'Starting '+name
  return blank(task,hardware?'Starting a private Virtax game and checking the GPU display.':'Starting the local Mesa renderer.',true)
 }
@@ -186,6 +187,14 @@ export function creator(s,prompt,power,compare){
  </div>`
 }
 
+function reviewTitle(s,report){
+ const right=s.archived?
+  cmd('take','Reset takeover','reset','sub',s.busy,`data-id="${report.id}"`):
+  (s.hardware?(report.kept?cmd('saved-link','Saved locally','check','plain',s.busy):
+     cmd('keep-confirm',s.busy==='keep'?dots()+'Saving…':'Keep run','layers','sub',s.busy)):'')+
+   cmd('back','Back to studio','back','sub',s.busy)
+ return title(report.author+'’s run',label(s.archived?'Saved review':'Takeover','on'),right)
+}
 function reviewMoves(s,compare){
  const report=s.room.reports.find(x=>x.id===s.focus)
  const g=s.inspection,b=s.busy,res=report.results
@@ -201,7 +210,7 @@ function reviewMoves(s,compare){
       <div class="testcol"><h3>Replayed</h3>${monitor(5,'Replayed',null,{small:true})}</div>
     </div>
     <div class="verdict ${res.original.passed?'pass':''}">${res.original.passed?i('check'):res.diverged?i('info'):dots()}${trial}</div></section>`:monitor(4,'Returned run',g,{buttons})
- return title(report.author+'’s run',label('Takeover','on'),cmd('back','Back to studio','back','sub',b))+
+ return reviewTitle(s,report)+
   `<div class="workspace">
    <div class="primaryCol">
     ${res.original?`<div class="tabs">
@@ -223,7 +232,7 @@ function reviewMoves(s,compare){
      <p>${report.route.map(n=>e(s.game.controls[n-1])).join(' · ')}</p>
      ${cmd('test',b==='test'?dots()+'Replaying…':'Replay moves','play','primary wide',b)}
      ${cmd('export','Download inputs','download','plain wide',b)}
-     <p class="small">Replay uses the room’s live starting point. The input file records what happened on that board.</p>
+     <p class="small">Replay uses the starting snapshot. The input file records the route. ${s.hardware&&!report.kept?'Keep the run to reopen it after the room closes.':''}</p>
     </section>
    </aside>
   </div>`
@@ -246,7 +255,7 @@ function review(s,compare){
    ${[['run','Takeover'],['patch','Gate fix'],...(r.cleared?[['tide','Tide test']]:[])].map(([view,text])=>
       cmd('show',text,'',compare===view?'current':'',b,`data-view="${view}" aria-pressed="${compare===view}"`)).join('')}
    </div>`:''
- return title(report.author+'’s run',label('Takeover','on'),cmd('back','Back to studio','back','sub',b))+
+ return reviewTitle(s,report)+
  `<div class="workspace">
   <div class="primaryCol">
    ${tabs}

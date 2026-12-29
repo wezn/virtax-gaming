@@ -11,7 +11,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
-from . import bundle, cases
+from . import bundle, cases, library
 from .game import Frame, Game, Point, milliseconds, power_ok
 
 log = logging.getLogger(__name__)
@@ -94,6 +94,7 @@ class Report:
     point: Point
     when: int
     route: tuple[int, ...] = ()
+    kept: int = 0
     results: dict = field(default_factory=dict)
     screens: dict[str, Frame] = field(default_factory=dict)
 
@@ -108,6 +109,7 @@ class Report:
             "power": s.get("power"),
             "actor": s.get("actor"),
             "route": self.route,
+            "kept": self.kept,
             "score": s.get("score"),
             "results": self.results,
             "handoff": point_info(self.point),
@@ -365,21 +367,25 @@ class Studio:
         self.started = time.time()
         self.error = ""
         self.stage = "boot"
+        self.archived = False
 
     def notify(self):
         for event in self.events:
             event.set()
 
-    async def boot(self):
+    async def boot(self, saved=None):
         self.stage = "boot"
         self.error = ""
         self.notify()
         try:
-            self.source = await self.engine.start()
-            self.source.changed = self.notify
-            self.stage = "capture"
-            self.notify()
-            self.begin = await self.source.capture()
+            if saved:
+                await self.reopen(saved)
+            else:
+                self.source = await self.engine.start()
+                self.source.changed = self.notify
+                self.stage = "capture"
+                self.notify()
+                self.begin = await self.source.capture()
             self.stage = "ready"
         except Exception:
             log.exception("Startup failed")
@@ -388,6 +394,23 @@ class Studio:
             raise
         finally:
             self.notify()
+
+    async def reopen(self, saved):
+        self.archived = True
+        self.stage = "reopen"
+        self.notify()
+        meta = saved.meta
+        self.begin = await saved.point(self.engine, "start")
+        run = await saved.point(self.engine, "run")
+        self.source = await self.engine.restore(self.begin)
+        self.room = Room(self, self.begin, meta["prompt"])
+        self.room.closed = True
+        self.room.preparing = False
+        report = Report(meta["id"], meta["author"], meta["note"], run, meta["when"], kept=meta["bytes"])
+        if self.bundle:
+            report.route = tuple(v for _, v in run.commands[len(self.begin.commands) :])
+        self.room.reports[report.id] = report
+        await self.review(report)
 
     def authorize(self, ticket):
         if secret_equal(ticket, self.secret):
@@ -454,7 +477,14 @@ class Studio:
             else:
                 frames[0] = self.room.point.first
         else:
-            data.update(busy=self.busy, focus=self.focus, capacity=SLOTS, inspection=None, source=None)
+            data.update(
+                busy=self.busy,
+                focus=self.focus,
+                capacity=SLOTS,
+                inspection=None,
+                source=None,
+                archived=self.archived,
+            )
             if self.source and self.source.state:
                 s = self.source
                 data["source"] = s.public() | {
@@ -558,6 +588,8 @@ class Studio:
             return
         if self.stage != "ready" or self.busy:
             raise Refused("The studio is busy.")
+        if self.archived and op not in ("test", "control", "move", "jump", "take"):
+            raise Refused("This is a private saved review.")
         self.busy = op
         self.notify()
         try:
@@ -597,6 +629,12 @@ class Studio:
                     await self.source.act(op, body["power"])
             elif op == "take":
                 await self.review(self.find(body.get("id")))
+            elif op == "keep" and self.engine.hardware:
+                r = self.find(body.get("id"))
+                if r.id != self.focus:
+                    raise Refused("Open the run first.")
+                if not r.kept:
+                    r.kept = await library.keep(self.engine, self.room, r)
             elif op == "back":
                 await self.leave_review()
             elif op == "jump":

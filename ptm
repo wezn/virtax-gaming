@@ -11,6 +11,6 @@ if [ ! -x .venv/bin/python ]; then
     exit 2
 fi
 case "${1-}" in
-  preview|run|check|prove) make -s game ;;
+  preview|run|check|prove|review) make -s game ;;
 esac
 exec .venv/bin/python -m serve "$@"

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -9,12 +10,14 @@ from playwright.sync_api import expect, sync_playwright
 
 from serve.game import ROOT
 from tools.prove import ensure, save
-from tools.walkthrough import Pictures, action, click, studio
+from tools.walkthrough import CLI, Pictures, action, click, studio
 
 GAME = ROOT / ".build/startrail"
 
 
-def exercise(out, *, preview=False, pics_class=Pictures):
+def exercise(out, *, preview=False, pics_class=Pictures, archive=False):
+    if preview and archive:
+        raise ValueError("Archiving requires Virtax")
     out.mkdir(parents=True, exist_ok=True)
     errors = []
     report = {"timestamp": datetime.now(UTC).isoformat()}
@@ -106,6 +109,13 @@ def exercise(out, *, preview=False, pics_class=Pictures):
                 trace["steps"] == [{"at": i, "button": v} for i, v in enumerate(r["route"], 1)],
                 "Wrong input ticks",
             )
+            if archive:
+                click(admin, "keep-confirm")
+                action(admin, "keep")
+                expect(admin.locator("#invite")).to_have_value("./ptm review " + r["id"])
+                click(admin, "close")
+                report["archive_bytes"] = status()["room"]["reports"][0]["kept"]
+                ensure(report["archive_bytes"] > 0, "Missing save")
             action(admin, "back")
             click(admin, "end-confirm")
             action(admin, "end")
@@ -113,14 +123,54 @@ def exercise(out, *, preview=False, pics_class=Pictures):
             ensure(not errors, f"Browser errors {errors}")
         finally:
             browser.close()
+    if archive:
+        try:
+            reopen(r["id"], out, pics, report)
+        finally:
+            subprocess.run([CLI, "forget", r["id"]], check=True)
+        report["test_archive_removed"] = True
     save(out / "walkthrough.json", report)
     print("Verified two players on the same board, a four-step handback and exact replay.", out)
     return report
+
+
+def reopen(key, out, pics, report):
+    with studio(out / "review.log", False, review=key) as (cli, _), sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            admin = browser.new_page(viewport={"width": 1280, "height": 880})
+            admin.set_default_timeout(120000)
+            admin.goto(cli("link"))
+            admin.wait_for_selector('[data-do="move"]:enabled')
+            state = json.loads(cli("status"))
+            ensure(
+                state["archived"] and state["inspection"]["sha"] == report["handoff"]["sha"],
+                "Saved return drift",
+            )
+            ensure(state["source"]["sha"] == report["start"]["sha"], "Saved start drift")
+            pics.still(admin, "reopened")
+            action(admin, "move", key="ArrowRight")
+            ensure(
+                json.loads(cli("status"))["inspection"]["field"] == report["advanced"],
+                "Saved continuation changed",
+            )
+            action(admin, "take")
+            expect(admin.locator(".padInfo")).to_contain_text("Move 5")
+            action(admin, "test")
+            admin.wait_for_selector(".verdict.pass")
+            report["verified_after_restart"] = True
+        finally:
+            browser.close()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / ".build/startrail-walkthrough")
     parser.add_argument("--preview", action="store_true")
+    parser.add_argument(
+        "--archive",
+        action="store_true",
+        help="Save and re-import both VMs, verify and delete the test save",
+    )
     args = parser.parse_args()
-    exercise(args.out, preview=args.preview)
+    exercise(args.out, preview=args.preview, archive=args.archive)

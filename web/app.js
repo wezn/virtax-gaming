@@ -243,8 +243,22 @@ async function act(op, button) {
     return
   }
   if (op === 'end-confirm') return modal(dialogHTML('End this room?',
-    '<p>This revokes the link and deletes every player copy and returned run. Download any tests you want to keep before ending the room.</p>',
+    '<p>This revokes the link and removes every player copy and unsaved return. Saved runs and downloaded tests stay on disk.</p>',
     cmd('close','Keep playing','','plain')+cmd('end','End room','trash','danger')))
+  if (op === 'keep-confirm') {
+    const run = state.room.reports.find(r=>r.id===state.focus)
+    const estimate = ((state.room.start.allocated+run.handoff.allocated)/2**30).toFixed(1)
+    return modal(dialogHTML('Keep this run privately?',
+      `<p>The shared start and player return take about ${estimate} GiB together. They include full VM disks, memory, graphics and the player note.</p>
+       <p class="hint">Both files stay on the worker host until you delete them. Never post the archive or put it in Git.</p>`,
+      cmd('close','Cancel','','plain')+cmd('keep','Save locally','layers','primary')))
+  }
+  if (op === 'saved-link') {
+    return modal(dialogHTML('Run saved on this host',
+      `<p>After closing the studio, run this command in the same checkout to reopen the private review.</p>
+       <label for="invite">Review command</label><input readonly id="invite" value="./ptm review ${state.focus}">
+       <p class="hint">Use ./ptm saved to list runs. Remove this one with ./ptm forget ${state.focus}.</p>`))
+  }
   if (op === 'release') {
     const n = Number(button.dataset.seat)
     const seat = state.room.seats[n-1]
@@ -268,8 +282,8 @@ async function act(op, button) {
   if (op === 'dash') data.power = power
   if (op === 'move') data.button = Number(button.dataset.button)
   if (op === 'report') data.note = $('#message').value
-  if (op === 'take') data.id = button.dataset.id
-  if (op === 'test' || op === 'control') data.id = state.focus
+  if (op === 'take') {data.id = button.dataset.id; compare='run'}
+  if (op === 'test' || op === 'control' || op === 'keep') data.id = state.focus
   popup.close()
   pending = op
   try {
@@ -279,6 +293,7 @@ async function act(op, button) {
       link()
     }
     if (op === 'leave') end()
+    if (op === 'keep') return act('saved-link')
     if (op === 'end') toast('Room closed. The play link has expired.')
   } finally {pending = null}
 }

@@ -30,7 +30,7 @@ def port_pair():
 
 
 @contextlib.contextmanager
-def studio(logfile, preview, *, fast=False, game=None):
+def studio(logfile, preview, *, fast=False, game=None, review=None):
     port, viewer = port_pair()
     private = keyfile(port)
     env = os.environ.copy()
@@ -43,7 +43,9 @@ def studio(logfile, preview, *, fast=False, game=None):
     with (
         logfile.open("w") as log,
         subprocess.Popen(
-            [
+            [CLI, "review", review, "--port", str(port)]
+            if review
+            else [
                 CLI,
                 "preview" if preview else "run",
                 "--port",

@@ -18,7 +18,7 @@ from aiohttp import web
 
 from tools.stage import verify_stage
 
-from . import cases
+from . import cases, library
 from .bundle import Bundle
 from .game import ASSETS, BUILD, ROOT
 from .http import Gateway
@@ -112,7 +112,8 @@ def forget_key(path, secret):
 
 
 async def service(args):
-    bundle = Bundle.read(args.game) if args.game else None
+    saved = library.Archive.read(args.id) if args.mode == "review" else None
+    bundle = saved.bundle() if saved else Bundle.read(args.game) if args.game else None
     if not bundle:
         check_build()
     preview = args.mode == "preview"
@@ -120,7 +121,7 @@ async def service(args):
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
-    engine = Preview(bundle=bundle) if preview else Virtax(bundle=bundle)
+    engine = Preview(bundle=bundle) if preview else Virtax(bundle=bundle, restore_only=bool(saved))
     key = keyfile(args.port)
     async with contextlib.AsyncExitStack() as final, engine, contextlib.AsyncExitStack() as stack:
         s = Studio(engine, lifetime=args.minutes * 60)
@@ -143,7 +144,7 @@ async def service(args):
             print(f"Get the private creator URL with ./ptm link --port {args.port}", flush=True)
             if sys.stdout.isatty():
                 print(f"{url(args.port)}/studio#{s.secret}", flush=True)
-            await s.boot()
+            await s.boot(saved)
             print("Ready. Press Ctrl-C to close the studio and remove its resources.", flush=True)
             sweeper = asyncio.create_task(s.maintain())
             try:
@@ -202,7 +203,11 @@ async def run(args):
         await doctor()
     elif args.mode == "clean":
         await Virtax.reap()
-    elif args.mode in ("run", "preview"):
+    elif args.mode == "saved":
+        library.listing()
+    elif args.mode == "forget":
+        library.forget(args.id)
+    elif args.mode in ("run", "preview", "review"):
         if args.viewer_url and not args.viewer_port:
             raise ValueError("Set --viewer-port with --viewer-url")
         if args.viewer_port == args.port:
@@ -237,6 +242,9 @@ def main():
     for name, help_text in [
         ("run", "Start a Virtax GPU studio"),
         ("preview", "Start a software replay studio"),
+        ("review", "Reopen a saved start and playable return on this worker"),
+        ("saved", "List private saves on disk"),
+        ("forget", "Delete the private archive pair for one run"),
         ("link", "Print the private creator URL"),
         ("wall", "Print the local read-only URL for OBS"),
         ("share", "Prepare seats and print the player invitation"),
@@ -248,8 +256,12 @@ def main():
         ("prove", "Exercise live GPU capture, branching and regression"),
     ]:
         sub = group.add_parser(name, help=help_text)
-        if name in ("run", "preview", "link", "wall", "share", "stop", "status"):
+        if name in ("run", "preview", "review", "link", "wall", "share", "stop", "status"):
             sub.add_argument("--port", type=port, default=7850)
+        if name in ("review", "forget"):
+            sub.add_argument("id")
+        if name == "review":
+            sub.set_defaults(minutes=45, viewer_url=None, viewer_port=None, game=None)
         if name in ("run", "preview"):
             sub.add_argument("--game", type=user_path, help="Trusted local moment.game/v1 directory")
             sub.add_argument(
