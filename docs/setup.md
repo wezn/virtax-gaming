@@ -141,7 +141,7 @@ Choose **Lobby** in the studio toolbar, then **Create lobby link**. Give this li
 
 If many people arrive together, a preview may load later. Viewers can still join when the play button is active. If seat counts are out of date, the page waits for fresh availability before enabling the button again. It never enters a round automatically.
 
-1. Share a playable moment. In **Link options → Stream lobby** or the toolbar’s **Lobby** menu, choose **List this round**. Every new room starts hidden. Pass-only rooms cannot be listed.
+1. In **Playtest room**, choose **Share to lobby** to prepare the current position and list this round as soon as all copies pass verification. To check the round first, use **S** or **Share with chat** and then **Lobby → List this round**. Each round needs its own listing decision. Pass-only rooms cannot be listed.
 2. Visitors see the game title, challenge, original starting image, available seats, queue count and time left. They choose **Play this moment** or **Join the queue**. Admission limits still apply. Their game can appear on stream.
 3. **Pause joins** keeps the listing in place and blocks entry. **Hide round** retires the lobby’s entry to this round. It preserves direct play links, single-use passes and current tickets. **Reset links** or changing the room’s privacy also hides the round. A hidden listing may remain visible until the next refresh. The server checks the selected round again at entry.
 4. End the round. **Back to lobby** takes viewers back to the waiting page in browsers with tab storage. List the next round when you are ready. **Close lobby** retires the pinned link permanently. By default a restart closes it, even when recovering a protected room.
@@ -150,13 +150,14 @@ To survive an interruption, choose **Lobby → Keep across restarts → Keep lin
 
 The studio saves one private `lobby-PORT.json` file in its state directory. Keep the same studio port, viewer origin and backend. If the address or backend changes, or the file is damaged, the studio leaves that saved link inactive and offers temporary lobbies. To revoke a saved link while stopped, run `./ptm close-lobby --offline` with the original studio port. Close a kept lobby before rolling back to a release without this feature. A full `./ptm rekey all` also removes the saved link. Changing the OBS link alone leaves it in place.
 
-The local commands below can be used from an operator console. Only the first one prints a shareable link. Never publish a creator URL or the output of `ptm status`.
+The local commands below can be used from an operator console. Both `ptm lobby` and `ptm share --lobby` print the same waiting link. Never publish a creator URL or the output of `ptm status`.
 
 ```sh
 ./ptm lobby          # Create or retrieve this studio's lobby
 ./ptm lobby-qr on    # Show the waiting link on stream for up to two minutes
 ./ptm lobby-qr off   # Hide it early
-./ptm list-room      # After sharing an open room
+./ptm share --lobby  # Prepare a new room and list it after verification
+./ptm list-room      # Alternatively, list an existing open room
 ./ptm hide-room
 ./ptm close-lobby
 ```

@@ -1,5 +1,6 @@
 """A kept waiting link must never carry a listing or room credentials across a restart."""
 
+import asyncio
 import json
 import time
 
@@ -19,6 +20,52 @@ def store(tmp_path, port=7850, audience=ORIGIN, engine="Virtax GPU"):
 async def change(studio, action, **data):
     body = {"op": "lobby", "action": action, "lobby": studio.lobby.id if studio.lobby else None}
     return await studio.command(studio.secret, body | data)
+
+
+@pytest.mark.parametrize("replace", [False, True])
+async def test_one_step_listing_waits_for_verified_copies_and_never_follows_replacement(
+    studio, monkeypatch, replace
+):
+    await change(studio, "open")
+    link = studio.lobby
+    body = {"op": "share", "list_in": link.id, "version": studio.source_version, "prompt": "Make a move"}
+    for invalid in ({"list_in": None}, {"list_in": "old"}, {"private": True}, {"version": -1}):
+        with reject(409):
+            await studio.command(studio.secret, body | invalid)
+        assert studio.room is None
+    starting, proceed = asyncio.Event(), asyncio.Event()
+    restore = studio.engine.restore
+
+    async def prepare(*args, **kwargs):
+        if len(studio.room.seats) == studio.limits.seats - 1:
+            starting.set()
+            await proceed.wait()
+        return await restore(*args, **kwargs)
+
+    monkeypatch.setattr(studio.engine, "restore", prepare)
+    warming = asyncio.create_task(studio.command(studio.secret, body))
+    try:
+        await asyncio.wait_for(starting.wait(), 5)
+        assert not lobby.current(studio, link.token) and not studio.room.access.listing
+        if replace:
+            await change(studio, "close")
+            await change(studio, "open")
+    finally:
+        proceed.set()
+    if replace:
+        with reject(409):
+            await warming
+        assert not lobby.current(studio, studio.lobby.token) and not studio.room.access.listing
+        with reject(410):
+            lobby.current(studio, link.token)
+    else:
+        assert await warming == {"listed_room": studio.room.access.id}
+        assert lobby.current(studio, link.token) is studio.room
+        assert lobby.view(studio.room)["room"]["prompt"] == body["prompt"]
+    assert studio.room.active and not studio.room.players and len(studio.room.seats) == studio.limits.seats
+    await studio.end()
+    await studio.command(studio.secret, {"op": "share"})
+    assert not lobby.current(studio, studio.lobby.token) and not studio.room.access.listing
 
 
 async def test_lobby_card_is_timed_explicit_and_clears_on_room_and_link_changes(studio):

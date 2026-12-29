@@ -177,23 +177,27 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False, think_se
 
         for cycle in range(1, rounds + 1):
             t = time.monotonic()
-            await act(host, "share", prompt=f"Check round {cycle}")
+            publish = cycle % 2 == 0
+            options = {"list_in": lobby["id"]} if publish else {}
+            await act(host, "share", prompt=f"Check round {cycle}", **options)
             room = (await call(host))["room"]
             ensure(room["start"]["sha"] == begin and room["joined"] == 0, "Source changed")
             if stream:
                 await broadcast.wait(f"Check round {cycle}")
                 ensure(not room["collection"]["enabled"], "Previous room leaked a retention preference")
                 await act(host, "auto-results", room=room["access"]["id"], enabled=True, revision=0)
-            ensure(not (await call(lobby["key"], "lobby"))["room"], "Unlisted game leaked")
-            await act(
-                host,
-                "lobby",
-                action="list",
-                lobby=lobby["id"],
-                room=room["access"]["id"],
-                invite=room["invite"],
-            )
+            if not publish:
+                ensure(not (await call(lobby["key"], "lobby"))["room"], "Unlisted game leaked")
+                await act(
+                    host,
+                    "lobby",
+                    action="list",
+                    lobby=lobby["id"],
+                    room=room["access"]["id"],
+                    invite=room["invite"],
+                )
             listing = (await call(lobby["key"], "lobby"))["room"]
+            ensure(listing and listing["prompt"] == room["prompt"], "Missing or stale listing")
             entry = (await call(lobby["key"], "lobby/enter", {"id": listing["id"]}))["entry"]
             live = []
             queued = []
@@ -324,6 +328,7 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False, think_se
                     )
             info = {
                 "round": cycle,
+                "one_step_listing": publish,
                 "ms": milliseconds(t),
                 "warm_ms": room["warm_ms"],
                 "report_to_refill_ms": change,

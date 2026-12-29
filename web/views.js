@@ -233,11 +233,12 @@ function roomPanel(s, prompt) {
     live
       ? `<div class="line"><span>${r.queued} queued</span><em></em><span>${r.runs} ${r.runs === 1 ? 'run' : 'runs'}</span>
      <span class="push line">${i('clock', 14)}${timer(r.expires)}</span></div>
-     <div class="line accessLine"><span>${r.access.paused ? 'Joins paused' : r.access.private ? 'Passes only' : 'Open to chat'}</span>
+     <div class="line accessLine"><span>${r.access.paused ? 'Joins paused' : r.access.private ? 'Passes only' : s.lobby?.listed ? 'Listed in lobby' : 'Open to chat'}</span>
      <button class="textButton push" type="button" data-do="access">Room controls ${i('arrow', 14)}</button></div>`
       : r?.preparing
         ? `<div class="line">${dots()} Checking copies against tick ${r.tick}</div>`
-        : `<div class="line accessLine">Invite one at a time ${cmd('share-private', 'Start privately', 'lock', 'sub', s.busy || s.source.broken || s.source.outcome !== 'ready')}</div>`
+        : `${!r && s.lobby ? `<div class="line accessLine">All lobby visitors ${cmd('share-lobby', 'Share to lobby', 'group', 'sub', s.busy || s.warning || s.source.broken || s.source.outcome !== 'ready', `data-list-in="${e(s.lobby.id)}"`)}</div>` : ''}
+          <div class="line accessLine">Invite one at a time ${cmd('share-private', 'Start privately', 'lock', 'sub', s.busy || s.source.broken || s.source.outcome !== 'ready')}</div>`
   }
   </div>
  </section>

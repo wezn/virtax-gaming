@@ -96,6 +96,8 @@ def exercise(browser, engine, out, axe=None):
         expect(admin.locator("[data-lobby]")).to_contain_text("Link kept")
         audit(admin, "kept-lobby", small=True)
         admin.keyboard.press("Escape")
+        admin.wait_for_selector('[data-do="share-lobby"]:enabled')
+        audit(admin, "share-to-lobby", small=True)
         invite = cli("share")
         cli("list-room")
         lobby.wait_for_selector("#enterRound:enabled")

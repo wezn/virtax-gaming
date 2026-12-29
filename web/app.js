@@ -1186,6 +1186,7 @@ async function act(op, button) {
   if (op === 'free')
     Object.assign(data, { op: 'release', seat: Number(button.dataset.seat), name: button.dataset.name })
   if (op === 'share') data.prompt = prompt
+  if (op === 'share-lobby') Object.assign(data, { op: 'share', list_in: button.dataset.listIn, prompt })
   if (op === 'share-private') Object.assign(data, { op: 'share', private: true, prompt })
   if (
     studio &&
@@ -1222,6 +1223,14 @@ async function act(op, button) {
     if (op === 'share') {
       if (!state?.room?.invite) render(await api('/api/state', ticket))
       link()
+    }
+    if (op === 'share-lobby') {
+      render(await api('/api/state', ticket))
+      const listed =
+        state?.room?.access.id === response.listed_room &&
+        state.lobby?.id === data.list_in &&
+        state.lobby.listed
+      toast(listed ? 'Round ready and listed in the lobby.' : 'The listing changed. Check the lobby.')
     }
     if (op === 'share-private') {
       if (!state?.room?.active) render(await api('/api/state', ticket))

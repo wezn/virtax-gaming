@@ -1404,7 +1404,33 @@ class Studio:
                 except (ValueError, OSError) as exc:
                     raise Refused("This result set is missing or damaged.", 409) from exc
             elif op == "share":
+                publish = "list_in" in body
+                if publish and (
+                    not self.lobby
+                    or body["list_in"] != self.lobby.id
+                    or body.get("private", False) is not False
+                    or self.ops.reason
+                ):
+                    raise Refused("Choose the current lobby and a public starting position.")
                 await self.share(text(body.get("prompt", ""), 112), private=body.get("private", False))
+                if publish:
+                    # Warming the copies may take seconds. The operator can
+                    # still revoke or replace a lobby during that interval.
+                    try:
+                        lobby.control(
+                            self,
+                            {
+                                "action": "list",
+                                "lobby": body["list_in"],
+                                "room": self.room.access.id,
+                                "invite": self.room.invite,
+                            },
+                        )
+                    except Refused as exc:
+                        raise Refused(
+                            "The room is ready but stayed hidden. Check the lobby before listing it."
+                        ) from exc
+                    return {"listed_room": self.room.access.id}
             elif op == "move" and self.bundle:
                 game = self.inspection or self.source
                 limit = (

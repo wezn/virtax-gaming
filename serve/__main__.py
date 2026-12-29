@@ -544,19 +544,41 @@ async def remote(args):
         elif args.mode in ("share", "pass"):
             if state["stage"] != "ready":
                 raise RuntimeError("The game is still starting")
+            publish = args.mode == "share" and args.lobby
+            if publish and not state.get("lobby"):
+                raise RuntimeError("Open the stream lobby with ./ptm lobby first.")
+            if publish and state["room"]:
+                raise RuntimeError("A room is already open. Use ./ptm list-room to list it.")
             if not state["room"]:
                 payload = {
                     "op": "share",
                     "private": args.mode == "pass",
                     "version": state["source_version"],
                 }
-                async with client.post(base + "/api/action", json=payload, allow_redirects=False):
-                    pass
+                if publish:
+                    payload["list_in"] = state["lobby"]["id"]
+                async with client.post(
+                    base + "/api/action", json=payload, allow_redirects=False, raise_for_status=False
+                ) as r:
+                    result = await r.json()
+                    if r.status != 200 or not result.get("ok"):
+                        raise RuntimeError(result.get("error", "Could not prepare a playtest."))
             async with client.get(base + "/api/state", allow_redirects=False) as r:
                 state = await r.json()
             room = state["room"]
             if not room or not room["active"]:
                 raise RuntimeError("Still preparing seats")
+            if publish:
+                current = state.get("lobby")
+                if (
+                    not current
+                    or not current["listed"]
+                    or current["id"] != payload["list_in"]
+                    or room["access"]["id"] != result.get("listed_room")
+                ):
+                    raise RuntimeError("The listing changed. Check the open room in the studio.")
+                print((state["viewer_url"] or base) + "/lobby#" + current["key"])
+                return 0
             token = room["invite"]
             if args.mode == "pass":
                 payload = {"op": "access", "action": "pass", "room": room["access"]["id"]}
@@ -866,6 +888,12 @@ def main():
             sub.add_argument("id", nargs="?", help="Require this exact run to still be current")
         if name == "lobby-qr":
             sub.add_argument("state", choices=("on", "off"))
+        if name == "share":
+            sub.add_argument(
+                "--lobby",
+                action="store_true",
+                help="List this new round in the existing lobby after verification and print the lobby URL",
+            )
         if name == "lobby":
             sub.add_argument(
                 "--keep",

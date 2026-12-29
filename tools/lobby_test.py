@@ -60,8 +60,8 @@ def restart(out, hardware):
             expect(owner.locator("[data-lobby]")).to_contain_text("Link kept")
             ensure(cli("lobby", "--keep") == link, "Keep replaced the existing link")
             offline(2)
+            ensure(cli("share", "--lobby") == link, "One-step share returned the wrong audience URL")
             invitation = cli("share")
-            cli("list-room")
             phone.goto(link)
             expect(phone.locator("#enterRound")).to_be_enabled(timeout=15000)
             ensure(link.split("#")[1] not in cli("status") + cli("health") + cli("metrics"), "Exposed key")
@@ -222,12 +222,10 @@ def check(out, hardware=False):
         click(owner, "end-confirm")
         action(owner, "end")
         owner.wait_for_selector('[data-do="share"]:enabled')
-        action(owner, "share")
-        expect(panel.locator("[data-link]")).to_have_count(1)
-        click(panel, "close")
-        ensure(not status()["lobby"]["listed"], "Published without creator action")
         viewer_tab.route("**/api/lobby/poster/*", busy)
-        cli("list-room")
+        action(owner, "share-lobby")
+        expect(owner.locator(".roomFoot")).to_contain_text("Listed in lobby")
+        ensure(status()["lobby"]["listed"], "Missing one-step listing")
         expect(viewer_tab.locator(".lobbyPlaceholder")).to_have_text("Preview unavailable", timeout=12000)
         expect(viewer_tab.locator("#enterRound")).to_be_enabled(timeout=12000)
         viewer_tab.locator("#enterRound").click()
@@ -247,6 +245,7 @@ def check(out, hardware=False):
             "rounds": 2,
             "visitors": 2,
             "automatic_admissions": 0,
+            "one_step_listing": True,
             "retry_after_observed": True,
             "joined_without_preview": True,
             "resume_after_hide": True,
