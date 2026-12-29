@@ -57,31 +57,74 @@ def reconnect(page, interrupt, sockets, report):
     report.update(same_pixels=True, draft_preserved=True)
 
 
-def scan_card(browser, cli, owner, invite, report):
+def decode(wall, invite, report, field):
     """Decode actual broadcast frames in memory. Never persist a working QR."""
+    wall.wait_for_selector(".cardCode")
+    wall.evaluate("document.fonts.ready")
+    wall.evaluate("Promise.all([...document.querySelectorAll('.joinCard img')].map(i=>i.decode()))")
+    report[field] = []
+    for width in (1920, 1280, 854):
+        wall.set_viewport_size({"width": width, "height": round(width * 9 / 16)})
+        with Image.open(io.BytesIO(wall.screenshot())) as frame:
+            code = zxingcpp.read_barcode(frame, formats=zxingcpp.BarcodeFormat.QRCode)
+        ensure(code and code.text == invite, f"Incorrect invitation at {width}px")
+        report[field].append(width)
+    return code.text
+
+
+def show_lobby(browser, cli, owner, url, report):
     wall = browser.new_page()
     wall.goto(cli("wall"))
+    expect(wall.locator(".solo")).to_be_visible()
+    click(owner, "lobby")
+    action(owner, "lobby-open")
+    link = cli("lobby")
+    ensure(link.startswith(url + "/lobby#"), "Wrong lobby origin")
+    action(owner, "lobby-show-card")
+    expect(owner.locator(".cardLive")).to_contain_text("Lobby QR on stream")
+    opened = decode(wall, link, report, "waiting_qr_widths")
+    phone = browser.new_page(ignore_https_errors=True, viewport={"width": 390, "height": 844})
+    phone.goto(opened)
+    expect(phone.locator(".lobbyWait")).to_be_visible(timeout=15000)
+    action(owner, "lobby-hide-card")
+    expect(wall.locator(".solo")).to_be_visible()
+    cli("lobby-qr", "on")
+    expect(wall.locator(".cardCode")).to_be_visible()
+    action(owner, "share")
+    expect(wall.locator(".tile")).to_have_count(4)
+    expect(wall.locator(".cardCode")).to_have_count(0)
+    cli("list-room")
+    expect(phone.locator("#enterRound")).to_be_enabled(timeout=15000)
+    cli("lobby-qr", "on")
+    decode(wall, link, report, "listed_qr_widths")
+    cli("lobby-qr", "off")
+    expect(wall.locator(".tile")).to_have_count(4)
+    cli("lobby-qr", "on")
+    expect(wall.locator(".cardCode")).to_be_visible()
+    cli("hide-room")
+    expect(wall.locator(".tile")).to_have_count(4)
+    expect(phone.locator(".lobbyWait")).to_be_visible(timeout=15000)
+    cli("close-lobby")
+    expect(phone.locator(".blank")).to_contain_text("Lobby closed", timeout=15000)
+    ensure(json.loads(cli("status"))["room"]["joined"] == 0, "Lobby scan reserved a seat")
+    report["lobby_scan_reserved_seats"] = 0
+    phone.close()
+    return wall
+
+
+def scan_card(wall, cli, owner, invite, report):
     expect(wall.locator(".tile")).to_have_count(4)
     expect(wall.locator(".cardCode")).to_have_count(0)
     check = json.loads(cli("check-viewer", "--require-https", "--require-stream-view"))
     ensure(check["stream_views"] == 1 and check["ready"], "Live stream view was not counted")
     report["stream_views_at_check"] = check["stream_views"]
     action(owner, "show-card")
-    wall.wait_for_selector(".cardCode")
-    wall.evaluate("document.fonts.ready")
-    wall.evaluate("Promise.all([...document.querySelectorAll('.joinCard img')].map(i=>i.decode()))")
-    report["qr_widths"] = []
-    for width in (1920, 1280, 854):
-        wall.set_viewport_size({"width": width, "height": round(width * 9 / 16)})
-        with Image.open(io.BytesIO(wall.screenshot())) as frame:
-            code = zxingcpp.read_barcode(frame, formats=zxingcpp.BarcodeFormat.QRCode)
-        ensure(code and code.text == invite, f"Wrong player QR at {width}px")
-        report["qr_widths"].append(width)
+    opened = decode(wall, invite, report, "qr_widths")
     action(owner, "hide-card")
     expect(wall.locator(".tile")).to_have_count(4)
     expect(wall.locator(".cardCode")).to_have_count(0)
     wall.close()
-    return code.text
+    return opened
 
 
 def exercise(caddy, *, hardware=False, constrained=False):
@@ -177,7 +220,7 @@ def exercise(caddy, *, hardware=False, constrained=False):
                                 "Viewer check failed",
                             )
                             report["viewer_check"] = check
-                            action(owner, "share")
+                            wall = show_lobby(browser, cli, owner, url, report)
                             invite = owner.locator("#invite").input_value()
                             ensure(invite.startswith(url + "/play#"), "Wrong invitation origin")
                             click(owner, "check-viewer")
@@ -186,7 +229,7 @@ def exercise(caddy, *, hardware=False, constrained=False):
                             )
                             ensure(json.loads(cli("status"))["room"]["joined"] == 0, "Probe took a seat")
                             report["studio_viewer_check"] = True
-                            invite = scan_card(browser, cli, owner, invite, report)
+                            invite = scan_card(wall, cli, owner, invite, report)
                             # The cert here is generated for this loopback-only test.
                             ctx = browser.new_context(
                                 ignore_https_errors=True, viewport={"width": 390, "height": 844}

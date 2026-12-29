@@ -1,6 +1,7 @@
 """A kept waiting link must never carry a listing or room credentials across a restart."""
 
 import json
+import time
 
 import pytest
 from test_room import reject
@@ -18,6 +19,79 @@ def store(tmp_path, port=7850, audience=ORIGIN, engine="Virtax GPU"):
 async def change(studio, action, **data):
     body = {"op": "lobby", "action": action, "lobby": studio.lobby.id if studio.lobby else None}
     return await studio.command(studio.secret, body | data)
+
+
+async def test_lobby_card_is_timed_explicit_and_clears_on_room_and_link_changes(studio):
+    await change(studio, "open")
+    with reject(409):
+        await change(studio, "show-card", room=None)
+    studio.audience = ORIGIN
+    with reject(409):
+        await change(studio, "show-card")
+    with reject(409):
+        await change(studio, "show-card", lobby="expired", room=None)
+    await change(studio, "show-card", room=None)
+    wall, frames = studio.wall()
+    scene = wall["card"]
+    assert scene["lobby"] and scene["waiting"] and frames == {0: studio.source.frame}
+    assert 118 < studio.card.deadline - time.monotonic() <= 120
+    assert studio.card.timer and lobby.creator(studio)["card_until"]
+    for key in (studio.secret, studio.lobby.token, studio.wall_key):
+        assert key not in json.dumps(wall)
+    qr = scene["qr"]
+    await change(studio, "hide-card")
+    assert not studio.card.timer and not lobby.creator(studio)["card_until"]
+    await change(studio, "show-card", room=None)
+    studio.rekey("wall", lambda _: None)
+    assert "card" not in studio.wall()[0] and not studio.card.timer
+    await change(studio, "show-card", room=None)
+    await studio.share("This is not listed yet")
+    room = studio.room
+    assert "card" not in studio.wall()[0] and not studio.card.active
+    with reject(409):
+        await change(studio, "show-card", room=room.access.id)
+    await change(studio, "list", room=room.access.id, invite=room.invite)
+    with reject(409):
+        await change(studio, "show-card", room=None)
+    player = room.admit(room.invite, None)
+    with reject(400):
+        await studio.command(player.ticket, {"op": "lobby", "action": "show-card"})
+    await change(studio, "show-card", room=room.access.id)
+    wall, frames = studio.wall()
+    assert wall["card"]["qr"] == qr and frames == {0: room.point.first}
+    assert wall["card"]["lobby"] and wall["card"]["playing"] == 1
+    assert qr not in json.dumps(studio.view(player)[0])
+    await change(studio, "hide", room=room.access.id)
+    assert "card" not in studio.wall()[0] and not studio.card.timer
+    await change(studio, "list", room=room.access.id, invite=room.invite)
+    await change(studio, "show-card", room=room.access.id)
+    await studio.command(studio.secret, {"op": "access", "action": "pause", "room": room.access.id})
+    assert "card" not in studio.wall()[0] and not studio.card.timer
+    with reject(409):
+        await change(studio, "show-card", room=room.access.id)
+    await studio.command(studio.secret, {"op": "access", "action": "resume", "room": room.access.id})
+    await change(studio, "show-card", room=room.access.id)
+    await change(studio, "close")
+    assert "card" not in studio.wall()[0] and not studio.card.timer and studio.lobby is None
+
+
+async def test_lobby_card_never_publishes_a_pass_or_replaces_a_direct_card_implicitly(studio):
+    studio.audience = ORIGIN
+    await change(studio, "open")
+    await studio.share("Protected", private=True)
+    room = studio.room
+    with reject(409):
+        await change(studio, "show-card", room=room.access.id)
+    assert "card" not in studio.wall()[0]
+    await studio.command(studio.secret, {"op": "access", "action": "public", "room": room.access.id})
+    direct = {"op": "card", "show": True, "room": room.access.id, "invite": room.invite}
+    await studio.command(studio.secret, direct)
+    assert not studio.wall()[0]["card"]["lobby"]
+    await change(studio, "hide-card")
+    await change(studio, "close")
+    assert studio.card.active and not studio.card.lobby
+    await studio.command(studio.secret, direct | {"show": False})
+    assert "card" not in studio.wall()[0]
 
 
 async def test_keeping_a_lobby_persists_only_the_link_and_renewal_requires_consent(studio, room, tmp_path):

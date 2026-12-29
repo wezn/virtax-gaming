@@ -325,8 +325,7 @@ async def service(args, saved=None):
                 await stop.wait()
                 s.ops.draining = True
                 supervisor.notify("STOPPING=1\nSTATUS=Closing the studio")
-                if s.room:
-                    s.room.hide_card()
+                s.card.hide()
                 s.notify()
         finally:
             print("Closing the studio…", flush=True)
@@ -498,7 +497,7 @@ async def remote(args):
             if "wall_key" not in state:
                 raise RuntimeError("Private saved reviews cannot be broadcast.")
             print(base + "/wall#" + state["wall_key"])
-        elif args.mode in ("lobby", "list-room", "hide-room", "close-lobby"):
+        elif args.mode in ("lobby", "lobby-qr", "list-room", "hide-room", "close-lobby"):
             current = state.get("lobby")
             room = state["room"]
             if args.mode == "lobby":
@@ -523,16 +522,25 @@ async def remote(args):
             else:
                 if not current:
                     raise RuntimeError("Open the stream lobby with ./ptm lobby first.")
-                action = {"list-room": "list", "hide-room": "hide", "close-lobby": "close"}[args.mode]
+                if args.mode == "lobby-qr":
+                    action = "show-card" if args.state == "on" else "hide-card"
+                else:
+                    action = {"list-room": "list", "hide-room": "hide", "close-lobby": "close"}[args.mode]
                 payload = {"op": "lobby", "action": action, "lobby": current["id"]}
-                if action != "close":
+                if action == "show-card":
+                    payload["room"] = room["access"]["id"] if room else None
+                if action in ("list", "hide"):
                     if not room or not room["active"]:
                         raise RuntimeError("Open a live room first.")
                     payload["room"] = room["access"]["id"]
                     if action == "list":
                         payload["invite"] = room["invite"]
-                async with client.post(base + "/api/action", json=payload, allow_redirects=False):
-                    pass
+                async with client.post(
+                    base + "/api/action", json=payload, allow_redirects=False, raise_for_status=False
+                ) as r:
+                    value = await r.json()
+                    if r.status != 200 or not value.get("ok"):
+                        raise RuntimeError(value.get("error", "Could not update the lobby."))
         elif args.mode in ("share", "pass"):
             if state["stage"] != "ready":
                 raise RuntimeError("The game is still starting")
@@ -780,6 +788,7 @@ def main():
         ("share", "Prepare seats and print the player invitation"),
         ("pass", "Create a one-use link. Starts a pass-only room if none is open"),
         ("lobby", "Open the optional stream lobby and print its link"),
+        ("lobby-qr", "Show the waiting link in the stream view for two minutes, or hide it"),
         ("list-room", "Show this open room in the stream lobby"),
         ("hide-room", "Remove the current listing while preserving direct play links"),
         ("close-lobby", "Revoke the stream lobby link"),
@@ -830,6 +839,7 @@ def main():
             "share",
             "pass",
             "lobby",
+            "lobby-qr",
             "list-room",
             "hide-room",
             "close-lobby",
@@ -854,6 +864,8 @@ def main():
             sub.add_argument("--port", type=port, default=7850)
         if name == "save-check":
             sub.add_argument("id", nargs="?", help="Require this exact run to still be current")
+        if name == "lobby-qr":
+            sub.add_argument("state", choices=("on", "off"))
         if name == "lobby":
             sub.add_argument(
                 "--keep",

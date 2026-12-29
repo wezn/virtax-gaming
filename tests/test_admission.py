@@ -256,7 +256,7 @@ async def test_join_card_requires_public_https_and_explicit_selection(studio, ro
         assert image not in json.dumps(studio.view(player)[0])
         assert "card_until" not in studio.view(player)[0]["room"]
         await studio.command(studio.secret, access | {"action": action})
-        assert not room.card and room._hide is None and "card" not in studio.wall()[0]
+        assert not studio.card.qr and studio.card.timer is None and "card" not in studio.wall()[0]
         if action in ("pause", "private"):
             with reject(409):
                 await studio.command(studio.secret, card | {"invite": room.invite})
@@ -266,4 +266,4 @@ async def test_join_card_requires_public_https_and_explicit_selection(studio, ro
     room.until = time.monotonic() + 0.05
     await studio.command(studio.secret, card | {"invite": room.invite})
     await asyncio.sleep(0.08)
-    assert "card" not in studio.wall()[0] and not room.card
+    assert "card" not in studio.wall()[0] and not studio.card.qr

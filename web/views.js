@@ -302,9 +302,11 @@ export function creator(s, prompt, power, compare) {
   const controls = s.game ? pads(s.game, g, b, s.game.source_limit) : controller(g, b, true, power)
   return (
     title(s.game?.title || 'Neon Quay', status, actions) +
-    (r?.card_until
-      ? `<div class="cardLive"><span class="line">${i('scan')} QR on stream ${timer(r.card_until)}</span>${cmd('hide-card', 'Back to grid', 'screen', 'onAir')}</div>`
-      : '') +
+    (s.lobby?.card_until
+      ? `<div class="cardLive"><span class="line">${i('scan')} Lobby QR on stream ${timer(s.lobby.card_until)}</span>${cmd('lobby-hide-card', 'Hide lobby QR', 'screen', 'onAir')}</div>`
+      : r?.card_until
+        ? `<div class="cardLive"><span class="line">${i('scan')} QR on stream ${timer(r.card_until)}</span>${cmd('hide-card', 'Back to grid', 'screen', 'onAir')}</div>`
+        : '') +
     `<div class="workspace">
    <div class="primaryCol">
     ${monitor(0, 'Source', g, { buttons: controls })}
@@ -726,20 +728,25 @@ function onStream(s) {
 export function wall(s) {
   if (s.card) {
     const c = s.card
+    const prompt = c.waiting
+      ? 'Scan now and keep the lobby open. Choose to play when the next round starts.'
+      : c.prompt
+    const details = c.waiting
+      ? '<strong>Between rounds</strong><span>Waiting uses no seat</span>'
+      : `<strong>Tick ${c.tick}</strong><span>${c.playing} of ${c.seats} playing</span><span>${c.queued} in queue</span>`
     return `<div class="multiview joinCard">
      <header><div class="brand"><img src="/icon.svg" alt="">Play This Moment</div>
-       <span class="tag on"><i></i> Live playtest</span></header>
+       <span class="tag on"><i></i> ${c.lobby ? 'Stream lobby' : 'Live playtest'}</span></header>
      <div class="cardScene">
        <div class="cardGame">
          <h1>${e(s.game?.title || 'Neon Quay')}</h1>
-         <p>${e(c.prompt)}</p>
-         <img data-frame="0" width="640" height="360" alt="Shared game">
+         <p>${e(prompt)}</p>
+         <img data-frame="0" width="640" height="360" alt="${c.waiting ? 'Current game' : 'Shared game'}">
        </div>
-       <div class="cardCode"><img src="${e(c.qr)}" alt="Scan the player invitation">
-        <strong>Scan to play</strong><span>Join from your browser</span></div>
+       <div class="cardCode"><img src="${e(c.qr)}" alt="${c.lobby ? 'Scan the stream lobby link' : 'Scan the player invitation'}">
+        <strong>${c.lobby ? 'Scan for the lobby' : 'Scan to play'}</strong><span>Join from your browser</span></div>
      </div>
-     <footer><strong>Tick ${c.tick}</strong><span>${c.playing} of ${c.seats} playing</span>
-       <span>${c.queued} in queue</span><span class="push">Back to grid in ${timer(c.until)}</span></footer>
+     <footer>${details}<span class="push">Back to ${c.waiting ? 'game' : 'grid'} in ${timer(c.until)}</span></footer>
     </div>`
   }
   if (s.review) return onStream(s)

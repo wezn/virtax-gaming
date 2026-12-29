@@ -113,6 +113,11 @@ function modal(html) {
 
 function clocks() {
   const now = performance.now() + clockOffset
+  if (broadcast && state?.card && state.card.until <= now && main.querySelector('.joinCard')) {
+    // Clear the scannable link even if a connection stalls at the deadline.
+    fingerprint = ''
+    main.innerHTML = blank('Returning to the game', 'Waiting for the stream view.', true)
+  }
   for (const elem of document.querySelectorAll('[data-until]')) {
     const t = Math.max(0, Math.ceil((Number(elem.dataset.until) - now) / 1000))
     elem.textContent = `${digits(Math.floor(t / 60))}:${digits(t % 60)}`
@@ -205,6 +210,7 @@ function render(s) {
     (before?.lobby?.id !== s.lobby?.id ||
       before?.lobby?.kept !== s.lobby?.kept ||
       before?.lobby?.listed !== s.lobby?.listed ||
+      !!before?.lobby?.card_until !== !!s.lobby?.card_until ||
       before?.room?.access?.paused !== s.room?.access?.paused ||
       before?.room?.invite !== s.room?.invite ||
       before?.warning !== s.warning)
@@ -654,7 +660,7 @@ async function manageLobby(op) {
   if (op === 'lobby-keep-confirm') return modal(keepLobby())
   const action = op.slice('lobby-'.length)
   const data = { op: 'lobby', action, lobby: state.lobby?.id }
-  if (action === 'list' || action === 'hide') data.room = state.room?.access.id
+  if (['list', 'hide', 'show-card'].includes(action)) data.room = state.room?.access.id ?? null
   if (action === 'list') data.invite = state.room?.invite
   pending = op
   try {
@@ -663,7 +669,8 @@ async function manageLobby(op) {
     if (action === 'close') {
       popup.close()
       toast('Lobby link revoked')
-    } else modal(lobbyControls(state, maskedLink))
+    } else if (action === 'show-card' || action === 'hide-card') popup.close()
+    else modal(lobbyControls(state, maskedLink))
   } finally {
     pending = null
   }

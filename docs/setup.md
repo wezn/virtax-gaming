@@ -102,6 +102,8 @@ Get the studio URL with `./ptm link` on the worker. For OBS, use **Stream view**
 
 With an HTTPS viewer origin and a public play link, choose **Link options → Show QR in OBS**. The grid switches to the original shared image, challenge and a scannable invitation. The code is generated locally. It grants the same access as posting the play link in chat. Select **Back to grid** to hide it early. It also disappears after two minutes, when you open a return, pause joins, change access or reset links. Hiding the code does not revoke it. If you record the stream, reset the link before publishing the recording. A pass-only room has no QR option.
 
+For a reusable waiting link, choose **Lobby → Show lobby QR** on the HTTPS setup. Between rounds, this shows the current game with a code for the waiting page. In a listed round it shows the original starting position, challenge and the same lobby code. Scanning takes no seat. Use **Hide lobby QR** to cut back early. The code clears after two minutes, when you start another room or when you hide the listing. The waiting link itself remains valid. Close the lobby to retire it, especially before publishing a recording of a kept lobby.
+
 ### Show a bug and its fix on stream
 
 1. Open a returned run in the studio. OBS stays on the grid of four monitors while you read the note.
@@ -152,6 +154,8 @@ The local commands below can be used from an operator console. Only the first on
 
 ```sh
 ./ptm lobby          # Create or retrieve this studio's lobby
+./ptm lobby-qr on    # Show the waiting link on stream for up to two minutes
+./ptm lobby-qr off   # Hide it early
 ./ptm list-room      # After sharing an open room
 ./ptm hide-room
 ./ptm close-lobby

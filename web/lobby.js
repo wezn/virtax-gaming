@@ -18,6 +18,15 @@ export function lobbyControls(s, maskedLink) {
       ? '<p class="attention">This link lasts for this session. A saved lobby for this studio port could not load. Check the viewer address and game backend. To retire the old link, stop the studio and run ptm close-lobby --offline on this port.</p>'
       : `<p class="hint">This link expires when the studio stops.</p>${cmd('lobby-keep-confirm', 'Keep across restarts…', 'layers', 'textButton')}`
   const canList = room?.active && !room.access.private && !room.access.paused && !s.warning
+  const canShow = s.viewer_url.startsWith('https://') && !s.focus && (!room || (canList && lobby.listed))
+  const onStream = lobby.card_until
+    ? cmd('lobby-hide-card', 'Hide lobby QR', 'screen', 'sub')
+    : canShow
+      ? `<div class="cardPrompt">
+        ${cmd('lobby-show-card', 'Show lobby QR', 'scan', 'sub', s.busy)}
+        <p class="hint">Shows the link in OBS for two minutes. Anyone who scans it can see future rounds you list.</p>
+       </div>`
+      : ''
   const hint = lobby.listed
     ? 'Visitors can see the shared start and challenge. Hiding this round leaves direct play links and current turns alone.'
     : !room?.active
@@ -33,6 +42,7 @@ export function lobbyControls(s, maskedLink) {
     <p>Pin this link for multiple rounds. Each new room starts hidden.</p>
     ${maskedLink('Lobby link', url)}
     ${retention}
+    ${onStream}
     ${viewerCheck(s.viewer_url, true)}
     ${s.viewer_url.startsWith('https://') ? '' : '<p class="hint">This link works on this computer. Configure an HTTPS viewer origin before inviting chat.</p>'}
     <div class="lobbyChoice">

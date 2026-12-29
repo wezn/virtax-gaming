@@ -12,8 +12,6 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
-import segno
-
 from . import (
     bundle,
     cases,
@@ -188,9 +186,6 @@ class Room:
         self.unaccepted: list[Point] = []
         self.return_lock = asyncio.Lock()
         self.recovered = False
-        self.card = ""
-        self.card_until = 0
-        self._hide: asyncio.TimerHandle | None = None
 
     @property
     def invite(self):
@@ -204,32 +199,7 @@ class Room:
         self.studio.notify()
 
     def hide_card(self):
-        if self._hide:
-            self._hide.cancel()
-            self._hide = None
-        if self.card:
-            self.card = ""
-            self.card_until = 0
-            self.notify()
-
-    def show_card(self):
-        if (
-            not self.active
-            or self.access.paused
-            or self.access.private
-            or self.studio.focus
-            or not self.studio.audience.startswith("https://")
-        ):
-            raise Refused("Use an open chat link on the configured HTTPS viewer origin.")
-        self.hide_card()
-        # Local generation keeps the link out of third-party QR services.
-        code = segno.make_qr(self.studio.audience + "/play#" + self.invite, error="m")
-        self.card = code.png_data_uri(scale=10, border=4)
-        self.card_until = min(self.until, time.monotonic() + 120)
-        self._hide = asyncio.get_running_loop().call_later(
-            max(0, self.card_until - time.monotonic()), self.hide_card
-        )
-        self.notify()
+        self.studio.card.hide()
 
     async def prepare(self):
         t = time.monotonic()
@@ -713,7 +683,9 @@ class Room:
             "can_extend": self.active and self.until < self.latest_end,
             "closing": self.closed and not self.studio.archived,
             "recovered": self.recovered,
-            "card_until": until(self.card_until) if self.card else None,
+            "card_until": until(self.studio.card.deadline)
+            if self.studio.card.active and not self.studio.card.lobby
+            else None,
             "invite": self.invite if self.active and not self.access.private else "",
             "access": self.access.view(),
             "waiting": [{"name": p.name, "connected": bool(p.sockets)} for p in self.waiting],
@@ -776,6 +748,7 @@ class Studio:
         self.secret = new_key()
         self.receipts = Receipts()
         self.wall_key = new_key()
+        self.card = lobby.InvitationCard(self.notify)
         self.lobby_file = lobby_file
         self.lobby = lobby_file.restore() if lobby_file else None
         self.room: Room | None = None
@@ -827,6 +800,7 @@ class Studio:
             self.notify()
 
     def finish(self):
+        self.card.hide()
         if self.journal and self.discard_on_exit:
             self.journal.clear()
         if (
@@ -981,8 +955,7 @@ class Studio:
         self.wall_key = wall
         self.ops.stream_views.clear()
         self.presenting = ""
-        if self.room:
-            self.room.hide_card()
+        self.card.hide()
         self.ops.event("studio links changed" if scope == "all" else "stream link changed")
         self.notify()
 
@@ -1060,11 +1033,17 @@ class Studio:
         }
         frames = {0: self.source.frame} if self.source else {}
         r = self.room
+        card = self.card
+        if card.active and card.lobby and not r:
+            data["card"] = {"qr": card.qr, "until": until(card.deadline), "lobby": True, "waiting": True}
+            del data["source"]
+            return data, frames
         if r and r.active:
-            if r.card and time.monotonic() < r.card_until:
+            if card.active:
                 data["card"] = {
-                    "qr": r.card,
-                    "until": until(r.card_until),
+                    "qr": card.qr,
+                    "until": until(card.deadline),
+                    "lobby": card.lobby,
                     "prompt": r.prompt,
                     "playing": sum(s.player is not None for s in r.seats),
                     "seats": r.limits.seats,
@@ -1207,6 +1186,7 @@ class Studio:
             raise Refused("Choose a valid sharing mode.", 400)
         if self.room or self.source.state["outcome"] != "ready":
             raise Refused("Start from an open runway with no live room.")
+        self.card.hide()
         point = await self.source.capture()
         self.room = Room(
             self,
@@ -1326,7 +1306,7 @@ class Studio:
             if body["show"]:
                 if self.busy or not secret_equal(body.get("invite"), self.room.invite):
                     raise Refused("The link changed or the studio is busy.")
-                self.room.show_card()
+                self.card.show(self)
             else:
                 self.room.hide_card()
             return
@@ -1358,6 +1338,8 @@ class Studio:
             raise Refused("Finish the saved review operation first.")
         if self.archived and op not in ("test", "control", "move", "jump", "take"):
             raise Refused("This is a private saved review.")
+        if op in ("open-save", "switch-game", "apply-build", "use-save", "use-view", "undo-source"):
+            self.card.hide()
         self.busy = op
         self.notify()
         try:

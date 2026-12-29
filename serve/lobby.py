@@ -1,14 +1,76 @@
 """An opt-in waiting page. Reading it never reserves a seat or reveals a direct invitation."""
 
+import asyncio
 import json
 import logging
 import re
+import time
+
+import segno
 
 from .admission import Link, Refused, secret_equal, until
 from .library import fingerprint
 from .storage import atomic_json, regular, sync_dir
 
 log = logging.getLogger(__name__)
+
+
+class InvitationCard:
+    """One timed OBS scene per studio. A QR is never saved with the lobby or the room."""
+
+    def __init__(self, notify):
+        self.notify = notify
+        self.qr = ""
+        self.lobby = False
+        self.deadline = 0.0
+        self.timer = None
+
+    @property
+    def active(self):
+        return bool(self.qr) and time.monotonic() < self.deadline
+
+    def hide(self):
+        if self.timer:
+            self.timer.cancel()
+            self.timer = None
+        if self.qr:
+            self.qr = ""
+            self.lobby = False
+            self.deadline = 0.0
+            self.notify()
+
+    def show(self, studio, *, lobby=False):
+        room = studio.room
+        if (
+            not studio.audience.startswith("https://")
+            or studio.busy
+            or studio.stage != "ready"
+            or studio.archived
+            or studio.saved_session
+            or studio.focus
+            or (room and (not room.active or room.access.private or room.access.paused))
+        ):
+            raise Refused("Use the configured HTTPS viewer origin and an open studio.")
+        if lobby:
+            if not studio.lobby or (room and not room.access.listing):
+                raise Refused("Show the lobby between rounds or list the open round first.")
+            target = "/lobby#" + studio.lobby.token
+        else:
+            if not room:
+                raise Refused("Open a public round first.")
+            target = "/play#" + room.invite
+        # Generate locally. No third party receives the invitation.
+        image = segno.make_qr(studio.audience + target, error="m").png_data_uri(scale=10, border=4)
+        self.hide()
+        self.qr = image
+        self.lobby = lobby
+        self.deadline = time.monotonic() + 120
+        if room:
+            self.deadline = min(room.until, self.deadline)
+        self.timer = asyncio.get_running_loop().call_later(
+            max(0, self.deadline - time.monotonic()), self.hide
+        )
+        self.notify()
 
 
 class LobbyFile:
@@ -88,6 +150,8 @@ def close(studio):
     store = studio.lobby_file
     if store and not store.inactive:
         store.remove()
+    if studio.card.lobby:
+        studio.card.hide()
     if studio.room:
         studio.room.access.listing = None
     studio.lobby = None
@@ -111,6 +175,13 @@ def control(studio, request):
         if not studio.lobby_file:
             raise Refused("This studio has no lobby storage.")
         studio.lobby_file.keep(studio.lobby)
+    elif action == "show-card":
+        if "room" not in request or request["room"] != (room.access.id if room else None):
+            raise Refused("Check the current round before showing the lobby.")
+        studio.card.show(studio, lobby=True)
+    elif action == "hide-card":
+        if studio.card.lobby:
+            studio.card.hide()
     elif action in ("list", "hide"):
         if not room or not room.active or request.get("room") != room.access.id:
             raise Refused("Choose the current playtest.")
@@ -122,6 +193,8 @@ def control(studio, request):
             room.access.listing = room.access.listing or Link()
         else:
             room.access.listing = None
+            if studio.card.lobby:
+                studio.card.hide()
     else:
         raise Refused("Unknown lobby action.", 400)
     studio.notify()
@@ -137,6 +210,7 @@ def creator(studio):
         "kept": bool(studio.lobby_file and studio.lobby_file.saved),
         "inactive": bool(studio.lobby_file and studio.lobby_file.inactive),
         "listed": bool(room and room.active and room.access.listing),
+        "card_until": until(studio.card.deadline) if studio.card.lobby and studio.card.active else None,
     }
 
 
