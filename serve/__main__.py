@@ -6,6 +6,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import sys
@@ -25,6 +26,11 @@ from .room import Studio
 from .virtax import HOME, Virtax
 
 LOCAL = ROOT / ".local"
+CALLER = Path(os.environ.get("PTM_CALLER_DIR", os.getcwd()))
+
+
+def user_path(path):
+    return CALLER / Path(path).expanduser()
 
 
 def port(value):
@@ -86,7 +92,8 @@ async def ready_server(gateway, n):
 def audience_origin(value):
     p = urlsplit(value)
     if (
-        not p.netloc
+        not re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]{1,5})?", p.netloc)
+        or p.port == 0
         or p.username
         or p.password
         or p.scheme != "https"
@@ -95,7 +102,12 @@ def audience_origin(value):
         or p.fragment
     ):
         raise argparse.ArgumentTypeError("Supply an https viewer origin with no path")
-    return f"https://{p.netloc}"
+    return f"https://{p.hostname}" + (f":{p.port}" if p.port not in (None, 443) else "")
+
+
+def forget_key(path, secret):
+    if path.is_file() and path.read_text() == secret:
+        path.unlink()
 
 
 async def service(args):
@@ -107,7 +119,7 @@ async def service(args):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     engine = Preview() if preview else Virtax()
     key = keyfile(args.port)
-    async with engine, contextlib.AsyncExitStack() as stack:
+    async with contextlib.AsyncExitStack() as final, engine, contextlib.AsyncExitStack() as stack:
         s = Studio(engine, lifetime=args.minutes * 60)
         audience = args.viewer_url or (url(args.viewer_port) if args.viewer_port else "")
         if args.viewer_port:
@@ -121,6 +133,8 @@ async def service(args):
         tmp.write_text(s.secret)
         tmp.chmod(0o600)
         tmp.replace(key)
+        # Stop waits until listeners drain and the backend finishes teardown.
+        final.callback(forget_key, key, s.secret)
         try:
             print(f"{s.engine.label} · {url(args.port)}/studio", flush=True)
             print(f"Get the private creator URL with ./ptm link --port {args.port}", flush=True)
@@ -135,7 +149,6 @@ async def service(args):
                 sweeper.cancel()
                 await asyncio.gather(sweeper, return_exceptions=True)
         finally:
-            key.unlink(missing_ok=True)
             print("Closing the studio…", flush=True)
     print("Closed.", flush=True)
 
@@ -156,12 +169,14 @@ async def remote(args):
             async with client.post(base + "/api/stop", allow_redirects=False):
                 pass
             async with asyncio.timeout(200):
-                while key.exists():  # noqa: ASYNC110 - the owner lives in another process
+                while key.is_file() and key.read_text() == ticket:  # noqa: ASYNC110
                     await asyncio.sleep(0.1)
             return
         async with client.get(base + "/api/state", allow_redirects=False) as r:
             state = await r.json()
-        if args.mode == "share":
+        if args.mode == "wall":
+            print(base + "/wall#" + state["wall_key"])
+        elif args.mode == "share":
             if state["stage"] != "ready":
                 raise RuntimeError("The game is still starting")
             if not state["room"]:
@@ -169,10 +184,11 @@ async def remote(args):
                     pass
             async with client.get(base + "/api/state", allow_redirects=False) as r:
                 state = await r.json()
-            if not state["room"]["invite"]:
+            if not state["room"] or not state["room"]["invite"]:
                 raise RuntimeError("Still preparing seats")
             print((state["viewer_url"] or base) + "/play#" + state["room"]["invite"])
         else:
+            state.pop("wall_key", None)
             if state["room"]:
                 state["room"].pop("invite", None)
             print(json.dumps(state, indent=2))
@@ -198,7 +214,8 @@ async def run(args):
             result = await cases.check_case(engine, case, args.rule)
             print(json.dumps(result, indent=2))
             selected = "original" if args.rule == "original" else "patched"
-            if not result[selected]["passed"]:
+            trial = result[selected]
+            if not trial["passed"] or (selected == "patched" and trial["blocked"] != trial["tested"]):
                 return 1
     elif args.mode == "prove":
         from tools.prove import prove
@@ -218,6 +235,7 @@ def main():
         ("run", "Start a Virtax GPU studio"),
         ("preview", "Start a software replay studio"),
         ("link", "Print the private creator URL"),
+        ("wall", "Print the local read-only URL for OBS"),
         ("share", "Prepare seats and print the player invitation"),
         ("status", "Show session state"),
         ("stop", "Request shutdown"),
@@ -227,7 +245,7 @@ def main():
         ("prove", "Exercise live GPU capture, branching and regression"),
     ]:
         sub = group.add_parser(name, help=help_text)
-        if name in ("run", "preview", "link", "share", "stop", "status"):
+        if name in ("run", "preview", "link", "wall", "share", "stop", "status"):
             sub.add_argument("--port", type=port, default=7850)
         if name in ("run", "preview"):
             sub.add_argument(
@@ -238,11 +256,11 @@ def main():
             )
             sub.add_argument("--minutes", type=int, default=45, help="Share link lifetime")
         if name == "check":
-            sub.add_argument("file", type=Path)
+            sub.add_argument("file", type=user_path)
             sub.add_argument("--rule", choices=["original", "patched", "compare"], default="compare")
             sub.add_argument("--preview", action="store_true", help="Use deterministic software replay")
         if name == "prove":
-            sub.add_argument("--out", type=Path, default=ROOT / ".build/proof")
+            sub.add_argument("--out", type=user_path, default=ROOT / ".build/proof")
     try:
         return asyncio.run(run(parser.parse_args()))
     except (OSError, RuntimeError, ValueError, aiohttp.ClientError, TimeoutError) as e:

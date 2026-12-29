@@ -12,7 +12,7 @@ from aiohttp import WSMsgType, web
 
 from . import cases
 from .game import ROOT
-from .room import Player, Refused, Studio
+from .room import Player, Refused, Studio, secret_equal
 
 log = logging.getLogger(__name__)
 WEB = ROOT / "web"
@@ -66,6 +66,8 @@ class Gateway:
             routes.extend(
                 [
                     web.get("/studio", self.index),
+                    web.get("/wall", self.index),
+                    web.get("/api/wall", self.live),
                     web.get("/api/case/{id}", self.case),
                     web.post("/api/stop", self.halt),
                 ]
@@ -145,6 +147,7 @@ class Gateway:
         data, frames = self.studio.view(p)
         if p is None:
             data["viewer_url"] = self.viewer_url
+            data["wall_key"] = self.studio.wall_key
         return data, frames
 
     async def state(self, req):
@@ -166,18 +169,20 @@ class Gateway:
         asyncio.get_running_loop().call_later(0.1, self.stop.set)
         return web.json_response({"ok": True})
 
-    async def push(self, ws, ticket, event):
+    async def push(self, ws, ticket, event, wall):
         fingerprints = {}
         previous = ""
         while not ws.closed:
             await event.wait()
             event.clear()
             try:
-                player = self.auth(ticket)
+                if wall:
+                    data, frames = self.studio.wall()
+                else:
+                    data, frames = self.snapshot(self.auth(ticket))
             except Refused:
                 await ws.send_json({"ended": True})
                 return
-            data, frames = self.snapshot(player)
             content = json.dumps(data, separators=(",", ":"))
             # One writer per browser. A slow client picks up the newest frame
             # after its write completes. It can never stall a VM or other clients.
@@ -205,7 +210,12 @@ class Gateway:
             if msg.type != WSMsgType.TEXT:
                 return ws
             ticket = msg.data
-            player = self.auth(ticket)
+            wall = req.path == "/api/wall"
+            if wall:
+                if not secret_equal(ticket, self.studio.wall_key):
+                    raise Refused("Stream key required.", 403)
+            else:
+                player = self.auth(ticket)
             if player:
                 if player.sockets >= 3:
                     raise Refused("Too many connections to this seat.", 429)
@@ -219,7 +229,7 @@ class Gateway:
                     # The socket is deliberately read-only after authentication.
                     break
 
-            tasks = [asyncio.create_task(self.push(ws, ticket, event)), asyncio.create_task(reader())]
+            tasks = [asyncio.create_task(self.push(ws, ticket, event, wall)), asyncio.create_task(reader())]
             try:
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:

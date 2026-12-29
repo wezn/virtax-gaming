@@ -1,19 +1,13 @@
 """Small, non-executable regression fixtures. The VM itself never leaves the host."""
 
-import hashlib
 import json
 import re
 from pathlib import Path
 
-from .game import BUILD, POWERS, SAME, WORLD, Game, Point, match, power_ok
+from .game import POWERS, SAME, WORLD, Game, Point, match, power_ok
 
 SCHEMA = "neon-quay.gate/v1"
 PREDICATE = "locked_gate_blocks_dash"
-
-
-def fingerprint(name):
-    with (BUILD / name).open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
 
 
 def fixture(state):
@@ -21,12 +15,14 @@ def fixture(state):
 
 
 def export(start: Point, attempt: Point):
+    if start.build != attempt.build:
+        raise ValueError("Mismatched game builds")
     if attempt.commands != (*start.commands, ("dash", attempt.state["power"])):
         raise ValueError("Only a single dash at the shared boundary is supported")
     return {
         "format": SCHEMA,
         "assert": PREDICATE,
-        "game_sha256": fingerprint("quay"),
+        "game_sha256": start.build,
         "start": fixture(start.state),
         "action": {"dash": attempt.state["power"]},
         "observed": fixture(attempt.state),
@@ -37,7 +33,10 @@ def export(start: Point, attempt: Point):
 def read(path: Path):
     if path.stat().st_size > 8192:
         raise ValueError("Case exceeds 8 KiB")
-    data = json.loads(path.read_bytes())
+    try:
+        data = json.loads(path.read_bytes())
+    except RecursionError as exc:
+        raise ValueError("Case is too deeply nested") from exc
     validate(data)
     return data
 
@@ -48,6 +47,7 @@ def validate(data):
             raise ValueError(f"Expected a {SCHEMA} case")
 
     require(isinstance(data, dict) and data.get("format") == SCHEMA and data.get("assert") == PREDICATE)
+    require(set(data) == {"format", "assert", "game_sha256", "start", "action", "observed", "pixels"})
     require(isinstance(data.get("action"), dict) and set(data["action"]) == {"dash"})
     require(power_ok(data["action"]["dash"]))
     for name in ("start", "observed"):
@@ -62,7 +62,7 @@ def validate(data):
         data["observed"]["outcome"] in ("blocked", "escaped")
         and data["observed"]["power"] == data["action"]["dash"]
     )
-    require(isinstance(data.get("pixels"), dict))
+    require(isinstance(data.get("pixels"), dict) and set(data["pixels"]) == {"start", "observed"})
     for h in (data.get("game_sha256"), data["pixels"].get("start"), data["pixels"].get("observed")):
         require(isinstance(h, str) and re.fullmatch("[0-9a-f]{64}", h))
 
@@ -117,6 +117,23 @@ async def compare(engine, start: Point, returned: Point, update):
             await replica.close()
 
 
+async def without_tide(engine, start: Point, power: int, update):
+    """Change only the two GL tide textures at the verified start, then run the same dash."""
+    game = await engine.restore(start)
+    try:
+        update("cleared", game, None)
+        game.changed = lambda: update("cleared", game, None)
+        await game.act("reset-field")
+        match(start.state, game.state, ("actor", "tick", "power", "outcome", "pulses", "rule"))
+        before = game.state["field"]
+        if before == start.state["field"]:
+            raise RuntimeError("Reset did not alter the tide texture")
+        await game.act("dash", power)
+        update("cleared", game, summary(game) | {"start_field": before})
+    finally:
+        await game.close()
+
+
 async def check_case(engine, case: dict, rule: str):
     """CI path from a fresh fixture. It needs no worker ID, secret or snapshot file."""
     validate(case)
@@ -132,7 +149,7 @@ async def check_case(engine, case: dict, rule: str):
         results = {
             "engine": engine.label,
             "initial_frame_equal": game.frame.sha == case["pixels"]["start"],
-            "same_build": fingerprint("quay") == case["game_sha256"],
+            "same_build": game.build == case["game_sha256"],
         }
         for k in ("original", "patched"):
             if rule not in ("compare", k):

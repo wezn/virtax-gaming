@@ -348,7 +348,7 @@ requires-dist = [
 dev = [
     { name = "clang-format", specifier = ">=19,<23" },
     { name = "playwright", specifier = ">=1.53,<2" },
-    { name = "pytest", specifier = ">=8,<10" },
+    { name = "pytest", specifier = ">=8.4,<10" },
     { name = "pytest-asyncio", specifier = ">=1,<2" },
     { name = "ruff", specifier = ">=0.12,<1" },
 ]

@@ -122,18 +122,21 @@ class Virtax:
             raise
 
     def save(self):
-        self.lock.seek(0)
-        self.lock.truncate()
-        json.dump(
-            {
-                "home": str(self.home),
-                "machines": sorted(self.machines),
-                "points": sorted(self.points),
-                "serial": self.net_serial,
-            },
-            self.lock,
-        )
-        self.lock.flush()
+        # Keep the flock on a separate inode so a killed writer can leave only
+        # the old or new manifest visible, never a half-written cleanup plan.
+        path = OWNERS / self.prefix
+        temp = path.with_suffix(".tmp")
+        state = {
+            "home": str(self.home),
+            "machines": sorted(self.machines),
+            "points": sorted(self.points),
+            "serial": self.net_serial,
+        }
+        with temp.open("w") as f:
+            json.dump(state, f)
+            f.flush()
+            os.fsync(f.fileno())
+        temp.replace(path.with_suffix(".json"))
 
     async def api(self, path="inventory", data=None, *, delete=False, timeout=180):  # noqa: ASYNC109
         method = "DELETE" if delete else "POST" if data is not None else "GET"
@@ -338,7 +341,8 @@ class Virtax:
             await self.discard(name)
         if net:
             await self.api(f"networks/{self.prefix}", delete=True)
-        (OWNERS / self.prefix).unlink(missing_ok=True)
+        for suffix in (".tmp", ".json", ""):
+            (OWNERS / self.prefix).with_suffix(suffix).unlink(missing_ok=True)
 
     async def __aexit__(self, *ignored):
         try:
@@ -360,7 +364,15 @@ class Virtax:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     continue
-                spec = json.load(lock)
+                manifest = lease.with_suffix(".json")
+                if not manifest.is_file():
+                    # A new process takes the lock before reserving anything.
+                    # Older releases stored the manifest in the lock itself.
+                    if not os.fstat(lock.fileno()).st_size:
+                        continue
+                    spec = json.load(lock)
+                else:
+                    spec = json.loads(manifest.read_text())
                 if spec["home"] != str(home):
                     continue
                 v = cls(home)
@@ -369,8 +381,10 @@ class Virtax:
                 v.machines = set(spec["machines"])
                 v.points = set(spec["points"])
                 v.net_serial = spec["serial"]
-                for item in v.points | v.machines:
-                    if not re.fullmatch(lease.name + "-[svp][0-9a-f]{6}", item):
+                for kind, items in (("[sv]", v.machines), ("p", v.points)):
+                    if any(
+                        not re.fullmatch(lease.name + "-" + kind + "[0-9a-f]{6}", item) for item in items
+                    ):
                         raise RuntimeError("Unexpected resource in lease")
                 await v.connect()
                 await v.__aexit__(None, None, None)

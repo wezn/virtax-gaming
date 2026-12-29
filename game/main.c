@@ -308,7 +308,9 @@ int main(int argc, char **argv) {
     bool local = argc == 2 && !strcmp(argv[1], "--software");
     if (!local && (argc != 2 || strcmp(argv[1], "--virtax")))
         fatal("choose --software or --virtax");
-    quick = getenv("QUAY_FAST") != NULL;
+    bool fast = local && getenv("QUAY_FAST") != NULL;
+    unsigned long replay =
+        local && getenv("QUAY_REPLAY") ? strtoul(getenv("QUAY_REPLAY"), NULL, 10) : 0;
     signal(SIGTERM, stop);
     signal(SIGINT, stop);
     if (getrandom(&nonce, sizeof(nonce), 0) != sizeof(nonce))
@@ -337,6 +339,7 @@ int main(int argc, char **argv) {
         if (count < 2 || id <= last)
             continue;
         last = id;
+        quick = fast || id <= replay;
         const char *error = apply(name, val);
         reply(id, error);
     }

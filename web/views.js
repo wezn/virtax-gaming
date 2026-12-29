@@ -50,6 +50,8 @@ function monitor(channel,title,game,options={}){
 }
 
 function controller(g,busy,own,power,attempts=0,max=12){
+ if(g.broken) return `<div class="controller result"><strong>Last move unconfirmed</strong>
+    ${cmd(own?'reset':'retry','Restore start','reset','sub',busy||attempts>=max)}</div>`
  const ready=g.outcome==='ready'
  const escaped=g.outcome==='escaped'
  const show=g.busy||!!busy
@@ -144,19 +146,19 @@ function title(title,extra,right){
  return `<div class="pageTitle"><div class="line title"><h1>${e(title)}</h1>${extra}</div><div class="line actions">${right}</div></div>`
 }
 
-export function creator(s,prompt,power){
- if(s.focus&&s.room)return review(s)
+export function creator(s,prompt,power,compare){
+ if(s.focus&&s.room)return review(s,compare)
  const r=s.room,g=s.source,b=s.busy,live=r?.invite
- const actions=live?
+ const actions=tool('wall','Stream view for OBS','screen',false) + (live?
    cmd('end-confirm','End room','','sub',b)+cmd('copy','Copy play link','copy','primary',b==='end')+tool('link','Link options','link',b==='end'):
-   cmd('share',b==='share'?dots()+'Preparing…':'Share with chat','share','primary',!!b||g.outcome!=='ready')
+   cmd('share',b==='share'?dots()+'Preparing…':'Share with chat','share','primary',!!b||g.broken||g.outcome!=='ready'))
  const status=live?label('<i></i> Room live','on'):label(r?'Starting':'Private',r?'warm':'')
  return title('Neon Quay',status,actions)+
  `<div class="workspace">
    <div class="primaryCol">
     ${monitor(0,'Source',g,{buttons:controller(g,b,true,power)})}
     <div class="tools">
-     ${cmd('pulse','Stir tide','water','sub',b||g.pulses>=6||g.outcome!=='ready')}
+     ${cmd('pulse','Stir tide','water','sub',b||g.broken||g.pulses>=6||g.outcome!=='ready')}
      ${cmd('reset','Restart','reset','plain',b)}
      <div class="push subtle">${r?`Shared at tick ${r.tick} · ${r.preparing?'Preparing seats':'Source stays independent'}`:'Try to dash past the pink gate.'}</div>
     </div>
@@ -169,7 +171,7 @@ export function creator(s,prompt,power){
  </div>`
 }
 
-function review(s){
+function review(s,compare){
  const report=s.room.reports.find(x=>x.id===s.focus), g=s.inspection
  const r=report.results,b=s.busy
  const testing=b==='test'
@@ -181,11 +183,17 @@ function review(s){
    ['Power',report.power+'%'],['Shared at','Tick '+s.room.tick],
    ['Returned at','Tick '+report.handoff.tick],['Loaded in',sec(g.ready_ms)]
  ]
- const done=r.patched?.passed && !r.diverged
+ const done=r.patched?.passed && r.patched?.blocked===r.patched?.tested && !r.diverged
+ const isControl=compare==='tide'&&r.cleared
+ const tabs=r.original?`<div class="tabs" role="group" aria-label="Review mode">
+   ${[['run','Takeover'],['patch','Gate fix'],...(r.cleared?[['tide','Tide test']]:[])].map(([view,text])=>
+      cmd('show',text,'',compare===view?'current':'',b,`data-view="${view}" aria-pressed="${compare===view}"`)).join('')}
+   </div>`:''
  return title(report.author+'’s run',label('Takeover','on'),cmd('back','Back to studio','back','sub',b))+
  `<div class="workspace">
   <div class="primaryCol">
-   ${!r.original&&!r.diverged?monitor(4,'Returned run',g,{buttons}):testView(r,report)}
+   ${tabs}
+   ${compare==='run'||!r.original&&!r.diverged?monitor(4,'Returned run',g,{buttons}):testView(r,report,isControl)}
    <div class="dataStrip"><span>${i('check',15)}Start verified</span>
     <span>Frame <b>${short(report.handoff.sha)}</b></span>
     <button type="button" class="textButton push" data-do="info">${i('info',15)}Details</button></div>
@@ -200,22 +208,30 @@ function review(s){
     <h2>${i('compare')}Regression test</h2>
     <p>${done?'The patched rule checked the entire path between ticks.':'Replay the same input with the original gate and a patch that checks the entire dash path.'}</p>
     ${cmd('test',testing?dots()+'Replaying…':r.original?'Rerun test':'Test patch',testing?'':'play','primary wide',b)}
+    ${r.patched?.tested&&!r.diverged?cmd('control',b==='control'?dots()+'Clearing tide…':'Replay without tide',b==='control'?'':'water','sub wide',b):''}
     ${cmd('export','Download test','download','plain wide',b)}
    </section>
   </aside>
  </div>`
 }
-function testView(r,report){
+function testView(r,report,control){
  const row=(key,n,name)=>{
    let res=r[key]
    let status=!res?'Queued':res.testing?'Replaying':res.passed?'Blocked':'Escaped'
    return `<div class="testcol"><div class="line"><h3>${name}</h3>
     ${label(status,res?.testing?'warm':res?.passed?'on':res?'bad':'')}</div>
     ${res?monitor(n,name,null,{small:true}):'<div class="waitScreen">'+dots()+'</div>'}
-    <p>${res?.tested?`${res.blocked} of ${res.tested} power levels blocked`:'Waiting for the result…'}</p>
+    <p>${!res?.tested?'Waiting for the result…':control?`Wind ${res.wind} · End tick ${res.tick}`:`${res.blocked} of ${res.tested} power levels blocked`}</p>
    </div>`
  }
  const final=r.patched?.passed && r.patched?.blocked===19
+ if (control) return `<section class="panel testView">
+   <div class="line"><span class="eyebrow">Same rule · ${report.power}% power</span>${label('GPU tide')}</div>
+   <div class="pair">${row('original',5,'Restored tide')+row('cleared',7,'Empty tide')}</div>
+   <div class="verdict">${control.testing?dots()+'Clearing the restored textures…':
+       i('water')+(r.original.passed===control.passed?'Same outcome with an empty tide.':'Clearing the GPU tide changed the outcome.')}</div>
+   <p class="controlHelp">Same starting tick, robot position and gate code. Only the water textures were cleared before the robot sampled the wind.</p>
+ </section>`
  return `<section class="panel testView">
    <div class="line"><span class="eyebrow">Same input · ${report.power}% power</span>
     ${label('Tick '+report.handoff.tick)}</div>
@@ -259,5 +275,30 @@ export function details(s){
  if(s.inspection)rows.push(['Returned copy',s.inspection.name],['Current tick',s.inspection.tick])
  return dialogHTML('Session details',`<dl class="facts">${rows.map(([k,v])=>`<div><dt>${k}</dt><dd>${e(v)}</dd></div>`).join('')}</dl>
   <p>${s.hardware?'Each restore checks the process, simulation tick, tide checksum and every monitor pixel before admitting a player.':'Software preview reconstructs each start by replaying inputs in an independent native process. No VM is captured.'}</p>`)
+}
+export function wall(s) {
+ const r=s.room
+ const tile=(n,name,g,op)=>{
+   const waiting=!name
+   const outcome=({ready:'Ready',escaped:'Bypass',blocked:'Blocked'})[g.outcome]
+   const status=op==='report'?'Saving run':op==='restoring'||op==='retry'?'Restoring':op==='offline'?'Offline':g.busy?'Playing':waiting?'Open seat':outcome
+   return `<div class="tile ${waiting?'available':''}">
+    <img data-frame="${n}" width="640" height="360" alt="Neon Quay">
+    <div class="score"><strong>${n?avatar(n):i('screen',21)}${e(name||'Seat '+digits(n))}</strong>
+     <span class="push ${status==='Bypass'?'gold':''}">${g.power&&!waiting?g.power+'% · ':''}${status}</span></div>
+   </div>`
+ }
+ if (!r) return `<div class="solo"><img data-frame="0" width="640" height="360" alt="Neon Quay"></div>`
+ return `<div class="multiview">
+   <header><div class="brand"><img src="/icon.svg" alt="">Play This Moment</div>
+    <span class="mission">${e(r.prompt)}</span>
+    <span class="tag on"><i></i>${e(s.engine)}</span></header>
+   <div class="tiles">${tile(0,'Source',s.source)}
+    ${r.seats.map(seat=>tile(seat.number,seat.name,seat.game,seat.op)).join('')}
+   </div>
+   <footer><strong>Neon Quay</strong><span>Shared tick ${r.tick}</span>
+    <span>Field ${short(r.field)}</span><span class="push">${r.runs} ${r.runs===1?'run':'runs'}</span>
+    <span>${r.queued} in queue</span></footer>
+ </div>`
 }
 export {cmd,i}

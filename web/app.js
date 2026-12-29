@@ -1,15 +1,17 @@
-import {blank, creator, player, dialogHTML, details, cmd, i, escapeHTML as e, loading} from './views.js'
+import {blank, creator, player, wall, dialogHTML, details, cmd, i, escapeHTML as e, loading} from './views.js'
 
 const $ = selector => document.querySelector(selector)
 const main = $('#main'), popup = $('#dialog'), notice = $('#toast')
 const playing = location.pathname === '/play'
 const studio = location.pathname === '/studio'
-const key = playing ? 'ptm.invite' : 'ptm.creator'
+const broadcast = location.pathname === '/wall'
+const key = playing ? 'ptm.invite' : broadcast ? 'ptm.wall' : 'ptm.creator'
 const defaultPrompt = 'I fixed the gate. Can you still dash through it?'
 let prompt = sessionStorage.getItem('ptm.prompt') || defaultPrompt
 let credential = location.hash.slice(1) || sessionStorage.getItem(key)
 let ticket, state, timer, socket, fingerprint, pending, retry = 0
 let power = 55
+let compare = 'run'
 let finished = false
 const channels = new Map()
 const digits = n => String(n).padStart(2,'0')
@@ -18,6 +20,7 @@ const headers = token => ({Authorization: 'Bearer '+token, 'Content-Type':'appli
 
 $('#shortcuts').innerHTML = i('key',20)
 $('#place').textContent = playing ? 'Playtest' : 'Studio'
+if (broadcast) document.body.classList.add('broadcast')
 if (location.hash) {
   history.replaceState(null, '', location.pathname)
   if (playing && sessionStorage.getItem(key) !== credential) sessionStorage.removeItem('ptm.seat')
@@ -59,8 +62,11 @@ function render(s) {
   state = s
   if (before?.room && !s.room && popup.open) popup.close()
   if (s.room?.prompt && studio) prompt = s.room.prompt
+  if (s.focus !== before?.focus) compare = 'run'
+  if (s.busy === 'test') compare = 'patch'
+  if (s.busy === 'control') compare = 'tide'
   // Image updates never replace the range control as someone is dragging.
-  const next = JSON.stringify(s,(k,v) => ['frames','sha','deadline','expires','timings'].includes(k) ? undefined : v) + prompt
+  const next = JSON.stringify(s,(k,v) => ['frames','sha','deadline','expires','timings'].includes(k) ? undefined : v) + prompt + compare
   if (fingerprint === next) return
   fingerprint = next
   if (!before || before.hardware !== s.hardware) {
@@ -70,7 +76,7 @@ function render(s) {
   let html
   if (s.stage === 'error') html = blank('Startup failed', s.error)
   else if (s.stage !== 'ready') html = loading(s.stage, s.hardware)
-  else html = playing ? player(s, power) : creator(s, prompt, power)
+  else html = broadcast ? wall(s) : playing ? player(s, power) : creator(s, prompt, power, compare)
   const active = main.contains(document.activeElement) && document.activeElement
   const focus = active && (active.id ? '#'+active.id : active.dataset.do && `[data-do="${active.dataset.do}"]`)
   const wasFull = document.fullscreenElement
@@ -111,7 +117,8 @@ function end() {
 }
 
 function connect() {
-  socket = new WebSocket(`${location.protocol === 'https:'?'wss':'ws'}://${location.host}/api/live`)
+  if (finished) return
+  socket = new WebSocket(`${location.protocol === 'https:'?'wss':'ws'}://${location.host}/api/${broadcast?'wall':'live'}`)
   socket.binaryType = 'arraybuffer'
   socket.onopen = () => socket.send(ticket)
   socket.onmessage = event => {
@@ -164,6 +171,7 @@ function help() {
     <dl><div><dt>Change power</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd></div>
     <div><dt>Dash or jump</dt><dd><kbd>Space</kbd></dd></div>
     <div><dt>Try again</dt><dd><kbd>R</kbd></dd></div>
+    ${playing?'':'<div><dt>Share with chat</dt><dd><kbd>S</kbd></dd></div>'}
     <div><dt>Fullscreen</dt><dd><kbd>F</kbd></dd></div>
     <div><dt>Help</dt><dd><kbd>?</kbd></dd></div></dl>
     <p>${playing?'Each retry restores the same start. Send your best run back with a note. Your seat will open up for the next player.':
@@ -183,6 +191,14 @@ async function act(op, button) {
   if (op === 'close') return popup.close()
   if (!state || finished) return
   if (op === 'info') return modal(details(state))
+  if (op === 'wall') {
+    const url = location.origin+'/wall#'+state.wall_key
+    return modal(dialogHTML('Stream view',
+      `<p>Use this read-only view in a browser window or an OBS Browser Source at 1920 × 1080. During a playtest it shows your source and each player’s copy.</p>
+       <label for="invite">Private OBS link</label><input id="invite" readonly value="${e(url)}">
+       <p class="hint">Keep this link private. The stream view hides invite links, controls and player notes.</p>`,
+      `<a href="${e(url)}" class="btn primary" target="_blank" rel="noopener noreferrer">${i('external',16)}Open stream view</a>`))
+  }
   if (op === 'expand') {
     if (document.fullscreenElement) return document.exitFullscreen()
     const node = button.closest('.monitor') || $('.monitor')
@@ -190,6 +206,10 @@ async function act(op, button) {
     return toast('Fullscreen is unavailable on this device.')
   }
   if (op === 'edit') return editor(true)
+  if (op === 'show') {
+    compare = button.dataset.view
+    return render(state)
+  }
   if (op === 'report-note') return editor(false)
   if (op === 'save') {
     prompt = $('#message').value.trim().replace(/\s+/g,' ') || defaultPrompt
@@ -235,7 +255,7 @@ async function act(op, button) {
   if (op === 'dash') data.power = power
   if (op === 'report') data.note = $('#message').value
   if (op === 'take') data.id = button.dataset.id
-  if (op === 'test') data.id = state.focus
+  if (op === 'test' || op === 'control') data.id = state.focus
   popup.close()
   pending = op
   try {
@@ -270,7 +290,7 @@ document.addEventListener('fullscreenchange',()=>{
   }
 })
 document.addEventListener('keydown',ev => {
-  if (popup.open || ev.ctrlKey || ev.metaKey || ev.altKey || retry) return
+  if (broadcast || popup.open || ev.ctrlKey || ev.metaKey || ev.altKey || retry) return
   const input = $('#power')
   if (input && !input.disabled && ['ArrowLeft','ArrowRight'].includes(ev.key)) {
     if (ev.target === input) return
@@ -279,7 +299,7 @@ document.addEventListener('keydown',ev => {
     return updatePower(input)
   }
   if (ev.repeat || (ev.code === 'Space' && ev.target.closest('button') && ev.target.matches(':focus-visible'))) return
-  const action = ({' ':state?.focus?'jump':'dash','f':'expand','r':playing?'retry':'reset','?':'help'})[ev.key.toLowerCase()]
+  const action = ({' ':state?.focus?'jump':'dash','f':'expand','r':playing?'retry':'reset','s':'share','?':'help'})[ev.key.toLowerCase()]
   if (action) {
     const target = document.querySelector(`[data-do="${action}"]:not(:disabled)`)
     if (target) {ev.preventDefault(); target.click()}
@@ -287,7 +307,7 @@ document.addEventListener('keydown',ev => {
 })
 
 async function start() {
-  if ((!studio && !playing) || !credential) {
+  if ((!studio && !playing && !broadcast) || !credential) {
     main.innerHTML = blank('Play This Moment', playing?'Open a complete play link from the creator.':
       'Open the creator link printed by ./ptm link or use a play link from a live room.')
     return

@@ -30,7 +30,7 @@ async def prove(args):
         return frame.sha
 
     t = time.monotonic()
-    proof = {"timestamp": datetime.now(UTC).isoformat(), "game_sha256": cases.fingerprint("quay")}
+    proof = {"timestamp": datetime.now(UTC).isoformat()}
     async with Virtax() as e:
         prefix = e.prefix
         studio = Studio(e)
@@ -43,6 +43,7 @@ async def prove(args):
         info = json.loads(await e.renderer(source.name, b"I"))
         ensure("NVIDIA" in info["renderer"] and info["checkpointable"], "Hardware graphics required")
         proof.update(
+            game_sha256=source.build,
             renderer=source.state["renderer"],
             driver=info["version"],
             device=info["display"],
@@ -108,7 +109,7 @@ async def prove(args):
         await host("test", id=report.id)
         a, b = report.results["original"], report.results["patched"]
         ensure(not a["passed"] and b["passed"] and b["blocked"] == b["tested"] == 19, "Regression failed")
-        proof.update(regression=report.results)
+        proof.update(regression=report.results.copy())
         save(out / "gate.json", cases.export(room.point, report.point))
         for name, frame in report.screens.items():
             image(name, frame)
@@ -119,17 +120,15 @@ async def prove(args):
             "Queue leaked prior state",
         )
         proof["queue_promoted"] = True
-        control = await e.restore(room.point)
-        await control.act("reset-field")
-        before = control.state["field"]
-        await control.act("dash", 85)
+        await host("control", id=report.id)
+        control = report.results["cleared"]
+        before = control["start_field"]
         ensure(
-            control.state["outcome"] == "blocked" and before != room.point.state["field"],
+            control["outcome"] == "blocked" and before != room.point.state["field"],
             "Field has no effect",
         )
-        proof["cleared_field"] = {"before": before, "after": cases.summary(control)}
-        image("without-tide", control.frame)
-        await control.close()
+        proof["cleared_field"] = {"before": before, "after": control}
+        image("without-tide", report.screens["cleared"])
         await host("end")
         await source.act("status")
         match(studio.begin.state, source.state)
@@ -139,7 +138,7 @@ async def prove(args):
     try:
         inventory = await check.api()
         proof["remaining"] = {
-            kind: sum(x["name"].startswith(prefix) for x in inventory[kind])
+            kind: sum(x["name"].startswith((prefix, "point." + prefix)) for x in inventory[kind])
             for kind in ("networks", "disks", "machines", "points")
         }
         ensure(not any(proof["remaining"].values()), "Disposable resources still registered")

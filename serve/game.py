@@ -34,6 +34,16 @@ def power_ok(p: object) -> bool:
     return type(p) is int and p in POWERS
 
 
+def build_id():
+    """Stable identity of everything shipped at boot, excluding the optional replacement rule."""
+    digest = hashlib.sha256()
+    for filename in ASSETS:
+        digest.update(filename.encode() + b"\0")
+        with (BUILD / filename).open("rb") as f:
+            digest.update(hashlib.file_digest(f, "sha256").digest())
+    return digest.hexdigest()
+
+
 def encode(raw: bytes) -> bytes:
     if len(raw) != PPM_SIZE or not raw.startswith(PPM_HEADER):
         raise ValueError("Unexpected monitor frame")
@@ -59,6 +69,7 @@ class Point:
     first: Frame
     commands: tuple[tuple[str, int], ...]
     capture_ms: int
+    build: str
     gpu_bytes: int = 0
     allocated: int = 0
 
@@ -85,6 +96,8 @@ class Game:
         self.dead = False
         self.changed: Changed = lambda: None
         self.sequence = 0
+        self.build = ""
+        self.broken = False
         self.timings: dict = {}
 
     async def refresh(self):
@@ -96,6 +109,9 @@ class Game:
             self.changed()
 
     async def initialize(self, point: Point | None = None):
+        self.build = point.build if point and self.engine.hardware else build_id()
+        if point and self.build != point.build:
+            raise RuntimeError("Local game changed during replay. Restart the software studio.")
         if point and self.engine.hardware:
             self.sequence = point.state["seq"]
         await self.act("status", stream=False)
@@ -111,8 +127,8 @@ class Game:
         if op not in COMMANDS or (op == "dash" and not power_ok(power)) or (op != "dash" and power != 0):
             raise ValueError("Invalid game input")
         async with self.lock:
-            if self.dead:
-                raise RuntimeError("Game closed")
+            if self.dead or self.broken:
+                raise RuntimeError("Game unavailable. Restore its last verified start.")
             self.busy = True
             self.changed()
             self.sequence += 1
@@ -135,8 +151,7 @@ class Game:
                             )
                     result = await job
                 finally:
-                    if not job.done():
-                        await asyncio.gather(job, return_exceptions=True)
+                    await asyncio.gather(job, return_exceptions=True)
                 if result["seq"] != self.sequence or result["error"]:
                     raise RuntimeError(result["error"] or "Input sequence mismatch")
                 if op != "status":
@@ -150,13 +165,18 @@ class Game:
                         "frames": self.frames - old_frames,
                     }
                 return self.state
+            except BaseException:
+                # An input may have reached the VM even when its response or monitor failed.
+                # Never publish a point pairing old metadata with the new guest state.
+                self.broken = True
+                raise
             finally:
                 self.busy = False
                 self.changed()
 
     async def capture(self) -> Point:
         async with self.lock:
-            if self.dead or self.frame is None:
+            if self.dead or self.broken or self.frame is None:
                 raise RuntimeError("No live frame to capture")
             self.busy = True
             self.changed()
@@ -169,6 +189,7 @@ class Game:
                     self.frame,
                     tuple(self.commands),
                     milliseconds(t),
+                    self.build,
                     details.get("virgl_bytes", 0),
                     details.get("allocated", 0),
                 )
@@ -185,6 +206,7 @@ class Game:
     def public(self):
         return {k: self.state[k] for k in (*WORLD, "rule") if k in self.state} | {
             "busy": self.busy,
+            "broken": self.broken,
             "frames": self.frames,
             "timings": self.timings,
             "sha": self.frame.sha if self.frame else None,

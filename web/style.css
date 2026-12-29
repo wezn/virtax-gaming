@@ -324,3 +324,35 @@ textarea,#invite{display:block;width:100%;border-radius:8px;background:#101118;b
 @media(prefers-reduced-motion:reduce){
  *{transition:none!important;animation-duration:2s!important}
 }
+
+/* The OBS source is a separate, control-free 16:9 composition. */
+.broadcast {background:#090a0f;display:grid;height:100dvh;place-items:center;overflow:hidden}
+.broadcast .site{display:none}
+.broadcast main{width:min(100vw,177.77778dvh);padding:0;container-type:inline-size}
+.solo img,.tile>img{display:block;width:100%;height:auto;image-rendering:pixelated}
+.multiview{height:56.25cqw;background:#101117;padding:0 5.2cqw;display:flex;flex-direction:column;justify-content:center}
+.multiview header,.multiview footer,.score,.score strong{display:flex;align-items:center}
+.multiview header,.multiview footer{justify-content:space-between;gap:1.6cqw;min-width:0}
+.multiview .brand,.multiview footer strong{font:650 1.3cqw var(--display);letter-spacing:-.065cqw;gap:.65cqw;white-space:nowrap}
+.multiview .brand img{width:2cqw;height:2cqw}
+.multiview header{height:3.75cqw}
+.multiview .tag{padding:.22cqw .62cqw;border-radius:.5cqw;font-size:.84cqw;gap:.43cqw}
+.multiview .tag i{width:.47cqw;height:.47cqw}
+.mission{font-weight:650;font-size:1.15cqw;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:.7cqw}
+.tile{border-radius:.75cqw;overflow:hidden;position:relative;background:#1e1d2f;box-shadow:0 0 0 1px #363743}
+.tile .score{position:absolute;inset:auto 0 0;padding:.9cqw 1.15cqw;background:linear-gradient(transparent,#08081aec);font:500 1.15cqw var(--mono)}
+.score strong{gap:.58cqw;font:600 1.29cqw var(--display);letter-spacing:-.035cqw}
+.score svg{width:1.58cqw;height:1.58cqw}
+.score svg.ico{color:var(--accent)}
+.score .gold{color:#ffd18e}
+.available>img{opacity:.51}
+.multiview footer{height:3.35cqw;font:500 1cqw var(--mono);color:#b3b4c4}
+.multiview footer strong{color:var(--ink);font-size:1.15cqw}
+@media(max-width:370px){
+  .pageTitle .actions{flex-wrap:wrap}
+}
+.tabs{display:flex;gap:3px;background:#191b22;padding:4px;border:1px solid var(--line);border-radius:10px;margin-bottom:14px;max-width:max-content}
+.tabs .btn{color:var(--muted);padding-inline:14px;height:32px;font-size:13px;border-radius:7px}
+.tabs .btn.current,.tabs .btn:hover:enabled{background:#323440;color:white}
+.controlHelp{padding:12px 0 0;color:var(--muted);font-size:13px}

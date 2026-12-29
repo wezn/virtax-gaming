@@ -203,7 +203,7 @@ class Room:
             seat.op = "restoring"
             self.notify()
             try:
-                if seat.game.state["outcome"] != "ready" or p.attempts:
+                if seat.game.broken or seat.game.state["outcome"] != "ready" or p.attempts:
                     await self.refresh(seat)
             except Exception:
                 seat.op = "offline"
@@ -231,7 +231,9 @@ class Room:
             raise Refused("Unknown player action.", 400)
         async with seat.lock:
             game = seat.game
-            ready = game.state["outcome"] == "ready"
+            ready = not game.broken and game.state["outcome"] == "ready"
+            if game.broken and op != "retry":
+                raise Refused("The last input could not be confirmed. Try again from the shared start.")
             if op == "dash" and (not ready or not power_ok(request.get("power"))):
                 raise Refused("Choose a power from 10 to 100 in steps of 5.", 400)
             if op != "dash" and ready:
@@ -335,6 +337,7 @@ class Studio:
         self.engine = engine
         self.lifetime = lifetime
         self.secret = new_key()
+        self.wall_key = new_key()
         self.room: Room | None = None
         self.source: Game | None = None
         self.begin: Point | None = None
@@ -383,6 +386,39 @@ class Studio:
             raise Refused("Report not found.", 404)
         return self.room.reports[report_id]
 
+    def wall(self):
+        """The local OBS source gets no host authority, player tickets or free-form notes."""
+        data = {
+            "role": "wall",
+            "hardware": self.engine.hardware,
+            "engine": self.engine.label,
+            "stage": self.stage,
+            "error": self.error,
+            "source": self.source.public() if self.source else None,
+            "room": None,
+        }
+        frames = {0: self.source.frame} if self.source else {}
+        r = self.room
+        if r and not r.closed and not r.preparing:
+            data["room"] = {
+                "tick": r.point.state["tick"],
+                "field": r.point.state["field"],
+                "runs": r.runs,
+                "queued": len(r.waiting),
+                "prompt": r.prompt,
+                "seats": [
+                    {
+                        "number": seat.number,
+                        "name": seat.player.name if seat.player else None,
+                        "game": seat.game.public(),
+                        "op": seat.op,
+                    }
+                    for seat in r.seats
+                ],
+            }
+            frames.update({seat.number: seat.game.frame for seat in r.seats})
+        return data, frames
+
     def view(self, player):
         data = {
             "role": "player" if player else "creator",
@@ -420,7 +456,7 @@ class Studio:
                 }
             if self.focus:
                 report = self.find(self.focus)
-                for i, k in enumerate(("original", "patched"), start=5):
+                for i, k in enumerate(("original", "patched", "cleared"), start=5):
                     if k in report.screens:
                         frames[i] = report.screens[k]
         return data, frames
@@ -461,11 +497,15 @@ class Studio:
             self.focus = ""
             raise
 
-    async def verify(self, report):
+    async def verify(self, report, *, clear=False):
         if report.id != self.focus or not self.inspection:
             raise Refused("Open this run first.")
-        report.results.clear()
-        report.screens.clear()
+        if clear:
+            if not report.results.get("original", {}).get("tested") or "diverged" in report.results:
+                raise Refused("Reproduce this run first.")
+        else:
+            report.results.clear()
+            report.screens.clear()
 
         def update(key, replica, result):
             report.screens[key] = replica.frame
@@ -473,9 +513,16 @@ class Studio:
             self.notify()
 
         try:
-            await cases.compare(self.engine, self.room.point, report.point, update)
+            if clear:
+                await cases.without_tide(self.engine, self.room.point, report.point.state["power"], update)
+            else:
+                await cases.compare(self.engine, self.room.point, report.point, update)
         except Exception:
-            report.results["diverged"] = True
+            if clear:
+                report.results.pop("cleared", None)
+                report.screens.pop("cleared", None)
+            else:
+                report.results["diverged"] = True
             raise
 
     async def command(self, ticket, body):
@@ -519,13 +566,15 @@ class Studio:
                 if not self.inspection:
                     raise Refused("Open a returned run first.")
                 await self.inspection.act("jump")
-            elif op == "test":
-                await self.verify(self.find(body.get("id")))
+            elif op in ("test", "control"):
+                await self.verify(self.find(body.get("id")), clear=op == "control")
             elif op == "release":
                 slot = body.get("seat")
                 if not self.room or type(slot) is not int or slot not in range(1, SLOTS + 1):
                     raise Refused("Unknown seat.", 400)
                 p = self.room.seats[slot - 1].player
+                if p and "name" in body and body["name"] != p.name:
+                    raise Refused("That seat has changed hands.")
                 if p:
                     await self.room.release(p)
             else:

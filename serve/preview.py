@@ -53,6 +53,7 @@ class Preview:
         for asset in ASSETS:
             (folder / asset).symlink_to(BUILD / asset)
         env = dict(os.environ, LP_NUM_THREADS="2")
+        env["QUAY_REPLAY"] = str(len(point.commands) if point else 0)
         if self.fast:
             env["QUAY_FAST"] = "1"
         self.machines[name] = await asyncio.create_subprocess_exec(
