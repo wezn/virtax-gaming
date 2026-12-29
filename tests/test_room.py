@@ -137,6 +137,58 @@ async def test_same_seat_exclusion_and_independent_action(studio, room, monkeypa
     assert [a.attempts, b.attempts, room.runs] == [1, 1, 2]
 
 
+async def test_failed_replacement_can_be_recovered_without_restarting_room(studio, room, monkeypatch):
+    a, b, _, d = [player(room) for _ in range(4)]
+    seat = room.seats[0]
+    original = seat.game
+    recover = {"op": "recover", "seat": 1}
+    await studio.command(a.ticket, {"op": "dash", "power": 85})
+    await studio.command(a.ticket, {"op": "report"})
+    with reject(409):
+        await studio.command(studio.secret, recover)
+
+    async def unavailable(_):
+        raise RuntimeError("Transient restore error")
+
+    with monkeypatch.context() as errors:
+        errors.setattr(studio.engine, "restore", unavailable)
+        with pytest.raises(RuntimeError, match="Transient restore"):
+            await room.release(a)
+        assert seat.op == "offline" and not seat.player and original.dead
+        with reject(401):
+            studio.authorize(a.ticket)
+        with reject(400):
+            await studio.command(b.ticket, recover)
+        with pytest.raises(RuntimeError, match="Transient restore"):
+            await studio.command(studio.secret, recover)
+        assert not d.seat and room.view(d)["position"] == 1
+        await studio.command(b.ticket, {"op": "dash", "power": 55})
+
+    await studio.command(studio.secret, recover)
+    assert not seat.op and seat.player is d and d.seat == 1
+    assert seat.game.frame.sha == room.point.first.sha != original.frame.sha
+    assert room.view(b)["game"]["outcome"] == "blocked"
+    assert room.reports[a.reported].point.first.sha == original.frame.sha
+    with reject(409):
+        await studio.command(studio.secret, recover)
+
+
+async def test_retry_failure_keeps_current_player_and_returnable_game(studio, room, monkeypatch):
+    p = player(room)
+    await studio.command(p.ticket, {"op": "dash", "power": 85})
+    game = room.seats[0].game
+
+    async def unavailable(_):
+        raise RuntimeError("Transient restore error")
+
+    monkeypatch.setattr(studio.engine, "restore", unavailable)
+    with pytest.raises(RuntimeError, match="Transient restore"):
+        await studio.command(p.ticket, {"op": "retry"})
+    assert room.seats[0].game is game and not game.dead and not room.seats[0].op
+    await studio.command(p.ticket, {"op": "report"})
+    assert room.reports[p.reported].point.first.sha == game.frame.sha
+
+
 async def test_failed_prewarm_rolls_back(studio, monkeypatch):
     e = studio.engine
     restore = e.restore

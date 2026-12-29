@@ -187,7 +187,9 @@ function seatRow(n, s, shared, busy) {
    ${
      active
        ? tool('release', 'Release seat ' + n, 'exit', busy || !!s.op, `data-seat="${n}"`)
-       : `<span class="vacant ${shared ? 'ready' : ''}"></span>`
+       : s?.op === 'offline'
+         ? tool('recover', 'Restore seat ' + n, 'reset', busy, `data-seat="${n}"`)
+         : `<span class="vacant ${shared && !s?.op ? 'ready' : ''}"></span>`
    }
  </div>`
 }

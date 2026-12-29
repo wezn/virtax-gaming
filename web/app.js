@@ -399,6 +399,7 @@ async function act(op, button) {
   }
   if (pending || retry) return
   const data = { op }
+  if (op === 'recover') data.seat = Number(button.dataset.seat)
   if (op === 'free')
     Object.assign(data, { op: 'release', seat: Number(button.dataset.seat), name: button.dataset.name })
   if (op === 'share') data.prompt = prompt

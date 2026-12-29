@@ -175,7 +175,7 @@ class Room:
 
     def assign(self):
         for seat in self.seats:
-            if self.closed or not self.waiting:
+            if self.closed or not self.waiting or time.monotonic() >= self.until:
                 break
             if not seat.player and not seat.op and not seat.game.dead:
                 p = self.waiting.popleft()
@@ -186,10 +186,34 @@ class Room:
 
     async def refresh(self, seat):
         prior = seat.game
+        # A departed player's VM can release its resources before replacement.
+        # A player retrying their own move keeps the previous game on failure.
+        if not seat.player:
+            await prior.close()
         game = await self.engine.restore(self.point)
         game.changed = self.notify
         seat.game = game
-        await prior.close()
+        if not prior.dead:
+            await prior.close()
+
+    async def replenish(self, seat):
+        """Replace a vacated game under the seat lock. Only a verified game can rejoin the queue."""
+        seat.op = "restoring"
+        self.notify()
+        try:
+            await self.refresh(seat)
+        except BaseException:
+            seat.op = "offline"
+            self.notify()
+            raise
+        seat.op = ""
+        self.assign()
+
+    async def recover(self, seat):
+        async with seat.lock:
+            if self.closed or time.monotonic() >= self.until or seat.player or seat.op != "offline":
+                raise Refused("Only an unavailable seat can be restored.")
+            await self.replenish(seat)
 
     async def release(self, p: Player):
         if self.closed or self.players.get(p.ticket) is not p:
@@ -205,17 +229,10 @@ class Room:
                 return
             del self.players[p.ticket]
             seat.player = None
-            seat.op = "restoring"
-            self.notify()
-            try:
-                if seat.game.broken or seat.game.state["outcome"] != "ready" or p.attempts:
-                    await self.refresh(seat)
-            except Exception:
-                seat.op = "offline"
-                self.notify()
-                raise
-            seat.op = ""
-            self.assign()
+            if seat.game.broken or seat.game.state["outcome"] != "ready" or p.attempts:
+                await self.replenish(seat)
+            else:
+                self.assign()
 
     async def action(self, p, op, request):
         if self.closed or time.monotonic() >= self.until or self.players.get(p.ticket) is not p:
@@ -643,11 +660,15 @@ class Studio:
                 await self.inspection.act("jump")
             elif op in ("test", "control"):
                 await self.verify(self.find(body.get("id")), clear=op == "control")
-            elif op == "release":
+            elif op in ("release", "recover"):
                 slot = body.get("seat")
                 if not self.room or type(slot) is not int or slot not in range(1, SLOTS + 1):
                     raise Refused("Unknown seat.", 400)
-                p = self.room.seats[slot - 1].player
+                seat = self.room.seats[slot - 1]
+                if op == "recover":
+                    await self.room.recover(seat)
+                    return
+                p = seat.player
                 if p and "name" in body and body["name"] != p.name:
                     raise Refused("That seat has changed hands.")
                 if p:
