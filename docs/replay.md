@@ -1,0 +1,62 @@
+# From viewer report to regression test
+
+Use **Replay moves** to check a route on an independent copy of its captured starting point. Use **Keep run** for later interactive investigation on your GPU worker. To test another build in a fresh process, use **Download replay test** on a compatible [game kit](../sdk/README.md) return. The creator can also download it from a reopened save with replay support.
+
+## Check a downloaded test
+
+Start with the included Startrail example. Run these from the application checkout after `make setup`. In a packaged installation, choose the game and fixture under `$APP/current` and use `"$APP/ptm"` as the command.
+
+```sh
+./ptm check examples/startrail/tests/center.json --game .build/startrail --preview
+./ptm suite examples/startrail/tests --game .build/startrail --preview --junit .build/results.xml
+```
+
+The sample moves Right before sharing. The player then moves Up, Right, Down and Right. The test expects a score of one at the center of the board and the game to be ready for another move. Run your downloaded file the same way. Omit `--preview` to perform a new GPU boot for each case.
+
+```sh
+./ptm check reports/route.json --game /absolute/path/to/reviewed/build
+./ptm suite reports --game /absolute/path/to/reviewed/build --junit .build/hardware.xml
+```
+
+**Choose the executable yourself.** A test is JSON data. It cannot select a program, worker command, environment variable or asset path. Preview executes the trusted game as your user. A GPU game can submit native graphics work to the host. Run only reviewed builds. The file includes the game variant and actions, which can reveal puzzle solutions. It excludes credentials, player notes, VM memory and executable code.
+
+## What a result means
+
+The runner initializes the declared variant and applies the creator's setup moves. The score, phase, move count and game fingerprint must match the shared observation before testing the route. It checks a consecutive input at each turn. A build with different code bytes may still pass. The JSON result includes `same_build` for this reason.
+
+| Exit | Meaning |
+| --- | --- |
+| `0` | Every selected assertion passed. |
+| `1` | A test ran and the observed result failed an assertion. |
+| `2` | A test could not run reliably, including invalid data, an incompatible starting position, a game ending before the recorded route finished or a worker error. |
+
+`suite` reads 1–64 ordinary `*.json` files in one directory in sorted order. It continues after individual failures and reports the counts of passed, failed and errored cases. Any error takes precedence in the exit code. Use one game per directory. Keep downloaded input traces outside it. `--junit REPORT.xml` writes an XML report for a single test or a suite. Standard output contains JSON and diagnostic logs go to standard error.
+
+Game-state checks are portable across renderers when the game is deterministic. Mesa software rendering and the GPU can produce different pixels for the same state. The runner reports `initial_frame_equal` and `frame_equal` for each kit case. Add `--strict-pixels` to require both exact full-resolution display hashes as well. This is useful for visual regression on a fixed renderer. Live snapshot restores always check the full display.
+
+## Change the assertion after a fix
+
+The [example fixture](../examples/startrail/tests/center.json) uses `moment.replay/v1`. The `observed` object records what happened during the original run. The `expect` object contains the assertions for the build under test. To check a new rule, edit only `expect` in a copy and keep one or more of `score`, `outcome` and `field`. The following checks score and phase while permitting a changed fingerprint.
+
+```json
+{
+  "expect": { "score": 1, "outcome": "ready" }
+}
+```
+
+Valid phases are `ready`, `won` and `over`. Score is a signed 32-bit integer. The field is a 16-character lowercase hexadecimal observation. Moves refer to one-based control indices in the manifest. The file must match the title and control order and stay within 8 KiB, 12 setup turns and 16 player turns. For a new game or changed starting position, capture and review a new case.
+
+The older `moment.inputs/v1` file contains only the player's move trace from a captured position. A game with additional uncontrolled randomness may require the original saved VM pair. Use **Download inputs** for that diagnostic record. Never assume the file can reconstruct missing game state.
+
+## Verify your integration before a stream
+
+```sh
+./ptm certify .build/startrail --preview --setup 3 --moves 2,3,4,3 --out .build/new-route.json
+./ptm check .build/new-route.json --game .build/startrail --preview --strict-pixels
+```
+
+`certify` starts the source, applies optional setup, captures a moment, restores one game per control, exercises a player route and verifies a continuation of the returned snapshot. It checks that the source is unchanged. If the game declares `variant-v1`, it also exercises a separate fresh process and checks both original images. `--out` writes a new file only after this succeeds. Without `--moves` the command tries the declared controls in order until the game ends. For meaningful coverage supply a representative route, including your longest supported path. Rehearse on the intended GPU worker before going live.
+
+## Neon Quay
+
+Neon Quay uses its own `neon-quay.gate/v1` fixture with the assertion `locked_gate_blocks_dash`. Omit `--game` for this format. Choose `--rule original` to see the bypass fail the test, `--rule patched` to check the replacement or `--rule compare` for both. Compare uses the patched result for the exit code. It verifies the recorded original observation and checks the patch across all 19 available power settings.

@@ -21,7 +21,7 @@ from aiohttp import web
 
 from tools.stage import verify_stage
 
-from . import cases, library, recovery, supervisor
+from . import ci, library, recovery, supervisor
 from .admission import Limits
 from .bundle import Bundle
 from .game import ASSETS, BUILD, ROOT
@@ -391,16 +391,10 @@ async def run(args):
                     await service(args, saved)
             else:
                 await service(args)
-    elif args.mode == "check":
-        check_build()
-        case = cases.read(args.file)
-        async with Preview() if args.preview else Virtax() as engine:
-            result = await cases.check_case(engine, case, args.rule)
-            print(json.dumps(result, indent=2))
-            selected = "original" if args.rule == "original" else "patched"
-            trial = result[selected]
-            if not trial["passed"] or (selected == "patched" and trial["blocked"] != trial["tested"]):
-                return 1
+    elif args.mode in ("check", "suite", "certify"):
+        if not args.game:
+            check_build()
+        return await ci.run(args)
     elif args.mode == "prove":
         from tools.prove import prove
 
@@ -443,6 +437,8 @@ def main():
         ("doctor", "Check the worker installation"),
         ("clean", "Remove orphaned resources from crashed sessions"),
         ("check", "Run an exported JSON regression"),
+        ("suite", "Run a directory of JSON tests with an optional JUnit report"),
+        ("certify", "Test a trusted SDK game through capture, handback and replay"),
         ("prove", "Exercise live GPU capture, branching and regression"),
     ]:
         sub = group.add_parser(name, help=help_text)
@@ -513,10 +509,27 @@ def main():
                 default=0,
                 help="Concurrent players per proxy address (0 disables)",
             )
-        if name == "check":
-            sub.add_argument("file", type=user_path)
-            sub.add_argument("--rule", choices=["original", "patched", "compare"], default="compare")
+        if name in ("check", "suite", "certify"):
             sub.add_argument("--preview", action="store_true", help="Use deterministic software replay")
+        if name in ("check", "suite"):
+            sub.add_argument("file" if name == "check" else "directory", type=user_path)
+            sub.add_argument(
+                "--rule",
+                choices=["original", "patched", "compare"],
+                help="Neon Quay rule (default compare)",
+            )
+            sub.add_argument("--game", type=user_path, help="Trusted SDK build for a moment.replay/v1 test")
+            sub.add_argument(
+                "--strict-pixels",
+                action="store_true",
+                help="Require exact start and return monitor hashes for SDK tests",
+            )
+            sub.add_argument("--junit", type=user_path, help="Write an XML report for CI")
+        if name == "certify":
+            sub.add_argument("game", type=user_path, help="Trusted SDK game directory")
+            sub.add_argument("--setup", help="Creator moves before sharing, e.g. 3,2")
+            sub.add_argument("--moves", help="Player route to hand back, e.g. 2,3,4,3")
+            sub.add_argument("--out", type=user_path, help="New .json file for a portable replay test")
         if name == "prove":
             sub.add_argument("--out", type=user_path, default=ROOT / ".build/proof")
     try:

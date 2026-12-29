@@ -24,6 +24,7 @@ import aiohttp
 from tools.stage import verify_stage
 
 from . import recovery
+from .bundle import variant_args
 from .game import ASSETS, BUILD, PPM_SIZE, Game, Point, milliseconds
 from .library import StorageFull
 from .storage import GIB, LOCAL, directory, gib_setting, regular, sync_dir
@@ -36,7 +37,7 @@ log = logging.getLogger(__name__)
 LAUNCH = """cd /opt
 while ! test -e quay/start; do sleep 0.05; done
 cd quay
-exec ./game --virtax"""
+exec ./game --virtax "$@"\n"""
 INSTALL = """cd /opt/virtax-mesa
 tar -xf packages.tar --no-same-owner
 rm packages.tar
@@ -244,9 +245,10 @@ class Virtax:
         return name
 
     @needs_space(2)
-    async def start(self):
+    async def start(self, *, variant=None):
         if self.restore_only:
             raise RuntimeError("This session can only review saved runs.")
+        extra = variant_args(self.bundle, variant)
         import tarfile
         import tempfile
 
@@ -263,7 +265,7 @@ class Virtax:
                     "cpus": 2,
                     "memory_mib": 768,
                     "disk_mib": 1536,
-                    "command": ["/bin/sh", "-ec", LAUNCH],
+                    "command": ["/bin/sh", "-ec", LAUNCH, "ptm", *extra],
                 },
                 timeout=600,
             )

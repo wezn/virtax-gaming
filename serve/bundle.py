@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 STATE = ("tick", "field", "score", "outcome")
+REPLAY = "variant-v1"
 MAX_SOURCE = 12
 MAX_PATH = 16
 MAX_PLAY = 32
@@ -33,6 +34,7 @@ class Bundle:
     challenge: str
     controls: tuple[str, ...]
     files: tuple[str, ...]
+    replay: str | None = None
 
     def accepts(self, n):
         return type(n) is int and 1 <= n <= len(self.controls)
@@ -42,6 +44,7 @@ class Bundle:
             "title": self.title,
             "challenge": self.challenge,
             "controls": self.controls,
+            "replay": self.replay,
             "source_limit": MAX_SOURCE,
             "path_limit": MAX_PATH,
             "review_limit": MAX_REVIEW,
@@ -73,6 +76,8 @@ class Bundle:
         if not isinstance(controls, list) or not 1 <= len(controls) <= 6:
             raise ValueError("Define one to six controls")
         controls = tuple(label(key, 16) for key in controls)
+        if data.get("replay") not in (None, REPLAY):
+            raise ValueError("Unknown replay contract")
         if len({key.lower() for key in controls}) != len(controls):
             raise ValueError("Use distinct control names")
         assets = data.get("assets", [])
@@ -96,4 +101,44 @@ class Bundle:
             size += path.stat().st_size
         if size > 96 * 1024 * 1024 or not os.access(root / "game", os.X_OK):
             raise ValueError("Expected a runnable game and at most 96 MiB of files")
-        return cls(root, title, challenge, controls, files)
+        return cls(root, title, challenge, controls, files, data.get("replay"))
+
+
+def variant_args(bundle, variant):
+    if variant is None:
+        return []
+    if not bundle or bundle.replay != REPLAY or type(variant) is not int or not 0 <= variant <= 0xFFFFFFFF:
+        raise ValueError("Expected a variant-v1 game and an unsigned 32-bit variant")
+    return ["--variant", str(variant)]
+
+
+def valid_field(value):
+    return isinstance(value, str) and bool(re.fullmatch("[a-f0-9]{16}", value))
+
+
+def valid_score(value):
+    return type(value) is int and -(1 << 31) <= value < (1 << 31)
+
+
+def observation(data, tick):
+    return (
+        isinstance(data, dict)
+        and type(data.get("tick")) is int
+        and data["tick"] == tick
+        and valid_field(data.get("field"))
+        and valid_score(data.get("score"))
+        and data.get("outcome") in ("ready", "won", "over")
+    )
+
+
+def check_reply(bundle, state, tick, previous):
+    if not observation(state, tick):
+        raise RuntimeError("Game returned an invalid move count, score, phase or fingerprint.")
+    if bundle.replay:
+        variant = state.get("variant")
+        if (
+            type(variant) is not int
+            or not 0 <= variant <= 0xFFFFFFFF
+            or (previous and variant != previous.get("variant"))
+        ):
+            raise RuntimeError("Game variant missing or changed. Check the variant-v1 SDK runner.")

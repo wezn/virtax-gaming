@@ -12,7 +12,7 @@ from typing import Any
 
 from PIL import Image
 
-from .bundle import STATE
+from .bundle import STATE, check_reply
 
 log = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[1]
@@ -125,6 +125,8 @@ class Game:
         await self.act("status", stream=False)
         if point:
             match(point.state, self.state, STATE if self.bundle else SAME)
+            if self.bundle and self.bundle.replay:
+                match(point.state, self.state, ("variant",))
             if self.engine.hardware:
                 match(point.state, self.state, ("nonce", "pid", "renderer"))
             if point.first.sha != self.frame.sha:
@@ -165,6 +167,8 @@ class Game:
                     await asyncio.gather(job, return_exceptions=True)
                 if result["seq"] != self.sequence or result["error"]:
                     raise RuntimeError(result["error"] or "Input sequence mismatch")
+                if self.bundle:
+                    check_reply(self.bundle, result, len(self.commands) + int(op == "move"), self.state)
                 if op != "status":
                     self.commands.append((op, power))
                 await self.refresh()

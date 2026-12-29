@@ -1,0 +1,54 @@
+{
+  "format": "moment.replay/v1",
+  "game_sha256": "f79ae67219d6088d386175050cb7f655856338d608d74c9108ecef6770ddac72",
+  "start": {
+    "tick": 1,
+    "field": "734c88c44f8b7ea8",
+    "score": 0,
+    "outcome": "ready"
+  },
+  "steps": [
+    {
+      "at": 1,
+      "button": 2
+    },
+    {
+      "at": 2,
+      "button": 3
+    },
+    {
+      "at": 3,
+      "button": 4
+    },
+    {
+      "at": 4,
+      "button": 3
+    }
+  ],
+  "observed": {
+    "tick": 5,
+    "field": "dae6af363015498f",
+    "score": 1,
+    "outcome": "ready"
+  },
+  "pixels": {
+    "start": "df11624d43a34052272aaf97967b5c3ce07bf633888effbbee6623558edb3b66",
+    "observed": "4f6e274cde8eec149c7eb5c0b524410f1e38c2648bfac91229643d64027fcaee"
+  },
+  "title": "Startrail",
+  "controls": [
+    "Left",
+    "Up",
+    "Right",
+    "Down"
+  ],
+  "variant": 118626680,
+  "setup": [
+    3
+  ],
+  "expect": {
+    "score": 1,
+    "outcome": "ready",
+    "field": "dae6af363015498f"
+  }
+}

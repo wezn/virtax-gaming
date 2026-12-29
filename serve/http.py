@@ -10,7 +10,7 @@ import time
 from aiohttp import WSMsgType, web
 from prometheus_client import CONTENT_TYPE_LATEST
 
-from . import cases, library, lobby
+from . import cases, library, lobby, replay
 from .admission import Window
 from .delivery import request_key
 from .game import ROOT
@@ -115,6 +115,7 @@ class Gateway:
                 [
                     web.get("/studio", self.index),
                     web.get("/api/case/{id}", self.case),
+                    web.get("/api/replay/{id}", self.replay),
                     web.get("/api/library", self.catalogue),
                     web.get("/api/ops", self.summary),
                     web.get("/metrics", self.metrics),
@@ -306,6 +307,18 @@ class Gateway:
         filename = "inputs" if custom else "neon-quay"
         return web.json_response(
             case, headers={"Content-Disposition": f'attachment; filename="{filename}-{report.id}.json"'}
+        )
+
+    async def replay(self, req):
+        if self.auth(bearer(req)) is not None:
+            raise Refused("Creator access required.", 403)
+        studio = self.studio.saved_session or self.studio
+        report = studio.find(req.match_info["id"])
+        if not studio.bundle or not studio.bundle.replay:
+            raise Refused("This game does not support portable replay.", 409)
+        result = replay.export(studio.bundle, studio.room.point, report.point)
+        return web.json_response(
+            result, headers={"Content-Disposition": f'attachment; filename="replay-{report.id}.json"'}
         )
 
     async def catalogue(self, req):

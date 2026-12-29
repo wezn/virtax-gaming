@@ -30,13 +30,28 @@ def export(start: Point, attempt: Point):
     }
 
 
-def read(path: Path):
-    if path.stat().st_size > 8192:
+def read_json(path: Path):
+    if not path.is_file():
+        raise ValueError("Expected a regular JSON file")
+    with path.open("rb") as source:
+        raw = source.read(8193)
+    if len(raw) > 8192:
         raise ValueError("Case exceeds 8 KiB")
+
+    def unique(items):
+        result = dict(items)
+        if len(result) != len(items):
+            raise ValueError("Duplicate key in test file")
+        return result
+
     try:
-        data = json.loads(path.read_bytes())
+        return json.loads(raw, object_pairs_hook=unique)
     except RecursionError as exc:
         raise ValueError("Case is too deeply nested") from exc
+
+
+def read(path: Path):
+    data = read_json(path)
     validate(data)
     return data
 

@@ -797,13 +797,15 @@ async function act(op, button) {
       ),
     )
   }
-  if (op === 'export') {
-    const result = await api('/api/case/' + state.focus, ticket)
+  if (op === 'export' || op === 'export-replay') {
+    const id = state.focus
+    const portable = op === 'export-replay'
+    const result = await api((portable ? '/api/replay/' : '/api/case/') + id, ticket)
     const anchor = document.createElement('a')
     anchor.href = URL.createObjectURL(
       new Blob([JSON.stringify(result, null, 2) + '\n'], { type: 'application/json' }),
     )
-    anchor.download = (state.game ? 'inputs-' : 'neon-quay-') + state.focus + '.json'
+    anchor.download = (portable ? 'replay-' : state.game ? 'inputs-' : 'neon-quay-') + id + '.json'
     anchor.click()
     setTimeout(() => URL.revokeObjectURL(anchor.href), 2000)
     return

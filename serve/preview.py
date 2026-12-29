@@ -14,6 +14,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from .bundle import variant_args
 from .game import ASSETS, BUILD, Game, Point, milliseconds
 
 
@@ -38,15 +39,17 @@ class Preview:
         self.points.clear()
         self.scratch.cleanup()
 
-    async def start(self):
-        return await self._spawn(None)
+    async def start(self, *, variant=None):
+        return await self._spawn(None, variant)
 
     async def restore(self, point: Point):
         if point.name not in self.points:
             raise ValueError("Missing replay")
-        return await self._spawn(point)
+        variant = point.state.get("variant") if self.bundle and self.bundle.replay else None
+        return await self._spawn(point, variant)
 
-    async def _spawn(self, point):
+    async def _spawn(self, point, variant):
+        extra = variant_args(self.bundle, variant)
         t = time.monotonic()
         name = "sw-" + secrets.token_hex(4)
         folder = self.root / name
@@ -60,7 +63,7 @@ class Preview:
         if self.fast:
             env["QUAY_FAST"] = "1"
         self.machines[name] = await asyncio.create_subprocess_exec(
-            "./game" if self.bundle else "./quay", "--software", cwd=folder, env=env
+            "./game" if self.bundle else "./quay", "--software", *extra, cwd=folder, env=env
         )
         try:
             await self.wait(name, 0)

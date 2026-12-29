@@ -49,8 +49,11 @@ def sync_dir(path):
 
 
 def atomic_json(path, data):
-    raw = json.dumps(data, ensure_ascii=True, separators=(",", ":"))
-    tmp = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".tmp-", mode="w", delete=False)
+    atomic_bytes(path, json.dumps(data, ensure_ascii=True, separators=(",", ":")).encode())
+
+
+def atomic_bytes(path, raw):
+    tmp = tempfile.NamedTemporaryFile(dir=path.parent, prefix=".tmp-", mode="wb", delete=False)
     try:
         with tmp as f:
             f.write(raw)

@@ -12,6 +12,7 @@
 
 static volatile sig_atomic_t stopping;
 static uint64_t nonce;
+static uint32_t variant;
 static unsigned tick;
 static GLuint target;
 static const char *renderer;
@@ -39,9 +40,9 @@ static void respond(unsigned long long seq) {
         fatal("status file");
     fprintf(file,
             "{\"seq\":%llu,\"error\":\"\",\"nonce\":\"%016" PRIx64 "\",\"pid\":%d,"
-            "\"renderer\":\"%s\",\"tick\":%u,\"score\":%d,\"field\":\"%016" PRIx64
-            "\",\"outcome\":\"%s\"}\n",
-            seq, nonce, getpid(), renderer, tick, s.score, s.fingerprint,
+            "\"renderer\":\"%s\",\"variant\":%" PRIu32
+            ",\"tick\":%u,\"score\":%d,\"field\":\"%016" PRIx64 "\",\"outcome\":\"%s\"}\n",
+            seq, nonce, getpid(), renderer, variant, tick, s.score, s.fingerprint,
             s.phase == MOMENT_PLAYING ? "ready"
             : s.phase == MOMENT_WON   ? "won"
                                       : "over");
@@ -50,8 +51,8 @@ static void respond(unsigned long long seq) {
 }
 
 int main(int argc, char **argv) {
-    bool local = argc == 2 && !strcmp(argv[1], "--software");
-    if (!local && (argc != 2 || strcmp(argv[1], "--virtax")))
+    bool local = argc >= 2 && !strcmp(argv[1], "--software");
+    if ((argc != 2 && argc != 4) || (!local && strcmp(argv[1], "--virtax")))
         fatal("select --software or --virtax");
     unsigned long skip = local && getenv("QUAY_REPLAY") ? strtoul(getenv("QUAY_REPLAY"), NULL, 10) : 0;
     if (local && getenv("QUAY_FAST"))
@@ -65,6 +66,19 @@ int main(int argc, char **argv) {
     if (getrandom(&seed, sizeof(seed), 0) != sizeof(seed))
         fatal("entropy");
     nonce = seed.nonce;
+    variant = local ? 0x07121978u : seed.variant;
+    explicit_bzero(&seed, sizeof(seed));
+    // Only a local replay command can select the initial game variant.
+    // The per-process identity remains fresh, even for identical test inputs.
+    if (argc == 4) {
+        if (strcmp(argv[2], "--variant") || !*argv[3] || strlen(argv[3]) > 10 ||
+            strspn(argv[3], "0123456789") != strlen(argv[3]))
+            fatal("invalid variant");
+        uintmax_t requested = strtoumax(argv[3], NULL, 10);
+        if (requested > UINT32_MAX)
+            fatal("variant out of range");
+        variant = (uint32_t)requested;
+    }
     renderer = open_graphics(local);
     GLuint buffer;
     glGenRenderbuffers(1, &buffer);
@@ -75,8 +89,7 @@ int main(int argc, char **argv) {
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, buffer);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         fatal("screen");
-    moment_start(local ? 0x07121978u : seed.variant);
-    explicit_bzero(&seed, sizeof(seed));
+    moment_start(variant);
     frame(1);
     respond(0);
     unsigned long long last = 0;

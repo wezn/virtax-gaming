@@ -15,7 +15,7 @@ typedef struct {
     MomentPhase phase;
 } MomentState;
 
-void moment_start(uint32_t variant); // Random at boot, fixed for the software preview.
+void moment_start(uint32_t variant); // Random on hardware, fixed in preview or supplied by a replay.
 void moment_action(unsigned button); // One-based index in moment.json.
 void moment_draw(float fraction);    // Render into the bound 1280x720 FBO. No simulation updates.
 MomentState moment_inspect(void);    // Observe the current position without advancing it.

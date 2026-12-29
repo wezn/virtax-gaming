@@ -3,5 +3,6 @@
     "title": "Startrail",
     "challenge": "Collect all three stars and reach the portal. Every tile you leave disappears.",
     "controls": ["Left", "Up", "Right", "Down"],
+    "replay": "variant-v1",
     "assets": ["board.frag"]
 }

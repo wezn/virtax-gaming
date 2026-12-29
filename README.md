@@ -69,6 +69,13 @@ A playtest needs two different moments. The first capture keeps the creator's st
 ./ptm preview --game .build/startrail
 ```
 
+With a compatible kit game, choose **Download replay test** for a small JSON test that includes the initial game variant and the moves before sharing. Run it in another process with a build you trust. The [regression guide](docs/replay.md) covers custom assertions, reproducibility and CI.
+
+```sh
+./ptm certify .build/startrail --preview --setup 3 --moves 2,3,4,3
+./ptm suite examples/startrail/tests --game .build/startrail --preview --junit .build/results.xml
+```
+
 ![A returned Startrail board reopened from disk in a new studio.](docs/evidence/kit/reopened.png)
 
 ## Verify it

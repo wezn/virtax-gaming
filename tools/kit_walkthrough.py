@@ -120,6 +120,21 @@ def exercise(out, *, preview=False, pics_class=Pictures, archive=False):
                 trace["steps"] == [{"at": i, "button": v} for i, v in enumerate(r["route"], 1)],
                 "Wrong input ticks",
             )
+            with admin.expect_download() as test:
+                click(admin, "export-replay")
+            fixture = out / "replay.json"
+            test.value.save_as(fixture)
+            data = json.loads(fixture.read_text())
+            ensure(
+                data["format"] == "moment.replay/v1"
+                and data["setup"] == [3]
+                and data["steps"] == trace["steps"]
+                and data["pixels"] == trace["pixels"]
+                and data["observed"] == trace["observed"]
+                and note not in fixture.read_text()
+                and r["id"] not in fixture.read_text(),
+                "Portable test changed the route or exposed a private return",
+            )
             if archive:
                 click(admin, "keep-confirm")
                 action(admin, "keep")
@@ -144,6 +159,28 @@ def exercise(out, *, preview=False, pics_class=Pictures, archive=False):
         finally:
             subprocess.run([CLI, "forget", r["id"]], check=True)
         report["test_archive_removed"] = True
+    command = [CLI, "check", fixture, "--game", GAME]
+    result = json.loads(
+        subprocess.check_output(
+            [
+                *command,
+                "--strict-pixels",
+                "--junit",
+                out / "junit.xml",
+                *(["--preview"] if preview else []),
+            ],
+            timeout=180,
+        )
+    )
+    ensure(
+        result["passed"] and result["frame_equal"] and result["initial_frame_equal"],
+        "Fresh launch did not reproduce the same return",
+    )
+    report["fresh_boot"] = result
+    if not preview:
+        cross = json.loads(subprocess.check_output([*command, "--preview"], timeout=90))
+        ensure(cross["passed"], "Exported game state differs on Mesa")
+        report["software_replay"] = cross
     save(out / "walkthrough.json", report)
     print("Verified two players on the same board, a four-step handback and exact replay.", out)
     return report

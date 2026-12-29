@@ -389,8 +389,9 @@ function reviewMoves(s, compare) {
      <h2>${i('compare')}Input trace</h2>
      <p>${report.route.map((n) => e(s.game.controls[n - 1])).join(' · ')}</p>
      ${cmd('test', b === 'test' ? dots() + 'Replaying…' : 'Replay moves', 'play', 'primary wide', b)}
+     ${s.game.replay ? cmd('export-replay', 'Download replay test', 'download', 'sub wide', b) : ''}
      ${cmd('export', 'Download inputs', 'download', 'plain wide', b)}
-     <p class="small">Replay uses the starting snapshot. The input file records the route. ${s.hardware && !report.kept ? 'Keep the run to reopen it after the room closes.' : ''}</p>
+     <p class="small">${s.game.replay ? 'The replay test includes the initial game variant, setup and moves for a fresh build. Inputs alone record the route.' : 'Replay uses the starting snapshot. The input file records the route.'} ${s.hardware && !report.kept ? 'Keep the run to reopen it after the room closes.' : ''}</p>
     </section>
    </aside>
   </div>`

@@ -42,6 +42,7 @@ Start with [the example manifest](../examples/startrail/moment.json). The studio
   "title": "Startrail",
   "challenge": "Collect all three stars and reach the portal. Every tile you leave disappears.",
   "controls": ["Left", "Up", "Right", "Down"],
+    "replay": "variant-v1",
   "assets": ["board.frag"]
 }
 ```
@@ -60,13 +61,20 @@ cp examples/startrail/board.frag examples/startrail/moment.json .build/my-game/
 
 Replace the game source, shader and manifest with your own. Link additional libraries statically or supply compatible runtime dependencies with the build. The GPU guest is Ubuntu 24.04 ARM64 with Mesa staged offline. Game files run from the same working directory. Do not put credentials in that directory. Never point the software preview at untrusted native code.
 
+### Validate your build
+
+Run `./ptm certify .build/my-game --preview` first. Omit `--preview` on a prepared worker. The command probes every declared control from an independent copy, checks that the original stays unchanged, takes over a returned game and verifies the replay. You can select a specific challenge with `--setup 3 --moves 2,3,4,3`. A successful check covers that route and those controls on the selected backend.
+
+The optional `"replay": "variant-v1"` field tells the studio that the unsigned 32-bit value passed to `moment_start` and the player inputs determine the game’s observable state. Use the current SDK runner and a deterministic random number generator initialized from that value. Leave the field out for games that rely on external state, time or extra randomness. With the field present, certification also starts a fresh process with that variant and checks the two original monitor hashes.
+
 ## Capture, return and replay
 
 - During setup the source can use up to 12 moves. Share at any active turn.
 - Players have up to 16 moves on one route, 32 total across retries. Retry restores the shared point. Returning a run ends the player's turn. The creator can continue an active return for up to 12 more moves.
 - A replay checks the turn of each input and compares the final score, phase, fingerprint and monitor image. If a game reads time, fresh randomness or external state after capture, replay can diverge. The returned checkpoint remains available for takeover.
 - **Download inputs** writes a `moment.inputs/v1` trace containing the build hash, starting observation, ordered buttons with turns, returned observation and display hashes. It contains no VM memory. A trace alone cannot recreate an arbitrary random board.
-- **Keep run** on a GPU studio preserves both underlying snapshots. Use `./ptm saved` and `./ptm review ID` to replay after shutdown. To share a small, executable test across builds, write a portable fixture and a game-specific assertion. [Neon Quay’s test driver](../serve/cases.py) demonstrates this path.
+- **Download replay test** adds the variant, setup moves, title, controls and expected result for compatible games. [Replay it against a fresh build](../docs/replay.md) and write JUnit results.
+- **Keep run** on a GPU studio preserves both underlying snapshots. Use `./ptm saved` and `./ptm review ID` to replay after shutdown. [Neon Quay’s test driver](../serve/cases.py) demonstrates a game-specific assertion and a compatible patch.
 - The sample’s three draws per move and the move limits bound the demonstration’s graphics traffic. A custom game can exceed the renderer’s checkpoint budget sooner. Test the longest permitted path and a capture of an already restored copy.
 
 Run `.venv/bin/python -m tools.kit_walkthrough --archive` after installing the Playwright browser for a complete hardware exercise with an isolated save, restart, verified replay and deletion of that test save.

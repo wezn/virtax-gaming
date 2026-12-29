@@ -29,8 +29,17 @@ def files(root):
         "tools/prove.py",
         "docs/operations.md",
         "docs/deploy.md",
+        "docs/replay.md",
         "docs/setup.md",
         "sdk/README.md",
+        "sdk/moment.h",
+        "sdk/runner.c",
+        "game/platform.c",
+        "game/platform.h",
+        "examples/startrail/game.c",
+        "examples/startrail/board.frag",
+        "examples/startrail/moment.json",
+        "examples/startrail/tests/center.json",
         "docs/credits.md",
     ):
         yield root / name
