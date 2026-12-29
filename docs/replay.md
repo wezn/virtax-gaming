@@ -40,6 +40,14 @@ You can search saved playtests by game, challenge, build or ID after restarting.
 
 For longer sessions, use **Results → Save and clear returns**. Check the count before confirming. This saves and verifies the selected batch, then releases those playable copies so another six returns can arrive. The room stays open. Use **Keep run** first for any GPU return you want to play again. If the reports changed before confirmation, review the current list and try again. A return submitted while the save is in progress waits for the next batch. If saving or checking the file fails, the live returns stay available.
 
+### Find a player's report
+
+In **Results → Find feedback**, search private notes, player aliases, moves, game titles, challenges, build IDs or batch IDs. Each word must match the same report. Choose **With notes** or filter by the verification result recorded at save time. Sort by the number of matching reports or the most recent submission.
+
+Reports with the exact same exported test appear together. Two people hitting the same bug still have two notes. If the same submission appears in multiple saves, the newest saved copy counts once. Different builds, paths or frame hashes stay separate. Open a match to see the relevant notes and use **Open playtest** for the full batch. **Download test** gives you one JSON file with no player aliases or notes. **Download trace** means the game has no portable replay contract.
+
+This view loads the saved feedback into the private studio tab only when you open it. Search text stays in the browser. Reopen the view to pick up new batches or changes made in another tab. There is no separate search database to back up or delete. Keep this screen off stream.
+
 ### Automatic batches
 
 Choose **Results → Set up automatic batches → Turn on** to save every six returns and the remaining reports at room close or expiry. This setting starts off in each new room. It only affects the current playtest. With [room recovery](setup.md#protect-a-room-during-an-interruption) enabled, the same room retains its setting across interruptions.
@@ -62,11 +70,12 @@ In a test report, choose **Player reports** to review the corresponding moves, c
 
 Use **Download tests** to export distinct JSON cases. If two people submit the same exact case, both reports remain visible with the same test number. Their notes, aliases, the challenge and private studio metadata stay out of the ZIP. The game state and inputs can reveal unreleased mechanics. Review before sharing. Games without the replay contract offer **Download traces** for inspection only.
 
-The following commands list result sets and export one without opening a browser. Replace `RESULT_ID` with the ID shown on your machine. Choose a new ZIP filename each time.
+The following commands list result sets and export one without opening a browser. Replace `RESULT_ID` with the ID shown on your machine. Choose a new output filename each time. Use `--test N` to extract only the numbered case shown in the batch or combined suite. Numbering starts at 1.
 
 ```sh
 ./ptm results
 ./ptm export-results RESULT_ID playtest.zip
+./ptm export-results RESULT_ID one-case.json --test 1
 # To export several batches as one suite, repeat --include with each additional ID
 ./ptm export-results FIRST_ID stream.zip --include SECOND_ID --include THIRD_ID
 # Neon Quay

@@ -21,6 +21,8 @@ PRIVATE = (
     "/api/library",
     "/api/library/test/start/preview",
     "/api/results",
+    "/api/feedback",
+    "/api/results/test/tests/1",
     "/api/results/test/download",
     "/api/results/test/reports/1",
     "/api/checks/test/junit",

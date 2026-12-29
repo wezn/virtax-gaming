@@ -26,13 +26,15 @@ Two failure drills used disposable state. A [locked results directory at expiry]
 
 The [viewer check through Caddy](stream/proxy.json) used HTTPS and WSS on loopback with an imposed 40 ms of delay each way and a 10 Mbps limit per direction per connection. The viewer reconnected to the same pixels, kept a private draft and sent a single report. The viewer origin rejected private routes. This exercise included the route that links a failed test to its original player reports.
 
-The separate [64-board software exercise](stream/selection.json) used native Startrail processes with 64 distinct starting variants. The tester stopped one run, started another, reloaded the creator browser and opened the completed report. All 64 start and return image pairs matched, the ZIP and JUnit names agreed, and the first and last cases opened their original private notes.
+The separate [64-board software exercise](stream/selection.json) used native Startrail processes with 64 distinct starting variants. The tester stopped one run, started another, reloaded the creator browser and opened the completed report. All 64 start and return image pairs matched, the ZIP and JUnit names agreed, and the first and last cases opened their original private notes. After saving the report and reloading, the JUnit bytes were identical and rerunning all 64 cases showed no changes.
+
+The [feedback search test](stream/feedback.json) populated all 256 batches with 1,536 simulated reports for 64 boards recorded in software. Opening the [private search view](stream/feedback.png) took 189 ms on this host. Searching names and notes sent no requests. A 240-character note containing markup displayed as text. The individual JSON download matched the original case byte for byte and passed a strict replay in a new process.
 
 The [named starts rehearsal](stream/starts.json) kept three GPU snapshots of two distinct positions. The first came before opening the room. The creator moved on, then saved both the shared starting position and the current game. A private backup occupied 4,285,127,261 bytes. With the original library unavailable, a new studio restored both positions, including the process identifiers and original pixels. The creator used the [private preview](stream/saved-start.png) and undo, then deleted a saved file while its restored copy was running. A new player still received the correct board. The [exercise](../../tools/starts_test.py) runs on the prepared worker with `.venv/bin/python -m tools.starts_test`. Allow enough free space for three copies of the saved games plus room resources.
 
 The [expired room restart drill](stream/final-save.json) kept results storage locked, waited for the timer to expire, then killed only the disposable studio. Recovery brought up the private studio in 2.13 seconds without allocating viewer seats. Old links could not enter. A normal stop was refused, so the operator suspended the protected room. On reopening with storage available, one verified batch contained the submitted note, matching frame hash and replay verdict. The test left no worker resources.
 
-The [browser checks](stream/browsers.json) cover 36 views in each of Chromium, Firefox and WebKit with axe enabled. They found no browser exceptions or automated accessibility violations in the tested views. This run used software rendering on Linux. Manual assistive technology checks and real phones on an external network remain separate checks.
+The [browser checks](stream/browsers.json) cover 38 views in each of Chromium, Firefox and WebKit with axe enabled. They found no browser exceptions or automated accessibility violations in the tested views. This run used software rendering on Linux. Manual assistive technology checks and real phones on an external network remain separate checks.
 
 ## Neon Quay at tick 58
 
@@ -112,6 +114,7 @@ From a [prepared GPU checkout](../setup.md#2-prepare-the-real-worker), run the f
 .venv/bin/python -m tools.results_test --hardware --kit
 .venv/bin/python -m tools.restart_test
 .venv/bin/python -m tools.suite_test
+.venv/bin/python -m tools.feedback_test
 ```
 
 See [browser checks](../operations.md#checking-the-browser-experience) for the other browser engines and the optional axe checks.

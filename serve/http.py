@@ -125,8 +125,10 @@ class Gateway:
                     web.get("/api/library", self.catalogue),
                     web.get("/api/library/{id}/{which}/preview", self.preview),
                     web.get("/api/results", self.results),
+                    web.get("/api/feedback", self.feedback_index),
                     web.get("/api/results/{key}", self.results),
                     web.get("/api/results/{key}/reports/{number}", self.result_feedback),
+                    web.get("/api/results/{key}/tests/{number}", self.individual_test),
                     web.get("/api/results/{key}/download", self.download_results),
                     web.get("/api/checks/{key}/junit", self.download_junit),
                     web.get("/api/history", self.saved_checks),
@@ -404,6 +406,16 @@ class Gateway:
         # Never send replacement credentials to the retiring browser.
         return web.json_response({"ok": True})
 
+    async def feedback_index(self, req):
+        token = bearer(req)
+        if not secret_equal(token, self.studio.secret) or self.studio.archived:
+            raise Refused("Local creator access required.", 403)
+        if req.query_string:
+            raise Refused("Filter private reports in the studio.", 400)
+        index = await asyncio.to_thread(results.feedback_index)
+        self.auth(token)
+        return web.json_response(index)
+
     async def saved_results(self, req):
         token = bearer(req)
         if self.auth(token) is not None or self.studio.archived:
@@ -434,6 +446,18 @@ class Gateway:
         if not re.fullmatch("[1-9][0-9]?", number):
             raise Refused("No saved test with this number.", 404)
         return web.json_response(results.feedback(data, int(number)))
+
+    async def individual_test(self, req):
+        data = await self.saved_results(req)
+        number = req.match_info["number"]
+        if not re.fullmatch("[1-9][0-9]?", number):
+            raise Refused("No saved test with this number.", 404)
+        raw = results.one_fixture(data, int(number))
+        return web.Response(
+            body=raw,
+            content_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="case-{int(number):02}.json"'},
+        )
 
     async def download_junit(self, req):
         if self.auth(bearer(req)) is not None or self.studio.archived:

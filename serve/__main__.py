@@ -644,13 +644,17 @@ async def run(args):
     elif args.mode == "forget-results":
         results.forget(args.id, args.id)
     elif args.mode == "export-results":
-        if args.out.suffix != ".zip":
-            raise ValueError("Choose a new .zip file.")
+        ext = ".zip" if args.test is None else ".json"
+        if args.out.suffix != ext:
+            raise ValueError(f"Choose a new {ext} file.")
         meta = results.selection(",".join([args.id, *args.include]))
-        raw = results.archive(meta)
+        raw = results.archive(meta) if args.test is None else results.one_fixture(meta, args.test)
         with args.out.open("xb") as f:
             f.write(raw)
-        print(f"Wrote {len(results.fixtures(meta))} distinct fixtures to {args.out}")
+        if args.test is not None:
+            print(f"Wrote fixture {args.test} to {args.out}")
+        else:
+            print(f"Wrote {len(results.fixtures(meta))} distinct fixtures to {args.out}")
     elif args.mode == "verify":
         with library.open_saved(args.id) as saved:
             if not await asyncio.to_thread(saved.verify):
@@ -722,7 +726,7 @@ def main():
         ("auto-results", "Save and clear full batches and save the last reports on room close"),
         ("save-end", "Verify current reports in Results and close the room"),
         ("forget-results", "Permanently delete one saved result set by ID"),
-        ("export-results", "Write a ZIP of distinct JSON fixtures without private notes"),
+        ("export-results", "Export distinct tests as a ZIP or one JSON fixture without private notes"),
         ("verify", "Check the integrity of a saved start or run without starting a guest"),
         ("forget", "Delete a saved start or run from the private library"),
         ("link", "Print the private creator URL"),
@@ -832,7 +836,10 @@ def main():
         if name == "export-check":
             sub.add_argument("out", type=user_path, help="New .xml file")
         if name == "export-results":
-            sub.add_argument("out", type=user_path, help="New .zip file")
+            sub.add_argument("out", type=user_path, help="New .zip file or .json with --test")
+            sub.add_argument(
+                "--test", metavar="N", type=int, help="Export only fixture N (numbered from 1)"
+            )
             sub.add_argument(
                 "--include",
                 metavar="ID",

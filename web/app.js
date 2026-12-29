@@ -560,6 +560,7 @@ async function api(path, token, data) {
     if (
       response.ok &&
       ((path.endsWith('/preview') && response.headers.get('Content-Type') === 'image/jpeg') ||
+        (path.includes('/tests/') && response.headers.get('Content-Type') === 'application/json') ||
         (path.endsWith('/download') && response.headers.get('Content-Type') === 'application/zip') ||
         (path.endsWith('/junit') && response.headers.get('Content-Type') === 'application/xml'))
     )

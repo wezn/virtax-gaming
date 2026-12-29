@@ -1287,6 +1287,8 @@ dialog h2 {
 }
 #savedSearch,
 #resultSearch,
+#feedbackSearch,
+.feedbackFilters select,
 #checkBaseline,
 #testBuild,
 .savedDetail input,
@@ -2508,6 +2510,66 @@ input#invite {
 }
 .resultList .savedRow > div {
   min-width: 0;
+}
+.resultLinks,
+.feedbackFilters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0 18px;
+}
+.feedbackPanel .hint {
+  margin-block: 0 12px;
+}
+.feedbackFilters label {
+  min-width: 0;
+  font-size: 13px;
+}
+.feedbackFilters select {
+  margin-top: 5px;
+  height: 44px;
+}
+.feedbackPages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.feedbackMatch .feedbackSample {
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+#feedbackCase h3 {
+  margin: 12px 0 4px;
+}
+#feedbackCase .wide {
+  margin: 16px 0 8px;
+}
+.feedbackNotes {
+  margin-top: 10px;
+}
+@media (max-width: 440px) {
+  .feedbackFilters,
+  .resultLinks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .feedbackMatch {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+  .feedbackMatch > div {
+    width: 100%;
+  }
+  .feedbackMatch .tag {
+    margin: 4px 0 0;
+  }
+  .feedbackPages .btn {
+    padding-inline: 11px;
+  }
 }
 .batchActions {
   margin: 12px 0 6px;

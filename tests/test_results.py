@@ -43,6 +43,63 @@ async def send(s, power, note):
     return p
 
 
+async def test_feedback_matches_exact_cases_without_double_counting_partial_saves(studio, room):
+    first = await send(studio, 85, "Café gate on phone")
+    one = (await studio.command(studio.secret, save_request(room)))["id"]
+    await send(studio, 65, "Other route")
+    await send(studio, 85, "A second report")
+    latest = (await studio.command(studio.secret, save_request(room)))["id"]
+    index = results.feedback_index()
+    groups = {g["power"]: g for g in index["groups"]}
+    assert set(groups) == {65, 85}
+    assert not index["unreadable"]
+    assert [r["note"] for r in groups[85]["reports"]] == ["A second report", "Café gate on phone"]
+    assert all(r["batch"] == latest and r["test"] == 1 for r in groups[85]["reports"])
+    assert groups[65]["reports"][0]["test"] == 2
+    assert "Café gate" not in json.dumps(results.catalogue(), ensure_ascii=False)
+    for token in (first.ticket, studio.secret, room.invite, studio.wall_key):
+        assert token not in json.dumps(index)
+    async with client(studio) as public, client(studio, private=True) as admin:
+        owner = auth(studio.secret)
+        url = f"/api/results/{latest}/tests/"
+        for path in ("/api/feedback", url + "1"):
+            assert (await public.get(path, headers=owner)).status == 404
+            assert (await admin.get(path)).status == 401
+            assert (await admin.get(path, headers=auth(first.ticket))).status == 403
+        assert (await admin.get("/api/feedback?term=note", headers=owner)).status == 400
+        response = await admin.get("/api/feedback", headers=owner)
+        assert response.headers["Cache-Control"] == "no-store"
+        assert await response.json() == index
+        with zipfile.ZipFile(io.BytesIO(results.archive(results.read(latest)))) as bundle:
+            for n, name in enumerate(bundle.namelist(), 1):
+                response = await admin.get(url + str(n), headers=owner)
+                raw = await response.read()
+                assert response.status == 200 and raw == bundle.read(name)
+                assert b"note" not in raw and b"author" not in raw and b"phone" not in raw
+        for value in ("0", "01", "3", "0001", "unknown"):
+            assert (await admin.get(url + value, headers=owner)).status == 404
+        results.forget(latest, latest)
+        assert (await admin.get(url + "1", headers=owner)).status == 404
+        (remaining,) = (await (await admin.get("/api/feedback", headers=owner)).json())["groups"]
+        assert remaining["reports"][0]["batch"] == one
+        results.path_for(one).write_text("damaged")
+        damaged = await (await admin.get("/api/feedback", headers=owner)).json()
+        assert damaged == {"groups": [], "unreadable": [one]}
+        assert (await admin.get(f"/api/results/{one}/tests/1", headers=owner)).status == 404
+
+
+async def test_private_feedback_distinguishes_pixel_changes_and_actor_reuse(studio, room):
+    await send(studio, 85, "Shared name")
+    data = results.capture(room, save_request(room))
+    results.save(data)
+    data["reports"][0]["fixture"]["pixels"]["observed"] = "f" * 64
+    results.save(data)
+    assert len(results.feedback_index()["groups"]) == 2
+    data["reports"][0]["when"] += 1
+    results.save(data)
+    assert sorted(len(g["reports"]) for g in results.feedback_index()["groups"]) == [1, 2]
+
+
 async def test_save_and_clear_a_full_inbox_allows_the_next_return(studio, room):
     for n in range(6):
         player = await send(studio, 80, f"Run {n}")
@@ -214,6 +271,14 @@ async def test_collections_are_private_and_deduplicate_only_the_executable_test(
         assert proc.returncode == 0 and output.read_bytes() == raw and not output.stat().st_mode & 0o077
         proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, timeout=15)
         assert proc.returncode == 2 and output.read_bytes() == raw
+        single = tmp_path / "route.json"
+        for number, code in [(0, 2), (3, 2), (2, 0), (1, 2)]:
+            proc = await asyncio.to_thread(
+                subprocess.run, [*cmd[:-1], single, "--test", str(number)], capture_output=True, timeout=15
+            )
+            assert proc.returncode == code
+        assert single.read_bytes() == results.fixtures(results.read(key))[1]
+        assert not single.stat().st_mode & 0o077
         report = tmp_path / "test.xml"
         ran = await asyncio.to_thread(
             subprocess.run,

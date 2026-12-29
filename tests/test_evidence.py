@@ -149,6 +149,13 @@ def test_combined_suites_and_deliberate_score_change():
     assert not selection["hardware"] and selection["strict_passes"] == 64
     assert selection["stop_verified"] and selection["reloaded_while_running"]
     assert selection["verified_first_and_last_reports"] and selection["unchanged_source"]
+    assert selection["retained_junit_identical"] and selection["unchanged_after_rerun"] == 64
+    feedback = read("stream/feedback.json")
+    assert not feedback["hardware"] and feedback["distinct_boards"] == 64
+    assert feedback["simulated_reports"] == 1536 and feedback["batches"] == 256
+    assert feedback["verified_note"] and feedback["search_requests"] == 0
+    assert feedback["single_fixture_identical"] and feedback["strict_replay"]
+    assert not feedback["browser_errors"]
     original = ET.parse(DATA / "stream/compatible.xml")
     broken = ET.parse(DATA / "stream/expected-failure.xml")
     assert len(original.findall("testcase")) == len(broken.findall("testcase")) == 2
@@ -205,7 +212,8 @@ def test_stream_viewer_and_compatibility_rehearsals():
     assert link["private_routes_absent"] and link["draft_preserved"] and link["same_pixels"]
     assert link["address_limit"] == 429 and link["joined"] == 1
     web = read("stream/browsers.json")
-    assert len(set(web["views"])) == 36 and {"test-feedback", "history", "compare-reports"} <= set(
+    assert len(set(web["views"])) == 38
+    assert {"test-feedback", "history", "compare-reports", "feedback-group", "feedback-search"} <= set(
         web["views"]
     )
     assert {r["browser"] for r in web["browsers"]} == {"chromium", "firefox", "webkit"}

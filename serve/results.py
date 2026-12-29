@@ -305,12 +305,16 @@ def fixtures(meta):
     return list(dict.fromkeys(pack_json(row["fixture"]) for row in meta["data"]["reports"]))
 
 
+def one_fixture(meta, number):
+    tests = fixtures(meta)
+    if type(number) is not int or not 1 <= number <= len(tests):
+        raise Refused("No saved test with this number.", 404)
+    return tests[number - 1]
+
+
 def feedback(meta, number):
     """Map the one-based ZIP and JUnit test number back to its private submissions."""
-    tests = fixtures(meta)
-    if not 1 <= number <= len(tests):
-        raise Refused("No saved test with this number.", 404)
-    selected = tests[number - 1]
+    selected = one_fixture(meta, number)
     data = meta["data"]
     case = json.loads(selected)
     return {
@@ -374,17 +378,54 @@ def view(meta, *, detail=False):
     return result
 
 
-def catalogue():
-    entries, damaged = [], []
+def records(damaged):
     for path in directory(FOLDER).glob("*.json"):
         if not re.fullmatch(KEY, path.stem):
             continue
         try:
-            entries.append(view(read_file(path)))
+            yield read_file(path)
         except (ValueError, OSError):
             damaged.append(path.stem)
+
+
+def catalogue():
+    damaged = []
+    entries = [view(meta) for meta in records(damaged)]
     entries.sort(key=lambda x: x["saved"], reverse=True)
     return {"sets": entries, "unreadable": sorted(damaged), "limit": MAX_SETS}
+
+
+def feedback_index():
+    """Group by exact exported inputs. Never store an additional copy of the notes on disk."""
+    damaged, groups = [], {}
+    for meta in records(damaged):
+        batch = view(meta, detail=True)
+        tests = fixtures(meta)
+        for row in batch["items"]:
+            key = hashlib.sha256(tests[row["test"] - 1]).digest()
+            if key not in groups:
+                groups[key] = {
+                    "fixture": key.hex(),
+                    **{k: batch[k] for k in ("title", "build", "tick", "runnable")},
+                    **{k: row[k] for k in ("moves", "outcome", "power", "score")},
+                    "reports": {},
+                }
+            reports = groups[key]["reports"]
+            # A creator can save a partial inbox and save it again after
+            # more submissions arrive. Show that submission only once.
+            identity = (row["id"], row["when"])
+            if identity in reports and reports[identity]["saved"] >= batch["saved"]:
+                continue
+            reports[identity] = {
+                **{k: row[k] for k in ("test", "author", "note", "when", "verification")},
+                **{k: batch[k] for k in ("saved", "prompt", "engine")},
+                "batch": batch["id"],
+            }
+    for group in groups.values():
+        group["reports"] = sorted(
+            group["reports"].values(), key=lambda r: (r["when"], r["batch"]), reverse=True
+        )
+    return {"groups": list(groups.values()), "unreadable": sorted(damaged)}
 
 
 def listing():

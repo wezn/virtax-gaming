@@ -8,6 +8,7 @@ import {
   testHistory,
 } from './checks.js'
 import { batchPicker, sameBuild, suiteDetail } from './batches.js'
+import { playerFeedback } from './feedback.js'
 
 const n = (count, noun) => count + ' ' + noun + (count === 1 ? '' : 's')
 const attrs = (r) => `data-id="${e(r.id)}"`
@@ -129,7 +130,10 @@ function list(data, state, query) {
     `<div class="resultList">
     <div id="resultLive">${liveResults(state)}</div>
     ${state.check_run && !state.busy ? cmd('result-last', 'View last test run', 'pulse', 'sub wide', false, attrs(state.check_run)) : ''}
-    ${cmd('result-history', 'Test history', 'clock', 'sub wide')}
+    <div class="resultLinks">
+      ${cmd('result-find', 'Find feedback', 'chat', 'sub')}
+      ${cmd('result-history', 'Test history', 'clock', 'sub')}
+    </div>
     <div class="line"><strong>Saved playtests</strong><span id="resultCount" class="small push">${data.sets.length} / ${data.limit}</span></div>
     ${data.unreadable.length ? `<p role="alert" class="capacity">Check files on this host · ${data.unreadable.map(e).join(', ')}</p>` : ''}
     <input id="resultSearch" type="search" aria-label="Find playtests" value="${e(query)}" placeholder="Find by game, challenge, build or ID" autocomplete="off" ${data.sets.length ? '' : 'hidden'}>
@@ -189,6 +193,9 @@ export function resultsController({ getState, api, modal, dialog, render }) {
     refreshId = 0,
     query = '',
     working = false
+  dialog.addEventListener('close', () => {
+    if (!dialog.open) dialog.querySelector('.feedbackPanel')?.remove()
+  })
   async function show() {
     catalogue = await api('/api/results')
     modal(list(catalogue, getState(), query))
@@ -271,6 +278,11 @@ export function resultsController({ getState, api, modal, dialog, render }) {
     working = true
     try {
       if (op.startsWith('result-history')) return await historyAction(op, button)
+      if (op === 'result-find') {
+        const data = await api('/api/feedback')
+        if (button.isConnected && dialog.open) playerFeedback(dialog, modal, data, status)
+        return
+      }
       if (op === 'result-auto') {
         const { room, revision } = button.dataset
         return modal(
@@ -377,15 +389,19 @@ export function resultsController({ getState, api, modal, dialog, render }) {
         await api('/api/action', { op, id, confirm: id })
         return await show()
       }
-      if (op === 'result-download' || op === 'result-junit') {
+      if (op === 'result-download' || op === 'result-junit' || op === 'result-one') {
         const junit = op === 'result-junit'
+        const single = op === 'result-one'
         const source = button.dataset.saved ? '/api/history/' : '/api/checks/'
-        const blob = await api(junit ? source + id + '/junit' : '/api/results/' + id + '/download')
+        const path = single ? '/tests/' + button.dataset.number : '/download'
+        const blob = await api(junit ? source + id + '/junit' : '/api/results/' + id + path)
         const anchor = document.createElement('a')
         anchor.href = URL.createObjectURL(blob)
         anchor.download = junit
           ? 'playtest-check-' + id + '.xml'
-          : 'playtest-' + (current?.suite_id || id) + '.zip'
+          : single
+            ? 'case-' + button.dataset.fixture.slice(0, 12) + '.json'
+            : 'playtest-' + (current?.suite_id || id) + '.zip'
         anchor.click()
         setTimeout(() => URL.revokeObjectURL(anchor.href), 2000)
         return

@@ -22,6 +22,8 @@ Between rooms, [combine batches](docs/replay.md#combine-batches) and [run the te
 
 Choose **Save report** after testing each build. In [Test history](docs/replay.md#compare-saved-reports), compare the same cases across builds, see which fixes held up and rerun tests without losing the earlier outcomes.
 
+Use [Find feedback](docs/replay.md#find-a-players-report) to look up a player's note across saved batches, see which cases came up most often and download one test without the private feedback.
+
 **Pass a game from one round to the next.** Open a Startrail return, play another move if you like and select **Use as source**. The current players keep their games. End that room and share again to let chat continue from the new position. [Reusing a moment](docs/setup.md#start-the-next-playtest-from-a-return) also works with compatible saved snapshots after a studio restart.
 
 ## Try the whole loop

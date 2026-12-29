@@ -1,10 +1,12 @@
 {
-  "timestamp": "2026-12-29T05:39:34.530680+00:00",
+  "timestamp": "2026-12-29T06:39:40.699181+00:00",
   "hardware": false,
   "strict_passes": 64,
   "stop_verified": true,
   "reloaded_while_running": true,
   "matching_junit": true,
+  "retained_junit_identical": true,
+  "unchanged_after_rerun": 64,
   "verified_first_and_last_reports": true,
   "unchanged_source": true
 }
