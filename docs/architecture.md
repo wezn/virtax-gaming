@@ -1,0 +1,73 @@
+# How a playtest branches
+
+The unit of sharing is a **running guest at an input boundary**. The creator decides when to share. The game has completed its current update and presented its final frame. Each player then supplies their own input. No random perturbation is needed to make copies diverge.
+
+```text
+                         one private ARM64 worker
+                  ┌────────────────────────────────────┐
+  Creator ── S ──►│ Source VM ── capture ─► start A    │
+     ▲            │     │                     │         │
+     │            │   resume      ┌───────────┼──────┐  │
+     │            │               ▼           ▼      ▼  │
+     │            │             Nova         Pip   Echo │◄── game inputs
+     │            │                           │         │
+     │            │                       capture B     │
+     │            │                           ▼         │
+     └── takeover │◄───────────────── restore B         │
+                  │                                     │
+                  │   restore A ── same steps ─► verify │
+                  │   restore A ── gate patch ─► verify │
+                  └────────────────────────────────────┘
+```
+
+## VM and GPU path
+
+1. [The worker adapter](../serve/virtax.py) authenticates to the installed Virtax service at its local API. It reserves names in a per-studio lease before creating resources. A private network has `vgpu`, `virgl` and `display` enabled with outbound internet disabled. The game and offline Mesa archive enter over the local `vx` file API.
+2. The Linux guest uses Mesa, GBM and EGL on a virtio-gpu PCI device. GL draws land on the host GPU through VirGL. [The presenter](../game/platform.c) alternates two DRM buffers and waits for the page flip event. The host reads the virtual monitor from the renderer's local control socket. No desktop, editor, OBS process or chat client is captured.
+3. The guest publishes a numbered reply with the simulation observation. [The game driver](../serve/game.py) serializes action and capture with one lock per VM. It polls the monitor during movement, targeting at most 24 samples per second, and obtains the final frame after the reply. If the last move cannot be confirmed, the copy must be restored before capture.
+4. Before capture the adapter checks the renderer’s checkpointability. Virtax pauses the guest to capture memory, vCPUs, devices, disks and GPU sidecars, then resumes a running source. This uses the fork’s format-4 display support. [The renderer](https://github.com/wezn/virtax-arm64/tree/4790010a339853b9d7a2ed148396d0b271344266/worker/gpu/virgl) reconstructs GL resources from a bounded command journal. This is an API-level graphics checkpoint. The host’s physical GPU is shared.
+5. Each clone gets a fresh worker identity and private disk. Inside the guest, the original process ID and per-process random nonce must match, as must the GL renderer, simulation state, observation fingerprint and SHA-256 of the full 1280 × 720 PPM monitor. The browser receives a JPEG at 640 × 360 only after this check. The digest covers the raw monitor before JPEG encoding.
+6. The worker serializes catalog mutations. The room warms its seats in sequence and publishes the invitation only after all three pass. A failed prewarm closes the partial room. Each player subsequently runs independently. One viewer’s HTTP input never chooses a VM name or path.
+
+A checkpoint supplies the starting point. Forking supplies several simultaneous writable continuations. The second capture preserves what a viewer actually did. Copying inputs alone works when the program can reconstruct every relevant state transition. That is useful for Neon Quay’s portable regression. A developer using the native kit can also inspect a returned process when reconstruction is unavailable or an input replay disagrees.
+
+## Why the graphics state changes the answer
+
+[Neon Quay](../game/main.c) evolves two integer textures in [a GL shader](../game/tide.frag). At takeoff the game samples height and foam for a signed wind term. Dash speed in pixels per simulation step equals `11 + power / 5 + wind`. The player starts at 112. The locked interval, including the robot’s hitbox, is [366, 386].
+
+In [the recorded case](evidence/neon/download.json), the creator stirs the tide four times. At tick 58 the 85% move travels 25 pixels per step. It jumps from 362 to 387. The original rule tests only the endpoint and lets the robot cross. [The replacement](../game/gate.c) checks whether the whole segment intersects the locked interval.
+
+Restore the same tick and clear both textures without changing the robot or the code. Wind changes from −3 to −2. The robot now travels 26 pixels and lands at 372 inside the gate. This control changes a physical input to the simulation. It demonstrates why keeping only the visible robot position would give the wrong result.
+
+The game samples a field checksum for verification and erases the readback buffer. The game has no texture-loading save path. A sufficiently complete custom save system or faithful deterministic replay can also solve this particular small game. The benefit of using Virtax is that the playtest service can fork and hand back the running graphics process through the same interface across games.
+
+## Trust and admission
+
+[The HTTP gateway](../serve/http.py) separates the studio listener from an optional viewer-only listener. The UI is locally bundled and uses no tracking, third-party scripts or remote fonts.
+
+| Capability | Authority |
+| --- | --- |
+| Creator | Private studio state, source actions, room administration, takeovers, tests and explicit local retention |
+| Viewer invitation | Admit or resume one browser seat. The invitation never authorizes game commands. |
+| Seat ticket | Only its own game and fixed inputs, a retry, a note with a returned run, or leave |
+| OBS | Separate local read-only socket with the source and three monitors, aliases, challenge and scores |
+
+Tokens are random URL-safe credentials. The app strips URL fragments into tab storage, uses a bearer header for HTTP and sends a socket credential in its opening message. TLS belongs on the viewer origin. Browser frames never carry worker credentials. The kiosk-style wall has no administration route, control surface or player notes.
+
+- Rooms last 45 minutes by default. Three players can play, with twelve more in a FIFO queue. A queued player sees the shared image. A seat lasts at most eight minutes. A disconnected player has 45 seconds to reconnect. A returned run holds a seat for up to another 45 seconds.
+- [Room operations](../serve/room.py) use per-seat locks. Reporting, retry and releasing cannot interleave on the same seat. A released, used seat is replaced from the shared capture before another player enters. The room admits up to six returned runs. The studio serializes creator operations.
+- Each WebSocket has an independent writer and a notification flag. Frame updates coalesce while the writer is busy. The first binary byte selects a display channel. Remaining bytes are a JPEG. Only the private studio and read-only wall can see multiple channels.
+- Guest commands are fixed, numeric arguments are validated, and the Python process owns the local worker authorization. No browser endpoint accepts a guest executable, shell script, uploaded archive, patch path or arbitrary worker request.
+- This is one trusted operator on a development worker. Native guest GPU processing, copied in-memory credentials, external network sessions and multi-tenant scheduling are outside the safety envelope. An invitation can be forwarded. Choose the audience, keep secrets out of the game guest, and limit proxy traffic.
+
+## Replay and retention
+
+The return and the replay have different jobs. The first opens **B**, including the game’s already progressed state. The second uses independent restores of **A**, checks the replayed result against B, and can report drift without invalidating B.
+
+Neon Quay reproduces the observed failure on the original rules before testing a compatible `gate.so` loaded into a second copy. The native implementation runs the same collision loop over 19 powers for the rule sweep. Only the reported power is animated on each branch. The optional third copy clears the GPU field as a control. An arbitrary replacement executable would need its own compatible fixture.
+
+[The test driver](../serve/cases.py) can also start a fresh Neon Quay process, recreate the pulse prefix, validate the initial observations and run the downloaded case. A JSON fixture is a strict data format. It cannot supply executable code. A cross-renderer run reports pixel differences separately because rendering can vary across drivers. The live restore and original replay checks on the same worker require exact pixels.
+
+The general kit replays button IDs at their recorded turns from the live snapshot. A fresh hardware boot can create a different board. The downloadable trace is an observation record. To resume later, keep the **two** snapshots. [The private library](../serve/library.py) streams native Virtax archives locally, publishes their directory only after both writes finish, and verifies the displays again when opening them. The viewer has no archive route.
+
+Ending the room discards its live snapshots and VMs. Stopping the studio removes the source, its reset point and the network. The installed worker keeps its normal image cache. A filesystem lease protects active sessions. `./ptm clean` uses the recorded worker identity and exact names to recover from a crashed process. Deliberately retained runs use a separate directory and survive cleanup.

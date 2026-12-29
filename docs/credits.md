@@ -1,0 +1,23 @@
+# Credits and dependencies
+
+## Project work
+
+Play This Moment’s application, games, art, controls and game kit are built in this repository. [Neon Quay’s atlas](../game/art.py) is drawn at build time with Pillow. The native game renders the [harbor](../game/quay.frag) and [tide](../game/tide.frag) with OpenGL. [Startrail](../examples/startrail/) renders its board with its own shader. The [walkthrough](demo.mp4) uses browser footage of these games, captions and diagrams assembled by the [recording](../tools/capture.py) and [editing](../tools/film.py) tools. It is silent.
+
+## Virtualization and system software
+
+The hardware path depends on the [ARM64 and GPU extension](https://github.com/wezn/virtax-arm64/tree/4790010a339853b9d7a2ed148396d0b271344266) of [Virtax by boxd](https://github.com/boxd-sh/virtax/tree/ead3836fb93e17db9a0b2ba5b8d986d5e0d5b7b4). The installation uses Linux/KVM, Ubuntu, the NVIDIA driver, VirGL, Mesa, EGL, GBM, OpenGL and DRM. The host worker, driver, guest image, offline package archive, VM captures and renderer binaries remain outside this application repository. Consult the associated repositories and packages for their terms.
+
+The Python application uses aiohttp and Pillow. Development and testing use pytest, pytest-asyncio, Ruff, clang-format, Playwright and Chromium. See [pyproject.toml](../pyproject.toml) and [uv.lock](../uv.lock). Additional tools for reproducing the HTTPS check and the film include Caddy, OpenSSL and FFmpeg.
+
+## Bundled fonts
+
+The browser serves Latin WOFF2 files locally. Each is distributed under the SIL Open Font License 1.1, included beside the font.
+
+| Family | Copyright | Source package | Included license |
+| --- | --- | --- | --- |
+| Space Grotesk | 2020 The Space Grotesk Project Authors | [@fontsource-variable/space-grotesk 6.0.1](https://www.npmjs.com/package/@fontsource-variable/space-grotesk/v/6.0.1) | [Text](../web/fonts/space-grotesk-LICENSE.txt) |
+| Manrope | 2018 The Manrope Project Authors | [@fontsource-variable/manrope 6.0.0](https://www.npmjs.com/package/@fontsource-variable/manrope/v/6.0.0) | [Text](../web/fonts/manrope-LICENSE.txt) |
+| IBM Plex Mono | 2017 IBM Corp., reserved font name Plex | [@fontsource/ibm-plex-mono 6.0.1](https://www.npmjs.com/package/@fontsource/ibm-plex-mono/v/6.0.1) | [Text](../web/fonts/ibm-plex-mono-LICENSE.txt) |
+
+Third-party terms apply to their respective components. This private checkout does not assign a distribution license to the application.

@@ -1,0 +1,38 @@
+{
+  "format": "moment.inputs/v1",
+  "game_sha256": "61f0bc6df2890334f5b6ae872a5cfe7a1fa0166c5d086f57bea2a88aa0519fa3",
+  "start": {
+    "tick": 1,
+    "field": "ab54c195327c940c",
+    "score": 0,
+    "outcome": "ready"
+  },
+  "steps": [
+    {
+      "at": 1,
+      "button": 2
+    },
+    {
+      "at": 2,
+      "button": 3
+    },
+    {
+      "at": 3,
+      "button": 4
+    },
+    {
+      "at": 4,
+      "button": 3
+    }
+  ],
+  "observed": {
+    "tick": 5,
+    "field": "e65c59966dcf63cc",
+    "score": 2,
+    "outcome": "ready"
+  },
+  "pixels": {
+    "start": "483bbfd8ba049396d2eb8195b40a42445e397d3f5926dfbd731a04c9890bc5d7",
+    "observed": "785eea516ab21bfe64c7973aa78990cb72b97ec06c6ecc17f5e20094fbf67a1d"
+  }
+}

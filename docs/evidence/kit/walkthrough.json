@@ -1,0 +1,46 @@
+{
+  "timestamp": "2026-12-29T00:45:46.552955+00:00",
+  "engine": "Virtax GPU",
+  "start": {
+    "tick": 1,
+    "field": "ab54c195327c940c",
+    "sha": "483bbfd8ba049396d2eb8195b40a42445e397d3f5926dfbd731a04c9890bc5d7",
+    "pulses": null,
+    "capture_ms": 924,
+    "gpu_bytes": 18505728,
+    "allocated": 1514205184,
+    "id": "ptm-11f82d3993-pe6ac37"
+  },
+  "renderer": "virgl (NVIDIA GB10/PCIe)",
+  "handoff": {
+    "tick": 5,
+    "field": "e65c59966dcf63cc",
+    "sha": "785eea516ab21bfe64c7973aa78990cb72b97ec06c6ecc17f5e20094fbf67a1d",
+    "pulses": null,
+    "capture_ms": 627,
+    "gpu_bytes": 62795776,
+    "allocated": 1486802944,
+    "id": "ptm-11f82d3993-p1db3b6"
+  },
+  "controls": [
+    "Left",
+    "Up",
+    "Right",
+    "Down"
+  ],
+  "buttons": [
+    2,
+    3,
+    4,
+    3
+  ],
+  "advanced": "3152c715a79a3cde",
+  "replay": {
+    "frame": "785eea516ab21bfe64c7973aa78990cb72b97ec06c6ecc17f5e20094fbf67a1d",
+    "tested": 4,
+    "passed": true
+  },
+  "archive_bytes": 2996840319,
+  "verified_after_restart": true,
+  "test_archive_removed": true
+}

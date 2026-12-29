@@ -1,0 +1,87 @@
+# Play This Moment
+
+Give stream chat a playable copy of the game on screen. When someone finds a bug, **open their running game, take the next move, and turn their inputs into a test**.
+
+[Watch the 2m 22s hardware demo](docs/demo.mp4) · [Setup and remote players](docs/setup.md) · [How the GPU fork works](docs/architecture.md) · [Bring a game](sdk/README.md) · [Measured runs](docs/evidence/README.md)
+
+![Neon Quay’s source and three GPU-backed player copies. Pip crosses the closed gate while the other two players stop.](docs/evidence/neon/diverged.png)
+
+A creator makes a move, presses **S** and pastes one link in chat. Three people can play immediately after the studio verifies their copies. Others wait for a clean seat. Each viewer controls a private instance in a browser without downloading the build. A read-only OBS source shows all four monitors.
+
+## Try the whole loop
+
+On Linux with Python 3.12 or 3.13, uv, a compiler, OpenGL and Mesa, use the software path first. [Ubuntu packages and installation](docs/setup.md#1-build-the-games).
+
+```sh
+make setup
+./ptm preview
+```
+
+1. Open the private studio URL from the terminal. If needed, run `./ptm link` in another terminal.
+2. In **Neon Quay**, click **Stir tide** four times to get to tick 58. Press **S**. Choose **Open player** after the three copies are ready.
+3. Leave the first player at 55% and dash. The gate holds. Go back to the studio and click **Open player** again in the dialog. Use **Link options** if it closed. Choose **85%** in the second tab and dash. The robot crosses the locked gate.
+4. Click **Send run** and add a note. Open it under **Returned runs** in the studio. Press **Jump** to play from the viewer’s exact position.
+5. Click **Test patch** to reproduce their input and try the new collision rule. Select **Replay without tide** to see why the GPU field matters. **Download test** exports the input and expected observations.
+6. End the room, then use Ctrl-C or `./ptm stop`. The portable Neon Quay case still runs.
+
+```sh
+./ptm check docs/evidence/neon/download.json --preview
+```
+
+The software path runs native games in separate Mesa processes and reconstructs their input history. The **Virtax GPU** path below captures the running VM with its graphics state.
+
+## Run on Virtax
+
+Use the [pinned ARM64 GPU fork](https://github.com/wezn/virtax-arm64/tree/4790010a339853b9d7a2ed148396d0b271344266). The [host guide](docs/setup.md#2-prepare-the-real-worker) walks through the required KVM, NVIDIA and VirGL setup. On a prepared worker, run the following in this checkout.
+
+```sh
+export VIRTAX_SRC="$(realpath ../virtax-gpu)"
+./ptm setup
+./ptm doctor
+./ptm run
+```
+
+The app starts on loopback. Use `./ptm wall` for an OBS Browser Source and `./ptm share` for the viewer invitation. To invite remote viewers, put the separate viewer port behind your own [HTTPS origin](docs/setup.md#4-invite-remote-viewers). Keep the studio and OBS URLs private. A chat link works without a Twitch account integration.
+
+**Use trusted, offline games only.** The guest can submit native GPU work to the host. Leave OBS, your editor, accounts and chat outside the guest. The default installation opens no public port. The viewer accepts fixed game controls and a note. It cannot upload a program or select a worker command.
+
+## What makes the handback useful
+
+A playtest needs two different moments. The first capture keeps the creator's starting point. The second captures what a viewer actually reached. The creator can continue the latter and independently rerun the former. A failed replay leaves the captured return intact.
+
+**Neon Quay** runs a native OpenGL game with a GPU water simulation. At the recorded tide, an 85% dash skips across the locked interval in one tick. The studio reproduces the bypass, loads a compatible native rule in another copy and checks all 19 power settings. The [downloaded JSON](docs/evidence/neon/download.json) can run in a new process on a compatible build. `./ptm check FILE --rule original` exits 1 on this bug. `./ptm check FILE` exits 0 when the patch passes. Startup failures, bad fixtures and replay drift exit 2.
+
+![The original collision rule lets Pip through. The replacement catches the dash and blocks all 19 settings.](docs/evidence/neon/patch.png)
+
+**Startrail** uses the [native game kit](sdk/README.md). Its randomly generated board lives in a GL texture. It supports multi-step routes and has no application save or load code. Use **Keep run** in the GPU studio to preserve both VM snapshots privately, then `./ptm saved` and `./ptm review ID` to reopen them after a restart. Each pair takes several GiB. A downloaded move trace alone cannot reconstruct a random board.
+
+```sh
+./ptm run --game .build/startrail
+# For a repeatable local board without a GPU worker
+./ptm preview --game .build/startrail
+```
+
+![A returned Startrail board reopened from disk in a new studio.](docs/evidence/kit/reopened.png)
+
+## Verify it
+
+```sh
+make lint
+make test
+.venv/bin/python -m playwright install chromium --only-shell
+make browser                              # Both games, software path
+./ptm prove                               # GB10 capture, fork, control and cleanup
+.venv/bin/python -m tools.walkthrough      # Real browsers on the GPU worker
+.venv/bin/python -m tools.kit_walkthrough --archive
+.venv/bin/python -m tools.recovery_test --hardware
+```
+
+The [recorded browser run](docs/evidence/neon/walkthrough.json) on an NVIDIA GB10 captured tick 58 in **639 ms**. The three copies took another **6.07 s** to prepare and verify. Browsers joining those prewarmed seats became playable in **64–75 ms over loopback**. The fourth viewer inherited a clean start. These are single-run observations on the development host. See the [measurement protocol and hardware evidence](docs/evidence/README.md) for the exact checks and limits.
+
+## What we built during the Virtax holiday hackathon
+
+- **This repository, 28–29 December 2026.** The application, room and queue service, capability gateway, browser studio, read-only stream view, both original games and artwork, game kit, private archive library, regression runner, tests and recordings.
+- **Our worker extension, 26 December 2026.** The [separate ARM64/GPU fork](https://github.com/wezn/virtax-arm64/compare/ead3836fb93e17db9a0b2ba5b8d986d5e0d5b7b4...4790010a339853b9d7a2ed148396d0b271344266) provides the local worker, GPU backend, virtio-gpu display, VirGL restore and VM archives. This application uses its installed interfaces. The games use OpenGL. They do not require game-specific CUDA calls.
+- **Prior and third-party work.** [Upstream Virtax](https://github.com/boxd-sh/virtax/tree/ead3836fb93e17db9a0b2ba5b8d986d5e0d5b7b4), Linux/KVM, Mesa, VirGL, NVIDIA’s driver, Ubuntu and the other dependencies retain their respective terms. See [credits](docs/credits.md).
+
+The current scope is one creator and three active players per room, with discrete moves at known presentation boundaries. It does not support arbitrary desktop streaming, unmodified commercial games or a public multi-tenant service. [Scope and trade-offs](docs/scope.md) · [Entry notes](docs/entry.md)

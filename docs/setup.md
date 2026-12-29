@@ -1,0 +1,116 @@
+# From checkout to a playtest
+
+Play This Moment is a separate application. Its runtime depends on a specific ARM64 build of [the Virtax GPU worker](https://github.com/wezn/virtax-arm64/tree/4790010a339853b9d7a2ed148396d0b271344266). The software path also runs on Linux machines without KVM.
+
+## 1. Build the games
+
+Use Linux with a C11 compiler, make, Python 3.12 or 3.13, [uv](https://docs.astral.sh/uv/), the EGL and OpenGL development headers, Linux DRM headers and Mesa. On Ubuntu 24.04 the game packages are available with the following command. The app never installs host packages.
+
+```sh
+sudo apt-get install build-essential linux-libc-dev libdrm-dev libegl-dev libgl-dev \
+  libegl-mesa0 libgl1-mesa-dri libgbm1 libopengl0
+```
+
+From this repository run the following as your normal user.
+
+```sh
+make setup
+./ptm preview
+```
+
+Open the private studio URL printed in your terminal. For a background or redirected process use `./ptm link` in a second terminal. Every new process has new credentials. Click **Share with chat**, then **Open player**. Three separate tabs opened from the studio get separate seats. A reload in a tab attempts to rejoin its existing seat. The fourth player waits in the queue. A private browsing window is useful if your browser duplicates tab storage.
+
+The preview runs native game processes with Mesa software rendering. It replays their input history on restore. Startrail uses a fixed preview board. This checks the app, native rules, presentation and game hooks. It does not exercise GPU VM snapshots. Preview runs operator-selected executables as your user. Only run code you trust.
+
+Stop with Ctrl-C or `./ptm stop`. Use `--port N` consistently for non-default studio ports.
+
+## 2. Prepare the real worker
+
+**Already have the GPU worker?** Set `VIRTAX_SRC` to the pinned fork, skip installation and run the commands under **Launch on Virtax**. The app never reinstalls the worker or restarts an existing service.
+
+The verified host ran Ubuntu 24.04 on an NVIDIA GB10, ARM64 Linux 6.17.0-1031-nvidia with KVM, GPU driver 580.173.02 and the CUDA 13 toolkit. Use a dedicated development host. You need access to KVM, TUN/TAP, vhost-net and the matching `virtio_gpu` module, with a user systemd session. Follow the fork’s [worker setup](https://github.com/wezn/virtax-arm64/blob/4790010a339853b9d7a2ed148396d0b271344266/worker/local/README.md), [GPU build prerequisites](https://github.com/wezn/virtax-arm64/blob/4790010a339853b9d7a2ed148396d0b271344266/worker/gpu/BUILD.md#build) and [VirGL build notes](https://github.com/wezn/virtax-arm64/blob/4790010a339853b9d7a2ed148396d0b271344266/worker/gpu/virgl/README.md#build-and-install). The build also needs the repo's Rust toolchain, GCC/G++, pkg-config, curl, unzip and zstd. The upstream tools script stages pinned Go, bpf-linker, Node and Bun under the worker checkout.
+
+For a new compatible host, arrange the two checkouts as siblings and build the worker first.
+
+```sh
+# Start in play-this-moment
+git clone https://github.com/wezn/virtax-arm64.git ../virtax-gpu
+export VIRTAX_SRC="$(realpath ../virtax-gpu)"
+(
+  cd "$VIRTAX_SRC"
+  git checkout 4790010a339853b9d7a2ed148396d0b271344266
+  worker/local/prepare-tools
+  worker/local/build
+  worker/local/install --gpu --virgl --prebuilt
+  systemctl --user start virtax-gpu
+)
+```
+
+The worker installer is a separate host administration step. Review the fork’s instructions before running it. Only an operator should install or upgrade the worker. The server and game commands below run without sudo.
+
+### Launch on Virtax
+
+```sh
+# From play-this-moment
+export VIRTAX_SRC="$(realpath ../virtax-gpu)"
+./ptm setup
+./ptm doctor
+./ptm run
+```
+
+`setup` prepares the Python environment and both native games, then asks the fork's pinned staging script for Ubuntu's signed ARM64 Mesa package set. This requires network access on the host for the first download. The cached guest archive is about 79 MiB. The worker also needs the Ubuntu 24.04 image available locally or access to the registry on first use. The guest installs Mesa from the staged archive with internet disabled. `doctor` checks the files and the worker's advertised capabilities. `./ptm prove` verifies an actual hardware run.
+
+The app requests two vCPUs, 768 MiB RAM and a 1.5 GiB disk per VM. A complete test may temporarily run the source, three seats, a takeover and two test copies together. Allow additional space for the initial snapshot, the room capture, the returned runs and transient replacements. Start with several tens of GiB free. The UI estimates disk use before keeping a pair.
+
+| Option | Meaning |
+| --- | --- |
+| `VIRTAX_SRC` | Worker checkout. Defaults to the sibling `virtax-gpu`. |
+| `VIRTAX_HOME` | Installed profile, normally `~/infrastructure/virtax-gpu`. Contains private worker credentials. |
+| `VIRTAX_MESA` | Directory with `manifest.json` and `guest.tar`. Defaults to `$VIRTAX_SRC/worker/gpu/.build/mesa`. |
+| `VIRTAX_IMAGE` | Compatible ARM64 Ubuntu image, default `docker.io/library/ubuntu:24.04`. |
+| `--game DIRECTORY` | Trusted SDK game. Omit it for Neon Quay. See [the kit](../sdk/README.md). |
+| `--minutes 45` | Lifetime of each shared room. Accepts 1 to 180 minutes. |
+| `--port 7850` | Loopback studio listener. |
+| `--viewer-port 7852` | Separate loopback listener for viewer traffic only. |
+| `--viewer-url https://play.example.com` | Public HTTPS origin used for generated play links. Requires the separate viewer port. |
+
+## 3. Stream from a different computer
+
+Keep the game on the worker. With SSH access, forward the studio port to the machine running your browser and OBS. Choose an unused local port equal to the one you give `./ptm run`.
+
+```sh
+# Run this on your streaming computer
+ssh -N -L 127.0.0.1:7850:127.0.0.1:7850 your-worker
+```
+
+Get the studio URL with `./ptm link` on the worker. For OBS, use **Stream view** in the studio or run `./ptm wall`. Add that private URL as an OBS Browser Source at 1920 × 1080. Before sharing, it shows the source. With an active room it shows a four-way grid. The view has a distinct read-only credential and omits player notes and links. Keep the studio, OBS and worker URLs out of chat.
+
+## 4. Invite remote viewers
+
+Both listeners bind to 127.0.0.1. A default link works on the same computer. For a remote audience, use a dedicated HTTPS origin with a reverse proxy on the worker and forward **only the viewer port**.
+
+```sh
+./ptm run --viewer-port 7852 --viewer-url https://play.example.com
+```
+
+A minimal [Caddyfile](../deploy/Caddyfile) is included. Replace the example hostname with one you operate. If Caddy already manages your web server, integrate the site block into its configuration. For a standalone Caddy instance with access to the appropriate ports, the equivalent foreground command is below.
+
+```sh
+PTM_HOST=play.example.com PTM_VIEWER_PORT=7852 caddy run --config deploy/Caddyfile
+```
+
+Caddy handles [WebSocket upgrades and the original Host header](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy). Check [automatic HTTPS prerequisites](https://caddyserver.com/docs/automatic-https/) for DNS and ports. Keep the host, protocol and port of `--viewer-url` identical to the address viewers use. TLS terminates at the proxy. Avoid request-body and authorization-header logging. Add your own perimeter access controls and traffic limits before inviting a large audience. This is a bounded playtest for trusted builds. No hosted tenancy or public capacity guarantee is included.
+
+Press **S** or **Share with chat**. After verification, copy the **player** link into chat. The CLI equivalent is `./ptm share`. The fragment after `#` must survive the chat platform's link handling. Test from a second browser. Anyone with the invitation can enter until the room ends or fills. End the room to revoke its invitation and all seats.
+
+To check the proxy on loopback without DNS, use `.venv/bin/python -m tools.proxy_test --hardware` with Caddy, OpenSSL and the Playwright browser installed. This uses a temporary self-signed certificate and a disposable test port. Only the isolated test context allows that certificate.
+
+## Operations and recovery
+
+- `./ptm status` shows session details without the owner, invitation or OBS credentials. Player notes are visible to the creator.
+- `./ptm stop` or Ctrl-C shuts down the studio. Normal teardown removes the session's worker resources. The worker itself remains running.
+- `./ptm clean` recovers abandoned worker leases, stale studio keys and incomplete saves in this checkout. It skips active leases. A mismatched network serial stops cleanup. Check the worker inventory and the log if a worker call fails.
+- **Keep run** retains two complete archive files and private metadata under `.local/library/`. `./ptm saved` lists completed saves. `./ptm review ID` reimports them for private review. `./ptm forget ID` permanently removes that pair. Stop a review before forgetting its source.
+- Keep archives on a trusted host. They contain RAM, game files and the report note. Match the original host kernel, GPU, runtime and driver. An incompatible restore fails closed. Never post an archive, disclose a studio key or commit the `.local` directory.
+- A failed monitor read makes that copy unavailable for further inputs or captures. Restore the source, retry a seat or reopen the returned run. If GPU capture is unavailable, restart from a shorter session. The renderer uses a bounded journal.
+- If a player leaves and a replacement cannot start, that seat is marked **Unavailable**. Check the worker log and available resources, then use the circular arrow beside the seat to restore it. The queue waits for a verified copy. Other players and returned runs stay available.

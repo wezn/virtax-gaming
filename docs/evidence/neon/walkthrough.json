@@ -1,0 +1,154 @@
+{
+  "timestamp": "2026-12-29T00:44:22.740834+00:00",
+  "browser": "161.0.8219.4",
+  "engine": "Virtax GPU",
+  "hardware": true,
+  "renderer": "virgl (NVIDIA GB10/PCIe)",
+  "start": {
+    "tick": 58,
+    "field": "245d984ec0c28213",
+    "sha": "9fd66bc5f8b4c0a159f6a079c5bd9b9cce2d00f5d6c569840189427041fe29c5",
+    "pulses": 4,
+    "capture_ms": 639,
+    "gpu_bytes": 97890304,
+    "allocated": 1505804288,
+    "id": "ptm-0a77f506ac-p2abb53"
+  },
+  "prepare_ms": 6071,
+  "restores_ms": [
+    1842,
+    2115,
+    2102
+  ],
+  "join_ms": [
+    64,
+    75,
+    73
+  ],
+  "click_to_frame_ms": [
+    77,
+    74,
+    79
+  ],
+  "results": [
+    {
+      "power": 55,
+      "tick": 78,
+      "field": "0a79e41c15f89090",
+      "outcome": "blocked",
+      "sha": "d7fa15da261def96c590f8e793269a3841f7c36dcdace80ba8ff722e76d668cb"
+    },
+    {
+      "power": 85,
+      "tick": 81,
+      "field": "25b2a46729d4c772",
+      "outcome": "escaped",
+      "sha": "fba860cfc8d0a4959aadeef4a715b535c8b99e8d755b504f56ed3b1763326c41"
+    },
+    {
+      "power": 95,
+      "tick": 74,
+      "field": "975c1201733669de",
+      "outcome": "blocked",
+      "sha": "0aad0cf0b03398e74da00b54f93df0f59761c9ae74ac2211ca9f272b6dde1118"
+    }
+  ],
+  "handoff": {
+    "tick": 81,
+    "field": "25b2a46729d4c772",
+    "sha": "fba860cfc8d0a4959aadeef4a715b535c8b99e8d755b504f56ed3b1763326c41",
+    "pulses": 4,
+    "capture_ms": 983,
+    "gpu_bytes": 182792192,
+    "allocated": 1589882880,
+    "id": "ptm-0a77f506ac-p8271ba"
+  },
+  "takeover_ms": 2208,
+  "regression": {
+    "original": {
+      "actor": 532,
+      "tick": 81,
+      "field": "25b2a46729d4c772",
+      "wind": -3,
+      "power": 85,
+      "outcome": "escaped",
+      "pulses": 4,
+      "rule": "discrete",
+      "frame": "fba860cfc8d0a4959aadeef4a715b535c8b99e8d755b504f56ed3b1763326c41",
+      "blocked": 16,
+      "tested": 19,
+      "passed": false,
+      "elapsed_ms": 768
+    },
+    "patched": {
+      "actor": 366,
+      "tick": 75,
+      "field": "df1d2fe150521188",
+      "wind": -3,
+      "power": 85,
+      "outcome": "blocked",
+      "pulses": 4,
+      "rule": "swept",
+      "frame": "85418c58db9468bb40d8221c80d6be2b00b74a49b52506a91eefcec390e45bba",
+      "blocked": 19,
+      "tested": 19,
+      "passed": true,
+      "elapsed_ms": 578
+    },
+    "cleared": {
+      "actor": 366,
+      "tick": 74,
+      "field": "b221d0225d7901fe",
+      "wind": -2,
+      "power": 85,
+      "outcome": "blocked",
+      "pulses": 4,
+      "rule": "discrete",
+      "frame": "23ed27cb6acbb4e524a05f00c4ea45ac2cdc8fc6dde33abdf35f17516c4eb157",
+      "blocked": 16,
+      "tested": 19,
+      "passed": true,
+      "elapsed_ms": 543,
+      "start_field": "466aa761dec72325"
+    }
+  },
+  "promotion_verified": true,
+  "source_independent": true,
+  "console_errors": [],
+  "cli_replay": {
+    "engine": "Virtax GPU",
+    "initial_frame_equal": true,
+    "same_build": true,
+    "original": {
+      "actor": 532,
+      "tick": 81,
+      "field": "25b2a46729d4c772",
+      "wind": -3,
+      "power": 85,
+      "outcome": "escaped",
+      "pulses": 4,
+      "rule": "discrete",
+      "frame": "fba860cfc8d0a4959aadeef4a715b535c8b99e8d755b504f56ed3b1763326c41",
+      "blocked": 16,
+      "tested": 19,
+      "passed": false,
+      "elapsed_ms": 766,
+      "frame_equal": true
+    },
+    "patched": {
+      "actor": 366,
+      "tick": 75,
+      "field": "df1d2fe150521188",
+      "wind": -3,
+      "power": 85,
+      "outcome": "blocked",
+      "pulses": 4,
+      "rule": "swept",
+      "frame": "85418c58db9468bb40d8221c80d6be2b00b74a49b52506a91eefcec390e45bba",
+      "blocked": 19,
+      "tested": 19,
+      "passed": true,
+      "elapsed_ms": 579
+    }
+  }
+}

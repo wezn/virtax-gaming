@@ -1,0 +1,30 @@
+{
+  "format": "neon-quay.gate/v1",
+  "assert": "locked_gate_blocks_dash",
+  "game_sha256": "4b0fe06fad6a4cfe746a862a0e77b751a28c5afef6ed42ce9c2190f0fd5e4291",
+  "start": {
+    "actor": 112,
+    "tick": 58,
+    "field": "245d984ec0c28213",
+    "wind": -3,
+    "power": 0,
+    "outcome": "ready",
+    "pulses": 4
+  },
+  "action": {
+    "dash": 85
+  },
+  "observed": {
+    "actor": 532,
+    "tick": 81,
+    "field": "25b2a46729d4c772",
+    "wind": -3,
+    "power": 85,
+    "outcome": "escaped",
+    "pulses": 4
+  },
+  "pixels": {
+    "start": "9fd66bc5f8b4c0a159f6a079c5bd9b9cce2d00f5d6c569840189427041fe29c5",
+    "observed": "fba860cfc8d0a4959aadeef4a715b535c8b99e8d755b504f56ed3b1763326c41"
+  }
+}

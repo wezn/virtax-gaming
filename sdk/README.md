@@ -1,0 +1,72 @@
+# Bring a game
+
+This kit targets a **trusted, offline, turn-based OpenGL game**. It gives a developer a small porting surface for live playtests. The game handles inputs and drawing. The worker saves and forks the entire running guest. No game-specific serializer runs during capture or restore.
+
+The specimen is [Startrail](../examples/startrail/game.c). Its 7 × 5 board lives in an RGBA8UI texture. The astronaut leaves a disappearing trail. Each hardware boot chooses a layout. Pressing a direction reads the destination tile from OpenGL. A new game with the same move list can have a different layout.
+
+## Run the example
+
+```sh
+make setup
+./ptm preview --game .build/startrail
+# On a configured GPU worker, after stopping the preview
+./ptm run --game .build/startrail
+```
+
+In the studio, press Right once and share. In a player tab press Up, Right, Down, Right. Send that run. Open the return in the studio and press Right again. Select **Replay moves** to check all four recorded inputs from a fresh copy of the shared board. Replay and takeover each have their own private machine.
+
+The preview uses a fixed board. From the very beginning, one winning route is Right, Down, Right, Up, Right, Right, Down, Right, Right, Up. In a hardware VM, use the lit stars to choose the two detours.
+
+## Wire in a game
+
+The executable implements four functions from [moment.h](moment.h). [runner.c](runner.c) owns the request loop, OpenGL context, framebuffer and screen presentation. A game can keep whatever in-memory objects it needs between moves.
+
+| Hook | What the game does |
+| --- | --- |
+| `moment_start(uint32_t variant)` | Initialize once. A hardware process receives fresh entropy. The software preview uses a constant variant so it can reconstruct inputs. |
+| `moment_action(unsigned button)` | Apply one logical move. The first declared button is 1. Complete simulation changes before returning. An invalid game move can leave the position alone. It still consumes a turn. |
+| `moment_draw(float fraction)` | Render into the currently bound 1280 × 720 framebuffer. Use the fraction to show motion. The final draw is 1.0. Leave simulation state unchanged. |
+| `moment_inspect(void)` | Return a `MomentState` with an observation fingerprint, integer score and phase. Use `MOMENT_PLAYING`, `MOMENT_WON` or `MOMENT_OVER`. Inspections can occur after any input. |
+
+A fingerprint helps verify state. Restoring it requires the underlying game data. For Startrail, the function reads and hashes 140 bytes of texture data, erases the temporary buffer and incorporates the position. The exact framebuffer and process checks are independent of that fingerprint.
+
+Supply OpenGL 3.3 core rendering code. Use the GL context created by the runtime. Render with the first readback row at the top. Each browser frame samples every other pixel in both directions. Use doubled texels for sharp 640 × 360 art. The full-resolution monitor bytes are still checked. The game runs without an X server or Wayland compositor. Stop work between moves, finish writes before the final frame and leave the OpenGL pixel pack state at its defaults.
+
+### Build layout
+
+Start with [the example manifest](../examples/startrail/moment.json). The studio reads it on the operator’s machine. There is no HTTP upload endpoint.
+
+```json
+{
+  "format": "moment.game/v1",
+  "title": "Startrail",
+  "challenge": "Collect all three stars and reach the portal. Every tile you leave disappears.",
+  "controls": ["Left", "Up", "Right", "Down"],
+  "assets": ["board.frag"]
+}
+```
+
+Make a flat directory with `moment.json`, an executable named `game` and the files listed in `assets`. Declare one to six unique buttons with short names. Keys 1–6 match the manifest order. Controls named Left, Up, Right or Down also receive arrow keys. The loader accepts up to 96 ordinary asset files and 96 MiB in total. It rejects links, subdirectories, duplicate names and reserved protocol filenames. See [the loader](../serve/bundle.py) for exact limits.
+
+Build on the same architecture as the target. This compiles the supplied example from scratch into a different directory.
+
+```sh
+mkdir -p .build/my-game
+cc -O2 -std=gnu11 -Igame -Isdk sdk/runner.c game/platform.c examples/startrail/game.c \
+  -l:libEGL.so.1 -l:libOpenGL.so.0 -l:libgbm.so.1 -ldl -o .build/my-game/game
+cp examples/startrail/board.frag examples/startrail/moment.json .build/my-game/
+./ptm preview --game .build/my-game
+```
+
+Replace the game source, shader and manifest with your own. Link additional libraries statically or supply compatible runtime dependencies with the build. The GPU guest is Ubuntu 24.04 ARM64 with Mesa staged offline. Game files run from the same working directory. Do not put credentials in that directory. Never point the software preview at untrusted native code.
+
+## Capture, return and replay
+
+- During setup the source can use up to 12 moves. Share at any active turn.
+- Players have up to 16 moves on one route, 32 total across retries. Retry restores the shared point. Returning a run ends the player's turn. The creator can continue an active return for up to 12 more moves.
+- A replay checks the turn of each input and compares the final score, phase, fingerprint and monitor image. If a game reads time, fresh randomness or external state after capture, replay can diverge. The returned checkpoint remains available for takeover.
+- **Download inputs** writes a `moment.inputs/v1` trace containing the build hash, starting observation, ordered buttons with turns, returned observation and display hashes. It contains no VM memory. A trace alone cannot recreate an arbitrary random board.
+- **Keep run** on a GPU studio preserves both underlying snapshots. Use `./ptm saved` and `./ptm review ID` to replay after shutdown. To share a small, executable test across builds, write a portable fixture and a game-specific assertion. [Neon Quay’s test driver](../serve/cases.py) demonstrates this path.
+- The sample’s three draws per move and the move limits bound the demonstration’s graphics traffic. A custom game can exceed the renderer’s checkpoint budget sooner. Test the longest permitted path and a capture of an already restored copy.
+
+Run `.venv/bin/python -m tools.kit_walkthrough --archive` after installing the Playwright browser for a complete hardware exercise with an isolated save, restart, verified replay and deletion of that test save.
