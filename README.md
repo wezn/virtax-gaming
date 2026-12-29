@@ -104,6 +104,7 @@ make browser                              # Both games, software path
 .venv/bin/python -m tools.turns_test --hardware
 .venv/bin/python -m tools.operations_test --hardware
 .venv/bin/python -m tools.results_test --hardware --kit
+.venv/bin/python -m tools.suite_test       # 64 native Startrail cases in software
 .venv/bin/python -m tools.collection_test --hardware
 .venv/bin/python -m tools.collection_test --hardware --expiry
 .venv/bin/python -m tools.backup_test --hardware
