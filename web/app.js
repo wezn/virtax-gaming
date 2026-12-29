@@ -48,6 +48,9 @@ let switchingSource
 let nextGame
 let finished = false
 let reconnectTimer
+let awaitingMove = null
+const moves = new Set(['move', 'dash', 'pulse', 'jump', 'retry'])
+const moveControls = [...moves, 'report-note'].map((op) => `[data-do="${op}"]:enabled`).join(',')
 let clockOffset = Date.now() - performance.now()
 const channels = new Map()
 const digits = (n) => String(n).padStart(2, '0')
@@ -151,6 +154,26 @@ popup.addEventListener('close', clocks)
 function paint(channel, url) {
   for (const img of main.querySelectorAll(`img[data-frame="${channel}"]`))
     if (img.src !== url) img.src = url
+}
+
+// The acknowledgement and the complete picture arrive on different connections.
+// Disable only controls that were usable, leaving server-side restrictions intact.
+function syncMoveControls() {
+  if (awaitingMove !== null) {
+    const current = playing ? state.room?.turn_version : state.source_version
+    if (current !== awaitingMove) awaitingMove = null
+  }
+  if (moves.has(pending) || awaitingMove !== null) {
+    for (const control of main.querySelectorAll(moveControls)) {
+      control.dataset.awaitMove = ''
+      control.disabled = true
+    }
+  } else {
+    for (const control of main.querySelectorAll('[data-await-move]')) {
+      delete control.dataset.awaitMove
+      control.disabled = false
+    }
+  }
 }
 
 function render(s) {
@@ -375,6 +398,7 @@ function render(s) {
       if (replacement) elem.replaceWith(replacement)
     }
   } else main.replaceChildren(content.content)
+  if (awaitingMove !== null || moves.has(pending)) syncMoveControls()
   if (seatScroll && main.querySelector('.seats')) main.querySelector('.seats').scrollTop = seatScroll
   for (const [n, url] of channels) {
     // When OBS cuts to a new scene, don't flash a previous return while waiting for the new JPEG.
@@ -1218,6 +1242,10 @@ async function act(op, button) {
   if (op === 'keep') Object.assign(data, { id: button.dataset.id, version: Number(button.dataset.version) })
   popup.close()
   pending = op
+  if (moves.has(op)) {
+    awaitingMove = data.version
+    syncMoveControls()
+  }
   try {
     const response = await api('/api/action', ticket, data)
     if (op === 'share') {
@@ -1244,6 +1272,7 @@ async function act(op, button) {
         response.id ? 'Room closed. Reports saved in Results.' : 'Room closed. The play link has expired.',
       )
   } catch (err) {
+    if (moves.has(op)) awaitingMove = null
     // Two people can submit the last free place before the socket update arrives.
     if (op === 'report' && !finished && state.room?.seat && !state.room.reported) {
       editor(false, data.version)
@@ -1255,6 +1284,7 @@ async function act(op, button) {
     throw err
   } finally {
     pending = null
+    if (moves.has(op)) syncMoveControls()
   }
 }
 

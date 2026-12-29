@@ -99,8 +99,10 @@ def exercise(out, *, hardware=False, axe=None):
             expect(viewer.locator(".question")).to_contain_text("Light all three")
             expect(viewer.locator(".under")).to_contain_text("0 of 5 moves")
             inspect(viewer, "phone")
-            for button in solution[:-1]:
+            for turn, button in enumerate(solution[:-1], 1):
+                viewer.wait_for_selector(f'[data-button="{button}"]:enabled')
                 action(viewer, "move", key=str(button))
+                expect(viewer.locator(".padInfo")).to_contain_text(f"Move {turn}")
             position = status()
             ensure(position["source"]["sha"] == start["sha"], "Viewer changed the source")
             report_frame = position["room"]["seats"][0]["game"]["sha"]

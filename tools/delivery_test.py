@@ -19,6 +19,21 @@ FAULTS = """
   const clock = Date.now.bind(Date)
   const timeout = AbortSignal.timeout.bind(AbortSignal)
   const test = window.faults = {offset:0, joins:0, moves:0, holdJoin:location.pathname === "/play"}
+  window.WebSocket = class extends WebSocket {
+    constructor(...args) {
+      super(...args)
+      const frames = []
+      this.addEventListener('message', event => {
+        if (!test.holdFrames) return
+        event.stopImmediatePropagation()
+        frames.push(event.data)
+        test.releaseFrames = () => {
+          test.holdFrames = false
+          for (const data of frames.splice(0)) this.dispatchEvent(new MessageEvent('message', {data}))
+        }
+      })
+    }
+  }
   Date.now = () => clock() + test.offset
   AbortSignal.timeout = (ms) => timeout(test.holdJoin && ms === 12000 ? 100 : ms)
   window.fetch = async (path, options) => {
@@ -34,6 +49,12 @@ FAULTS = """
     }
     if (path === '/api/action' && JSON.parse(options.body).op === 'move') {
       test.moves++
+      if (test.holdAck) {
+        const response = await send(path, options)
+        await new Promise(resolve => {test.releaseAck = resolve})
+        test.holdAck = false
+        return response
+      }
       if (test.delayMove) {
         test.delayMove = false
         await new Promise(resolve => {
@@ -119,9 +140,16 @@ def check(browser, out):
             player.evaluate("window.faults.moves===1 && window.faults.accepted"), "Repeated stale action"
         )
         expect(player.locator(".padInfo")).to_contain_text("Move 1")
-        player.evaluate("window.faults.offset = 0")
+        player.evaluate("window.faults.offset = 0; window.faults.holdAck = true")
         click(player, "move")
         expect(player.locator(".padInfo")).to_contain_text("Move 2")
+        button = player.locator('[data-do="move"]').first
+        player.wait_for_function("!!window.faults.releaseAck")
+        expect(button).to_be_disabled()
+        player.keyboard.press("1")
+        ensure(player.evaluate("window.faults.moves === 2"), "Sent another move before acknowledgement")
+        player.evaluate("window.faults.releaseAck()")
+        expect(button).to_be_enabled()
         state = json.loads(cli("status"))
         ensure(
             state["room"]["joined"] == 1 and state["room"]["seats"][0]["game"]["tick"] == 2,
@@ -140,8 +168,17 @@ def check(browser, out):
         expect(player.locator("#inboxMessage")).to_contain_text("changed in another tab")
         expect(player.locator('[data-do="report"]')).to_be_disabled()
         click(player, "close")
-        action(other, "move", key="2")
+        expect(player.locator(".padInfo")).to_contain_text("Move 0")
+        player.evaluate("window.faults.holdFrames = true")
+        action(player, "move", key="2")
+        player.wait_for_function("!!window.faults.releaseFrames")
+        expect(other.locator(".padInfo")).to_contain_text("Move 1")
+        expect(button).to_be_disabled()
+        player.keyboard.press("1")
+        ensure(player.evaluate("window.faults.moves === 3"), "Sent another move against stale pixels")
+        player.evaluate("window.faults.releaseFrames()")
         expect(player.locator(".padInfo")).to_contain_text("Move 1")
+        expect(button).to_be_enabled()
         click(player, "report-note")
         expect(player.locator("#message")).to_have_value("Check my earlier turn")
         player.fill("#message", "Checked the new turn")
@@ -168,6 +205,7 @@ def check(browser, out):
         admin.close()
         player.close()
         print("Stalled join, late control response and suspended browser input verified.", flush=True)
+        print("Move controls waited for both the acknowledgement and the next picture.", flush=True)
         print("Stale feedback and delayed takeover input rejected across tabs.", flush=True)
 
 
