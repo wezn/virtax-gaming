@@ -93,6 +93,7 @@ make browser                              # Both games, software path
 .venv/bin/python -m tools.access_test --hardware
 .venv/bin/python -m tools.lobby_test --hardware
 .venv/bin/python -m tools.load_test --hardware
+.venv/bin/python -m tools.soak --hardware --rounds 12
 .venv/bin/python -m tools.restart_test
 .venv/bin/python -m tools.release_test --systemd --hardware
 ```

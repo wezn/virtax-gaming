@@ -2,9 +2,11 @@
 
 import asyncio
 import logging
+import os
 import shutil
 import time
 from collections import deque
+from pathlib import Path
 
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, generate_latest
 
@@ -17,6 +19,16 @@ ACTION_NAMES = frozenset(
     "dash pulse retry report move jump share end reset take back present control test dismiss keep "
     "access card release recover remove-waiter leave lobby open-save close-save verify-save classify forget-save".split()
 )
+
+
+def runtime_stats():
+    """Linux process gauges are distinct from the GPU worker and native guests."""
+    try:
+        pages = int(Path("/proc/self/statm").read_text().split()[1])
+        descriptors = len(os.listdir("/proc/self/fd"))
+        return pages * os.sysconf("SC_PAGE_SIZE"), descriptors
+    except (OSError, ValueError, IndexError):
+        return None, None
 
 
 class Operations:
@@ -60,6 +72,8 @@ class Operations:
         for key, help_text in {
             "ready": "Whether the studio is ready to play.",
             "uptime_seconds": "Time since studio startup.",
+            "studio_resident_bytes": "Resident bytes of the studio process.",
+            "studio_open_files": "Open file descriptors in the studio process.",
             "worker_reachable": "Whether the most recent worker connection is healthy.",
             "worker_probe_age_seconds": "Time since the last successful inventory check.",
             "worker_disk_free_bytes": "Available bytes on the worker filesystem.",
@@ -76,6 +90,8 @@ class Operations:
             "offline": "Unavailable seats.",
             "waiting": "Waiting players.",
             "returns": "Submitted games still in this room.",
+            "receipts": "Finished players viewing a read-only result after seat release.",
+            "pending_returns": "Player captures awaiting confirmation.",
         }.items():
             self.gauges[key] = Gauge("ptm_" + key, help_text, registry=self.registry)
 
@@ -139,9 +155,12 @@ class Operations:
         engines = [s.engine]
         if s.saved_session:
             engines.append(s.saved_session.engine)
+        rss, files = runtime_stats()
         return {
             "ready": not self.reason,
             "uptime_seconds": int(time.monotonic() - self.started),
+            "studio_resident_bytes": rss,
+            "studio_open_files": files,
             "worker_reachable": self.reachable,
             "worker_probe_age_seconds": round(time.monotonic() - self.checked, 2) if self.checked else None,
             "worker_disk_free_bytes": self.free,
@@ -158,6 +177,8 @@ class Operations:
             "offline": sum(seat.op == "offline" for seat in r.seats) if r else 0,
             "waiting": len(r.waiting) if r else 0,
             "returns": len(r.reports) if r else 0,
+            "receipts": sum(bool(p.finished) for p in r.players.values()) if r else 0,
+            "pending_returns": r.pending if r else 0,
         }
 
     def summary(self):

@@ -157,6 +157,8 @@ For a dedicated Caddy origin serving viewers directly, `--max-per-ip 2` allows t
 
 To exercise the configured maximum locally, run `.venv/bin/python -m tools.load_test --hardware`. It starts a disposable eight-seat room with 64 waiting players. It measures connection and turn times, verifies a fresh start for the next eight and checks all 72 tickets close. Choose a smaller room when faster sharing is important. The worker prepares one copy at a time.
 
+When people are waiting, the studio can replace a submitted game as soon as the next maintenance pass runs. The player who sent it sees a read-only copy of their own result for up to 45 seconds, even as the next person plays. A room can hold six of these receipts. Additional completed turns wait for a free receipt, departure or timeout. A receipt uses no game VM or queue position and cannot control its old seat.
+
 ## Saved runs and upgrades
 
 Before the first launch of a long-lived installation, choose a directory outside the code checkout. Run each operator command under the service account with the same setting. The launcher creates an absent directory with mode 0700. If the path already exists it must belong to that account and be private.

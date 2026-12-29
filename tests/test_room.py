@@ -266,7 +266,10 @@ async def test_closing_room_waits_for_inflight_report(studio, room, monkeypatch)
     with reject(401):
         studio.authorize(p.ticket)
     go.set()
-    await asyncio.gather(job, close)
+    with reject(410):
+        await job
+    await asyncio.wait_for(close, 3)
+    assert not p.reported and not room.reports and not room.pending
     assert studio.room is None
     assert studio.engine.points == {studio.begin.name}
     assert set(studio.engine.machines) == {studio.source.name}
@@ -312,3 +315,54 @@ async def test_creator_can_stop_presenting_during_verification(studio, room, mon
     assert studio.wall()[0]["review"]["right"]["passed"]
     await studio.command(studio.secret, {"op": "end"})
     assert not studio.presenting and set(studio.wall()[1]) == {0}
+
+
+async def test_waiter_inherits_clean_seat_without_changing_the_return_receipt(studio, room):
+    a, _, _, d = [player(room) for _ in range(4)]
+    await studio.command(a.ticket, {"op": "dash", "power": 85})
+    await studio.command(a.ticket, {"op": "report"})
+    handback = room.reports[a.reported].point
+    await room.expire()
+    assert d.seat == a.seat == 1
+    assert studio.authorize(a.ticket) is a and a.finished
+    assert room.admit(a.entry, a.ticket) is a
+    assert studio.ops.stats()["receipts"] == 1
+    assert studio.view(d)[1][0] == room.point.first
+    await studio.command(d.ticket, {"op": "dash", "power": 55})
+    assert studio.view(a)[1][0] == handback.first != studio.view(d)[1][0]
+    assert room.view(a)["game"]["power"] == 85
+    assert room.view(d)["game"]["power"] == 55
+    with reject(409):
+        await studio.command(a.ticket, {"op": "retry"})
+    await studio.command(studio.secret, {"op": "dismiss", "id": a.reported})
+    assert studio.view(a)[1][0] == handback.first
+    async with room.seats[0].lock:
+        await asyncio.wait_for(studio.command(a.ticket, {"op": "leave"}), 1)
+    assert studio.authorize(d.ticket) is d and studio.ops.stats()["receipts"] == 0
+    assert room.seats[0].player is d
+    with reject(401):
+        studio.authorize(a.ticket)
+
+
+async def test_waiting_player_promoted_after_replacement_failure_with_receipt(studio, room, monkeypatch):
+    a, _, _, d = [player(room) for _ in range(4)]
+    await studio.command(a.ticket, {"op": "dash", "power": 85})
+    await studio.command(a.ticket, {"op": "report"})
+    handback = room.reports[a.reported].point.first
+
+    async def interrupted(_):
+        raise OSError("Worker unavailable")
+
+    with monkeypatch.context() as errors:
+        errors.setattr(studio.engine, "restore", interrupted)
+        with pytest.raises(OSError, match="unavailable"):
+            await room.expire()
+    assert not d.seat and a.finished and studio.view(a)[1][0] == handback
+    assert room.seats[0].op == "offline"
+    await room.recover(room.seats[0])
+    assert d.seat == 1 and studio.view(d)[1][0] == room.point.first
+    a.until = time.monotonic() - 1
+    await room.expire()
+    assert room.seats[0].player is d and studio.authorize(d.ticket) is d
+    with reject(401):
+        studio.authorize(a.ticket)

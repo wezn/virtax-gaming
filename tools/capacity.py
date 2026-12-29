@@ -109,6 +109,14 @@ async def exercise(cli, viewer, preview):
                     ensure(by_note[note] == game["sha"], "Report linked to the wrong monitor")
                 await asyncio.gather(*(act(t, "leave") for t in players))
                 players = [waiting[n + turn * 3] for n in (1, 2, 3)]
+                # A returned player may already be looking at a read-only
+                # receipt. Leaving that page need not wait on VM replacement.
+                async with asyncio.timeout(60):
+                    while True:
+                        current = await call(owner.fragment, "state")
+                        if current["room"]["queued"] == 12 - 3 * (turn + 1):
+                            break
+                        await asyncio.sleep(0.1)
                 states = await asyncio.gather(*(call(t, "state") for t in players))
                 promoted = [s["room"] for s in states]
                 ensure({s["seat"] for s in promoted} == {1, 2, 3}, "Wrong queue order")

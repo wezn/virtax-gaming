@@ -285,10 +285,19 @@ def run_browser(browser, cli, viewer, pics, report):
         click(second, "report-note")
         second.locator("#message").press_sequentially(note, delay=28)
         action(second, "report")
+    submission = time.monotonic()
     expect(second.locator(".submitted")).to_contain_text("Run sent")
     expect(admin.locator(".return")).to_contain_text(note)
     expect(wall.locator("body")).not_to_contain_text(note)
     pics.still(admin, "live")
+    standby.wait_for_selector("#power:enabled", timeout=20000)
+    report["promotion_after_submission_ms"] = round((time.monotonic() - submission) * 1000)
+    expect(second.locator(".submitted")).to_contain_text("Run sent")
+    promoted = status()["room"]["seats"][1]
+    ensure(
+        promoted["name"] == "Sol" and promoted["game"]["sha"] == before["sha"],
+        "Stale seat after submission",
+    )
     action(admin, "take")
     admin.wait_for_selector("[data-do=jump]:enabled")
     returned = status()

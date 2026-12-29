@@ -13,6 +13,7 @@ import signal
 import socket
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -168,6 +169,11 @@ def claim_port(number):
 
 async def service(args, saved=None):
     limits = Limits(args.seats, args.queue, args.turn_seconds, args.max_per_ip)
+    # Reuse a small number of image buffers across rounds. On a many-core GPU
+    # host the default pool can retain a large allocation arena per thread.
+    asyncio.get_running_loop().set_default_executor(
+        ThreadPoolExecutor(max_workers=min(8, limits.seats + 2), thread_name_prefix="studio")
+    )
     metrics_key = monitoring_key(getattr(args, "metrics_key_file", None))
     if limits.per_ip and not args.viewer_url:
         raise ValueError("--max-per-ip requires a dedicated --viewer-url proxy that sets X-PTM-Client-IP")

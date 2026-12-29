@@ -8,6 +8,7 @@ const eventNames = {
   keep: 'Run saved',
   dismiss: 'Run removed',
   report: 'Run received',
+  'returned seat released': 'Seat released after submission',
   card: 'QR display changed',
   access: 'Room access changed',
   'open-save': 'Private review opened',
@@ -33,9 +34,13 @@ export function healthPanel(status) {
     ['Running time', Math.floor(status.uptime_seconds / 60) + 'm ' + (status.uptime_seconds % 60) + 's'],
     ['Games · Checkpoints', status.guests + ' · ' + status.points],
     ['Playing · Queued', status.playing + ' · ' + status.waiting],
+    ['Received · Saving', status.returns + ' · ' + status.pending_returns],
+    ['Viewing a result', status.receipts],
     ['Unavailable seats', status.offline],
     ['Connected tabs', status.sockets],
   ]
+  if (status.studio_resident_bytes != null)
+    rows.push(['Studio memory', Math.round(status.studio_resident_bytes / 2 ** 20) + ' MiB'])
   if (status.worker_memory_available_bytes != null)
     rows.push(['Available memory', gib(status.worker_memory_available_bytes)])
   if (status.worker_disk_free_bytes != null) rows.push(['Free disk', gib(status.worker_disk_free_bytes)])

@@ -58,6 +58,14 @@ def point_info(p: Point):
 
 
 @dataclass
+class Finish:
+    """A bounded read-only receipt, separate from the next player's seat."""
+
+    game: dict
+    frame: Frame
+
+
+@dataclass
 class Player:
     name: str
     entry: str = field(repr=False)
@@ -76,6 +84,7 @@ class Player:
     sockets: int = 0
     seen: float = field(default_factory=time.monotonic)
     reported: str = ""
+    finished: Finish | None = field(default=None, repr=False)
 
     def expired(self, now):
         return (not self.sockets and now - self.seen >= GRACE) or (self.seat and now >= self.until)
@@ -146,6 +155,7 @@ class Room:
         self.runs = 0
         self.elapsed_ms = 0
         self.pending = 0
+        self.unaccepted: list[Point] = []
         self.return_lock = asyncio.Lock()
         self.recovered = False
         self.card = ""
@@ -236,7 +246,10 @@ class Room:
         identity = None
         if self.limits.per_ip and address is not None:
             identity = self.access.identity(address)
-            if sum(p.identity == identity for p in self.players.values()) >= self.limits.per_ip:
+            if (
+                sum(p.identity == identity and not p.finished for p in self.players.values())
+                >= self.limits.per_ip
+            ):
                 raise Refused("This network has reached its player limit. Try again later.", 429)
         vacant = any(s.available for s in self.seats)
         if len(self.waiting) >= self.limits.queue and not vacant:
@@ -335,8 +348,14 @@ class Room:
                 except Exception:
                     log.warning("Seat %d still unavailable", seat.number)
 
-    async def release(self, p: Player, *, only_expired=False):
+    async def release(self, p: Player, *, only_expired=False, receipt=False):
         if self.closed or self.players.get(p.ticket) is not p:
+            return
+        if p.finished:
+            # The old seat may be locked by an entirely different player.
+            if not receipt and (not only_expired or p.expired(time.monotonic())):
+                del self.players[p.ticket]
+                self.notify()
             return
         if not p.seat:
             self.waiting.remove(p)
@@ -345,11 +364,30 @@ class Room:
             return
         seat = self.seats[p.seat - 1]
         async with seat.lock:
-            if seat.player is not p or self.closed:
+            if self.closed or self.players.get(p.ticket) is not p:
                 return
             if only_expired and not p.expired(time.monotonic()):
                 return
-            del self.players[p.ticket]
+            if p.finished:
+                if not receipt:
+                    del self.players[p.ticket]
+                    self.notify()
+                return
+            if seat.player is not p:
+                return
+            if receipt:
+                if (
+                    not p.reported
+                    or not self.waiting
+                    or sum(bool(v.finished) for v in self.players.values()) >= MAX_REPORTS
+                ):
+                    return
+                # Keep the exact returned image for retries and reconnects. It
+                # must never follow the seat number into the next player's game.
+                p.finished = Finish(seat.game.public(), seat.game.frame)
+                self.studio.ops.event("returned seat released")
+            else:
+                del self.players[p.ticket]
             seat.player = None
             if seat.game.dead or seat.game.broken or seat.game.state["outcome"] != "ready" or p.attempts:
                 if not self.active or self.studio.ops.draining:
@@ -368,6 +406,8 @@ class Room:
         if op == "leave":
             await self.release(p)
             return
+        if p.finished:
+            raise Refused("This run has already been returned.")
         if not p.seat:
             raise Refused("Waiting for a seat.")
         seat = self.seats[p.seat - 1]
@@ -426,12 +466,18 @@ class Room:
             if self.engine.bundle:
                 report.route = tuple(value for _, value in handoff.commands[len(self.point.commands) :])
             async with self.return_lock:
-                if self.studio.journal and not self.closed:
+                if self.active and self.studio.journal:
                     try:
                         await self.studio.journal.write(self, [*self.reports.values(), report])
                     except Exception:
                         await self.engine.discard(handoff)
                         raise
+                if not self.active:
+                    # Closing revokes tickets before it waits for this lock. If it
+                    # raced the journal write, clear the journal before deleting
+                    # anything it could reference. close() also waits for our seat.
+                    self.unaccepted.append(handoff)
+                    raise Refused("This playtest ended before the return could be accepted.", 410)
                 self.reports[report.id] = report
                 p.reported = report.id
                 p.until = min(p.until, time.monotonic() + GRACE)
@@ -461,6 +507,8 @@ class Room:
         for p in list(self.players.values()):
             if p.expired(time.monotonic()):
                 await self.release(p, only_expired=True)
+            elif self.waiting and p.reported and not p.finished:
+                await self.release(p, receipt=True)
 
     def view(self, p: Player | None):
         info = {
@@ -483,7 +531,9 @@ class Room:
                 position=0 if p.seat else list(self.waiting).index(p) + 1,
                 deadline=until(p.until) if p.until else None,
             )
-            if p.seat:
+            if p.finished:
+                info.update(game=p.finished.game, op="")
+            elif p.seat:
                 s = self.seats[p.seat - 1]
                 info.update(game=s.game.public(), op=s.op)
             else:
@@ -536,6 +586,9 @@ class Room:
                 seat.player = None
         for report in self.reports.values():
             await self.engine.discard(report.point)
+        for point in self.unaccepted:
+            await self.engine.discard(point)
+        self.unaccepted.clear()
         await self.engine.discard(self.point)
         self.players.clear()
         self.waiting.clear()
@@ -820,7 +873,9 @@ class Studio:
         }
         frames = {}
         if player:
-            if player.seat:
+            if player.finished:
+                frames[0] = player.finished.frame
+            elif player.seat:
                 frames[0] = self.room.seats[player.seat - 1].game.frame
             else:
                 frames[0] = self.room.point.first

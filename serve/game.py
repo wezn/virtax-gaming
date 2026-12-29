@@ -50,13 +50,16 @@ def build_id(bundle=None):
 def encode(raw: bytes) -> bytes:
     if len(raw) != PPM_SIZE or not raw.startswith(PPM_HEADER):
         raise ValueError("Unexpected monitor frame")
-    img = Image.frombytes("RGB", (1280, 720), raw[len(PPM_HEADER) :])
-    buf = io.BytesIO()
     # The game doubles each texel for the KMS monitor. Hash the full frame,
     # then transmit one sample per texel to the browser.
-    img = img.resize((640, 360), Image.Resampling.NEAREST)
-    img.save(buf, format="JPEG", quality=90, subsampling=0)
-    return buf.getvalue()
+    pixels = memoryview(raw)[len(PPM_HEADER) :]
+    with (
+        Image.frombytes("RGB", (1280, 720), pixels) as source,
+        source.resize((640, 360), Image.Resampling.NEAREST) as img,
+        io.BytesIO() as buf,
+    ):
+        img.save(buf, format="JPEG", quality=90, subsampling=0)
+        return buf.getvalue()
 
 
 @dataclass(frozen=True)

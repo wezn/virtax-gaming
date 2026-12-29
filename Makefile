@@ -41,6 +41,7 @@ browser: game
 	$(PYTHON) -m tools.access_test
 	$(PYTHON) -m tools.lobby_test
 	$(PYTHON) -m tools.load_test
+	$(PYTHON) -m tools.soak --rounds 3
 lint:
 	.venv/bin/ruff check serve tools tests game deploy
 	.venv/bin/ruff format --check serve tools tests game deploy

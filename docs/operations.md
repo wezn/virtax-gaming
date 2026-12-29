@@ -34,6 +34,12 @@ scrape_configs:
 
 Watch `ptm_ready`, `ptm_worker_probe_age_seconds`, `ptm_worker_disk_free_bytes`, `ptm_offline`, `ptm_waiting` and `ptm_returns`. Use `ptm_admissions_total` to separate new, resumed and refused arrivals. `ptm_action_seconds` measures HTTP actions including the time spent waiting for the worker. Repeated delivery requests count as separate requests even when the game acts once. Frame counters measure JPEG payload sent into the socket. They do not measure browser decode or end-to-end delivery.
 
+## Checking repeat play
+
+Run `.venv/bin/python -m tools.soak --hardware --rounds 12` from a development checkout with a prepared worker. The test uses a disposable studio, a protected room and a single lobby across rounds. Each round fills three seats and three queue places, checks refusal of a seventh arrival, resets invitations, reconnects everyone, sends concurrent duplicate input, submits three games and checks the next three starts. It also checks takeover, read-only results, socket revocation and worker inventory. Omit `--hardware` for a software rehearsal.
+
+Results go to `.build/soak/soak.json`. Compare the studio's resident memory and open file counts **after** each room closes. This excludes guest RAM and worker processes. Use `ptm_receipts` for read-only result pages and `ptm_pending_returns` for submissions awaiting confirmation. The studio health panel and `./ptm health` expose the same counts.
+
 ## If something goes wrong
 
 | Situation | Operator response |

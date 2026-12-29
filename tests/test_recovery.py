@@ -7,6 +7,7 @@ import pytest
 
 from serve import library, recovery
 from serve.__main__ import claim_port
+from serve.admission import Refused
 
 
 async def test_recovery_contains_only_immutable_points_and_no_credentials(studio, room, tmp_path):
@@ -98,3 +99,39 @@ def test_startup_lock_covers_the_full_studio_lifetime(tmp_path, monkeypatch):
             pass
     with claim_port(7600):
         pass
+
+
+async def test_end_during_durable_write_never_acknowledges_a_lost_submission(studio, room, monkeypatch):
+    writing, release = asyncio.Event(), asyncio.Event()
+    protected = set()
+
+    class SlowJournal:
+        async def write(self, r, reports):
+            protected.update(report.point.name for report in reports)
+            writing.set()
+            await release.wait()
+
+        def clear(self):
+            protected.clear()
+
+    discard = studio.engine.discard
+
+    async def check(point):
+        assert point.name not in protected
+        await discard(point)
+
+    monkeypatch.setattr(studio.engine, "discard", check)
+    studio.journal = SlowJournal()
+    p = room.admit(room.invite, None)
+    await studio.command(p.ticket, {"op": "dash", "power": 55})
+    submit = asyncio.create_task(studio.command(p.ticket, {"op": "report"}))
+    await asyncio.wait_for(writing.wait(), 3)
+    close = asyncio.create_task(studio.command(studio.secret, {"op": "end"}))
+    await asyncio.sleep(0)
+    assert room.closed and not close.done()
+    release.set()
+    with pytest.raises(Refused, check=lambda e: e.status == 410):
+        await submit
+    await asyncio.wait_for(close, 3)
+    assert not protected and not p.reported and not room.unaccepted and not room.reports
+    assert studio.engine.points == {studio.begin.name}
