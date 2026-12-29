@@ -314,6 +314,7 @@ class Room:
             "prompt": self.prompt,
             "queued": len(self.waiting),
             "runs": self.runs,
+            "returns_full": len(self.reports) + self.pending >= MAX_REPORTS,
             "expires": until(self.until) if self.until else None,
             "tick": self.point.state["tick"],
             "preparing": self.preparing,
@@ -646,6 +647,14 @@ class Studio:
                     await self.source.act(op, body["power"])
             elif op == "take":
                 await self.review(self.find(body.get("id")))
+            elif op == "dismiss":
+                report = self.find(body.get("id"))
+                if self.focus:
+                    raise Refused("Close the current review before removing a run.")
+                # Keep the live entry if the worker cannot discard its point.
+                # Explicitly archived pairs have a separate, independent lifetime.
+                await self.engine.discard(report.point)
+                del self.room.reports[report.id]
             elif op == "keep" and self.engine.hardware:
                 r = self.find(body.get("id"))
                 if r.id != self.focus:

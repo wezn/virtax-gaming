@@ -140,15 +140,19 @@ function reportList(room, busy) {
   const reports = room?.reports || []
   return `<section class="panel returns">
   <div class="panelHead"><h2>${i('flag')}Returned runs</h2><span class="count">${reports.length}</span></div>
+  ${room?.returns_full ? '<p role="status" class="capacity">Full. Remove a run to let someone else send theirs. Keep any runs you want to revisit first.</p>' : ''}
   ${
     reports.length
       ? reports
           .map(
-            (r) => `<button type="button" class="return" data-do="take" data-id="${r.id}" ${lock(busy)}>
+            (
+              r,
+            ) => `<div class="returnedItem"><button type="button" class="return" data-do="take" data-id="${r.id}" ${lock(busy)}>
    <div class="line"><strong>${e(r.author)}</strong><span class="mono">${r.route.length ? moveCount(r.route.length) : r.power + '%'}</span>
-    <span class="push small">${r.route.length ? 'Score ' + r.score : r.results.patched?.passed ? 'Tested' : r.outcome === 'escaped' ? 'Bypass' : 'Blocked'}</span>
+    <span class="push small">${r.kept ? 'Saved' : r.route.length ? 'Score ' + r.score : r.results.patched?.passed ? 'Tested' : r.outcome === 'escaped' ? 'Bypass' : 'Blocked'}</span>
     ${i('arrow', 16)}</div>
-   ${r.note ? `<p>${e(r.note)}</p>` : ''}</button>`,
+   ${r.note ? `<p>${e(r.note)}</p>` : ''}</button>
+   ${tool('dismiss-confirm', 'Remove ' + e(r.author) + '’s run from room', 'trash', busy, `data-id="${r.id}"`)}</div>`,
           )
           .join('')
       : `<div class="shelf"><span class="shelfArt">${i('layers', 25)}</span>
@@ -461,6 +465,10 @@ export function player(s, power) {
   ${title(name, label('Queued', 'warm'), cmd('leave', 'Leave queue', 'exit', 'plain'))}
   ${monitor(0, 'Shared moment', null, { mask: `<div class="queue"><strong>You’re #${r.position} in line</strong><p>Keep this tab open. The next free copy will load here.</p></div>` })}</div>`
   const g = r.game
+  const capacity =
+    r.returns_full && !r.reported && r.op !== 'report'
+      ? '<p role="status" class="capacity">The creator’s inbox is full. You can keep playing or draft a note while you wait.</p>'
+      : ''
   const badge = `<span class="identity">${avatar(r.seat)}${e(r.player)}</span>`
   const head = title(
     name,
@@ -472,7 +480,7 @@ export function player(s, power) {
     const limit = Math.min(r.tick + s.game.path_limit, g.tick + r.limit - r.attempts)
     return `<div class="watching">${head}
     <p class="question">${i('chat')}<span>“${e(r.prompt)}”</span></p>
-    ${monitor(0, 'Your run', g, { buttons: pads(s.game, g, r.op, limit) })}
+    ${monitor(0, 'Your run', g, { buttons: pads(s.game, g, r.op, limit) })}${capacity}
     <div class="under"><div class="line actions">
      ${cmd('retry', 'Try again', 'reset', 'sub', !!r.op || (!moved && !g.broken) || r.attempts >= r.limit)}
      ${cmd('report-note', 'Send run', 'flag', 'primary', !!r.op || !moved || g.broken)}
@@ -495,7 +503,7 @@ export function player(s, power) {
             : 'Look for a dash that skips over the gate between two ticks.'
   return `<div class="watching">${head}
    <p class="question">${i('chat')}<span>“${e(r.prompt)}”</span></p>
-   ${monitor(0, 'Your run', g, { buttons: bottom })}
+   ${monitor(0, 'Your run', g, { buttons: bottom })}${capacity}
    <div class="under"><span>${detail}</span>
     <div class="line"><span>Attempt ${Math.max(1, r.attempts + (g.outcome === 'ready' && !r.op ? 1 : 0))}</span><em></em>${i('clock', 14)}${timer(r.deadline)}</div></div>
  </div>`

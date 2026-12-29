@@ -751,14 +751,28 @@ em {
   transform: rotate(-10deg);
   color: #9691be;
 }
+.capacity {
+  padding: 12px var(--pad);
+  color: #f0c490;
+  font-size: 13px;
+}
+.returnedItem {
+  display: flex;
+  align-items: center;
+  padding-right: 9px;
+}
+.returnedItem + .returnedItem {
+  border-top: 1px solid var(--line);
+}
 .return {
   display: block;
-  width: 100%;
-  padding: 15px var(--pad);
+  flex: 1;
+  min-width: 0;
+  padding: 15px 10px 15px var(--pad);
   text-align: left;
 }
-.return + .return {
-  border-top: 1px solid var(--line);
+.return .line {
+  flex-wrap: wrap;
 }
 .return:hover:enabled {
   background: #242632;

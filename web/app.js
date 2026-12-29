@@ -80,6 +80,7 @@ function render(s) {
   if (s.ended) return end()
   const before = state
   state = s
+  if (playing && popup.open) updateReportForm()
   if (!before && s.game) {
     document.title = s.game.title + ' · Play This Moment'
     defaultPrompt = s.game.challenge
@@ -264,13 +265,21 @@ function help() {
   )
 }
 
+function updateReportForm() {
+  const button = $('#modal [data-do="report"]')
+  if (!button) return
+  button.disabled = !!state.room?.returns_full
+  $('#inboxMessage').hidden = !button.disabled
+}
+
 function editor(creator) {
   modal(
     dialogHTML(
       creator ? 'Edit challenge' : 'Send your run',
       `<p>${creator ? 'Give players one thing to try. This question stays with the shared moment.' : 'The creator gets a playable copy of your game and the inputs you used. This ends your turn.'}</p>
       <label for="message">${creator ? 'Challenge' : 'Note to the creator (optional)'}</label>
-      <textarea id="message" rows="3" maxlength="${creator ? 112 : 240}" placeholder="What happened?">${creator ? e(prompt) : ''}</textarea>`,
+      <textarea id="message" rows="3" maxlength="${creator ? 112 : 240}" placeholder="What happened?">${creator ? e(prompt) : ''}</textarea>
+      ${creator ? '' : '<p class="hint" id="inboxMessage" role="status" hidden>The creator’s inbox is full. Keep this window open. Send run will be available when a place opens.</p>'}`,
       cmd('close', 'Cancel', '', 'plain') +
         cmd(
           creator ? 'save' : 'report',
@@ -280,6 +289,7 @@ function editor(creator) {
         ),
     ),
   )
+  if (!creator) updateReportForm()
 }
 
 async function act(op, button) {
@@ -318,6 +328,22 @@ async function act(op, button) {
     return render(state)
   }
   if (op === 'link') return link()
+  if (op === 'dismiss-confirm') {
+    const report = state.room.reports.find((r) => r.id === button.dataset.id)
+    if (!report) return
+    return modal(
+      dialogHTML(
+        'Remove ' + e(report.author) + '’s run?',
+        '<p>This frees a place for another return. ' +
+          (report.kept
+            ? 'The saved copy stays on this host. Reopen it with ./ptm saved and ./ptm review.'
+            : 'This permanently removes the returned game and note from the room. Downloaded files stay on disk.') +
+          '</p>',
+        cmd('close', 'Cancel', '', 'plain') +
+          cmd('dismiss', 'Remove run', 'trash', 'danger', false, `data-id="${report.id}"`),
+      ),
+    )
+  }
   if (op === 'reveal') {
     const input = $('#invite')
     input.type = input.type === 'text' ? 'password' : 'text'
@@ -399,6 +425,7 @@ async function act(op, button) {
   }
   if (pending || retry) return
   const data = { op }
+  if (op === 'dismiss') data.id = button.dataset.id
   if (op === 'recover') data.seat = Number(button.dataset.seat)
   if (op === 'free')
     Object.assign(data, { op: 'release', seat: Number(button.dataset.seat), name: button.dataset.name })
@@ -420,8 +447,19 @@ async function act(op, button) {
       link()
     }
     if (op === 'leave') end()
+    if (op === 'dismiss') toast('Run removed from the room.')
     if (op === 'keep') return act('saved-link')
     if (op === 'end') toast('Room closed. The play link has expired.')
+  } catch (err) {
+    // Two people can submit the last free place before the socket update arrives.
+    if (op === 'report' && !finished && state.room?.seat && !state.room.reported) {
+      editor(false)
+      $('#message').value = data.note
+      $('#inboxMessage').textContent = err.message
+      $('#inboxMessage').hidden = false
+      return
+    }
+    throw err
   } finally {
     pending = null
   }

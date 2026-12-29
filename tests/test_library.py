@@ -37,6 +37,9 @@ async def test_atomic_saves_and_deletion(studio, room, monkeypatch, tmp_path):
     recorder.fault = False
     size = await library.keep(recorder, room, r)
     assert size == 14
+    r.kept = size
+    await studio.command(studio.secret, {"op": "dismiss", "id": r.id})
+    assert r.id not in room.reports and r.point.name not in studio.engine.points
     saved = library.Archive.read(r.id)
     assert saved.bundle() is None
     assert (await saved.point(recorder, "run")).first == r.point.first

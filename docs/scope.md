@@ -34,6 +34,6 @@ Start with puzzles, tactics, a tricky platforming move, or a graphics experiment
 
 ## Operating envelope
 
-One operator, one active room per studio, three warm players and up to twelve queued viewers. A room accepts up to six reports. The default lifetime is 45 minutes. The operator supplies the host and optional HTTPS endpoint. The launch, rehearsal and cleanup commands all run locally.
+One operator, one active room per studio, three warm players and up to twelve queued viewers. A room holds up to six live reports at a time. The creator can remove a return to make room for another one. The default lifetime is 45 minutes. The operator supplies the host and optional HTTPS endpoint. The launch, rehearsal and cleanup commands all run locally.
 
 Only trusted Linux games belong on this development worker. The project includes no arbitrary upload service, desktop capture, chat account integration, public hosting, or broadcast audio. The browser path samples JPEG frames and accepts discrete actions. Games that need continuous analogue control, low-latency audio or an unbounded graphics command history need a different integration. A restored machine retains its old executable. A new binary needs a compatible fixture or a game-specific migration.

@@ -86,10 +86,31 @@ async def exercise(engine):
                 await check_widths(queued)
                 await queued.locator('[data-do="report-note"]').click()
                 await queued.wait_for_selector("dialog[open]")
+                await queued.fill("#message", "My note survived the wait.")
                 await check_widths(queued)
+                with patch("serve.room.MAX_REPORTS", 1):
+                    studio.notify()
+                    send = queued.locator('[data-do="report"]')
+                    await expect(send).to_be_disabled()
+                    await expect(queued.locator("#inboxMessage")).to_be_visible()
+                    await admin.locator('[data-do="dismiss-confirm"]').click()
+                    await check_widths(admin)
+                    await admin.get_by_role("button", name="Cancel", exact=True).click()
+                    await expect(send).to_be_disabled()
+                    await admin.locator('[data-do="dismiss-confirm"]').click()
+                    await admin.locator('[data-do="dismiss"]').click()
+                    await expect(send).to_be_enabled(timeout=30000)
+                    await expect(queued.locator("#message")).to_have_value("My note survived the wait.")
+                    await send.click()
+                    await expect(admin.locator(".return")).to_contain_text(
+                        "My note survived", timeout=30000
+                    )
+                    ensure(first.reported not in room.reports, "Original report still present")
                 await studio.command(studio.secret, {"op": "end"})
-                await expect(queued.locator(".blank")).to_contain_text("Session closed")
-                print(engine.label, "· seat restored, queue promoted, other game and return intact")
+                await expect(queued.locator(".blank")).to_contain_text("Thanks for playing")
+                print(
+                    engine.label, "· seat restored, queue promoted, return replaced without losing a draft"
+                )
             finally:
                 await browser.close()
 

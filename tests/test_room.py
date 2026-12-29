@@ -109,6 +109,45 @@ async def test_input_and_capture_limits(studio, room):
     assert studio.inspection is None
 
 
+async def test_return_capacity_and_creator_removal(studio, room, monkeypatch):
+    import serve.room
+
+    monkeypatch.setattr(serve.room, "MAX_REPORTS", 1)
+    first, waiting = player(room), player(room)
+    for p in (first, waiting):
+        await studio.command(p.ticket, {"op": "dash", "power": 85})
+    await studio.command(first.ticket, {"op": "report"})
+    entry = room.reports[first.reported]
+    dismiss = {"op": "dismiss", "id": entry.id}
+    assert room.view(waiting)["returns_full"]
+    with reject(409):
+        await studio.command(waiting.ticket, {"op": "report"})
+    with reject(400):
+        await studio.command(waiting.ticket, dismiss)
+    await studio.command(studio.secret, {"op": "take", "id": entry.id})
+    with reject(409):
+        await studio.command(studio.secret, dismiss)
+    await studio.command(studio.secret, {"op": "back"})
+
+    async def fail(_):
+        raise OSError("Disk unavailable")
+
+    with monkeypatch.context() as errors:
+        errors.setattr(studio.engine, "discard", fail)
+        with pytest.raises(OSError):
+            await studio.command(studio.secret, dismiss)
+        assert studio.find(entry.id) is entry and room.view(waiting)["returns_full"]
+    await studio.command(studio.secret, dismiss)
+    assert entry.point.name not in studio.engine.points
+    assert room.point.name in studio.engine.points and not room.view(waiting)["returns_full"]
+    with reject(404):
+        await studio.command(studio.secret, dismiss)
+    with reject(409):
+        await studio.command(first.ticket, {"op": "report"})
+    await studio.command(waiting.ticket, {"op": "report"})
+    assert set(room.reports) == {waiting.reported}
+
+
 async def test_same_seat_exclusion_and_independent_action(studio, room, monkeypatch):
     a, b = player(room), player(room)
     entered, resume = asyncio.Event(), asyncio.Event()

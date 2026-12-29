@@ -74,6 +74,7 @@ make browser                              # Both games, software path
 .venv/bin/python -m tools.walkthrough      # Real browsers on the GPU worker
 .venv/bin/python -m tools.kit_walkthrough --archive
 .venv/bin/python -m tools.recovery_test --hardware
+.venv/bin/python -m tools.capacity --hardware
 ```
 
 The [recorded browser run](docs/evidence/neon/walkthrough.json) on an NVIDIA GB10 captured tick 58 in **639 ms**. The three copies took another **6.07 s** to prepare and verify. Browsers joining those prewarmed seats became playable in **64–75 ms over loopback**. The fourth viewer inherited a clean start. These are single-run observations on the development host. See the [measurement protocol and hardware evidence](docs/evidence/README.md) for the exact checks and limits.
