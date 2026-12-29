@@ -11,6 +11,7 @@ from aiohttp import WSMsgType, web
 
 from . import cases
 from .admission import Window
+from .delivery import request_key
 from .game import ROOT
 from .room import Player, Refused, Studio, secret_equal
 
@@ -125,6 +126,8 @@ class Gateway:
         player = self.studio.authorize(ticket)
         if self.viewer_only and player is None:
             raise Refused("Only players can connect here.", 403)
+        if player:
+            player.claimed = True
         return player
 
     async def join(self, req):
@@ -136,7 +139,13 @@ class Gateway:
         # Only the dedicated loopback proxy is trusted to replace this
         # header. The local studio doesn't need a proxy to test new seats.
         address = req.headers.get("X-PTM-Client-IP", "") if self.viewer_only else None
-        p = r.admit(token, body.get("resume"), address=address, budget=self.arrivals)
+        p = r.admit(
+            token,
+            body.get("resume"),
+            address=address,
+            budget=self.arrivals,
+            join_id=request_key(body.get("join_id")),
+        )
         return web.json_response({"ticket": p.ticket, "name": p.name})
 
     async def action(self, req):
@@ -145,7 +154,9 @@ class Gateway:
         if p:
             p.actions.check()
         data = await payload(req)
-        result = await self.studio.command(token, data)
+        key = request_key(req.headers.get("Idempotency-Key"))
+        receipts = (p or self.studio).receipts
+        result = await receipts.apply(key, self.studio.command, token, data)
         if p:
             p.seen = time.monotonic()
         return web.json_response({"ok": True} | (result or {}))

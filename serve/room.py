@@ -16,6 +16,7 @@ import segno
 from . import bundle, cases, library
 from .admission import MAX_QUEUE as MAX_QUEUE
 from .admission import Admission, Limits, Refused, Window, new_key, secret_equal, until
+from .delivery import Receipts
 from .game import Frame, Game, Point, milliseconds, power_ok
 
 log = logging.getLogger(__name__)
@@ -57,6 +58,9 @@ class Player:
     name: str
     entry: str = field(repr=False)
     identity: bytes | None = field(default=None, repr=False)
+    join_id: str | None = field(default=None, repr=False)
+    claimed: bool = False
+    receipts: Receipts = field(default_factory=Receipts, repr=False)
     ticket: str = field(default_factory=new_key, repr=False)
     actions: Window = field(default_factory=lambda: Window(30, 5), repr=False)
     reads: Window = field(default_factory=lambda: Window(60, 5), repr=False)
@@ -187,7 +191,7 @@ class Room:
         self.preparing = False
         self.notify()
 
-    def admit(self, invite, existing, *, address=None, budget=None):
+    def admit(self, invite, existing, *, address=None, budget=None, join_id=None):
         if not self.active:
             raise Refused("This moment has closed. Ask the creator for a new link.", 410)
         if existing is not None:
@@ -198,6 +202,15 @@ class Room:
                 raise Refused("Your previous turn has ended. Open a fresh play link.", 410)
             p.reconnects.check()
             return p
+        if join_id:
+            # Only replay an unanswered admission. After the first authenticated
+            # request, resumption requires the actual seat credential.
+            for p in self.players.values():
+                if secret_equal(join_id, p.join_id) and secret_equal(invite, p.entry):
+                    if p.claimed or p.expired(time.monotonic()):
+                        raise Refused("Your previous turn has already been claimed.", 410)
+                    p.reconnects.check()
+                    return p
         self.access.validate(invite)
         if budget:
             budget.check()
@@ -212,7 +225,7 @@ class Room:
         name = ALIASES[self.count % len(ALIASES)]
         if self.count >= len(ALIASES):
             name += f" {self.count // len(ALIASES) + 1}"
-        player = Player(name, invite, identity)
+        player = Player(name, invite, identity, join_id)
         self.access.passes.pop(invite, None)
         self.players[player.ticket] = player
         self.waiting.append(player)
@@ -445,6 +458,7 @@ class Studio:
         self.limits = limits or Limits()
         self.audience = audience
         self.secret = new_key()
+        self.receipts = Receipts()
         self.wall_key = new_key()
         self.room: Room | None = None
         self.source: Game | None = None

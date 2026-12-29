@@ -36,9 +36,20 @@ async def check(engine, out):
         stack.push_async_callback(browser.close)
         errors = []
 
-        async def page(url, *, phone=False):
+        drops = []
+
+        async def lose_reply(route):
+            # The isolated studio accepts the request. Only the browser's reply disappears.
+            resp = await route.fetch()
+            ensure(resp.ok, "Discarded request failed before its response could be dropped")
+            drops.append(resp.status)
+            await route.abort()
+
+        async def page(url, *, phone=False, drop_join=False):
             p = await browser.new_page(viewport={"width": 390, "height": 844} if phone else None)
             p.on("pageerror", lambda err: errors.append(err.name))
+            if drop_join:
+                await p.route("**/api/join", lose_reply, times=1)
             p.set_default_timeout(45000)
             await p.goto(url)
             await p.wait_for_function("!location.hash")
@@ -58,7 +69,7 @@ async def check(engine, out):
         await check_widths(admin)
         private = await popup.locator("#invite").input_value()
         ensure(private.startswith(guest + "/play#"), "Private pass should use the viewer origin")
-        one = await page(private, phone=True)
+        one = await page(private, phone=True, drop_join=True)
         await one.wait_for_selector("#power:enabled")
         await expect(popup).to_contain_text("Pass closed")
         stale = await page(private)
@@ -107,7 +118,11 @@ async def check(engine, out):
         await stale.close()
         await three.reload()
         await expect(three.locator(".queue")).to_contain_text("#1")
-        await click("dash", one)
+        await one.route("**/api/action", lose_reply, times=1)
+        async with one.expect_response(lambda response: response.url.endswith("/api/action")) as retry:
+            await click("dash", one)
+        ensure((await retry.value).ok, "The repeated move failed")
+        ensure(drops == [200, 200] and s.room.runs == 1 and s.room.count == 3, "Duplicate move or ticket")
         await click("report-note", one)
         note = "I can finish this after a reload."
         await one.fill("#message", note)

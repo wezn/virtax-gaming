@@ -55,6 +55,7 @@ window.addEventListener('hashchange', () => {
 function clearSeat() {
   sessionStorage.removeItem('ptm.seat')
   sessionStorage.removeItem('ptm.draft')
+  sessionStorage.removeItem('ptm.join')
 }
 
 function toast(text, sticky = false) {
@@ -285,20 +286,38 @@ function connect() {
   }
 }
 
+function requestId() {
+  return [...crypto.getRandomValues(new Uint8Array(16))]
+    .map((n) => n.toString(16).padStart(2, '0'))
+    .join('')
+}
+
 async function api(path, token, data) {
-  const response = await fetch(path, {
+  const opts = {
     method: data ? 'POST' : 'GET',
     headers: headers(token),
     redirect: 'error',
     body: data ? JSON.stringify(data) : undefined,
-  })
-  const result = await response.json().catch(() => null)
-  if (!response.ok || !result) {
-    const error = Error(result?.error || 'The studio is unavailable. Try again shortly.')
-    error.status = response.status
-    throw error
   }
-  return result
+  if (path === '/api/action') opts.headers['Idempotency-Key'] = requestId()
+  const send = async () => {
+    const response = await fetch(path, opts)
+    const result = await response.json().catch(() => null)
+    if (!response.ok || !result) {
+      const error = Error(result?.error || 'The studio is unavailable. Try again shortly.')
+      error.status = response.status
+      throw error
+    }
+    return result
+  }
+  try {
+    return await send()
+  } catch (error) {
+    // One retry for a lost response. Never replay a deliberate rejection.
+    if (error.status && ![200, 502, 504].includes(error.status)) throw error
+    await new Promise((resolve) => setTimeout(resolve, 350))
+    return send()
+  }
 }
 
 function maskedLink(text, url) {
@@ -714,9 +733,13 @@ async function start() {
     return
   }
   if (playing) {
-    const player = await api('/api/join', credential, { resume: sessionStorage.getItem('ptm.seat') })
+    const resume = sessionStorage.getItem('ptm.seat')
+    const join_id = resume ? null : sessionStorage.getItem('ptm.join') || requestId()
+    if (join_id) sessionStorage.setItem('ptm.join', join_id)
+    const player = await api('/api/join', credential, { resume, join_id })
     ticket = player.ticket
     sessionStorage.setItem('ptm.seat', ticket)
+    sessionStorage.removeItem('ptm.join')
   } else ticket = credential
   connect()
 }
