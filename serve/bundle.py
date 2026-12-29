@@ -3,7 +3,7 @@
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 STATE = ("tick", "field", "score", "outcome")
@@ -52,14 +52,10 @@ class Bundle:
         }
 
     @classmethod
-    def read(cls, folder):
-        root = Path(folder).resolve()
-        manifest = root / "moment.json"
-        if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size > 8192:
-            raise ValueError("Supply a game directory with a small moment.json")
-        data = json.loads(manifest.read_bytes())
-        if not isinstance(data, dict) or data.get("format") != "moment.game/v1":
-            raise ValueError("Expected moment.game/v1")
+    def description(cls, root, data):
+        """Validated labels and replay contract with no executable files."""
+        if not isinstance(data, dict):
+            raise ValueError("Expected a game description")
 
         def label(value, cap):
             if (
@@ -81,6 +77,18 @@ class Bundle:
             raise ValueError("Unknown replay contract")
         if len({key.lower() for key in controls}) != len(controls):
             raise ValueError("Use distinct control names")
+        return cls(root, title, challenge, controls, (), data.get("replay"))
+
+    @classmethod
+    def read(cls, folder):
+        root = Path(folder).resolve()
+        manifest = root / "moment.json"
+        if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size > 8192:
+            raise ValueError("Supply a game directory with a small moment.json")
+        data = json.loads(manifest.read_bytes())
+        if not isinstance(data, dict) or data.get("format") != "moment.game/v1":
+            raise ValueError("Expected moment.game/v1")
+        game = cls.description(root, data)
         assets = data.get("assets", [])
         if not isinstance(assets, list) or len(assets) > 96:
             raise ValueError("Expected a list of up to 96 assets")
@@ -102,7 +110,7 @@ class Bundle:
             size += path.stat().st_size
         if size > MAX_BYTES or not os.access(root / "game", os.X_OK):
             raise ValueError("Expected a runnable game and at most 96 MiB of files")
-        return cls(root, title, challenge, controls, files, data.get("replay"))
+        return replace(game, files=files)
 
 
 def variant_args(bundle, variant):

@@ -50,6 +50,8 @@ With `--recover`, the studio records expiry before the final write. If you need 
 
 If the recovery directory is also unwritable, the event **final recovery write failed** means the last durable record may still describe a playable room. Keep the studio running while repairing storage. After a crash, check the paused room and use `./ptm save-end` before sharing again. Without recovery, a signal allows only a best-effort final write and a forced exit can lose unsaved reports.
 
+If the worker cannot restart, restore space for Results and [extract the last protected submissions](setup.md#recover-feedback-without-the-worker) while the studio is stopped. The next recovery of an expired room will reuse an identical saved batch. Keep the original session until you have verified the private results and decided whether to resume or discard the checkpoints.
+
 Exercise the browser retry with `.venv/bin/python -m tools.collection_test --hardware --expiry`. Use `.venv/bin/python -m tools.restart_test --expiry` to interrupt a blocked save, restart the private studio, suspend and recover it on the GPU worker. Both commands use disposable state.
 
 ## Check the viewer site

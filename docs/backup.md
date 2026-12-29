@@ -15,6 +15,8 @@ Use a private, encrypted disk with enough free space for a complete copy. Keep a
 
 Keep a compatible release, trusted game build, worker and settings separately. A suspended room depends on the original worker volume. Use **Keep run** for returns that need to survive loss of that volume. For a small portable test use [Results](replay.md#saving-playtest-results).
 
+Before backup, use [recover-results](setup.md#recover-feedback-without-the-worker) to copy submissions from a stopped protected room into Results. This works even if the worker volume is offline. Only the resulting private batch is included in the backup.
+
 ## Make a copy
 
 In a checkout, use the same absolute `PTM_STATE_DIR` used by the studio. For an installation, replace `./ptm` with `"$APP/ptm"`. The installed launcher chooses its own state directory. Choose an existing parent directory outside the state tree and a new name for each backup.

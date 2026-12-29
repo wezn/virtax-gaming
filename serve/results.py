@@ -48,6 +48,16 @@ def verdict(report, game):
     return "untested"
 
 
+def describe(report, game):
+    return {
+        "id": report.id,
+        "author": report.author,
+        "note": report.note,
+        "when": report.when,
+        "verification": verdict(report, game),
+    }
+
+
 def capture(room, request, *, final=False):
     """Take a consistent, detached copy before yielding to the filesystem."""
     if (
@@ -63,36 +73,40 @@ def capture(room, request, *, final=False):
     if room.pending or request.get("reports") != list(reversed(room.reports)):
         raise Refused("The returns changed. Check the latest reports before saving.")
     game = room.engine.bundle
+    return batch(
+        game,
+        room.point,
+        ((describe(r, game), r.point) for r in room.reports.values()),
+        engine=room.engine.label,
+        prompt=room.prompt,
+        joined=room.count,
+        runs=room.runs,
+    )
+
+
+def batch(game, start, reports, *, engine, prompt, joined, runs):
+    """Use the same fixture conversion for a live room and a stopped recovery."""
     rows = []
-    for report in room.reports.values():
+    for info, point in reports:
         try:
             if not game:
-                fixture = cases.export(room.point, report.point)
+                fixture = cases.export(start, point)
             elif game.replay:
-                fixture = replay.export(game, room.point, report.point)
+                fixture = replay.export(game, start, point)
             else:
-                fixture = cases.trace(room.point, report.point)
+                fixture = cases.trace(start, point)
         except (KeyError, TypeError, ValueError) as exc:
             raise Refused(
                 "Could not validate a return. Its playable copy is still available.", 503
             ) from exc
-        rows.append(
-            {
-                "id": report.id,
-                "author": report.author,
-                "note": report.note,
-                "when": report.when,
-                "verification": verdict(report, game),
-                "fixture": fixture,
-            }
-        )
+        rows.append({**info, "fixture": fixture})
     return {
         "title": game.title if game else "Neon Quay",
         "controls": list(game.controls) if game else [],
-        "prompt": room.prompt,
-        "engine": room.engine.label,
-        "joined": room.count,
-        "runs": room.runs,
+        "prompt": prompt,
+        "engine": engine,
+        "joined": joined,
+        "runs": runs,
         "reports": rows,
     }
 

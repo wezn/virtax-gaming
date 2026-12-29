@@ -280,6 +280,21 @@ In this mode, Ctrl-C, SIGTERM and `./ptm suspend` release running guests and ret
 
 Run `.venv/bin/python -m tools.restart_test` on a prepared worker for a disposable crash and recovery drill. It uses a separate state directory and stops only the studio it created.
 
+### Recover feedback without the worker
+
+If the studio host still has its private recovery record but the worker is unavailable, you can keep submitted notes and tests. Stop the service first. For a healthy studio with an active protected room, use `./ptm suspend` to keep the record. Use the same account and state directory.
+
+```sh
+./ptm recoveries
+./ptm recover-results SESSION_ID
+./ptm results
+./ptm export-results RESULT_ID recovered.zip
+```
+
+Use the session ID from the first command and the result ID from the second. The saved batch contains the last recorded submissions, notes, player aliases and verification status. The ZIP includes only distinct input fixtures. A game without the replay contract yields traces. [Back up the private batch](backup.md) to keep the feedback.
+
+Extraction verifies the record under the studio lock. It never starts the game, contacts the worker, deletes checkpoints or reopens the room. Repeating it on the same record returns the same batch. For an older record you may need `./ptm recover-results SESSION_ID --game DIRECTORY` with the exact original build. Older records can lack a stored verdict, which appears as untested. This operation cannot recover playable VMs, unsent drafts or later changes that were never committed to the record.
+
 ## Operations and recovery
 
 - Choose the engine badge in the studio for readiness, worker resources and recent activity. `./ptm health` returns the same information as JSON. Exit status 0 means ready, 1 means running but unavailable and 2 means a configuration or transport error.

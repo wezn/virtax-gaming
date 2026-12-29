@@ -547,6 +547,44 @@ def build_approval(store, args):
     )
 
 
+async def recover_results(identifier, directory_hint=None):
+    """Use only a stopped studio's private journal. Never contact the worker."""
+    if not re.fullmatch(recovery.LEASE, identifier):
+        raise ValueError("Choose a session ID from ptm recoveries")
+    path = directory(OWNERS) / (identifier + ".room")
+    snapshot = recovery.Snapshot.read(path)
+    number = snapshot.meta["port"]
+    with claim_port(number):
+        if recovery.Snapshot.read(path) != snapshot:
+            raise RuntimeError("Recovery changed. Check ptm recoveries again.")
+        if not snapshot.meta["reports"]:
+            raise ValueError("This protected room has no submitted runs")
+        if directory_hint:
+            game = Bundle.read(directory_hint)
+            await snapshot.check_game(game)
+        elif "game" in snapshot.meta:
+            game = snapshot.description()
+        else:
+            # Older journals need the exact original build to recover its
+            # title, control order and replay support. Never execute it.
+            key = snapshot.meta["point"]["build"]
+            store = staging.Store(LOCAL, number)
+            try:
+                if key in store.keys():
+                    game = staging.checked(store.root / key, key)
+                elif "score" in snapshot.meta["point"]["state"]:
+                    game = Bundle.read(ROOT / ".build/startrail")
+                else:
+                    game = None
+                await snapshot.check_game(game)
+            except (ValueError, OSError, KeyError, TypeError) as exc:
+                raise ValueError(
+                    "Supply the original build with --game DIRECTORY for this older room."
+                ) from exc
+        data = snapshot.extract(game)
+        return results.save_verified(data)
+
+
 async def run(args):
     if args.mode in ("backup", "verify-backup", "restore"):
         if args.mode == "backup":
@@ -562,6 +600,8 @@ async def run(args):
         await doctor(args.seats)
     elif args.mode == "recoveries":
         recovery.listing(OWNERS)
+    elif args.mode == "recover-results":
+        print("Saved results", await recover_results(args.id, args.game))
     elif args.mode == "discard-session":
         await Virtax.reap(discard=args.id)
     elif args.mode == "clean":
@@ -706,6 +746,10 @@ def main():
         ("stop", "Request shutdown"),
         ("suspend", "Close a protected studio and keep its shared point and submitted runs"),
         ("recoveries", "List protected studio sessions"),
+        (
+            "recover-results",
+            "Copy submitted runs from a stopped recovery to Results without starting a worker",
+        ),
         ("discard-session", "Permanently discard a stopped recovery by session ID"),
         ("doctor", "Check the worker installation"),
         ("clean", "Remove orphaned resources from crashed sessions"),
@@ -764,6 +808,7 @@ def main():
             "verify",
             "use-start",
             "discard-session",
+            "recover-results",
             "export-results",
             "forget-results",
             "compare-check",
@@ -773,6 +818,10 @@ def main():
             sub.add_argument("id")
         if name == "compare-check":
             sub.add_argument("baseline", help="Reference report ID from ptm history")
+        if name == "recover-results":
+            sub.add_argument(
+                "--game", type=user_path, help="Original trusted build for an older kit session"
+            )
         if name == "export-check":
             sub.add_argument("out", type=user_path, help="New .xml file")
         if name == "export-results":

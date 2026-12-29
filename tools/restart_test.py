@@ -51,12 +51,39 @@ async def test_restart(out, *, expiry=False):
     prefix = ""
 
     async def cli(op, *values, expected=0):
+        child = env
+        if op == "recover-results":
+            missing = str(data / "no-worker")
+            child = dict(env, VIRTAX_HOME=missing, VIRTAX_MESA=missing)
         p = await asyncio.create_subprocess_exec(
-            CLI, op, *values, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            CLI, op, *values, env=child, stdout=subprocess.PIPE, stderr=subprocess.PIPE
         )
         out, _ = await asyncio.wait_for(p.communicate(), 180)
         ensure(p.returncode == expected, f"Unexpected {op} exit {p.returncode}")
         return out.decode().strip()
+
+    async def extract(returned, title):
+        journal = recovery.for_port(owners, port).path
+        before = journal.read_bytes()
+        output = await cli("recover-results", prefix)
+        ensure(output.startswith("Saved results "), "Recovery failed to return a batch ID")
+        key = output.split()[-1]
+        path = data / "results" / f"{key}.json"
+        saved = path.read_bytes()
+        record = read_file(path)["data"]
+        (row,) = record["reports"]
+        ensure(
+            record["title"] == title
+            and record["controls"] == ["Left", "Up", "Right", "Down"]
+            and all(row[field] == returned[field] for field in ("id", "note", "author"))
+            and row["fixture"]["pixels"]["observed"] == returned["handoff"]["sha"],
+            "Offline results do not match the submitted run",
+        )
+        ensure(await cli("recover-results", prefix) == output, "Repeated extraction changed batch ID")
+        ensure(journal.read_bytes() == before and path.read_bytes() == saved, "Rewrote private files")
+        ensure(not (data / "no-worker").exists(), "Extraction accessed worker storage")
+        results["offline_results_verified"] = True
+        return path
 
     async def call(path, token, content=None, *, guest=False, code=200):
         async with http.request(
@@ -163,11 +190,14 @@ async def test_restart(out, *, expiry=False):
             await cli("suspend", "--port", str(port))
             ensure(await proc.wait() == 0 and recovery.for_port(owners, port).final, "Suspension failed")
             await inventory(0, 3, 1)
+        extracted = await extract(returned, "Startrail")
+        saved = extracted.read_bytes()
         await start(log)
         async with asyncio.timeout(55):
             while (await call("state", auth))["room"]:  # noqa: ASYNC110 - another process
                 await asyncio.sleep(0.2)
         (record,) = store.glob("*.json")
+        ensure(record == extracted and record.read_bytes() == saved, "Rewrote the recovered batch")
         (row,) = read_file(record)["data"]["reports"]
         ensure(
             row["note"] == "Test route 2"
@@ -288,9 +318,12 @@ async def test_restart(out, *, expiry=False):
                     await act("back")
                 await act("dismiss", id=recovered["reports"][0]["id"])
                 before = (await call("state", auth))["room"]
+                await cli("recover-results", prefix, expected=2)
                 await cli("suspend", "--port", str(port))
                 ensure(await proc.wait() == 0, "Suspend failed")
                 await inventory(0, 3, 1)
+                extracted = await extract(before["reports"][0], "Startrail Recovery")
+                await cli("forget-results", extracted.stem)
                 restored = await recover_session(log, before)
                 ensure(len(restored["reports"]) == 1, "Dismissed return reappeared")
                 await act("access", action="resume", room=restored["access"]["id"])
