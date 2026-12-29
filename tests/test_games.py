@@ -16,6 +16,23 @@ from serve.game import ROOT, build_id
 BOARD = ROOT / ".build/startrail"
 
 
+@pytest.mark.parametrize(
+    ("state", "reason"),
+    [
+        ({"stage": "boot"}, "starting"),
+        ({"stage": "capture", "games": [{"build": "abcd0000"}]}, "starting"),
+        ({"stage": "error"}, "failed to start"),
+        ({"stage": "ready", "room": {"active": True}}, "End the room"),
+        ({"archived": True}, "saved review"),
+    ],
+)
+def test_cli_distinguishes_startup_from_a_held_game(state, reason):
+    with pytest.raises(ValueError, match=reason):
+        games.choices(state)
+    with pytest.raises(ValueError, match=reason):
+        games.request(state, "abcd0000")
+
+
 def selection(studio, prefix=None):
     state = studio.view(None)[0]
     if not prefix:

@@ -500,9 +500,8 @@ async def remote(args):
                 print("Saved results", value["id"])
             return 0
         if args.mode == "games":
-            if state.get("archived") or not state.get("games"):
-                raise RuntimeError("Close the room and any saved review to see available builds.")
-            print(json.dumps({"selected": state["selected"], "games": state["games"]}, indent=2))
+            options = games.choices(state)
+            print(json.dumps({"selected": state["selected"], "games": options}, indent=2))
             return 0
         if args.mode == "switch-game":
             payload = games.request(state, args.build)

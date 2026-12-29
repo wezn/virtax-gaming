@@ -78,11 +78,13 @@ def exercise(out, *, hardware=False, axe=None):
             return json.loads(cli("status"))
 
         try:
+            # The control listener is available while the GPU guest boots.
+            admin = page(cli("link"))
+            admin.wait_for_selector('[data-do="games"]:enabled')
             original = json.loads(cli("games"))["selected"]
             staged = cli("stage-game", str(build)).split()[-1]
             shutil.rmtree(build)
             cli("switch-game", staged)
-            admin = page(cli("link"))
             expect(admin.locator("h1")).to_have_text(title)
             admin.wait_for_selector('[data-do="move"]:enabled')
             inspect(admin, "studio")

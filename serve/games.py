@@ -67,10 +67,18 @@ class Catalogue:
         return candidate
 
 
-def request(state, prefix):
-    if state.get("room") or state.get("archived") or not state.get("games"):
+def choices(state):
+    if state.get("room") or state.get("archived"):
         raise ValueError("End the room and close any saved review before choosing a game.")
-    matches = [g["build"] for g in state["games"] if g["build"].startswith(prefix)]
+    if state.get("stage") == "error":
+        raise ValueError("The game failed to start. Check the studio and ptm health.")
+    if state.get("stage") != "ready" or not state.get("games"):
+        raise ValueError("The game is starting. Wait for ptm health to report ready, then retry.")
+    return state["games"]
+
+
+def request(state, prefix):
+    matches = [g["build"] for g in choices(state) if g["build"].startswith(prefix)]
     if not re.fullmatch(r"[0-9a-f]{8,64}", prefix) or len(matches) != 1:
         raise ValueError("Choose at least eight unique build digits from ptm games.")
     return {
