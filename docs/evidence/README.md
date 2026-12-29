@@ -1,49 +1,65 @@
 # Measured playtests
 
-[Watch the walkthrough](../demo.mp4) · [Reproduce the installation](../setup.md) · [Follow the restore path](../architecture.md)
+[Watch the walkthrough](../demo.mp4) · [Read the transcript](../transcript.md) · [Reproduce the installation](../setup.md) · [Follow the restore path](../architecture.md)
 
 These are individual runs on 29 December 2026. The host was ARM64 Linux 6.17.0-1031-nvidia with an NVIDIA GB10 and driver 580.173.02. The guest renderer reported `virgl (NVIDIA GB10/PCIe)`. The player, studio and stream view ran in separate Chromium contexts on the same host. Timings include local scheduling and recording overhead. Network distance, desktop composition, the OBS encoder and physical display latency are outside this measurement.
 
 ## Neon Quay at tick 58
 
-[Browser and CLI data](neon/walkthrough.json) · [Exported test](neon/download.json) · [Studio](neon/studio.png) · [Phone viewport](neon/phone.png) · [Stream](neon/diverged.png) · [Patch](neon/patch.png) · [Control](neon/tide.png)
+[Browser and CLI data](neon/walkthrough.json) · [Exported test](neon/download.json) · [Studio](neon/studio.png) · [Phone viewport](neon/phone.png) · [Stream](neon/diverged.png) · [On-air fix](neon/on-stream.png) · [Patch](neon/patch.png) · [Control](neon/tide.png)
 
 The [browser test](../../tools/walkthrough.py) opened a private studio and a separate read-only view. The creator tried the gate, reset, stirred the water four times and pressed S. The room checked all three copies against the source before the invitation became available.
 
 | Operation | Recorded duration | Measurement |
 | --- | --- | --- |
-| Capture the shared point | 639 ms | Renderer preflight, worker capture and resulting record check. The VirGL sidecar occupied 97,890,304 bytes. |
-| Prepare three seats | 6,071 ms additional | Three sequential restores, including guest and monitor verification. Individual restores took 1,842, 2,115 and 2,102 ms. |
-| Join an available seat | 64, 75, 73 ms | Browser navigation to enabled power control, decoded first image and two animation frames over loopback. |
-| Act on a seat | 77, 74, 79 ms | Dash click to an animation frame with a new, fully loaded 640-pixel-wide browser image. |
-| Capture the viewer’s return | 983 ms | Same capture procedure, now on an already restored guest at tick 81. |
-| Open the return for the creator | 2,208 ms | Restore to a separate machine and verify the returned state and original 1280 × 720 monitor. |
+| Capture the shared point | 1,206 ms | Renderer preflight, worker capture and resulting record check. The VirGL sidecar occupied 97,906,688 bytes. |
+| Prepare three seats | 5,796 ms additional | Three sequential restores, including guest and monitor verification. Individual restores took 1,563, 2,050 and 2,150 ms. |
+| Join an available seat | 66, 62, 57 ms | Browser navigation to enabled power control, decoded first image and two animation frames over loopback. |
+| Act on a seat | 78, 77, 78 ms | Dash click to an animation frame with a new, fully loaded 640-pixel-wide browser image. |
+| Capture the viewer’s return | 1,434 ms | Same capture procedure, now on an already restored guest at tick 81. |
+| Open the return for the creator | 2,117 ms | Restore to a separate machine and verify the returned state and original 1280 × 720 monitor. |
 
-The creator waited about **6.71 seconds** for capture and preparation combined. A cold game boot is separate. The browser join figures apply only to the first three prepared seats. A fourth browser waited for a clean replacement. This single local trial gives no guarantee about internet latency or throughput.
+The creator waited about **7.00 seconds** for capture and preparation combined. A cold game boot is separate. The browser join figures apply only to the first three prepared seats. A fourth browser waited for a clean replacement. This single local trial gives no guarantee about internet latency or throughput.
 
 The test sent three dashes without waiting for the previous dash to finish. At 55% and 95% the gate held. At 85% the game crossed a closed gate. The creator's screen remained unchanged. A reload recovered the same seat. A retry restored the shared scene. The fourth player received the original frame after a player left. Closing the room revoked the players’ access.
 
 The reviewer restored the return, verified its image and jumped. Replaying the same 85% move from the first snapshot matched the returned frame byte for byte before JPEG encoding. On separate copies the patched rule stopped that dash and clearing the GPU water changed the original dash outcome. The original rule blocked 16 of 19 powers. The patch blocked all 19. The range check calls the native collision loop for each power. The reported power is the one played through the full graphics path on each branch.
 
+The read-only browser stayed on the grid until the creator chose to present a run. It followed the takeover, both comparisons and a switch back to the grid. The tests checked that player notes stayed private. The browser tests use Chromium at 1440 × 810 and 1920 × 1080 for the stream view. They do not measure an OBS encoder.
+
 The browser downloaded the case, shut down the studio and ran the file through `./ptm check` on a new VM. The build and both original monitor digests matched. To try it with software rendering, run `./ptm check docs/evidence/neon/download.json --preview`. A different renderer can produce different pixels. The exported test tracks the simulation outcome independently.
 
 ## Startrail and saved review
 
-[Browser data](kit/walkthrough.json) · [Input trace](kit/inputs.json) · [Source](kit/studio.png) · [Replay](kit/replayed.png) · [Reopened game](kit/reopened.png)
+[Browser data](kit/walkthrough.json) · [Input trace](kit/inputs.json) · [Source](kit/studio.png) · [On-air takeover](kit/on-stream.png) · [Replay](kit/replayed.png) · [Reopened game](kit/reopened.png)
 
 The [second test](../../tools/kit_walkthrough.py) made one move on a randomly generated board before sharing. A viewer played Up, Right, Down, Right and returned their running game. A second viewer followed a different route. The replay and the original return had the same monitor hash at move five.
 
-The operator saved the pair of snapshots (2,996,840,319 bytes together, about 2.79 GiB), stopped the studio and opened the pair in another process. The test continued from the returned position, compared its next state, and verified the route again. The test then deleted its own archive. The repository contains observations and inputs only. It contains no saved machines, worker credentials or invitation URLs.
+The operator saved the pair of snapshots (2,934,733,846 bytes together, about 2.73 GiB), stopped the studio and opened the pair in another process. The test continued from the returned position, compared its next state, and verified the route again. The test then deleted its own archive. The repository contains observations and inputs only. It contains no saved machines, worker credentials or invitation URLs.
 
 ## Independent worker check
 
 [Raw results](worker/proof.json) · [Case](worker/gate.json) · [Original](worker/original.jpg) · [Patched](worker/patched.jpg) · [Cleared tide](worker/without-tide.jpg)
 
-[The worker test](../../tools/prove.py) ran separately from the movie. It started at tick 18 with zero pulses. Its cold source preparation took 13,143 ms. All three initial monitor hashes and GPU fingerprints matched. The same 85% defect occurred. This earlier tide blocked 15 of 19 powers under the original rule. The patch blocked all 19. After teardown the worker catalog reported zero machines, networks, disks and restore points belonging to this run.
-
-A separate [Caddy test](../../tools/proxy_test.py) exercised the viewer listener over HTTPS and secure WebSockets with a temporary loopback certificate. It checked that private routes were unavailable, played a turn, sent it back, and closed the room. It makes no public DNS, certificate trust or firewall changes.
+[The worker test](../../tools/prove.py) ran separately from the movie. It started at tick 18 with zero pulses. Its cold source preparation took 9,974 ms. All three initial monitor hashes and GPU fingerprints matched. The same 85% defect occurred. This earlier tide blocked 15 of 19 powers under the original rule. The patch blocked all 19. After teardown the worker catalog reported zero machines, networks, disks and restore points belonging to this run.
 
 The [recovery test](../../tools/recovery_test.py) deliberately interrupts a single request in its own adapter after a player has sent a run and left. The queue stays put while another player dashes. The creator can click **Restore seat** to replace the unavailable copy and admit the waiting viewer at the correct frame. The test checks that the earlier return survives and that the studio and player controls fit at nine viewport widths from 320 to 1,440 pixels.
+
+## A viewer reconnecting over HTTPS
+
+The [Caddy exercise](../../tools/proxy_test.py) used a temporary certificate and an independent 390 × 844 Chromium context. The [local relay](../../tools/viewer_link.py) between Caddy and the viewer service added 40 ms each way and limited every TCP connection to 10 Mbit/s per direction. The relay disconnected all of its test connections while the player was drafting a report after an 85% dash at the opening tide.
+
+In [this run](reconnect.json), the viewer could play after **802 ms**. The first new image arrived **242 ms** after the click. The browser reconnected over WSS and loaded the same pixels in **698 ms** without reloading the page. The note survived. The creator got one report from one player and its raw frame hash matched the independent worker test. The viewer listener returned 404 for the private studio, OBS and case routes.
+
+This measures an artificial delay and rate limit on loopback. DNS, public TLS, Wi-Fi, packet loss and real internet routing were outside the test. No public endpoint or system trust change was needed.
+
+## A full room
+
+The [capacity test](../../tools/capacity.py) opened fifteen local viewer sockets. Three players controlled separate VMs and twelve clients waited in order. A sixteenth join received HTTP 429. All fifteen began with the same JPEG. The [recorded result](capacity.json) comes from the GPU backend.
+
+Two batches of three players dashed, sent their games back concurrently and left. For each batch, the creator received three unique notes attached to the correct monitor hashes. The first three people in line were promoted with fresh starts. At six live returns, sending a seventh received HTTP 409. Removing one return opened a place for the waiting player without restarting the room. All fifteen viewers received revocation on leave or closure. The old link then returned HTTP 410.
+
+The capacity test exercises the HTTP and WebSocket protocols directly. The independent browser test checks the same inbox behavior with a reduced one-place limit, including confirmation, cancellation and draft preservation.
 
 ## Reproduce
 
@@ -55,18 +71,22 @@ From a [prepared GPU checkout](../setup.md#2-prepare-the-real-worker), run the f
 .venv/bin/python -m tools.walkthrough
 .venv/bin/python -m tools.kit_walkthrough --archive
 .venv/bin/python -m tools.recovery_test --hardware
+.venv/bin/python -m tools.capacity --hardware
 .venv/bin/python -m tools.proxy_test --hardware   # requires Caddy and OpenSSL
+.venv/bin/python -m tools.proxy_test --hardware --constrained --out .build/reconnect.json
 ```
 
-To record fresh footage, the two capture commands run the browser tests including the archive round trip. The editor needs FFmpeg with libx264. It assembles captured movement, held images, diagrams and captions into a silent H.264 video. Scene lengths are edited for readability. Use the JSON logs for timing.
+To record fresh footage, start with the two data sources for the capacity and cleanup panel. The two capture commands then run the browser tests including the archive round trip. The editor needs FFmpeg with libx264. It assembles captured movement, held images, diagrams and captions into a silent H.264 video. The same frame counts produce nine MP4 chapters and a timestamped transcript in the recording directory. Scene lengths are edited for readability. Use the JSON logs for timing.
 
 ```sh
+./ptm prove --out .build/recording/worker
+.venv/bin/python -m tools.capacity --hardware --out .build/recording
 .venv/bin/python -m tools.capture --only neon
 .venv/bin/python -m tools.capture --only kit
 .venv/bin/python -m tools.film --out .build/demo.mp4
 ```
 
-To verify the checked-in files from the project root, run the following. The outer manifest covers the demo and the three evidence directories. The inner one is produced by the worker test itself. Fresh runs have new session names, timings and random boards.
+The [offline checks](../../tests/test_evidence.py) compare the two exported cases, game observations, full-room and reconnection results, and the Startrail input trace with their corresponding hardware runs. To verify the files alone, use the following commands from the project root. The outer manifest covers the demo, transcript, capacity and reconnect results and the three evidence directories. The worker generates the inner manifest. Fresh runs have new session names, timings and random boards.
 
 ```sh
 (cd docs && sha256sum --check evidence/SHA256SUMS)

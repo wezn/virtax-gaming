@@ -1,6 +1,6 @@
 # Virtax holiday hackathon entry
 
-**Play This Moment** · [README](../README.md) · [2m 22s demo](demo.mp4) · [Hardware runs](evidence/README.md) · [Technical design](architecture.md)
+**Play This Moment** · [README](../README.md) · [2m 41s demo](demo.mp4) · [Transcript](transcript.md) · [Hardware runs](evidence/README.md) · [Technical design](architecture.md)
 
 ## What we built
 
@@ -12,7 +12,7 @@ The [judging criteria](https://virtax.dev/hackathon/) emphasize the technical us
 
 - **Using Virtax.** [Lifecycle adapter](../serve/virtax.py), [verified restore](../serve/game.py) and [the GPU worker](https://github.com/wezn/virtax-arm64/tree/4790010a339853b9d7a2ed148396d0b271344266/worker/gpu/virgl).
 - **Hard part.** Run three independent continuations with live GPU objects, then capture an already restored game and prove that the developer can continue it. The [control experiment](evidence/neon/walkthrough.json) keeps the tick and power fixed and clears only the tide.
-- **Engineering quality.** [Seat lifecycle](../serve/room.py), [capability separation](../serve/http.py), [restartable archive pairs](../serve/library.py), [browser checks](../tools/walkthrough.py), [game kit](../sdk/README.md) and [worker cleanup proof](evidence/worker/proof.json).
+- **Engineering quality.** [Seat lifecycle](../serve/room.py), [capability separation](../serve/http.py), [restartable archive pairs](../serve/library.py), [browser checks](../tools/walkthrough.py), [full-room proof](evidence/capacity.json), [game kit](../sdk/README.md) and [worker cleanup proof](evidence/worker/proof.json).
 - **Provenance.** The [README](../README.md#what-we-built-during-the-virtax-holiday-hackathon) distinguishes the new app and worker extension from upstream dependencies.
 
 ## Before hand-in

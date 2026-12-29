@@ -83,7 +83,12 @@ def storyboard(neon, kit):
     a = neon["regression"]["original"]
     c = neon["regression"]["cleared"]
     if not (
-        neon["hardware"] and kit["verified_after_restart"] and neon["cli_replay"]["original"]["frame_equal"]
+        neon["hardware"]
+        and kit["verified_after_restart"]
+        and neon["cli_replay"]["original"]["frame_equal"]
+        and neon["cli_replay"]["initial_frame_equal"]
+        and "patch" in neon["broadcast_verified"]
+        and "route_replay" in kit["broadcast_verified"]
     ):
         raise ValueError("Run both hardware workflows first")
     return [
@@ -99,7 +104,7 @@ def storyboard(neon, kit):
             "neon",
             "first-try",
             4.4,
-            "My dash stops short.",
+            "The first dash stops short.",
             "Neon Quay runs inside an ARM64 Virtax VM. The browser shows its actual virtual monitor.",
             "01   THE STUDIO",
         ),
@@ -123,7 +128,7 @@ def storyboard(neon, kit):
             "neon",
             "details",
             6.0,
-            f"{s['capture_ms']} ms to capture.",
+            f"{s['capture_ms']:,} ms to capture.",
             f"The graphics journal alone is {gpu:.1f} MiB. Preparing and checking all three seats takes another {wait:.2f} seconds.",
             "02   THE FORK",
         ),
@@ -132,7 +137,7 @@ def storyboard(neon, kit):
             "restore-map",
             7.1,
             "Restore the GPU too.",
-            "Each VM boots from the same capture. The renderer replays its VirGL command journal to rebuild the live textures.",
+            "Each VM resumes from the same capture. The renderer replays its VirGL command journal to rebuild the live textures.",
             "02   THE FORK",
         ),
         Shot(
@@ -161,13 +166,21 @@ def storyboard(neon, kit):
             "03   PLAYERS",
             PEACH,
         ),
-        Shot("neon", "three-dashes", 5.0, "", "", "", full=True),
+        Shot(
+            "neon",
+            "three-dashes",
+            5.0,
+            "Three dashes at once.",
+            "The source stays still. Nova and Echo stop on the left. Pip lands on the other side.",
+            "",
+            full=True,
+        ),
         Shot(
             "neon",
             "diverged",
-            4.7,
+            5.6,
             "Pip got through.",
-            "Two runs stopped at the gate. The creator's copy is still waiting. This read-only view fits a single OBS source.",
+            "Two players hit the gate. Pip jumped from pixel 362 to 387 in one tick, skipping the entire collision zone.",
             "03   PLAYERS",
             PEACH,
         ),
@@ -194,7 +207,7 @@ def storyboard(neon, kit):
             "jump",
             5.1,
             "Take control.",
-            f"The return opened in {neon['takeover_ms'] / 1000:.2f} seconds. I can jump from the far side while the saved copy stays intact.",
+            f"The return opened in {neon['takeover_ms'] / 1000:.2f} seconds. The developer can jump from the far side without changing Pip's copy.",
             "04   THE HANDBACK",
             LILAC,
         ),
@@ -213,6 +226,15 @@ def storyboard(neon, kit):
             "19 of 19 blocked.",
             f"The old rule missed {a['tested'] - a['blocked']} power settings. The new rule checks the entire path between ticks.",
             "05   THE FIX",
+        ),
+        Shot(
+            "neon",
+            "on-stream",
+            5.5,
+            "What chat sees.",
+            "Show the comparison on the same read-only OBS source. Notes, links and controls stay in the studio.",
+            "05   ON STREAM",
+            PEACH,
         ),
         Shot(
             "neon",
@@ -267,6 +289,15 @@ def storyboard(neon, kit):
         ),
         Shot(
             "kit",
+            "on-stream",
+            4.0,
+            "Two views of the same board.",
+            "The stream shows Nova at move five beside the developer at move six. The tile the developer left has disappeared.",
+            "",
+            full=True,
+        ),
+        Shot(
+            "kit",
             "follow",
             5.5,
             "Verify the route.",
@@ -291,6 +322,14 @@ def storyboard(neon, kit):
             "Back in Neon Quay, the creator can still play independently. End the room to revoke its link and discard unsaved copies.",
             "07   THE SOURCE",
             LILAC,
+        ),
+        Shot(
+            "neon",
+            "capacity",
+            8.4,
+            "A full room.",
+            "Two groups returned six games. Freeing a place let a seventh player send theirs. A separate worker test checked cleanup.",
+            "08   CAPACITY AND CLEANUP",
         ),
         Shot(
             "neon",
@@ -409,7 +448,42 @@ def restore_map(data):
     return im
 
 
+def room_proof(root):
+    room = read(root / "capacity.json")
+    worker = read(root / "worker/proof.json")
+    if (
+        room["engine"] != "Virtax GPU"
+        or not room["slot_reused"]
+        or room["revoked"] != room["active"] + room["waiting"]
+        or room["rounds"][-1]["reports"] != 6
+        or any(worker["remaining"].values())
+    ):
+        raise ValueError("Run the capacity and worker tests on hardware")
+    image = Image.new("RGB", (1280, 816), "#15171f")
+    draw = ImageDraw.Draw(image)
+    draw.text((66, 65), "FULL ROOM   /   LOCAL WEBSOCKETS", font=mono(26), fill=GREEN)
+    draw.line((66, 130, 1214, 130), width=2, fill="#373847")
+    for index, (key, label) in enumerate(
+        (("active", "Playing"), ("waiting", "In line"), ("revoked", "Tickets revoked"))
+    ):
+        left = 66 + index * 389
+        draw.rounded_rectangle((left, 183, left + 370, 368), 16, fill="#1b2e2e", outline="#305149", width=2)
+        draw.text((left + 33, 192), str(room[key]), font=font(76), fill=GREEN)
+        draw.text((left + 34, 295), label, font=font(32), fill=WHITE)
+    draw.text((66, 460), "WORKER PROOF   /   RESOURCES LEFT AFTER TEARDOWN", font=mono(26), fill=LILAC)
+    draw.line((66, 525, 1214, 525), width=2, fill="#373847")
+    for i, (key, label) in enumerate(
+        (("machines", "VMs"), ("disks", "Disks"), ("points", "Snapshots"), ("networks", "Networks"))
+    ):
+        left = 66 + i * 292
+        draw.text((left, 567), str(worker["remaining"][key]), font=font(72), fill=LILAC)
+        draw.text((left, 677), label, font=font(33), fill=WHITE)
+    return image
+
+
 def panel(root, shot, neon):
+    if shot.name == "capacity":
+        return room_proof(root.parent)
     if shot.name == "restore-map":
         return restore_map(neon)
     if shot.name in ("case", "end"):
@@ -441,10 +515,55 @@ def composite(base, pic, full):
     return frame
 
 
+def timeline(directory, scene):
+    """Use the same frame boundaries for video, navigation and a readable text version."""
+    chapters = {
+        ("neon", "studio"): "Neon Quay",
+        ("neon", "share"): "Capturing and restoring the GPU",
+        ("neon", "phones"): "Three players, one start",
+        ("neon", "return"): "Taking over a returned game",
+        ("neon", "comparison"): "Reproducing the bug and testing the fix",
+        ("neon", "clear"): "Clearing the tide and exporting a test",
+        ("kit", "studio"): "Startrail and the game kit",
+        ("kit", "reopened"): "Reopening a saved return",
+        ("neon", "capacity"): "A full room and cleanup",
+    }
+    transcript = [
+        "# Play This Moment",
+        "",
+        "Text version of the silent walkthrough recorded on the NVIDIA GB10.",
+        "",
+    ]
+    markers = []
+    cuts = []
+    duration = 0
+    for shot in scene:
+        clip = directory / shot.folder / "clips" / shot.name
+        items = read(clip / "frames.json") if clip.exists() else []
+        length = max(shot.seconds, items[-1][0] + 0.55 if items else 0)
+        frames = round(length * FPS)
+        cuts.append((shot, items, frames))
+        if chapter := chapters.get((shot.folder, shot.name)):
+            markers.append((duration, chapter))
+            transcript.extend([f"## {chapter}", ""])
+        minutes, seconds = divmod(duration // FPS, 60)
+        transcript.extend([f"**{minutes}:{seconds:02d} · {shot.title}** {shot.description}", ""])
+        duration += frames
+    if duration > FPS * 178:
+        raise ValueError("Recording exceeds the duration budget")
+    meta = [";FFMETADATA1", "title=Play This Moment"]
+    for (start, title), end in zip(markers, [n for n, _ in markers[1:]] + [duration], strict=True):
+        meta.extend(["[CHAPTER]", f"TIMEBASE=1/{FPS}", f"START={start}", f"END={end}", f"title={title}"])
+    (directory / "chapters.ffmeta").write_text("\n".join(meta) + "\n")
+    (directory / "transcript.md").write_text("\n".join(transcript))
+    return cuts, duration
+
+
 def create(directory, output, *, draft=False):
     neon = read(directory / "neon/walkthrough.json")
     kit = read(directory / "kit/walkthrough.json")
     scene = storyboard(neon, kit)
+    cuts, duration = timeline(directory, scene)
     output.parent.mkdir(parents=True, exist_ok=True)
     contact = Image.new("RGB", (5 * 480, ((len(scene) + 4) // 5) * 270))
     command = [
@@ -462,6 +581,14 @@ def create(directory, output, *, draft=False):
         str(FPS),
         "-i",
         "-",
+        "-f",
+        "ffmetadata",
+        "-i",
+        str(directory / "chapters.ffmeta"),
+        "-map",
+        "0:v:0",
+        "-map_chapters",
+        "1",
         "-an",
         "-c:v",
         "libx264",
@@ -480,23 +607,15 @@ def create(directory, output, *, draft=False):
         str(output),
     ]
     proc = None if draft else subprocess.Popen(command, stdin=subprocess.PIPE)
-    duration = 0
     try:
-        for count, shot in enumerate(scene):
+        for count, (shot, items, frames) in enumerate(cuts):
             root = directory / shot.folder
             base = framing(shot, count, len(scene))
             clip = root / "clips" / shot.name
-            times = []
-            if not clip.exists():
+            times = [t for t, _ in items]
+            if not items:
                 still = panel(root, shot, neon)
-            else:
-                items = read(clip / "frames.json")
-                times = [t for t, _ in items]
-            length = max(shot.seconds, times[-1] + 0.55 if times else 0)
-            frames = round(length * FPS)
-            duration += frames
-            if duration > FPS * 178:
-                raise ValueError("Recording exceeds the duration budget")
+            length = frames / FPS
             sample = max(0, frames - 3)
             cached = -1
             for f in [sample] if draft else range(frames):

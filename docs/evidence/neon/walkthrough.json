@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-29T00:44:22.740834+00:00",
+  "timestamp": "2026-12-29T01:07:34.757553+00:00",
   "browser": "161.0.8219.4",
   "engine": "Virtax GPU",
   "hardware": true,
@@ -9,26 +9,26 @@
     "field": "245d984ec0c28213",
     "sha": "9fd66bc5f8b4c0a159f6a079c5bd9b9cce2d00f5d6c569840189427041fe29c5",
     "pulses": 4,
-    "capture_ms": 639,
-    "gpu_bytes": 97890304,
-    "allocated": 1505804288,
-    "id": "ptm-0a77f506ac-p2abb53"
+    "capture_ms": 1206,
+    "gpu_bytes": 97906688,
+    "allocated": 1516658688,
+    "id": "ptm-5904aa0239-pd526c4"
   },
-  "prepare_ms": 6071,
+  "prepare_ms": 5796,
   "restores_ms": [
-    1842,
-    2115,
-    2102
+    1563,
+    2050,
+    2150
   ],
   "join_ms": [
-    64,
-    75,
-    73
+    66,
+    62,
+    57
   ],
   "click_to_frame_ms": [
+    78,
     77,
-    74,
-    79
+    78
   ],
   "results": [
     {
@@ -58,12 +58,12 @@
     "field": "25b2a46729d4c772",
     "sha": "fba860cfc8d0a4959aadeef4a715b535c8b99e8d755b504f56ed3b1763326c41",
     "pulses": 4,
-    "capture_ms": 983,
-    "gpu_bytes": 182792192,
-    "allocated": 1589882880,
-    "id": "ptm-0a77f506ac-p8271ba"
+    "capture_ms": 1434,
+    "gpu_bytes": 182804480,
+    "allocated": 1600937984,
+    "id": "ptm-5904aa0239-pc1ff52"
   },
-  "takeover_ms": 2208,
+  "takeover_ms": 2117,
   "regression": {
     "original": {
       "actor": 532,
@@ -78,7 +78,7 @@
       "blocked": 16,
       "tested": 19,
       "passed": false,
-      "elapsed_ms": 768
+      "elapsed_ms": 785
     },
     "patched": {
       "actor": 366,
@@ -93,7 +93,7 @@
       "blocked": 19,
       "tested": 19,
       "passed": true,
-      "elapsed_ms": 578
+      "elapsed_ms": 580
     },
     "cleared": {
       "actor": 366,
@@ -108,10 +108,17 @@
       "blocked": 16,
       "tested": 19,
       "passed": true,
-      "elapsed_ms": 543,
+      "elapsed_ms": 535,
       "start_field": "466aa761dec72325"
     }
   },
+  "broadcast_verified": [
+    "grid",
+    "takeover",
+    "patch",
+    "tide",
+    "back_to_grid"
+  ],
   "promotion_verified": true,
   "source_independent": true,
   "console_errors": [],
@@ -132,7 +139,7 @@
       "blocked": 16,
       "tested": 19,
       "passed": false,
-      "elapsed_ms": 766,
+      "elapsed_ms": 791,
       "frame_equal": true
     },
     "patched": {
@@ -148,7 +155,7 @@
       "blocked": 19,
       "tested": 19,
       "passed": true,
-      "elapsed_ms": 579
+      "elapsed_ms": 583
     }
   }
 }

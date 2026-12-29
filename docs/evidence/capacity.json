@@ -1,0 +1,33 @@
+{
+  "timestamp": "2026-12-29T01:00:11.669030+00:00",
+  "engine": "Virtax GPU",
+  "renderer": "virgl (NVIDIA GB10/PCIe)",
+  "initial": "0fc124f32b1c097d834418ead42159f211c83eefb4165263e55c3f199a76f56c",
+  "active": 3,
+  "waiting": 12,
+  "extra_join_status": 429,
+  "rounds": [
+    {
+      "outcomes": [
+        "blocked",
+        "escaped",
+        "blocked"
+      ],
+      "fresh_starts": 3,
+      "reports": 3
+    },
+    {
+      "outcomes": [
+        "blocked",
+        "escaped",
+        "blocked"
+      ],
+      "fresh_starts": 3,
+      "reports": 6
+    }
+  ],
+  "full_status": 409,
+  "slot_reused": true,
+  "revoked": 15,
+  "closed_join_status": 410
+}

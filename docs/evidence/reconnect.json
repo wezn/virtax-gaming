@@ -1,0 +1,21 @@
+{
+  "timestamp": "2026-12-29T01:11:59.589026+00:00",
+  "one_way_delay_ms": 40,
+  "mbps_per_direction_per_connection": 10,
+  "browser": "161.0.8219.4",
+  "join_ms": 802,
+  "click_to_frame_ms": 242,
+  "reconnect_ms": 698,
+  "same_pixels": true,
+  "draft_preserved": true,
+  "engine": "Virtax GPU",
+  "renderer": "virgl (NVIDIA GB10/PCIe)",
+  "sockets": [
+    "wss",
+    "wss"
+  ],
+  "joined": 1,
+  "runs": 1,
+  "private_routes_absent": true,
+  "handoff": "4eb62d685a6ab7bd3ba0930f6a6d7816a506835e9e59feb06926723d90e5812f"
+}

@@ -1,0 +1,74 @@
+"""Cross-check the recorded measurements and example inputs without requiring the GB10."""
+
+import hashlib
+import json
+
+from serve import cases
+from serve.game import ROOT
+
+DOCS = ROOT / "docs"
+DATA = DOCS / "evidence"
+
+
+def read(name):
+    return json.loads((DATA / name).read_bytes())
+
+
+def test_example_files_match_their_manifests():
+    for base, filename in ((DOCS, "evidence/SHA256SUMS"), (DATA / "worker", "SHA256SUMS")):
+        for line in (base / filename).read_text().splitlines():
+            expected, name = line.split("  ", 1)
+            with (base / name).open("rb") as f:
+                assert hashlib.file_digest(f, "sha256").hexdigest() == expected, name
+
+
+def test_recorded_gate_cases_match_the_returns_and_control():
+    browser = read("neon/walkthrough.json")
+    proof = read("worker/proof.json")
+    for record, path in ((browser, "neon/download.json"), (proof, "worker/gate.json")):
+        fixture = cases.read(DATA / path)
+        assert fixture["game_sha256"] == proof["game_sha256"]
+        assert fixture["pixels"] == {"start": record["start"]["sha"], "observed": record["handoff"]["sha"]}
+        assert fixture["start"]["field"] == record["start"]["field"]
+        original, patched = (record["regression"][rule] for rule in ("original", "patched"))
+        assert cases.fixture(original) == fixture["observed"]
+        assert original["frame"] == record["handoff"]["sha"]
+        assert not original["passed"] and patched["passed"]
+        assert patched["blocked"] == patched["tested"] == 19
+        cleared = record["regression"]["cleared"] if record is browser else record["cleared_field"]["after"]
+        assert cleared["power"] == original["power"] and cleared["rule"] == original["rule"]
+        assert cleared["wind"] != original["wind"] and cleared["outcome"] != original["outcome"]
+    assert browser["source_independent"] and browser["promotion_verified"]
+    assert len({row["field"] for row in browser["results"]}) == 3
+    replay = browser["cli_replay"]
+    assert replay["same_build"] and replay["initial_frame_equal"] and replay["original"]["frame_equal"]
+    assert all(row["initial"] == proof["source"] for row in proof["players"])
+    assert proof["remaining"] == dict.fromkeys(("networks", "machines", "disks", "points"), 0)
+
+
+def test_saved_board_trace_matches_the_reopened_playtest():
+    run, trace = read("kit/walkthrough.json"), read("kit/inputs.json")
+    assert run["verified_after_restart"] and run["test_archive_removed"]
+    assert trace["steps"] == [
+        {"at": i, "button": n} for i, n in enumerate(run["buttons"], start=run["start"]["tick"])
+    ]
+    assert run["replay"]["tested"] == len(trace["steps"])
+    assert trace["pixels"]["start"] == run["start"]["sha"]
+    assert trace["pixels"]["observed"] == run["handoff"]["sha"] == run["replay"]["frame"]
+    assert trace["observed"]["field"] == run["handoff"]["field"] != run["advanced"]
+
+
+def test_full_room_starts_on_the_worker_frame_and_revokes_every_ticket():
+    room = read("capacity.json")
+    assert room["initial"] == read("worker/proof.json")["source"]
+    assert room["active"] + room["waiting"] == room["revoked"] == 15
+    assert room["slot_reused"] and [r["reports"] for r in room["rounds"]] == [3, 6]
+    assert (room["extra_join_status"], room["full_status"], room["closed_join_status"]) == (429, 409, 410)
+
+
+def test_reconnected_player_returned_the_same_hardware_frame_once():
+    link = read("reconnect.json")
+    assert link["sockets"] == ["wss", "wss"] and link["private_routes_absent"]
+    assert link["same_pixels"] and link["draft_preserved"]
+    assert link["joined"] == link["runs"] == 1
+    assert link["handoff"] == read("worker/proof.json")["handoff"]["sha"]

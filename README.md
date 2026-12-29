@@ -2,11 +2,11 @@
 
 Give stream chat a playable copy of the game on screen. When someone finds a bug, **open their running game, take the next move, and turn their inputs into a test**.
 
-[Watch the 2m 22s hardware demo](docs/demo.mp4) · [Setup and remote players](docs/setup.md) · [How the GPU fork works](docs/architecture.md) · [Bring a game](sdk/README.md) · [Measured runs](docs/evidence/README.md)
+[Watch the 2m 41s hardware demo](docs/demo.mp4) · [Transcript](docs/transcript.md) · [Setup and remote players](docs/setup.md) · [How the GPU fork works](docs/architecture.md) · [Bring a game](sdk/README.md) · [Measured runs](docs/evidence/README.md)
 
 ![Neon Quay’s source and three GPU-backed player copies. Pip crosses the closed gate while the other two players stop.](docs/evidence/neon/diverged.png)
 
-A creator makes a move, presses **S** and pastes one link in chat. Three people can play immediately after the studio verifies their copies. Others wait for a clean seat. Each viewer controls a private instance in a browser without downloading the build. A read-only OBS source shows all four monitors.
+A creator makes a move, presses **S** and pastes one link in chat. Three people can play immediately after the studio verifies their copies. Others wait for a clean seat. Each viewer controls a private instance in a browser without downloading the build. One read-only OBS source shows all four monitors. Select **Show on stream** in a returned run to show chat the takeover or a side-by-side fix while keeping the player’s note private.
 
 ## Try the whole loop
 
@@ -51,7 +51,7 @@ A playtest needs two different moments. The first capture keeps the creator's st
 
 **Neon Quay** runs a native OpenGL game with a GPU water simulation. At the recorded tide, an 85% dash skips across the locked interval in one tick. The studio reproduces the bypass, loads a compatible native rule in another copy and checks all 19 power settings. The [downloaded JSON](docs/evidence/neon/download.json) can run in a new process on a compatible build. `./ptm check FILE --rule original` exits 1 on this bug. `./ptm check FILE` exits 0 when the patch passes. Startup failures, bad fixtures and replay drift exit 2.
 
-![The original collision rule lets Pip through. The replacement catches the dash and blocks all 19 settings.](docs/evidence/neon/patch.png)
+![The OBS comparison shows the original bypass alongside the fix that blocks all 19 settings.](docs/evidence/neon/on-stream.png)
 
 **Startrail** uses the [native game kit](sdk/README.md). Its randomly generated board lives in a GL texture. It supports multi-step routes and has no application save or load code. Use **Keep run** in the GPU studio to preserve both VM snapshots privately, then `./ptm saved` and `./ptm review ID` to reopen them after a restart. Each pair takes several GiB. A downloaded move trace alone cannot reconstruct a random board.
 
@@ -77,7 +77,7 @@ make browser                              # Both games, software path
 .venv/bin/python -m tools.capacity --hardware
 ```
 
-The [recorded browser run](docs/evidence/neon/walkthrough.json) on an NVIDIA GB10 captured tick 58 in **639 ms**. The three copies took another **6.07 s** to prepare and verify. Browsers joining those prewarmed seats became playable in **64–75 ms over loopback**. The fourth viewer inherited a clean start. These are single-run observations on the development host. See the [measurement protocol and hardware evidence](docs/evidence/README.md) for the exact checks and limits.
+The [recorded browser run](docs/evidence/neon/walkthrough.json) on an NVIDIA GB10 captured tick 58 in **1,206 ms**. The three copies took another **5.80 s** to prepare and verify. Browsers joining those prewarmed seats became playable in **57–66 ms over loopback**. The fourth viewer inherited a clean start. These are single-run observations on the development host. See the [measurement protocol and hardware evidence](docs/evidence/README.md) for the exact checks and limits.
 
 ## What we built during the Virtax holiday hackathon
 

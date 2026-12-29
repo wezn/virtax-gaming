@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-29T00:47:30.537316+00:00",
+  "timestamp": "2026-12-29T00:56:48.482610+00:00",
   "game_sha256": "4b0fe06fad6a4cfe746a862a0e77b751a28c5afef6ed42ce9c2190f0fd5e4291",
   "renderer": "virgl (NVIDIA GB10/PCIe)",
   "driver": "4.3.0 NVIDIA 580.173.02",
@@ -9,23 +9,23 @@
     "height": 720,
     "flushes": 2
   },
-  "boot_ms": 13143,
+  "boot_ms": 9974,
   "source": "0fc124f32b1c097d834418ead42159f211c83eefb4165263e55c3f199a76f56c",
   "start": {
     "tick": 18,
     "field": "7f5a4d28e0f2e7b3",
     "sha": "0fc124f32b1c097d834418ead42159f211c83eefb4165263e55c3f199a76f56c",
     "pulses": 0,
-    "capture_ms": 1130,
+    "capture_ms": 853,
     "gpu_bytes": 9277440,
-    "allocated": 1503076352,
-    "id": "ptm-2d0021ed0b-pcc3493"
+    "allocated": 1505976320,
+    "id": "ptm-598b35f55a-p9ce142"
   },
-  "prepare_ms": 5319,
+  "prepare_ms": 5680,
   "players": [
     {
       "slot": 1,
-      "restore_ms": 1874,
+      "restore_ms": 1959,
       "initial": "0fc124f32b1c097d834418ead42159f211c83eefb4165263e55c3f199a76f56c",
       "gpu": "7f5a4d28e0f2e7b3",
       "actor": 366,
@@ -40,14 +40,14 @@
       "blocked": 15,
       "tested": 19,
       "passed": true,
-      "elapsed_ms": 626,
-      "duration_ms": 626,
-      "first_ms": 63,
-      "frames": 14
+      "elapsed_ms": 624,
+      "duration_ms": 624,
+      "first_ms": 66,
+      "frames": 15
     },
     {
       "slot": 2,
-      "restore_ms": 1483,
+      "restore_ms": 1749,
       "initial": "0fc124f32b1c097d834418ead42159f211c83eefb4165263e55c3f199a76f56c",
       "gpu": "7f5a4d28e0f2e7b3",
       "actor": 532,
@@ -62,14 +62,14 @@
       "blocked": 15,
       "tested": 19,
       "passed": false,
-      "elapsed_ms": 713,
-      "duration_ms": 713,
-      "first_ms": 66,
+      "elapsed_ms": 716,
+      "duration_ms": 716,
+      "first_ms": 68,
       "frames": 17
     },
     {
       "slot": 3,
-      "restore_ms": 1949,
+      "restore_ms": 1960,
       "initial": "0fc124f32b1c097d834418ead42159f211c83eefb4165263e55c3f199a76f56c",
       "gpu": "7f5a4d28e0f2e7b3",
       "actor": 366,
@@ -84,9 +84,9 @@
       "blocked": 15,
       "tested": 19,
       "passed": true,
-      "elapsed_ms": 519,
-      "duration_ms": 519,
-      "first_ms": 67,
+      "elapsed_ms": 511,
+      "duration_ms": 511,
+      "first_ms": 60,
       "frames": 12
     }
   ],
@@ -96,12 +96,12 @@
     "field": "0c35321e5ee454f0",
     "sha": "4eb62d685a6ab7bd3ba0930f6a6d7816a506835e9e59feb06926723d90e5812f",
     "pulses": 0,
-    "capture_ms": 1020,
+    "capture_ms": 1024,
     "gpu_bytes": 86798336,
-    "allocated": 1511292928,
-    "id": "ptm-2d0021ed0b-p0c8509"
+    "allocated": 1513152512,
+    "id": "ptm-598b35f55a-p6d5d43"
   },
-  "handoff_ms": 1718,
+  "handoff_ms": 2072,
   "takeover": {
     "frame": "6f18cbb6358056a4be8c948ceb71b4fc3f5a41d2e055249216b23a48d47e225f",
     "field": "36f5558cdfdba7c4",
@@ -121,7 +121,7 @@
       "blocked": 15,
       "tested": 19,
       "passed": false,
-      "elapsed_ms": 706
+      "elapsed_ms": 708
     },
     "patched": {
       "actor": 366,
@@ -136,7 +136,7 @@
       "blocked": 19,
       "tested": 19,
       "passed": true,
-      "elapsed_ms": 538
+      "elapsed_ms": 535
     }
   },
   "queue_promoted": true,
@@ -155,7 +155,7 @@
       "blocked": 16,
       "tested": 19,
       "passed": true,
-      "elapsed_ms": 538,
+      "elapsed_ms": 536,
       "start_field": "466aa761dec72325"
     }
   },
@@ -165,5 +165,5 @@
     "machines": 0,
     "points": 0
   },
-  "elapsed_ms": 36031
+  "elapsed_ms": 33517
 }

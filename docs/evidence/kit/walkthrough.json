@@ -1,26 +1,26 @@
 {
-  "timestamp": "2026-12-29T00:45:46.552955+00:00",
+  "timestamp": "2026-12-29T01:08:57.147816+00:00",
   "engine": "Virtax GPU",
   "start": {
     "tick": 1,
-    "field": "ab54c195327c940c",
-    "sha": "483bbfd8ba049396d2eb8195b40a42445e397d3f5926dfbd731a04c9890bc5d7",
+    "field": "2e6e2f5560a6f614",
+    "sha": "43e5acfca1dbf2bd4456c1a183fbcb4f044f34175195207593a13d0c9c7bd49b",
     "pulses": null,
-    "capture_ms": 924,
-    "gpu_bytes": 18505728,
-    "allocated": 1514205184,
-    "id": "ptm-11f82d3993-pe6ac37"
+    "capture_ms": 1128,
+    "gpu_bytes": 18497536,
+    "allocated": 1447456768,
+    "id": "ptm-6a3eba765a-pba0e48"
   },
   "renderer": "virgl (NVIDIA GB10/PCIe)",
   "handoff": {
     "tick": 5,
-    "field": "e65c59966dcf63cc",
-    "sha": "785eea516ab21bfe64c7973aa78990cb72b97ec06c6ecc17f5e20094fbf67a1d",
+    "field": "56920d8060b2e3c3",
+    "sha": "079ba4b1a574e0a2da907bf182cc22223ba14aeac889c7d15efc8b5e3195b04f",
     "pulses": null,
-    "capture_ms": 627,
-    "gpu_bytes": 62795776,
-    "allocated": 1486802944,
-    "id": "ptm-11f82d3993-p1db3b6"
+    "capture_ms": 1221,
+    "gpu_bytes": 62787584,
+    "allocated": 1491439616,
+    "id": "ptm-6a3eba765a-pbe9ee4"
   },
   "controls": [
     "Left",
@@ -34,13 +34,19 @@
     4,
     3
   ],
-  "advanced": "3152c715a79a3cde",
+  "advanced": "26eaf488dd1c63d5",
   "replay": {
-    "frame": "785eea516ab21bfe64c7973aa78990cb72b97ec06c6ecc17f5e20094fbf67a1d",
+    "frame": "079ba4b1a574e0a2da907bf182cc22223ba14aeac889c7d15efc8b5e3195b04f",
     "tested": 4,
     "passed": true
   },
-  "archive_bytes": 2996840319,
+  "archive_bytes": 2934733846,
+  "broadcast_verified": [
+    "grid",
+    "takeover",
+    "route_replay",
+    "back_to_grid"
+  ],
   "verified_after_restart": true,
   "test_archive_removed": true
 }

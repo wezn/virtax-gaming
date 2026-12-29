@@ -1,22 +1,65 @@
 """Check a viewer browser over loopback-only TLS and WSS through the shipped Caddy configuration."""
 
 import argparse
+import json
 import os
 import socket
 import subprocess
 import tempfile
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
 from serve.game import ROOT
-from tools.prove import ensure
-from tools.walkthrough import action, click, observe, port_pair, studio
+from tools.prove import ensure, save
+from tools.viewer_link import DELAY_MS, MBPS, viewer_link
+from tools.walkthrough import action, click, measure_input, observe, port_pair, studio
 
 
-def exercise(caddy, *, hardware=False):
+def pixels(page):
+    return page.locator('img[data-frame="0"]').evaluate("""async image => {
+        await image.decode()
+        const surface = document.createElement("canvas")
+        surface.width = image.naturalWidth
+        surface.height = image.naturalHeight
+        surface.getContext("2d").drawImage(image, 0, 0)
+        return surface.toDataURL()
+    }""")
+
+
+def reconnect(page, interrupt, sockets, report):
+    before = pixels(page)
+    page.fill("#message", "The gate let me through at 85%.")
+    page.evaluate("""() => {
+        window.beforeDrop = document.querySelector('img[data-frame="0"]').src
+        window.dropAt = performance.now()
+    }""")
+    ensure(interrupt() > 0, "No test connections to interrupt")
+    page.wait_for_function(
+        """() => {
+        const img = document.querySelector('img[data-frame="0"]')
+        return !document.querySelector('main').inert && img && img.src !== beforeDrop &&
+            img.complete && img.naturalWidth === 640
+    }""",
+        timeout=15000,
+    )
+    report["reconnect_ms"] = page.evaluate("Math.round(performance.now() - dropAt)")
+    ensure(sockets == ["wss", "wss"], "Viewer did not reconnect over WSS")
+    ensure(before == pixels(page), "Different image after reconnect")
+    expect(page.locator("#message")).to_have_value("The gate let me through at 85%.")
+    expect(page.locator(".identity")).to_have_text("Nova")
+    report.update(same_pixels=True, draft_preserved=True)
+
+
+def exercise(caddy, *, hardware=False, constrained=False):
+    report = {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "one_way_delay_ms": DELAY_MS if constrained else 0,
+        "mbps_per_direction_per_connection": MBPS if constrained else None,
+    }
     port, _ = port_pair()
     url = f"https://localhost:{port}"
     with tempfile.TemporaryDirectory(prefix="ptm-proxy-") as name:
@@ -54,13 +97,16 @@ def exercise(caddy, *, hardware=False):
                 "{$PTM_HOST} {", "{$PTM_HOST} {\n bind 127.0.0.1\n tls " + str(cert) + " " + str(key)
             )
         )
-        with studio(base / "game.log", not hardware, viewer_url=url) as (cli, viewer):
+        with (
+            studio(base / "game.log", not hardware, viewer_url=url) as (cli, viewer),
+            viewer_link(viewer, constrained=constrained) as (target, interrupt),
+        ):
             env = {
                 **os.environ,
                 "XDG_DATA_HOME": name,
                 "XDG_CONFIG_HOME": name,
                 "PTM_HOST": url,
-                "PTM_VIEWER_PORT": str(viewer),
+                "PTM_VIEWER_PORT": str(target),
             }
             with subprocess.Popen(
                 [caddy, "run", "--config", config],
@@ -103,19 +149,44 @@ def exercise(caddy, *, hardware=False):
                             page.on("websocket", lambda ws: sockets.append(urlsplit(ws.url).scheme))
                             page.goto(invite)
                             elapsed = observe(page)
+                            report.update(browser=browser.version, join_ms=elapsed)
                             ensure(sockets == ["wss"], "Missing secure WebSocket")
                             page.locator("#power").fill("85")
+                            measure_input(page)
                             action(page, "dash")
-                            expect(page.locator(".result")).to_contain_text("Gate bypassed")
+                            expect(page.locator(".result")).to_contain_text("Gate bypassed", timeout=15000)
+                            page.wait_for_selector("[data-measured=yes]")
+                            report["click_to_frame_ms"] = page.evaluate("window.latency")
                             click(page, "report-note")
+                            if interrupt:
+                                reconnect(page, interrupt, sockets, report)
                             action(page, "report")
-                            expect(owner.locator(".return")).to_contain_text("Nova")
+                            expect(owner.locator(".return")).to_contain_text("Nova", timeout=20000)
+                            expect(page.locator(".submitted")).to_contain_text("Run sent", timeout=15000)
+                            state = json.loads(cli("status"))
+                            room = state["room"]
+                            ensure(state["hardware"] == hardware, "Unexpected renderer")
+                            ensure(
+                                room["joined"] == room["runs"] == len(room["reports"]) == 1, "Duplicate run"
+                            )
+                            frame = room["seats"][0]["game"]["sha"]
+                            ensure(room["reports"][0]["handoff"]["sha"] == frame, "Wrong game returned")
+                            report.update(
+                                engine=state["engine"],
+                                renderer=state["source"]["renderer"],
+                                sockets=sockets,
+                                joined=room["joined"],
+                                runs=room["runs"],
+                                private_routes_absent=True,
+                                handoff=frame,
+                            )
                             click(owner, "end-confirm")
                             action(owner, "end")
                             expect(page.locator(".blank")).to_contain_text("Thanks for playing")
                             print(
                                 f"HTTPS join and WSS frame in {elapsed} ms. Private routes absent. Run returned."
                             )
+                            return report
                         finally:
                             browser.close()
                 finally:
@@ -128,5 +199,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--caddy", default="caddy", help="Caddy executable on PATH or an absolute path")
     parser.add_argument("--hardware", action="store_true")
+    parser.add_argument(
+        "--constrained", action="store_true", help="Add delay, limit throughput and test WSS recovery"
+    )
+    parser.add_argument("--out", type=Path, help="Optional path for measured results")
     args = parser.parse_args()
-    exercise(args.caddy, hardware=args.hardware)
+    result = exercise(args.caddy, hardware=args.hardware, constrained=args.constrained)
+    if args.out:
+        args.out.parent.mkdir(exist_ok=True, parents=True)
+        save(args.out, result)
+    print(json.dumps(result, indent=2))
