@@ -122,3 +122,45 @@ async def test_stale_worker_lease_is_reaped_by_verified_identity(monkeypatch, tm
     await virtax.Virtax.reap(tmp_path)
     assert changes == ["networks/" + v.prefix]
     assert not list(tmp_path.iterdir())
+
+
+def test_cleanup_only_discards_unlocked_interrupted_saves(tmp_path, monkeypatch):
+    import os
+
+    monkeypatch.setattr(library, "LIBRARY", tmp_path)
+    staging = tmp_path / ".writing-12345678"
+    staging.mkdir()
+    file = staging / "run.vxpt"
+    file.write_bytes(b"temp")
+    fd = os.open(staging, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        library.reap_incomplete()
+        assert file.exists()
+    finally:
+        os.close(fd)
+    note = staging / "my-notes.txt"
+    note.touch()
+    library.reap_incomplete()
+    assert file.exists() and note.exists()
+    note.unlink()
+    library.reap_incomplete()
+    assert not staging.exists()
+
+
+def test_link_key_lifetime_and_crash_cleanup(tmp_path):
+    import contextlib
+
+    from serve.__main__ import publish_key, reap_keys
+    from tools.walkthrough import port_pair
+
+    p, q = port_pair()
+    live = tmp_path / f"studio-{p}.key"
+    old = tmp_path / f"studio-{q}.key"
+    old.write_text("old")
+    with contextlib.ExitStack() as final:
+        publish_key(final, live, "sensitive")
+        reap_keys(tmp_path)
+        assert live.read_text() == "sensitive" and not old.exists()
+        assert live.stat().st_mode & 0o077 == 0
+    assert not live.exists()

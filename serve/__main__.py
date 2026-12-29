@@ -3,13 +3,16 @@
 import argparse
 import asyncio
 import contextlib
+import fcntl
 import json
 import logging
 import os
 import re
 import shutil
 import signal
+import socket
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -111,6 +114,31 @@ def forget_key(path, secret):
         path.unlink()
 
 
+def publish_key(final, path, secret):
+    # The lock follows the inode through the atomic rename. `clean` cannot
+    # mistake a draining studio for a crashed one if its port is already free.
+    tmp = tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False)
+    final.callback(tmp.close)
+    fcntl.flock(tmp, fcntl.LOCK_EX)
+    tmp.write(secret)
+    tmp.flush()
+    Path(tmp.name).replace(path)
+    final.callback(forget_key, path, secret)
+
+
+def reap_keys(local):
+    for path in local.glob("studio-*.key"):
+        match = re.fullmatch(r"studio-([0-9]{4,5})\.key", path.name)
+        if not match or path.is_symlink() or not 1024 <= int(match[1]) <= 65535:
+            continue
+        with contextlib.suppress(OSError), path.open() as f, socket.socket() as sock:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("127.0.0.1", int(match[1])))
+            if os.path.samestat(path.stat(), os.fstat(f.fileno())):
+                path.unlink()
+
+
 async def service(args):
     saved = library.Archive.read(args.id) if args.mode == "review" else None
     bundle = saved.bundle() if saved else Bundle.read(args.game) if args.game else None
@@ -133,12 +161,8 @@ async def service(args):
         private = Gateway(s, origins=origins(args.port), viewer_url=audience, stop=stop)
         studio = await ready_server(private, args.port)
         stack.push_async_callback(studio.cleanup)
-        tmp = key.with_suffix(".new")
-        tmp.write_text(s.secret)
-        tmp.chmod(0o600)
-        tmp.replace(key)
         # Stop waits until listeners drain and the backend finishes teardown.
-        final.callback(forget_key, key, s.secret)
+        publish_key(final, key, s.secret)
         try:
             print(f"{s.engine.label} · {url(args.port)}/studio", flush=True)
             print(f"Get the private creator URL with ./ptm link --port {args.port}", flush=True)
@@ -202,7 +226,9 @@ async def run(args):
     if args.mode == "doctor":
         await doctor()
     elif args.mode == "clean":
+        reap_keys(LOCAL)
         await Virtax.reap()
+        library.reap_incomplete()
     elif args.mode == "saved":
         library.listing()
     elif args.mode == "forget":

@@ -1,13 +1,13 @@
 SHELL := /bin/bash
 CC ?= cc
 CFLAGS ?= -O2 -g
-WARN := -std=gnu11 -Wall -Wextra -Werror
+WARN := -std=gnu11 -Wall -Wextra -Werror -ffile-prefix-map="$(CURDIR)"=.
 LIBS := -l:libEGL.so.1 -l:libOpenGL.so.0 -l:libgbm.so.1 -ldl
 PYTHON ?= .venv/bin/python
 G := .build/game
 S := .build/startrail
 
-.PHONY: all game setup test clean
+.PHONY: all game setup test browser lint clean
 all: game
 game: $(G)/quay $(G)/quay.atlas $(G)/gate.so $(G)/quay.frag $(G)/tide.frag $(S)/game $(S)/board.frag $(S)/moment.json
 setup:
@@ -15,13 +15,13 @@ setup:
 	$(MAKE) game
 $(G) $(S):
 	mkdir -p $@
-$(S)/game: sdk/runner.c sdk/moment.h game/platform.c game/platform.h examples/startrail/game.c | $(S)
+$(S)/game: sdk/runner.c sdk/moment.h game/platform.c game/platform.h examples/startrail/game.c Makefile | $(S)
 	$(CC) $(CFLAGS) $(WARN) -Igame -Isdk sdk/runner.c game/platform.c examples/startrail/game.c $(LIBS) -o $@
 $(S)/%: examples/startrail/% | $(S)
 	cp $< $@
-$(G)/quay: game/main.c game/platform.c game/platform.h | $(G)
+$(G)/quay: game/main.c game/platform.c game/platform.h Makefile | $(G)
 	$(CC) $(CFLAGS) $(WARN) game/main.c game/platform.c $(LIBS) -o $@
-$(G)/gate.so: game/gate.c | $(G)
+$(G)/gate.so: game/gate.c Makefile | $(G)
 	$(CC) $(CFLAGS) $(WARN) -fPIC -shared $< -o $@
 $(G)/quay.atlas: game/art.py | $(G)
 	$(PYTHON) $< $@
@@ -29,5 +29,13 @@ $(G)/%.frag: game/%.frag | $(G)
 	cp $< $@
 test: game
 	$(PYTHON) -m pytest
+browser: game
+	$(PYTHON) -m tools.walkthrough --preview --out .build/browser-preview
+	$(PYTHON) -m tools.kit_walkthrough --preview --out .build/kit-preview
+lint:
+	.venv/bin/ruff check serve tools tests game
+	.venv/bin/ruff format --check serve tools tests game
+	.venv/bin/clang-format --dry-run --Werror game/*.[ch] examples/startrail/game.c sdk/*.[ch]
+	sh -n ptm
 clean:
 	rm -rf $(G) $(S)

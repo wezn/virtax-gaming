@@ -2,6 +2,8 @@
 
 import asyncio
 import base64
+import contextlib
+import fcntl
 import json
 import logging
 import os
@@ -63,6 +65,8 @@ async def keep(engine, room, report):
     # Do not expose incomplete saves to list/review. The engine lease owns the inputs
     # until both archives and their metadata have been flushed.
     tmp = Path(tempfile.mkdtemp(prefix=".writing-", dir=LIBRARY))
+    lock = os.open(tmp, os.O_DIRECTORY | os.O_RDONLY)
+    fcntl.flock(lock, fcntl.LOCK_EX)
 
     def publish():
         manifest["bytes"] = sum(file.stat().st_size for file in tmp.iterdir())
@@ -77,6 +81,7 @@ async def keep(engine, room, report):
         await engine.write_archive(report.point, tmp / "run.vxpt")
         await asyncio.to_thread(publish)
     finally:
+        os.close(lock)
         await asyncio.to_thread(shutil.rmtree, tmp, ignore_errors=True)
     log.info(
         "Saved run %s (%d bytes). Reopen with ./ptm review %s", report.id, manifest["bytes"], report.id
@@ -147,3 +152,23 @@ def forget(key):
     for name in names:
         (saved.path / name).unlink()
     saved.path.rmdir()
+
+
+def reap_incomplete():
+    """Only remove abandoned staging directories with recognized content."""
+    for tmp in LIBRARY.glob(".writing-*"):
+        if not re.fullmatch(r"\.writing-[a-z0-9_]{8}", tmp.name) or tmp.is_symlink() or not tmp.is_dir():
+            continue
+        fd = os.open(tmp, os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            with contextlib.suppress(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                items = list(tmp.iterdir())
+                if items and all(
+                    f.name in ("start.vxpt", "run.vxpt", "run.json") and f.is_file() for f in items
+                ):
+                    for f in items:
+                        f.unlink()
+                    tmp.rmdir()
+        finally:
+            os.close(fd)

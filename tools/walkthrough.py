@@ -30,7 +30,7 @@ def port_pair():
 
 
 @contextlib.contextmanager
-def studio(logfile, preview, *, fast=False, game=None, review=None):
+def studio(logfile, preview, *, fast=False, game=None, review=None, viewer_url=None):
     port, viewer = port_pair()
     private = keyfile(port)
     env = os.environ.copy()
@@ -53,6 +53,7 @@ def studio(logfile, preview, *, fast=False, game=None, review=None):
                 "--viewer-port",
                 str(viewer),
                 *(["--game", str(game)] if game else []),
+                *(["--viewer-url", viewer_url] if viewer_url else []),
             ],
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -161,6 +162,11 @@ def run_browser(browser, cli, viewer, pics, report):
     wall = page(cli("wall"), 1440, 810)
     wall.wait_for_selector(".solo img[src]")
     pics.still(admin, "studio")
+    with pics.clip(admin, "first-try"):
+        action(admin, "dash")
+        expect(admin.locator(".result")).to_contain_text("Gate held")
+    action(admin, "reset")
+    admin.wait_for_selector("#power:enabled")
     click(admin, "edit")
     admin.fill("#message", PROMPT)
     click(admin, "save")
@@ -172,7 +178,9 @@ def run_browser(browser, cli, viewer, pics, report):
     pics.still(admin, "disturbed")
     before = status()["source"]
     ensure(before["tick"] == 58 and before["wind"] == -3, "Unexpected takeoff state")
-    action(admin, "share", key="s")
+    with pics.clip(admin, "share"):
+        action(admin, "share", key="s")
+        expect(admin.locator("#invite")).to_have_attribute("type", "password")
     invite = admin.locator("#invite").input_value()
     ensure(urlsplit(invite).port == viewer, "Invitation used the private port")
     click(admin, "close")
@@ -192,6 +200,7 @@ def run_browser(browser, cli, viewer, pics, report):
     )
     click(admin, "info")
     expect(admin.locator("dialog")).to_contain_text(room["start"]["sha"])
+    admin.screenshot(path=pics.out / "details.png")
     click(admin, "close")
     print("Shared a verified tick-58 start. Connecting four isolated browsers.", flush=True)
     players = []
@@ -218,7 +227,11 @@ def run_browser(browser, cli, viewer, pics, report):
     first.keyboard.press("ArrowRight")
     expect(first.locator("output")).to_have_text("60%")
     first.keyboard.press("ArrowLeft")
-    second.locator("#power").fill("85")
+    with pics.clip(second, "power"):
+        for _ in range(6):
+            second.keyboard.press("ArrowRight")
+            second.wait_for_timeout(100)
+        expect(second.locator("output")).to_have_text("85%")
     third.locator("#power").fill("95")
     for p in players:
         measure_input(p)
@@ -250,9 +263,10 @@ def run_browser(browser, cli, viewer, pics, report):
     first.wait_for_selector("#power:enabled")
     ensure(status()["room"]["seats"][0]["game"]["sha"] == before["sha"], "Retry drifted")
     note = "At 85% I landed on the far side without touching the beam."
-    click(second, "report-note")
-    second.fill("#message", note)
-    action(second, "report")
+    with pics.clip(second, "return"):
+        click(second, "report-note")
+        second.locator("#message").press_sequentially(note, delay=28)
+        action(second, "report")
     expect(second.locator(".submitted")).to_contain_text("Run sent")
     expect(admin.locator(".return")).to_contain_text(note)
     expect(wall.locator("body")).not_to_contain_text(note)

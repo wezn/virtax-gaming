@@ -1,23 +1,26 @@
-import {icon as i} from './icons.js'
+import { icon as i } from './icons.js'
 
-export const escapeHTML = value => String(value).replace(/[&<>"']/g, ch =>
-  ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[ch]))
-const e=escapeHTML
-const lock=b=>b?'disabled':''
-const short=str=>e(str.slice(0,8))
-const digits=n=>String(n).padStart(2,'0')
-const sec=ms=>(ms/1000).toFixed(2)+'s'
-const dots=()=>'<span class="progress" aria-hidden="true"></span>'
-const cmd=(action,txt,svg,klass='',disabled=false,extra='')=>
-  `<button type="button" class="btn ${klass}" data-do="${action}" ${lock(disabled)} ${extra}>${svg?i(svg,17):''}${txt}</button>`
-const tool=(action,title,svg,disabled=false,extra='')=>
-  `<button type="button" class="square" data-do="${action}" title="${title}" aria-label="${title}" ${lock(disabled)} ${extra}>${i(svg,17)}</button>`
-const timer=until=>`<span class="timer" data-until="${until}"></span>`
-const label=(txt,type='')=>`<span class="tag ${type}">${txt}</span>`
+export const escapeHTML = (value) =>
+  String(value).replace(
+    /[&<>"']/g,
+    (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch],
+  )
+const e = escapeHTML
+const lock = (b) => (b ? 'disabled' : '')
+const short = (str) => e(str.slice(0, 8))
+const digits = (n) => String(n).padStart(2, '0')
+const sec = (ms) => (ms / 1000).toFixed(2) + 's'
+const dots = () => '<span class="progress" aria-hidden="true"></span>'
+const cmd = (action, txt, svg, klass = '', disabled = false, extra = '') =>
+  `<button type="button" class="btn ${klass}" data-do="${action}" ${lock(disabled)} ${extra}>${svg ? i(svg, 17) : ''}${txt}</button>`
+const tool = (action, title, svg, disabled = false, extra = '') =>
+  `<button type="button" class="square" data-do="${action}" title="${title}" aria-label="${title}" ${lock(disabled)} ${extra}>${i(svg, 17)}</button>`
+const timer = (until) => `<span class="timer" data-until="${until}"></span>`
+const label = (txt, type = '') => `<span class="tag ${type}">${txt}</span>`
 
-export function avatar(n,empty=false){
- const color=['#88f3d2','#a9b5ff','#ffb376','#ff99b7'][(n-1)%4]
- return `<svg width="32" height="32" class="avatar ${empty?'empty':''}" viewBox="0 0 32 32" aria-hidden="true">
+export function avatar(n, empty = false) {
+  const color = ['#88f3d2', '#a9b5ff', '#ffb376', '#ff99b7'][(n - 1) % 4]
+  return `<svg width="32" height="32" class="avatar ${empty ? 'empty' : ''}" viewBox="0 0 32 32" aria-hidden="true">
   <rect width="32" height="32" rx="8" fill="${color}" opacity=".13"/>
   <path fill="${color}" d="M10 6h12v2h2v2h2v11h-2v2h-3v3H11v-3H8v-2H6V10h2V8h2z"/>
   <path fill="#15202b" d="M9 12h14v2h2v6h-2v2H9v-2H7v-6h2z"/>
@@ -26,358 +29,545 @@ export function avatar(n,empty=false){
  </svg>`
 }
 
-export function blank(title,detail,busy=false,button=''){
- return `<div class="blank" role="status"><div class="blankSymbol">${busy?dots():i('play',32)}</div>
+export function blank(title, detail, busy = false, button = '') {
+  return `<div class="blank" role="status"><div class="blankSymbol">${busy ? dots() : i('play', 32)}</div>
   <h1>${e(title)}</h1><p>${e(detail)}</p>${button}</div>`
 }
 
-export function loading(stage,hardware,name){
- if(stage==='reopen')return blank('Reopening saved game','Importing the two private snapshots and checking their monitor frames.',true)
- const task=stage==='capture'?'Saving the starting point':'Starting '+name
- return blank(task,hardware?'Starting a private Virtax game and checking the GPU display.':'Starting the local Mesa renderer.',true)
+export function loading(stage, hardware, name) {
+  if (stage === 'reopen')
+    return blank(
+      'Reopening saved game',
+      'Importing the two private snapshots and checking their monitor frames.',
+      true,
+    )
+  const task = stage === 'capture' ? 'Saving the starting point' : 'Starting ' + name
+  return blank(
+    task,
+    hardware
+      ? 'Starting a private Virtax game and checking the GPU display.'
+      : 'Starting the local Mesa renderer.',
+    true,
+  )
 }
 
-function monitor(channel,title,game,options={}){
- const {tone='',mask='',buttons='',small=false}=options
- return `<section class="monitor ${tone}">
+function monitor(channel, title, game, options = {}) {
+  const { tone = '', mask = '', buttons = '', small = false } = options
+  return `<section class="monitor ${tone}">
    <div class="screen">
     <img data-frame="${channel}" alt="${e(title)} game monitor" width="640" height="360">
     <div class="hud"><span class="osd"><span class="signal"></span>${e(title)}</span>
-    ${small?'':tool('expand','Toggle fullscreen','expand')}</div>
+    ${small ? '' : tool('expand', 'Toggle fullscreen', 'expand')}</div>
     ${mask}
    </div>
    ${buttons}
    </section>`
 }
 
-function controller(g,busy,own,power,attempts=0,max=12){
- if(g.broken) return `<div class="controller result"><strong>Last move unconfirmed</strong>
-    ${cmd(own?'reset':'retry','Restore start','reset','sub',busy||attempts>=max)}</div>`
- const ready=g.outcome==='ready'
- const escaped=g.outcome==='escaped'
- const show=g.busy||!!busy
- if(!ready){
-  const again=own?'reset':'retry'
-  return `<div class="controller result ${escaped?'win':''}">
-   <div class="line"><span class="iconbox">${i(escaped?'power':'reset')}</span>
-    <div><strong>${escaped?'Gate bypassed!':'Gate held'}</strong>
+function controller(g, busy, own, power, attempts = 0, max = 12) {
+  if (g.broken)
+    return `<div class="controller result"><strong>Last move unconfirmed</strong>
+    ${cmd(own ? 'reset' : 'retry', 'Restore start', 'reset', 'sub', busy || attempts >= max)}</div>`
+  const ready = g.outcome === 'ready'
+  const escaped = g.outcome === 'escaped'
+  const show = g.busy || !!busy
+  if (!ready) {
+    const again = own ? 'reset' : 'retry'
+    return `<div class="controller result ${escaped ? 'win' : ''}">
+   <div class="line"><span class="iconbox">${i(escaped ? 'power' : 'reset')}</span>
+    <div><strong>${escaped ? 'Gate bypassed!' : 'Gate held'}</strong>
     <div class="small">${g.power}% power · Tick ${g.tick}</div></div>
    </div>
    <div class="line actions">
-    ${cmd(own?'reset':'retry',busy===again?'Restoring…':own?'Reset source':'Try again','reset','sub',show||attempts>=max)}
-    ${own?'':cmd('report-note','Send run','flag','primary',show)}
+    ${cmd(own ? 'reset' : 'retry', busy === again ? 'Restoring…' : own ? 'Reset source' : 'Try again', 'reset', 'sub', show || attempts >= max)}
+    ${own ? '' : cmd('report-note', 'Send run', 'flag', 'primary', show)}
    </div>
   </div>`
- }
- return `<div class="controller">
+  }
+  return `<div class="controller">
   <div class="power-group">
    <label for="power"><span>Dash power</span><output for="power" id="strength">${power}%</output></label>
    <div class="slider">
-    <progress id="fill" max="90" value="${power-10}"></progress>
+    <progress id="fill" max="90" value="${power - 10}"></progress>
     <input id="power" type="range" min="10" max="100" step="5" value="${power}" ${lock(show)}>
    </div>
   </div>
   <button type="button" data-do="dash" class="btn dash" ${lock(show)}>
-   ${busy==='dash'||g.busy&&busy!=='pulse'&&busy!=='share'?dots()+'Dashing':i('power')+'Dash <kbd>Space</kbd>'}
+   ${busy === 'dash' || (g.busy && busy !== 'pulse' && busy !== 'share') ? dots() + 'Dashing' : i('power') + 'Dash <kbd>Space</kbd>'}
   </button>
  </div>`
 }
 
-function pads(pack,g,busy,limit){
- const locked=g.broken||g.outcome!=='ready'||g.tick>=limit
- const status=g.broken?'Restore the start':g.outcome==='won'?'You won!':g.outcome==='over'?'Run over':g.tick>=limit?'Move limit reached':'Move '+g.tick
- const arrows={left:'←',right:'→',up:'↑',down:'↓'}
- const keys=pack.controls.map((key,n)=>cmd('move',
-   `<kbd>${arrows[key.toLowerCase()]||n+1}</kbd>${e(key)}`,'','sub',busy||locked,`data-button="${n+1}"`)).join('')
- return `<div class="controller gamepad">
+function pads(pack, g, busy, limit) {
+  const locked = g.broken || g.outcome !== 'ready' || g.tick >= limit
+  const status = g.broken
+    ? 'Restore the start'
+    : g.outcome === 'won'
+      ? 'You won!'
+      : g.outcome === 'over'
+        ? 'Run over'
+        : g.tick >= limit
+          ? 'Move limit reached'
+          : 'Move ' + g.tick
+  const arrows = { left: '←', right: '→', up: '↑', down: '↓' }
+  const keys = pack.controls
+    .map((key, n) =>
+      cmd(
+        'move',
+        `<kbd>${arrows[key.toLowerCase()] || n + 1}</kbd>${e(key)}`,
+        '',
+        'sub',
+        busy || locked,
+        `data-button="${n + 1}"`,
+      ),
+    )
+    .join('')
+  return `<div class="controller gamepad">
    <div class="padInfo"><strong>${status}</strong><div class="small">Score ${g.score}</div></div>
    <div class="buttons">${keys}</div>
  </div>`
 }
 
-function dataStrip(g,hardware){
- return `<div class="dataStrip"><span>${i('layers',15)}Tick <b>${g.tick}</b></span>
-  ${g.pulses==null?'':`<span>${i('water',16)}Tide <b>${digits(g.pulses+1)}</b></span>`}
+function dataStrip(g, hardware) {
+  return `<div class="dataStrip"><span>${i('layers', 15)}Tick <b>${g.tick}</b></span>
+  ${g.pulses == null ? '' : `<span>${i('water', 16)}Tide <b>${digits(g.pulses + 1)}</b></span>`}
   <span class="field">Field <b>${short(g.field)}</b></span>
-  <button class="textButton push" type="button" data-do="info">${i('info',15)}${hardware?'VM details':'Replay details'}</button>
+  <button class="textButton push" type="button" data-do="info">${i('info', 15)}${hardware ? 'VM details' : 'Replay details'}</button>
  </div>`
 }
 
-function reportList(room,busy){
- const reports=room?.reports||[]
- return `<section class="panel returns">
+function reportList(room, busy) {
+  const reports = room?.reports || []
+  return `<section class="panel returns">
   <div class="panelHead"><h2>${i('flag')}Returned runs</h2><span class="count">${reports.length}</span></div>
-  ${reports.length?reports.map(r=>`<button type="button" class="return" data-do="take" data-id="${r.id}" ${lock(busy)}>
-   <div class="line"><strong>${e(r.author)}</strong><span class="mono">${r.route.length?moveCount(r.route.length):r.power+'%'}</span>
-    <span class="push small">${r.route.length?'Score '+r.score:r.results.patched?.passed?'Tested':r.outcome==='escaped'?'Bypass':'Blocked'}</span>
-    ${i('arrow',16)}</div>
-   ${r.note?`<p>${e(r.note)}</p>`:''}</button>`).join(''):
-   `<div class="shelf"><span class="shelfArt">${i('layers',25)}</span>
-   <p>When a player sends a run, open it here and take over their game.</p></div>`}
+  ${
+    reports.length
+      ? reports
+          .map(
+            (r) => `<button type="button" class="return" data-do="take" data-id="${r.id}" ${lock(busy)}>
+   <div class="line"><strong>${e(r.author)}</strong><span class="mono">${r.route.length ? moveCount(r.route.length) : r.power + '%'}</span>
+    <span class="push small">${r.route.length ? 'Score ' + r.score : r.results.patched?.passed ? 'Tested' : r.outcome === 'escaped' ? 'Bypass' : 'Blocked'}</span>
+    ${i('arrow', 16)}</div>
+   ${r.note ? `<p>${e(r.note)}</p>` : ''}</button>`,
+          )
+          .join('')
+      : `<div class="shelf"><span class="shelfArt">${i('layers', 25)}</span>
+   <p>When a player sends a run, open it here and take over their game.</p></div>`
+  }
  </section>`
 }
 
-const moveCount=n=>n+(n===1?' move':' moves')
-function seatRow(n,s,shared,busy){
- const active=s?.name
- let status=shared?'Ready for a player':'Waiting for a link'
- const game=s?.game
- if(active)status=s.reported?'Run sent':s.attempts===0?'Choosing power':(game.outcome==='ready'?'Trying again':game.power+'% · '+(game.outcome==='escaped'?'Escaped':'Blocked'))
- if(active&&game.score!=null&&!s.reported)status=game.outcome==='won'?'Won':`Move ${game.tick} · Score ${game.score}`
- if(s?.op)status=({dash:'Dashing…',report:'Saving…',retry:'Restoring…',restoring:'Resetting…',offline:'Unavailable'})[s.op]||status
- return `<div class="seat ${active?'active':''}" data-seat="${n}">
-   ${s?`<div class="mini"><img data-frame="${n}" alt="Seat ${n}" width="640" height="360"></div>`:avatar(n,true)}
-   <div><strong>${e(active||'Seat '+digits(n))}</strong><span class="small ${game?.outcome==='escaped'?'positive':''}">${status}</span></div>
-   ${active?tool('release','Release seat '+n,'exit',busy||!!s.op,`data-seat="${n}"`):
-     `<span class="vacant ${shared?'ready':''}"></span>`}
+const moveCount = (n) => n + (n === 1 ? ' move' : ' moves')
+function seatRow(n, s, shared, busy) {
+  const active = s?.name
+  let status = shared ? 'Ready for a player' : 'Waiting for a link'
+  const game = s?.game
+  if (active)
+    status = s.reported
+      ? 'Run sent'
+      : s.attempts === 0
+        ? 'Choosing power'
+        : game.outcome === 'ready'
+          ? 'Trying again'
+          : game.power + '% · ' + (game.outcome === 'escaped' ? 'Escaped' : 'Blocked')
+  if (active && game.score != null && !s.reported)
+    status = game.outcome === 'won' ? 'Won' : `Move ${game.tick} · Score ${game.score}`
+  if (s?.op)
+    status =
+      {
+        dash: 'Dashing…',
+        report: 'Saving…',
+        retry: 'Restoring…',
+        restoring: 'Resetting…',
+        offline: 'Unavailable',
+      }[s.op] || status
+  return `<div class="seat ${active ? 'active' : ''}" data-seat="${n}">
+   ${s ? `<div class="mini"><img data-frame="${n}" alt="Seat ${n}" width="640" height="360"></div>` : avatar(n, true)}
+   <div><strong>${e(active || 'Seat ' + digits(n))}</strong><span class="small ${game?.outcome === 'escaped' ? 'positive' : ''}">${status}</span></div>
+   ${
+     active
+       ? tool('release', 'Release seat ' + n, 'exit', busy || !!s.op, `data-seat="${n}"`)
+       : `<span class="vacant ${shared ? 'ready' : ''}"></span>`
+   }
  </div>`
 }
 
-function roomPanel(s,prompt){
- const r=s.room
- const live=!!r?.invite
- const n=r?.seats.filter(seat=>!!seat.name).length||0
- return `<aside>
+function roomPanel(s, prompt) {
+  const r = s.room
+  const live = !!r?.invite
+  const n = r?.seats.filter((seat) => !!seat.name).length || 0
+  return `<aside>
  <section class="panel room">
   <div class="panelHead"><h2>${i('group')}Playtest room</h2>
-  ${r?.preparing?label(`${r.seats.length} / 3`,'warm'):label(`${n} / 3 playing`,live?'on':'')}</div>
+  ${r?.preparing ? label(`${r.seats.length} / 3`, 'warm') : label(`${n} / 3 playing`, live ? 'on' : '')}</div>
   <div class="prompt">
-   <div class="line"><span class="eyebrow">Challenge</span>${r?'':tool('edit','Edit challenge','pen',s.busy)}</div>
-   <p>“${e(r?.prompt||prompt)}”</p>
+   <div class="line"><span class="eyebrow">Challenge</span>${r ? '' : tool('edit', 'Edit challenge', 'pen', s.busy)}</div>
+   <p>“${e(r?.prompt || prompt)}”</p>
   </div>
-  <div class="seats">${[1,2,3].map(n=>seatRow(n,r?.seats[n-1],live,s.busy)).join('')}</div>
+  <div class="seats">${[1, 2, 3].map((n) => seatRow(n, r?.seats[n - 1], live, s.busy)).join('')}</div>
   <div class="roomFoot">
-  ${live?`<div class="line"><span>${r.queued} queued</span><em></em><span>${r.runs} ${r.runs===1?'run':'runs'}</span>
-     <span class="push line">${i('clock',14)}${timer(r.expires)}</span></div>`:
-    r?.preparing?`<div class="line">${dots()} Checking copies against tick ${r.tick}</div>`:
-    'Share a link to give three players their own copy of this moment.'}
+  ${
+    live
+      ? `<div class="line"><span>${r.queued} queued</span><em></em><span>${r.runs} ${r.runs === 1 ? 'run' : 'runs'}</span>
+     <span class="push line">${i('clock', 14)}${timer(r.expires)}</span></div>`
+      : r?.preparing
+        ? `<div class="line">${dots()} Checking copies against tick ${r.tick}</div>`
+        : 'Share a link to give three players their own copy of this moment.'
+  }
   </div>
  </section>
- ${reportList(r,s.busy)}
+ ${reportList(r, s.busy)}
  </aside>`
 }
 
-function title(title,extra,right){
- return `<div class="pageTitle"><div class="line title"><h1>${e(title)}</h1>${extra}</div><div class="line actions">${right}</div></div>`
+function title(title, extra, right) {
+  return `<div class="pageTitle"><div class="line title"><h1>${e(title)}</h1>${extra}</div><div class="line actions">${right}</div></div>`
 }
 
-export function creator(s,prompt,power,compare){
- if(s.focus&&s.room)return s.game?reviewMoves(s,compare):review(s,compare)
- const r=s.room,g=s.source,b=s.busy,live=r?.invite
- const actions=tool('wall','Stream view for OBS','screen',false) + (live?
-   cmd('end-confirm','End room','','sub',b)+cmd('copy','Copy play link','copy','primary',b==='end')+tool('link','Link options','link',b==='end'):
-   cmd('share',b==='share'?dots()+'Preparing…':'Share with chat','share','primary',!!b||g.broken||g.outcome!=='ready'))
- const status=live?label('<i></i> Room live','on'):label(r?'Starting':'Private',r?'warm':'')
- const controls=s.game?pads(s.game,g,b,s.game.source_limit):controller(g,b,true,power)
- return title(s.game?.title||'Neon Quay',status,actions)+
- `<div class="workspace">
+export function creator(s, prompt, power, compare) {
+  if (s.focus && s.room) return s.game ? reviewMoves(s, compare) : review(s, compare)
+  const r = s.room,
+    g = s.source,
+    b = s.busy,
+    live = r?.invite
+  const actions =
+    tool('wall', 'Stream view for OBS', 'screen', false) +
+    (live
+      ? cmd('end-confirm', 'End room', '', 'sub', b) +
+        cmd('copy', 'Copy play link', 'copy', 'primary', b === 'end') +
+        tool('link', 'Link options', 'link', b === 'end')
+      : cmd(
+          'share',
+          b === 'share' ? dots() + 'Preparing…' : 'Share with chat',
+          'share',
+          'primary',
+          !!b || g.broken || g.outcome !== 'ready',
+        ))
+  const status = live
+    ? label('<i></i> Room live', 'on')
+    : label(r ? 'Starting' : 'Private', r ? 'warm' : '')
+  const controls = s.game ? pads(s.game, g, b, s.game.source_limit) : controller(g, b, true, power)
+  return (
+    title(s.game?.title || 'Neon Quay', status, actions) +
+    `<div class="workspace">
    <div class="primaryCol">
-    ${monitor(0,'Source',g,{buttons:controls})}
+    ${monitor(0, 'Source', g, { buttons: controls })}
     <div class="tools">
-     ${s.game?'':cmd('pulse','Stir tide','water','sub',b||g.broken||g.pulses>=6||g.outcome!=='ready')}
-     ${cmd('reset','Restart','reset','plain',b)}
-     <div class="push subtle">${r?`Shared at tick ${r.tick} · ${r.preparing?'Preparing seats':'Source stays independent'}`:s.game?'Make a move or share this start.':'Try to dash past the pink gate.'}</div>
+     ${s.game ? '' : cmd('pulse', 'Stir tide', 'water', 'sub', b || g.broken || g.pulses >= 6 || g.outcome !== 'ready')}
+     ${cmd('reset', 'Restart', 'reset', 'plain', b)}
+     <div class="push subtle">${r ? `Shared at tick ${r.tick} · ${r.preparing ? 'Preparing seats' : 'Source stays independent'}` : s.game ? 'Make a move or share this start.' : 'Try to dash past the pink gate.'}</div>
     </div>
-    ${dataStrip(g,s.hardware)}
-    ${live?`<div class="runFacts">
-     <span>${i('check',14)}${r.seats.length} starts verified</span>
-     <span>Capture ${r.start.capture_ms} ms</span><span>Seats ready ${sec(r.warm_ms)}</span></div>`:''}
+    ${dataStrip(g, s.hardware)}
+    ${
+      live
+        ? `<div class="runFacts">
+     <span>${i('check', 14)}${r.seats.length} starts verified</span>
+     <span>Capture ${r.start.capture_ms} ms</span><span>Seats ready ${sec(r.warm_ms)}</span></div>`
+        : ''
+    }
    </div>
-   ${roomPanel(s,prompt)}
+   ${roomPanel(s, prompt)}
  </div>`
+  )
 }
 
-function reviewTitle(s,report){
- const right=s.archived?
-  cmd('take','Reset takeover','reset','sub',s.busy,`data-id="${report.id}"`):
-  (s.hardware?(report.kept?cmd('saved-link','Saved locally','check','plain',s.busy):
-     cmd('keep-confirm',s.busy==='keep'?dots()+'Saving…':'Keep run','layers','sub',s.busy)):'')+
-   cmd('back','Back to studio','back','sub',s.busy)
- return title(report.author+'’s run',label(s.archived?'Saved review':'Takeover','on'),right)
+function reviewTitle(s, report) {
+  const right = s.archived
+    ? cmd('take', 'Reset takeover', 'reset', 'sub', s.busy, `data-id="${report.id}"`)
+    : (s.hardware
+        ? report.kept
+          ? cmd('saved-link', 'Saved locally', 'check', 'plain', s.busy)
+          : cmd(
+              'keep-confirm',
+              s.busy === 'keep' ? dots() + 'Saving…' : 'Keep run',
+              'layers',
+              'sub',
+              s.busy,
+            )
+        : '') + cmd('back', 'Back to studio', 'back', 'sub', s.busy)
+  return title(report.author + '’s run', label(s.archived ? 'Saved review' : 'Takeover', 'on'), right)
 }
-function reviewMoves(s,compare){
- const report=s.room.reports.find(x=>x.id===s.focus)
- const g=s.inspection,b=s.busy,res=report.results
- if(!g)return blank('Restoring the returned run','Checking the game state and every monitor pixel.',true)
- const replay=compare!=='run'&&res.original
- const trial=res.diverged?'Route diverged. The returned copy is still playable.':res.original?.passed?
-    'Same score, game state and monitor pixels.': 'Replaying the route…'
- const buttons=pads(s.game,g,b,report.handoff.tick+s.game.review_limit)
- const side=replay?`<section class="panel testView">
+function reviewMoves(s, compare) {
+  const report = s.room.reports.find((x) => x.id === s.focus)
+  const g = s.inspection,
+    b = s.busy,
+    res = report.results
+  if (!g)
+    return blank('Restoring the returned run', 'Checking the game state and every monitor pixel.', true)
+  const replay = compare !== 'run' && res.original
+  const trial = res.diverged
+    ? 'Route diverged. The returned copy is still playable.'
+    : res.original?.passed
+      ? 'Same score, game state and monitor pixels.'
+      : 'Replaying the route…'
+  const buttons = pads(s.game, g, b, report.handoff.tick + s.game.review_limit)
+  const side = replay
+    ? `<section class="panel testView">
     <span class="eyebrow">Same starting snapshot · ${moveCount(report.route.length)}</span>
     <div class="pair">
-      <div class="testcol"><h3>Returned</h3>${monitor(8,'Returned',null,{small:true})}</div>
-      <div class="testcol"><h3>Replayed</h3>${monitor(5,'Replayed',null,{small:true})}</div>
+      <div class="testcol"><h3>Returned</h3>${monitor(8, 'Returned', null, { small: true })}</div>
+      <div class="testcol"><h3>Replayed</h3>${monitor(5, 'Replayed', null, { small: true })}</div>
     </div>
-    <div class="verdict ${res.original.passed?'pass':''}">${res.original.passed?i('check'):res.diverged?i('info'):dots()}${trial}</div></section>`:monitor(4,'Returned run',g,{buttons})
- return reviewTitle(s,report)+
-  `<div class="workspace">
+    <div class="verdict ${res.original.passed ? 'pass' : ''}">${res.original.passed ? i('check') : res.diverged ? i('info') : dots()}${trial}</div></section>`
+    : monitor(4, 'Returned run', g, { buttons })
+  return (
+    reviewTitle(s, report) +
+    `<div class="workspace">
    <div class="primaryCol">
-    ${res.original?`<div class="tabs">
-       ${cmd('show','Takeover','',replay?'':'current',b,'data-view="run"')}
-       ${cmd('show','Replay','',replay?'current':'',b,'data-view="patch"')}</div>`:''}
+    ${
+      res.original
+        ? `<div class="tabs">
+       ${cmd('show', 'Takeover', '', replay ? '' : 'current', b, 'data-view="run"')}
+       ${cmd('show', 'Replay', '', replay ? 'current' : '', b, 'data-view="patch"')}</div>`
+        : ''
+    }
     ${side}
-    ${dataStrip(g,s.hardware)}
+    ${dataStrip(g, s.hardware)}
    </div>
    <aside>
     <section class="panel details">
-     <div class="panelHead"><h2>${i('flag')}Player report</h2>${label('Score '+report.score)}</div>
-     ${report.note?`<p class="quote">“${e(report.note)}”</p>`:''}
+     <div class="panelHead"><h2>${i('flag')}Player report</h2>${label('Score ' + report.score)}</div>
+     ${report.note ? `<p class="quote">“${e(report.note)}”</p>` : ''}
      <dl><div><dt>At capture</dt><dd>Move ${s.room.tick}</dd></div>
       <div><dt>Returned</dt><dd>Move ${report.handoff.tick}</dd></div>
       <div><dt>Restored in</dt><dd>${sec(g.ready_ms)}</dd></div></dl>
     </section>
     <section class="panel testbox">
      <h2>${i('compare')}Input trace</h2>
-     <p>${report.route.map(n=>e(s.game.controls[n-1])).join(' · ')}</p>
-     ${cmd('test',b==='test'?dots()+'Replaying…':'Replay moves','play','primary wide',b)}
-     ${cmd('export','Download inputs','download','plain wide',b)}
-     <p class="small">Replay uses the starting snapshot. The input file records the route. ${s.hardware&&!report.kept?'Keep the run to reopen it after the room closes.':''}</p>
+     <p>${report.route.map((n) => e(s.game.controls[n - 1])).join(' · ')}</p>
+     ${cmd('test', b === 'test' ? dots() + 'Replaying…' : 'Replay moves', 'play', 'primary wide', b)}
+     ${cmd('export', 'Download inputs', 'download', 'plain wide', b)}
+     <p class="small">Replay uses the starting snapshot. The input file records the route. ${s.hardware && !report.kept ? 'Keep the run to reopen it after the room closes.' : ''}</p>
     </section>
    </aside>
   </div>`
+  )
 }
-function review(s,compare){
- const report=s.room.reports.find(x=>x.id===s.focus), g=s.inspection
- const r=report.results,b=s.busy
- const testing=b==='test'
- if(!g)return blank('Restoring the returned run','Checking the original process and matching the monitor frame.',true)
- const buttons=`<div class="controller result">
-   <div><strong>${report.outcome==='escaped'?'Beyond the gate':'Stopped at the gate'}</strong><div class="small">Tick ${g.tick} · Field ${short(g.field)}</div></div>
-   ${cmd('jump',b==='jump'?'Jumping…':'Jump','run','primary',b)}</div>`
- const rows=[
-   ['Power',report.power+'%'],['Shared at','Tick '+s.room.tick],
-   ['Returned at','Tick '+report.handoff.tick],['Loaded in',sec(g.ready_ms)]
- ]
- const done=r.patched?.passed && r.patched?.blocked===r.patched?.tested && !r.diverged
- const isControl=compare==='tide'&&r.cleared
- const tabs=r.original?`<div class="tabs" role="group" aria-label="Review mode">
-   ${[['run','Takeover'],['patch','Gate fix'],...(r.cleared?[['tide','Tide test']]:[])].map(([view,text])=>
-      cmd('show',text,'',compare===view?'current':'',b,`data-view="${view}" aria-pressed="${compare===view}"`)).join('')}
-   </div>`:''
- return reviewTitle(s,report)+
- `<div class="workspace">
+function review(s, compare) {
+  const report = s.room.reports.find((x) => x.id === s.focus),
+    g = s.inspection
+  const r = report.results,
+    b = s.busy
+  const testing = b === 'test'
+  if (!g)
+    return blank(
+      'Restoring the returned run',
+      'Checking the original process and matching the monitor frame.',
+      true,
+    )
+  const buttons = `<div class="controller result">
+   <div><strong>${report.outcome === 'escaped' ? 'Beyond the gate' : 'Stopped at the gate'}</strong><div class="small">Tick ${g.tick} · Field ${short(g.field)}</div></div>
+   ${cmd('jump', b === 'jump' ? 'Jumping…' : 'Jump', 'run', 'primary', b)}</div>`
+  const rows = [
+    ['Power', report.power + '%'],
+    ['Shared at', 'Tick ' + s.room.tick],
+    ['Returned at', 'Tick ' + report.handoff.tick],
+    ['Loaded in', sec(g.ready_ms)],
+  ]
+  const done = r.patched?.passed && r.patched?.blocked === r.patched?.tested && !r.diverged
+  const isControl = compare === 'tide' && r.cleared
+  const tabs = r.original
+    ? `<div class="tabs" role="group" aria-label="Review mode">
+   ${[['run', 'Takeover'], ['patch', 'Gate fix'], ...(r.cleared ? [['tide', 'Tide test']] : [])]
+     .map(([view, text]) =>
+       cmd(
+         'show',
+         text,
+         '',
+         compare === view ? 'current' : '',
+         b,
+         `data-view="${view}" aria-pressed="${compare === view}"`,
+       ),
+     )
+     .join('')}
+   </div>`
+    : ''
+  return (
+    reviewTitle(s, report) +
+    `<div class="workspace">
   <div class="primaryCol">
    ${tabs}
-   ${compare==='run'||!r.original&&!r.diverged?monitor(4,'Returned run',g,{buttons}):testView(r,report,isControl)}
-   <div class="dataStrip"><span>${i('check',15)}Start verified</span>
+   ${compare === 'run' || (!r.original && !r.diverged) ? monitor(4, 'Returned run', g, { buttons }) : testView(r, report, isControl)}
+   <div class="dataStrip"><span>${i('check', 15)}Start verified</span>
     <span>Frame <b>${short(report.handoff.sha)}</b></span>
-    <button type="button" class="textButton push" data-do="info">${i('info',15)}Details</button></div>
+    <button type="button" class="textButton push" data-do="info">${i('info', 15)}Details</button></div>
   </div>
   <aside>
    <section class="panel details">
-    <div class="panelHead"><h2>${i('flag')}Player report</h2>${label(report.outcome==='escaped'?'Bypass':'Blocked',report.outcome==='escaped'?'warm':'')}</div>
-    ${report.note?`<p class="quote">“${e(report.note)}”</p>`:''}
-    <dl>${rows.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+    <div class="panelHead"><h2>${i('flag')}Player report</h2>${label(report.outcome === 'escaped' ? 'Bypass' : 'Blocked', report.outcome === 'escaped' ? 'warm' : '')}</div>
+    ${report.note ? `<p class="quote">“${e(report.note)}”</p>` : ''}
+    <dl>${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
    </section>
    <section class="panel testbox">
     <h2>${i('compare')}Regression test</h2>
-    <p>${done?'The patched rule checked the entire path between ticks.':'Replay the same input with the original gate and a patch that checks the entire dash path.'}</p>
-    ${cmd('test',testing?dots()+'Replaying…':r.original?'Rerun test':'Test patch',testing?'':'play','primary wide',b)}
-    ${r.patched?.tested&&!r.diverged?cmd('control',b==='control'?dots()+'Clearing tide…':'Replay without tide',b==='control'?'':'water','sub wide',b):''}
-    ${cmd('export','Download test','download','plain wide',b)}
+    <p>${done ? 'The patched rule checked the entire path between ticks.' : 'Replay the same input with the original gate and a patch that checks the entire dash path.'}</p>
+    ${cmd('test', testing ? dots() + 'Replaying…' : r.original ? 'Rerun test' : 'Test patch', testing ? '' : 'play', 'primary wide', b)}
+    ${r.patched?.tested && !r.diverged ? cmd('control', b === 'control' ? dots() + 'Clearing tide…' : 'Replay without tide', b === 'control' ? '' : 'water', 'sub wide', b) : ''}
+    ${cmd('export', 'Download test', 'download', 'plain wide', b)}
    </section>
   </aside>
  </div>`
+  )
 }
-function testView(r,report,control){
- const row=(key,n,name)=>{
-   let res=r[key]
-   let status=!res?'Queued':res.testing?'Replaying':res.passed?'Blocked':'Escaped'
-   return `<div class="testcol"><div class="line"><h3>${name}</h3>
-    ${label(status,res?.testing?'warm':res?.passed?'on':res?'bad':'')}</div>
-    ${res?monitor(n,name,null,{small:true}):'<div class="waitScreen">'+dots()+'</div>'}
-    <p>${!res?.tested?'Waiting for the result…':control?`Wind ${res.wind} · End tick ${res.tick}`:`${res.blocked} of ${res.tested} power levels blocked`}</p>
+function testView(r, report, control) {
+  const row = (key, n, name) => {
+    let res = r[key]
+    let status = !res ? 'Queued' : res.testing ? 'Replaying' : res.passed ? 'Blocked' : 'Escaped'
+    return `<div class="testcol"><div class="line"><h3>${name}</h3>
+    ${label(status, res?.testing ? 'warm' : res?.passed ? 'on' : res ? 'bad' : '')}</div>
+    ${res ? monitor(n, name, null, { small: true }) : '<div class="waitScreen">' + dots() + '</div>'}
+    <p>${!res?.tested ? 'Waiting for the result…' : control ? `Wind ${res.wind} · End tick ${res.tick}` : `${res.blocked} of ${res.tested} power levels blocked`}</p>
    </div>`
- }
- const final=r.patched?.passed && r.patched?.blocked===19
- if (control) return `<section class="panel testView">
+  }
+  const final = r.patched?.passed && r.patched?.blocked === 19
+  if (control)
+    return `<section class="panel testView">
    <div class="line"><span class="eyebrow">Same rule · ${report.power}% power</span>${label('GPU tide')}</div>
-   <div class="pair">${row('original',5,'Restored tide')+row('cleared',7,'Empty tide')}</div>
-   <div class="verdict">${control.testing?dots()+'Clearing the restored textures…':
-       i('water')+(r.original.passed===control.passed?'Same outcome with an empty tide.':'Clearing the GPU tide changed the outcome.')}</div>
+   <div class="pair">${row('original', 5, 'Restored tide') + row('cleared', 7, 'Empty tide')}</div>
+   <div class="verdict">${
+     control.testing
+       ? dots() + 'Clearing the restored textures…'
+       : i('water') +
+         (r.original.passed === control.passed
+           ? 'Same outcome with an empty tide.'
+           : 'Clearing the GPU tide changed the outcome.')
+   }</div>
    <p class="controlHelp">Same starting tick, robot position and gate code. Only the water textures were cleared before the robot sampled the wind.</p>
  </section>`
- return `<section class="panel testView">
+  return `<section class="panel testView">
    <div class="line"><span class="eyebrow">Same input · ${report.power}% power</span>
-    ${label('Tick '+report.handoff.tick)}</div>
-   <div class="pair">${row('original',5,'Original')+row('patched',6,'Patched')}</div>
-   <div class="verdict ${final?'pass':''}">${r.diverged?'Replay could not be verified. Check the studio log.':final?
-    i('check')+(r.original.passed?'Both runs held the gate.':'Reproduced the bypass. The patch held.'):r.patched?.tested?'The patch failed the gate check.':dots()+'Restoring the same start for each rule…'}</div>
+    ${label('Tick ' + report.handoff.tick)}</div>
+   <div class="pair">${row('original', 5, 'Original') + row('patched', 6, 'Patched')}</div>
+   <div class="verdict ${final ? 'pass' : ''}">${
+     r.diverged
+       ? 'Replay could not be verified. Check the studio log.'
+       : final
+         ? i('check') +
+           (r.original.passed ? 'Both runs held the gate.' : 'Reproduced the bypass. The patch held.')
+         : r.patched?.tested
+           ? 'The patch failed the gate check.'
+           : dots() + 'Restoring the same start for each rule…'
+   }</div>
  </section>`
 }
 
-export function player(s,power){
- const r=s.room
- const name=s.game?.title||'Neon Quay'
- if(!r.seat)return `<div class="watching">
-  ${title(name,label('Queued','warm'),cmd('leave','Leave queue','exit','plain'))}
-  ${monitor(0,'Shared moment',null,{mask:`<div class="queue"><strong>You’re #${r.position} in line</strong><p>Keep this tab open. The next free copy will load here.</p></div>`})}</div>`
- const g=r.game
- const badge=`<span class="identity">${avatar(r.seat)}${e(r.player)}</span>`
- const head=title(name,badge,cmd('leave',r.reported?'Leave':'Leave seat','exit','plain',!!r.op))
- if(s.game&&!r.reported){
-   const moved=g.tick-r.tick
-   const limit=Math.min(r.tick+s.game.path_limit,g.tick+r.limit-r.attempts)
-   return `<div class="watching">${head}
+export function player(s, power) {
+  const r = s.room
+  const name = s.game?.title || 'Neon Quay'
+  if (!r.seat)
+    return `<div class="watching">
+  ${title(name, label('Queued', 'warm'), cmd('leave', 'Leave queue', 'exit', 'plain'))}
+  ${monitor(0, 'Shared moment', null, { mask: `<div class="queue"><strong>You’re #${r.position} in line</strong><p>Keep this tab open. The next free copy will load here.</p></div>` })}</div>`
+  const g = r.game
+  const badge = `<span class="identity">${avatar(r.seat)}${e(r.player)}</span>`
+  const head = title(
+    name,
+    badge,
+    cmd('leave', r.reported ? 'Leave' : 'Leave seat', 'exit', 'plain', !!r.op),
+  )
+  if (s.game && !r.reported) {
+    const moved = g.tick - r.tick
+    const limit = Math.min(r.tick + s.game.path_limit, g.tick + r.limit - r.attempts)
+    return `<div class="watching">${head}
     <p class="question">${i('chat')}<span>“${e(r.prompt)}”</span></p>
-    ${monitor(0,'Your run',g,{buttons:pads(s.game,g,r.op,limit)})}
+    ${monitor(0, 'Your run', g, { buttons: pads(s.game, g, r.op, limit) })}
     <div class="under"><div class="line actions">
-     ${cmd('retry','Try again','reset','sub',!!r.op||(!moved&&!g.broken)||r.attempts>=r.limit)}
-     ${cmd('report-note','Send run','flag','primary',!!r.op||!moved||g.broken)}
-    </div><div class="line">${moveCount(moved)}<em></em>${i('clock',14)}${timer(r.deadline)}</div></div>
+     ${cmd('retry', 'Try again', 'reset', 'sub', !!r.op || (!moved && !g.broken) || r.attempts >= r.limit)}
+     ${cmd('report-note', 'Send run', 'flag', 'primary', !!r.op || !moved || g.broken)}
+    </div><div class="line">${moved} of ${limit - r.tick} moves this run<em></em>${i('clock', 14)}${timer(r.deadline)}</div></div>
    </div>`
- }
- const bottom=r.reported?`<div class="controller submitted"><span class="iconbox">${i('check')}</span><div><strong>Run sent</strong><p>The creator can take over your game. You can close this tab.</p></div></div>`:controller(g,r.op,false,power,r.attempts,r.limit)
- const detail=r.reported?'Thanks for playing.':g.outcome==='ready'?'Choose a power and dash past the pink gate to grab the crystal.':
-   g.outcome==='escaped'?'You got through. Send this run so the creator can try it.':
-   r.attempts===1?'Try a different power. The gate checks your position once per tick.':'Look for a dash that skips over the gate between two ticks.'
- return `<div class="watching">${head}
+  }
+  const bottom = r.reported
+    ? `<div class="controller submitted"><span class="iconbox">${i('check')}</span><div><strong>Run sent</strong><p>The creator can take over your game. You can close this tab.</p></div></div>`
+    : controller(g, r.op, false, power, r.attempts, r.limit)
+  const detail = r.reported
+    ? 'Thanks for playing.'
+    : r.attempts >= r.limit
+      ? 'Attempt limit reached. Send this run or leave your seat.'
+      : g.outcome === 'ready'
+        ? 'Choose a power and dash past the pink gate to grab the crystal.'
+        : g.outcome === 'escaped'
+          ? 'You got through. Send this run so the creator can try it.'
+          : r.attempts === 1
+            ? 'Try a different power. The gate checks your position once per tick.'
+            : 'Look for a dash that skips over the gate between two ticks.'
+  return `<div class="watching">${head}
    <p class="question">${i('chat')}<span>“${e(r.prompt)}”</span></p>
-   ${monitor(0,'Your run',g,{buttons:bottom})}
+   ${monitor(0, 'Your run', g, { buttons: bottom })}
    <div class="under"><span>${detail}</span>
-    <div class="line"><span>Attempt ${r.attempts||1}</span><em></em>${i('clock',14)}${timer(r.deadline)}</div></div>
+    <div class="line"><span>Attempt ${Math.max(1, r.attempts + (g.outcome === 'ready' && !r.op ? 1 : 0))}</span><em></em>${i('clock', 14)}${timer(r.deadline)}</div></div>
  </div>`
 }
 
-export function dialogHTML(heading,content,footer=''){
- return `<div class="panelHead"><h2>${heading}</h2>${tool('close','Close dialog','cross')}</div>
-   <div class="dialogBody">${content}</div>${footer?`<div class="modalActions">${footer}</div>`:''}`
+export function dialogHTML(heading, content, footer = '') {
+  return `<div class="panelHead"><h2>${heading}</h2>${tool('close', 'Close dialog', 'cross')}</div>
+   <div class="dialogBody">${content}</div>${footer ? `<div class="modalActions">${footer}</div>` : ''}`
 }
-export function details(s){
- const r=s.room
- const rows=[['Backend',s.engine],['Renderer',s.source.renderer],['Source',s.source.name],
-  ['Process nonce',s.source.process],['Current field',s.source.field]]
- if(r) rows.push(['Point',r.start.id],['Shared field',r.start.field],['Shared frame',r.start.sha],
-     ['Capture',r.start.capture_ms+' ms'],...(s.hardware?[['VirGL state',(r.start.gpu_bytes/1048576).toFixed(1)+' MiB']]:[]),
-     ...r.seats.map(seat=>['Seat '+seat.number,seat.machine+' · '+seat.ready_ms+' ms']))
- if(s.inspection)rows.push(['Returned copy',s.inspection.name],['Current tick',s.inspection.tick])
- return dialogHTML('Session details',`<dl class="facts">${rows.map(([k,v])=>`<div><dt>${k}</dt><dd>${e(v)}</dd></div>`).join('')}</dl>
-  <p>${s.hardware?'Each restore checks the process, simulation tick, tide checksum and every monitor pixel before admitting a player.':'Software preview reconstructs each start by replaying inputs in an independent native process. No VM is captured.'}</p>`)
+export function details(s) {
+  const r = s.room
+  const rows = [
+    ['Backend', s.engine],
+    ['Renderer', s.source.renderer],
+    ['Source', s.source.name],
+    ['Process nonce', s.source.process],
+    ['Current field', s.source.field],
+  ]
+  if (r)
+    rows.push(
+      ['Point', r.start.id],
+      ['Shared field', r.start.field],
+      ['Shared frame', r.start.sha],
+      ['Capture', r.start.capture_ms + ' ms'],
+      ...(s.hardware ? [['VirGL state', (r.start.gpu_bytes / 1048576).toFixed(1) + ' MiB']] : []),
+      ...r.seats.map((seat) => ['Seat ' + seat.number, seat.machine + ' · ' + seat.ready_ms + ' ms']),
+    )
+  if (s.inspection) rows.push(['Returned copy', s.inspection.name], ['Current tick', s.inspection.tick])
+  return dialogHTML(
+    'Session details',
+    `<dl class="facts">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${e(v)}</dd></div>`).join('')}</dl>
+  <p>${s.hardware ? 'Each restore checks the process, simulation tick, tide checksum and every monitor pixel before admitting a player.' : 'Software preview reconstructs each start by replaying inputs in an independent native process. No VM is captured.'}</p>`,
+  )
 }
 export function wall(s) {
- const r=s.room
- const tile=(n,name,g,op)=>{
-   const waiting=!name
-   const outcome=({ready:g.score==null?'Ready':'Score '+g.score,escaped:'Bypass',blocked:'Blocked',won:'Won',over:'Run over'})[g.outcome]
-   const status=op==='report'?'Saving run':op==='restoring'||op==='retry'?'Restoring':op==='offline'?'Offline':g.busy?'Playing':waiting?'Open seat':outcome
-   return `<div class="tile ${waiting?'available':''}">
+  const r = s.room
+  const tile = (n, name, g, op) => {
+    const waiting = !name
+    const outcome = {
+      ready: g.score == null ? 'Ready' : 'Score ' + g.score,
+      escaped: 'Bypass',
+      blocked: 'Blocked',
+      won: 'Won',
+      over: 'Run over',
+    }[g.outcome]
+    const status =
+      op === 'report'
+        ? 'Saving run'
+        : op === 'restoring' || op === 'retry'
+          ? 'Restoring'
+          : op === 'offline'
+            ? 'Offline'
+            : g.busy
+              ? 'Playing'
+              : waiting
+                ? 'Open seat'
+                : outcome
+    return `<div class="tile ${waiting ? 'available' : ''}">
     <img data-frame="${n}" width="640" height="360" alt="Game monitor">
-    <div class="score"><strong>${n?avatar(n):i('screen',21)}${e(name||'Seat '+digits(n))}</strong>
-     <span class="push ${status==='Bypass'?'gold':''}">${g.power&&!waiting?g.power+'% · ':''}${status}</span></div>
+    <div class="score"><strong>${n ? avatar(n) : i('screen', 21)}${e(name || 'Seat ' + digits(n))}</strong>
+     <span class="push ${status === 'Bypass' ? 'gold' : ''}">${g.power && !waiting ? g.power + '% · ' : ''}${status}</span></div>
    </div>`
- }
- if (!r) return `<div class="solo"><img data-frame="0" width="640" height="360" alt="Game monitor"></div>`
- return `<div class="multiview">
+  }
+  if (!r) return `<div class="solo"><img data-frame="0" width="640" height="360" alt="Game monitor"></div>`
+  return `<div class="multiview">
    <header><div class="brand"><img src="/icon.svg" alt="">Play This Moment</div>
     <span class="mission">${e(r.prompt)}</span>
     <span class="tag on"><i></i>${e(s.engine)}</span></header>
-   <div class="tiles">${tile(0,'Source',s.source)}
-    ${r.seats.map(seat=>tile(seat.number,seat.name,seat.game,seat.op)).join('')}
+   <div class="tiles">${tile(0, 'Source', s.source)}
+    ${r.seats.map((seat) => tile(seat.number, seat.name, seat.game, seat.op)).join('')}
    </div>
-   <footer><strong>${e(s.game?.title||'Neon Quay')}</strong><span>Shared tick ${r.tick}</span>
-    <span>Field ${short(r.field)}</span><span class="push">${r.runs} ${r.runs===1?'run':'runs'}</span>
+   <footer><strong>${e(s.game?.title || 'Neon Quay')}</strong><span>Shared tick ${r.tick}</span>
+    <span>Field ${short(r.field)}</span><span class="push">${r.runs} ${r.runs === 1 ? 'run' : 'runs'}</span>
     <span>${r.queued} in queue</span></footer>
  </div>`
 }
-export {cmd,i}
+export { cmd, i }

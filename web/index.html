@@ -1,25 +1,38 @@
 <!doctype html>
 <html lang="en">
-<head>
- <meta charset="utf-8">
- <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
- <meta name="theme-color" content="#0d0e12">
- <meta name="description" content="Take your own run at a live game. Return the playable moment to its creator.">
- <title>Neon Quay · Play This Moment</title>
- <link rel="icon" href="/icon.svg" type="image/svg+xml">
- <link rel="stylesheet" href="/style.css">
- <script type="module" src="/app.js"></script>
-</head>
-<body>
- <header class="site"><div class="wrap nav">
-  <div class="brand"><img width="32" height="32" src="/icon.svg" alt="">Play This Moment</div>
-  <span class="breadcrumb" id="place">Studio</span>
-  <div class="spacer"></div>
-  <div id="hardware"></div><button type="button" class="square" id="shortcuts" data-do="help" aria-label="Help and shortcuts" title="Help and shortcuts"></button>
- </div></header>
- <main class="wrap" id="main" tabindex="-1"><div class="blank">Connecting to the studio…</div></main>
- <dialog id="dialog"><div id="modal"></div></dialog>
- <div id="toast" role="status" aria-live="polite" hidden></div>
- <noscript>This playtest needs JavaScript to receive game frames and send controls.</noscript>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#0d0e12" />
+    <meta
+      name="description"
+      content="Take your own run at a live game. Return the playable moment to its creator."
+    />
+    <title>Neon Quay · Play This Moment</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="site">
+      <div class="wrap nav">
+        <div class="brand"><img width="32" height="32" src="/icon.svg" alt="" />Play This Moment</div>
+        <span class="breadcrumb" id="place">Studio</span>
+        <div class="spacer"></div>
+        <div id="hardware"></div>
+        <button
+          type="button"
+          class="square"
+          id="shortcuts"
+          data-do="help"
+          aria-label="Help and shortcuts"
+          title="Help and shortcuts"
+        ></button>
+      </div>
+    </header>
+    <main class="wrap" id="main" tabindex="-1"><div class="blank">Connecting to the studio…</div></main>
+    <dialog id="dialog"><div id="modal"></div></dialog>
+    <div id="toast" role="status" aria-live="polite" hidden></div>
+    <noscript>This playtest needs JavaScript to receive game frames and send controls.</noscript>
+  </body>
 </html>
