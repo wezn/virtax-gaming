@@ -124,7 +124,7 @@ function clocks() {
     !state.archived &&
     !room.reported &&
     (playing
-      ? room.seat && room.deadline - now <= 60000
+      ? room.seat && !room.offered && room.deadline - now <= 60000
       : studio && room.active && room.expires - now <= 60000)
   const warning = $('#timeWarning')
   if (warn && warning.hidden) {
@@ -209,7 +209,7 @@ function render(s) {
             r.access,
             r.clock_revision,
             r.waiting,
-            r.seats.map(({ name, connected, reported }) => [name, connected, reported]),
+            r.seats.map(({ name, connected, reported, offered }) => [name, connected, reported, offered]),
           ],
           (key, value) => (key === 'expires' ? undefined : value),
         )
@@ -240,14 +240,21 @@ function render(s) {
   }
   if (s.room?.prompt && studio && !s.archived) prompt = s.room.prompt
   if (playing && s.room) {
-    if (before?.room?.deadline && s.room.deadline > before.room.deadline + 1000 && !s.room.reported)
+    if (
+      before?.room?.deadline &&
+      !before.room.offered &&
+      s.room.deadline > before.room.deadline + 1000 &&
+      !s.room.reported
+    )
       toast('The creator gave you more time.')
     const game = s.game?.title || 'Neon Quay'
     document.title = s.room.reported
       ? 'Run sent · ' + game
-      : s.room.seat
-        ? 'Your turn · ' + game
-        : `#${s.room.position} in line · ${game}`
+      : s.room.offered
+        ? 'Start your turn · ' + game
+        : s.room.seat
+          ? 'Your turn · ' + game
+          : `#${s.room.position} in line · ${game}`
   }
   if (s.focus !== before?.focus) compare = 'run'
   if (s.busy === 'test') compare = 'patch'
@@ -336,7 +343,9 @@ function render(s) {
   if (focus) main.querySelector(focus)?.focus({ preventScroll: true })
   clocks()
   if (playing && before?.room && !before.room.seat && s.room?.seat)
-    toast('Your turn! You have a private copy.')
+    toast(
+      s.room.offered ? 'Your seat is ready. Start your turn now.' : 'Your turn! You have a private copy.',
+    )
   if (studio && before?.room?.reports?.length < s.room?.reports?.length)
     toast(s.room.reports[0].author + ' sent a run.')
 }
@@ -361,17 +370,22 @@ function end() {
     ? blank('Thanks for playing', 'Your run was sent to the creator.')
     : left
       ? blank('You left the playtest', 'Open the shared link to play again.')
-      : playing
+      : playing && state?.room?.offered && state.room.deadline <= performance.now() + clockOffset + 1000
         ? blank(
-            'Session closed',
-            'Your seat expired or the creator ended this room. Ask for a new play link.',
+            'Seat released',
+            'The time to start ran out. Rejoin with the shared link or ask for a new pass.',
           )
-        : broadcast
-          ? blank('Stream view closed', 'Waiting for the creator to update the stream link.')
-          : blank(
-              'Studio disconnected',
-              'Run ./ptm link in the project directory to get the current studio URL.',
+        : playing
+          ? blank(
+              'Session closed',
+              'Your seat expired or the creator ended this room. Ask for a new play link.',
             )
+          : broadcast
+            ? blank('Stream view closed', 'Waiting for the creator to update the stream link.')
+            : blank(
+                'Studio disconnected',
+                'Run ./ptm link in the project directory to get the current studio URL.',
+              )
   offerLobby()
   for (const url of channels.values()) URL.revokeObjectURL(url)
   channels.clear()

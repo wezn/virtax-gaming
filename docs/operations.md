@@ -56,6 +56,8 @@ This checks connectivity from the host. Before inviting chat, also use an actual
 
 ## Checking repeat play
 
+For queues with [timed offers](setup.md#controlling-admission), `ptm_awaiting_start` counts the seats reserved for someone to accept. These are included in `ptm_playing`. The counter `ptm_turn_offers_total` groups outcomes by `accepted`, `expired` or `released`. A high expiry rate might mean the start window is too short for your audience. Use `.venv/bin/python -m tools.turns_test --hardware` to exercise an unattended tab, a reload, a pass and an accepted turn in four browsers.
+
 Run `.venv/bin/python -m tools.soak --hardware --rounds 12` from a development checkout with a prepared worker. The test uses a disposable studio, a protected room and a single lobby across rounds. Each round fills three seats and three queue places, checks refusal of a seventh arrival, resets invitations, reconnects everyone, sends concurrent duplicate input, submits three games and checks the next three starts. It also checks takeover, read-only results, socket revocation and worker inventory. Omit `--hardware` for a software rehearsal.
 
 Results go to `.build/soak/soak.json`. Compare the studio's resident memory and open file counts **after** each room closes. This excludes guest RAM and worker processes. Use `ptm_receipts` for read-only result pages and `ptm_pending_returns` for submissions awaiting confirmation. The studio health panel and `./ptm health` expose the same counts.

@@ -42,6 +42,7 @@ class Limits:
     queue: int = MAX_QUEUE
     turn: int = VIEW_SECONDS
     per_ip: int = 0
+    ready: int = 0
 
     def __post_init__(self):
         for name, value, low, high in (
@@ -52,6 +53,8 @@ class Limits:
         ):
             if type(value) is not int or not low <= value <= high:
                 raise ValueError(f"Choose {name} between {low} and {high}")
+        if type(self.ready) is not int or (self.ready != 0 and not 10 <= self.ready <= 120):
+            raise ValueError("Choose 0 to start immediately or 10 to 120 seconds to accept a queued turn")
 
 
 class Window:

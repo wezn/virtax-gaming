@@ -1020,6 +1020,23 @@ em {
 .queue p {
   color: #dbddeb;
 }
+.turnOffer {
+  gap: clamp(5px, 1.5vw, 14px);
+  padding: 8px;
+}
+.turnOffer p {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.turnOffer .timer {
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff;
+}
+.turnOffer .btn {
+  min-height: 44px;
+}
 .queue + .hud {
   display: none;
 }

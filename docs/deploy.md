@@ -54,6 +54,8 @@ Keep all settings in `$APP/studio.toml`. Unknown and missing fields are errors. 
 
 To [switch between trusted builds](setup.md#switch-games-between-rounds) during a stream, optionally set `extra_games = ["/path/to/build-a", "/path/to/build-b"]` in the profile. The installed games and selected default are always included. Existing profiles without this field work unchanged.
 
+Use `ready_seconds = 30` if you want to [skip unattended queue spots](setup.md#controlling-admission). Existing profiles without this setting keep automatic handoffs. Before rolling back to an older launcher that predates this setting, remove the line from its profile.
+
 Run `"$APP/ptm" start` in the foreground for the first launch. In a second terminal set `APP` as above and check the following.
 
 ```sh

@@ -84,6 +84,7 @@ class Player:
     until: float = 0
     seated_at: float = 0
     turn_end: float = 0
+    offer_until: float = 0
     seat: int = 0
     attempts: int = 0
     sockets: int = 0
@@ -93,6 +94,12 @@ class Player:
 
     def expired(self, now):
         return (not self.sockets and now - self.seen >= GRACE) or (self.seat and now >= self.until)
+
+    def start_turn(self, now, seconds, room_end):
+        self.offer_until = 0
+        self.seated_at = now
+        self.turn_end = now + seconds
+        self.until = min(room_end, self.turn_end)
 
 
 @dataclass
@@ -274,10 +281,10 @@ class Room:
         self.players[player.ticket] = player
         self.waiting.append(player)
         self.count += 1
-        self.assign()
+        self.assign(arriving=player)
         return player
 
-    def assign(self):
+    def assign(self, *, arriving=None):
         for p in list(self.waiting):
             if p.expired(time.monotonic()):
                 self.waiting.remove(p)
@@ -288,9 +295,14 @@ class Room:
             if seat.available:
                 p = self.waiting.popleft()
                 p.seat = seat.number
-                p.seated_at = time.monotonic()
-                p.turn_end = p.seated_at + self.limits.turn
-                p.until = min(self.until, p.turn_end)
+                now = time.monotonic()
+                if self.limits.ready and p is not arriving:
+                    # Reserve the untouched game. A heartbeat or a reconnect is
+                    # not consent to start a full turn in a background tab.
+                    p.offer_until = now + self.limits.ready
+                    p.until = min(self.until, p.offer_until)
+                else:
+                    p.start_turn(now, self.limits.turn, self.until)
                 seat.player = p
         self.notify()
 
@@ -311,7 +323,7 @@ class Room:
             for seat in self.seats:
                 p = seat.player
                 if p and not p.reported and not p.expired(now):
-                    p.until = min(self.until, p.turn_end)
+                    p.until = min(self.until, p.offer_until or p.turn_end)
         elif body.get("target") == "turn":
             slot = body.get("seat")
             if type(slot) is not int or not 1 <= slot <= len(self.seats):
@@ -319,6 +331,8 @@ class Room:
             p = self.seats[slot - 1].player
             if not p or body.get("name") != p.name or p.expired(now) or p.reported:
                 raise Refused("This player's turn has ended.")
+            if p.offer_until:
+                raise Refused("This player has not started their turn yet.")
             if p.until >= self.until or p.turn_end >= p.seated_at + MAX_TURN_SECONDS:
                 raise Refused("The turn is at the room or player time limit.")
             p.turn_end = min(p.turn_end + 120, p.seated_at + MAX_TURN_SECONDS)
@@ -436,6 +450,8 @@ class Room:
                 self.studio.ops.event("returned seat released")
             else:
                 del self.players[p.ticket]
+                if p.offer_until:
+                    self.studio.ops.offers.labels("expired" if only_expired else "released").inc()
             seat.player = None
             if seat.game.dead or seat.game.broken or seat.game.state["outcome"] != "ready" or p.attempts:
                 if not self.active or self.studio.ops.draining:
@@ -463,6 +479,18 @@ class Room:
             raise Refused("This seat has expired.", 410)
         if seat.lock.locked() or seat.op:
             raise Refused("Your last move is still in progress.")
+        if p.offer_until:
+            if op != "start-turn":
+                raise Refused("Start your turn before playing.")
+            now = time.monotonic()
+            if now >= p.until:
+                raise Refused("This seat offer has expired.", 410)
+            p.start_turn(now, self.limits.turn, self.until)
+            self.studio.ops.offers.labels("accepted").inc()
+            self.notify()
+            return
+        if op == "start-turn":
+            raise Refused("This turn has already started.")
         if p.reported:
             raise Refused("This run has already been returned.")
         pack = self.engine.bundle
@@ -610,6 +638,7 @@ class Room:
             "tick": self.point.state["tick"],
             "preparing": self.preparing,
             "turn_seconds": self.limits.turn,
+            "ready_seconds": self.limits.ready,
             "clock_revision": self.clock_revision,
         }
         if p:
@@ -619,15 +648,16 @@ class Room:
                 attempts=p.attempts,
                 limit=bundle.MAX_PLAY if self.engine.bundle else MAX_ATTEMPTS,
                 reported=bool(p.reported),
+                offered=bool(p.offer_until),
                 position=0 if p.seat else list(self.waiting).index(p) + 1,
                 deadline=until(p.until) if p.until else None,
             )
             if p.finished:
                 info.update(game=p.finished.game, op="")
-            elif p.seat:
+            elif p.seat and not p.offer_until:
                 s = self.seats[p.seat - 1]
                 info.update(game=s.game.public(), op=s.op)
-            else:
+            elif not p.seat:
                 occupied = [s.player.until for s in self.seats if s.player]
                 info["next_turn"] = until(min(occupied)) if len(occupied) == self.limits.seats else None
             return info
@@ -642,9 +672,11 @@ class Room:
                 "op": s.op,
                 "attempts": s.player.attempts if s.player else 0,
                 "reported": bool(s.player and s.player.reported),
+                "offered": bool(s.player and s.player.offer_until),
                 "can_extend": bool(
                     s.player
                     and not s.player.reported
+                    and not s.player.offer_until
                     and s.player.until < self.until
                     and s.player.turn_end < s.player.seated_at + MAX_TURN_SECONDS
                 ),
@@ -997,7 +1029,7 @@ class Studio:
                         "channel": seat_channel(seat.number),
                         "name": seat.player.name if seat.player else None,
                         "game": seat.game.public(),
-                        "op": seat.op,
+                        "op": "offered" if seat.player and seat.player.offer_until else seat.op,
                     }
                     for seat in r.seats
                 ],
@@ -1024,7 +1056,7 @@ class Studio:
         if player:
             if player.finished:
                 frames[0] = player.finished.frame
-            elif player.seat:
+            elif player.seat and not player.offer_until:
                 frames[0] = self.room.seats[player.seat - 1].game.frame
             else:
                 frames[0] = self.room.point.first

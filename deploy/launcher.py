@@ -45,6 +45,7 @@ OPTIONS = {
     "seats",
     "queue",
     "turn_seconds",
+    "ready_seconds",
     "max_per_ip",
     "library_gib",
     "reserve_gib",
@@ -106,6 +107,8 @@ def verify(release):
 
 def profile(path):
     cfg = tomllib.loads(path.read_text())
+    # Existing installations start queued turns immediately.
+    cfg.setdefault("ready_seconds", 0)
     if set(cfg) - {"extra_games"} != (OPTIONS | STRINGS | {"recover"}):
         raise ValueError("Expected exactly the keys listed in deploy/studio.toml")
     if (

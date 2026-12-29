@@ -80,7 +80,8 @@ The estimate covers opening the room. Allow another 3 GiB per return, more space
 | `--minutes 45` | Lifetime of each shared room. Accepts 1 to 180 minutes. |
 | `--seats 3` | Number of verified player copies to prepare, from 1 to 8. Every copy is a VM in hardware mode. |
 | `--queue 12` | Number of waiting places, from 0 to 64. Set to 0 for no queue. |
-| `--turn-seconds 480` | Play time after getting a seat, from 60 to 1800 seconds, capped by room lifetime. |
+| `--turn-seconds 480` | Play time from the start of a turn, from 60 to 1800 seconds, capped by room lifetime. |
+| `--ready-seconds 0` | Queued players start automatically by default. Set 10 to 120 seconds to let them accept or pass a seat. |
 | `--max-per-ip 0` | Optional limit on concurrent viewers from one address. Set to 1–72 only behind the supplied viewer proxy. |
 | `--port 7850` | Loopback studio listener. |
 | `--viewer-port 7852` | Separate loopback listener for viewer traffic only. |
@@ -166,6 +167,10 @@ Use a full ID or a unique prefix of at least eight hex digits. The studio checks
 A fresh start opens the configured default. If the studio stopped with a protected room open after a switch, keep the default and the selected build available. The studio uses the saved build identity to reopen that room. A missing or changed build prevents recovery. Restore the original files and try again.
 
 ## Controlling admission
+
+For a long queue, start with `./ptm run --ready-seconds 30`. An open seat still starts immediately. Someone who waited in line sees **Start my turn** or **Pass seat** with a countdown. A pass or timeout releases that clean copy to the next person, even with the tab open. The play timer starts on acceptance. The room deadline and normal disconnection limit still apply. A missed offer ends that ticket, so someone admitted with a private pass will need a new one.
+
+**Room controls** shows **Waiting to start** and the remaining time. A reload can resume an offer without resetting the countdown. Extending a room allows the remainder of an offer that the room deadline cut short. The extra two minutes for a turn apply only after the player accepts. Leave the setting at zero for instant handoffs.
 
 **Share with chat** allows everyone holding the link to try to join. **Start privately** prepares the same copies and creates one pass. With no room open, `./ptm pass` does the same thing. With a room open, the command creates a pass without changing the admission policy. Copy each pass when it appears and give it to one person. Passes expire after ten minutes or when the room ends. A full queue or paused room leaves a pass unused. Whoever claims it first gets one seat or queue position.
 

@@ -191,6 +191,7 @@ function seatRow(n, s, shared, busy) {
           : game.power + '% · ' + (game.outcome === 'escaped' ? 'Escaped' : 'Blocked')
   if (active && game.score != null && !s.reported)
     status = game.outcome === 'won' ? 'Won' : `Move ${game.tick} · Score ${game.score}`
+  if (s?.offered) status = 'Waiting to start'
   if (s?.op)
     status =
       {
@@ -534,8 +535,14 @@ export function player(s, power) {
   if (!r.seat)
     return `<div class="watching">
   ${title(name, label('Queued', 'warm'), cmd('leave', 'Leave queue', 'exit', 'plain'))}
-  ${monitor(0, 'Shared moment', null, { mask: `<div class="queue" role="status"><strong>You’re #${r.position} in line</strong><p>Keep this tab open. Your game will load here.</p></div>` })}
-  <div class="under"><span>${e(r.player)} · ${r.queued} waiting</span>${r.next_turn ? `<span class="line">Next turn ends in ${timer(r.next_turn)}</span>` : '<span>Preparing a fresh game</span>'}</div>
+  ${monitor(0, 'Shared moment', null, { mask: `<div class="queue" role="status"><strong>You’re #${r.position} in line</strong><p>Keep this tab open. ${r.ready_seconds ? 'You’ll have up to ' + r.ready_seconds + ' seconds to start.' : 'Your game will load here.'}</p></div>` })}
+  <div class="under"><span>${e(r.player)} · ${r.queued} waiting</span>${r.next_turn ? `<span class="line">${r.ready_seconds ? 'Next seat check in' : 'Next turn ends in'} ${timer(r.next_turn)}</span>` : '<span>Preparing a fresh game</span>'}</div>
+  <p class="question">${i('chat')}<span>“${e(r.prompt)}”</span></p></div>`
+  if (r.offered)
+    return `<div class="watching">
+  ${title(name, label('Ready', 'warm'), cmd('leave', 'Pass seat', 'exit', 'plain'))}
+  ${monitor(0, 'Shared moment', null, { mask: `<div class="queue turnOffer"><strong>Your seat is ready</strong><p>Start within ${timer(r.deadline)}</p>${cmd('start-turn', 'Start my turn', 'play', 'primary')}</div>` })}
+  <div class="under"><span>${e(r.player)} · Seat ${digits(r.seat)}</span><span>When time runs out, this seat goes to the next player.</span></div>
   <p class="question">${i('chat')}<span>“${e(r.prompt)}”</span></p></div>`
   const g = r.game
   const capacity =
@@ -718,17 +725,19 @@ export function wall(s) {
       over: 'Run over',
     }[g.outcome]
     const status =
-      op === 'report'
-        ? 'Saving run'
-        : op === 'restoring' || op === 'retry'
-          ? 'Restoring'
-          : op === 'offline'
-            ? 'Offline'
-            : g.busy
-              ? 'Playing'
-              : waiting
-                ? 'Open seat'
-                : outcome
+      op === 'offered'
+        ? 'Reserved'
+        : op === 'report'
+          ? 'Saving run'
+          : op === 'restoring' || op === 'retry'
+            ? 'Restoring'
+            : op === 'offline'
+              ? 'Offline'
+              : g.busy
+                ? 'Playing'
+                : waiting
+                  ? 'Open seat'
+                  : outcome
     return `<div class="tile ${waiting ? 'available' : ''}">
     <img data-frame="${channel}" width="640" height="360" alt="Game monitor">
     <div class="score"><strong>${n ? avatar(n) : i('screen', 21)}${e(name || 'Seat ' + digits(n))}</strong>

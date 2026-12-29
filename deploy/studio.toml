@@ -10,6 +10,7 @@ minutes = 45
 seats = 3
 queue = 12
 turn_seconds = 480
+ready_seconds = 0    # Set 10–120 to ask queued viewers to start their turn before the seat moves on
 recover = true      # GPU rooms only
 library_gib = 64
 reserve_gib = 4

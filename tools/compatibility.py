@@ -56,7 +56,7 @@ def exercise(browser, engine, out, axe=None):
             out / "studio.log",
             True,
             fast=True,
-            options=("--seats", "1", "--queue", "2"),
+            options=("--seats", "1", "--queue", "2", "--ready-seconds", "120"),
             state_dir=Path(state),
         ) as (cli, _),
     ):
@@ -111,6 +111,10 @@ def exercise(browser, engine, out, axe=None):
         expect(active.locator("#message")).to_have_value(note)
         action(active, "report")
         expect(active.locator(".submitted")).to_contain_text("Run sent")
+        queued.wait_for_selector('[data-do="start-turn"]:enabled')
+        audit(queued, "turn-offer", small=True)
+        queued.locator('[data-do="start-turn"]').focus()
+        action(queued, "start-turn", key="Enter")
         queued.wait_for_selector("#power:enabled")
         audit(active, "sent", small=True)
         audit(queued, "promoted")

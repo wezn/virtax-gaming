@@ -50,7 +50,8 @@ export function healthPanel(status) {
     ['Running time', Math.floor(status.uptime_seconds / 60) + 'm ' + (status.uptime_seconds % 60) + 's'],
     ['Games · Checkpoints', status.guests + ' · ' + status.points],
     ['Pending cleanup', status.cleanup_pending],
-    ['Playing · Queued', status.playing + ' · ' + status.waiting],
+    ['Seats in use · Queued', status.playing + ' · ' + status.waiting],
+    ...(status.awaiting_start ? [['Waiting to start', status.awaiting_start]] : []),
     ['Received · Saving', status.returns + ' · ' + status.pending_returns],
     ...(status.auto_results || status.results_save_failed
       ? [['Automatic batches', status.results_save_failed ? 'Save failed' : 'On']]

@@ -10,7 +10,7 @@ A creator makes a move, presses **S** and pastes one link in chat. Three people 
 
 For a small closed playtest, choose **Start privately**. Each pass admits one person. **Room controls** lets you pause arrivals, revoke passes, reset a leaked link or remove someone from the queue. Players can reconnect with their original ticket after a link change. [Configure the audience and turn length](docs/setup.md#controlling-admission).
 
-For a whole stream, choose **Lobby → Create lobby link**. Pin it in chat once. After sharing a moment, select **List this round** to show its starting frame and open seats. A viewer can wait between rounds without occupying a game. [How the stream lobby works](docs/setup.md#pin-one-link-for-the-stream).
+For a whole stream, choose **Lobby → Create lobby link**. Pin it in chat once. After sharing a moment, select **List this round** to show its starting frame and open seats. A viewer can wait between rounds without occupying a game. Use `./ptm run --recover --ready-seconds 30` to give queued viewers 30 seconds to accept a seat before it passes to the next person. [How the stream lobby works](docs/setup.md#pin-one-link-for-the-stream).
 
 Between rooms, open **Games** to [change games or builds](docs/setup.md#switch-games-between-rounds). The OBS source and lobby link stay live. Both examples are included. You can add your own trusted builds at launch.
 
@@ -101,6 +101,7 @@ make browser                              # Both games, software path
 .venv/bin/python -m tools.recovery_test --hardware
 .venv/bin/python -m tools.capacity --hardware
 .venv/bin/python -m tools.access_test --hardware
+.venv/bin/python -m tools.turns_test --hardware
 .venv/bin/python -m tools.operations_test --hardware
 .venv/bin/python -m tools.results_test --hardware --kit
 .venv/bin/python -m tools.collection_test --hardware

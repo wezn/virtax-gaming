@@ -42,6 +42,7 @@ browser: game
 	$(PYTHON) -m tools.recovery_test
 	$(PYTHON) -m tools.capacity
 	$(PYTHON) -m tools.access_test
+	$(PYTHON) -m tools.turns_test
 	$(PYTHON) -m tools.operations_test
 	$(PYTHON) -m tools.delivery_test
 	$(PYTHON) -m tools.compatibility

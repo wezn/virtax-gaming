@@ -10,7 +10,12 @@ export function roomControls(room) {
     ? cmd('public', 'Open to chat', 'link', 'sub')
     : cmd('private', 'Passes only', 'lock', 'sub')
   const clock = (deadline) => `<span class="timer" data-until="${deadline}"></span>`
-  const status = (p) => (p.connected ? '' : '<span class="small">Reconnecting</span>')
+  const status = (p) =>
+    p.offered
+      ? '<span class="small">Waiting to start</span>'
+      : p.connected
+        ? ''
+        : '<span class="small">Reconnecting</span>'
   const pass = (p) => `<li><span class="mono">${e(p.id)}</span>${clock(p.expires)}
        ${cmd('revoke', 'Revoke', '', 'plain push', false, `data-id="${e(p.id)}"`)}</li>`
   const place = (p, n) => `<li><span class="mono">#${n + 1}</span><strong>${e(p.name)}</strong>${status(p)}
@@ -37,8 +42,9 @@ export function roomControls(room) {
         <p class="hint">One person per link. Valid for up to 10 minutes.</p>
         ${access.passes.length ? `<ul>${access.passes.map(pass).join('')}</ul>` : ''}
       </section>
-      ${seats.length ? `<section><strong>Playing · ${seats.length}</strong><ul>${seats.map(seat).join('')}</ul></section>` : ''}
+      ${seats.length ? `<section><strong>${room.ready_seconds ? 'Seats in use' : 'Playing'} · ${seats.length}</strong><ul>${seats.map(seat).join('')}</ul></section>` : ''}
       <section><strong>In line · ${waiting.length} of ${room.queue_limit}</strong>
+        ${room.ready_seconds && room.queue_limit ? `<p class="hint">Queued players have up to ${room.ready_seconds} seconds to start when a seat opens. The turn clock starts when they accept.</p>` : ''}
         ${waiting.length ? `<ul>${waiting.map(place).join('')}</ul>` : `<p class="hint">${room.queue_limit ? 'No one is waiting.' : 'Queue disabled for this studio.'}</p>`}
       </section>
     </div>`,

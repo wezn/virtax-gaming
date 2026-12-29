@@ -204,7 +204,7 @@ def claim_port(number):
 
 
 async def service(args, saved=None):
-    limits = Limits(args.seats, args.queue, args.turn_seconds, args.max_per_ip)
+    limits = Limits(args.seats, args.queue, args.turn_seconds, args.max_per_ip, args.ready_seconds)
     # Reuse a small number of image buffers across rounds. On a many-core GPU
     # host the default pool can retain a large allocation arena per thread.
     asyncio.get_running_loop().set_default_executor(
@@ -656,6 +656,7 @@ def main():
                 queue=12,
                 turn_seconds=480,
                 max_per_ip=0,
+                ready_seconds=0,
             )
         if name in ("run", "preview"):
             sub.add_argument(
@@ -684,6 +685,12 @@ def main():
             sub.add_argument("--seats", type=int, default=3, help="Warm game copies (1-8)")
             sub.add_argument("--queue", type=int, default=12, help="Waiting places (0-64)")
             sub.add_argument("--turn-seconds", type=int, default=480, help="Player turn length (60-1800)")
+            sub.add_argument(
+                "--ready-seconds",
+                type=int,
+                default=0,
+                help="Seconds for a queued viewer to start a turn (10-120, default 0 starts automatically)",
+            )
             sub.add_argument(
                 "--max-per-ip",
                 type=int,

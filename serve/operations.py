@@ -20,7 +20,7 @@ ACTION_NAMES = frozenset(
     "dash pulse retry report move jump share end reset take back present control test dismiss keep "
     "access card extend release recover remove-waiter leave lobby open-save close-save verify-save classify "
     "forget-save save-results collect-results forget-results use-save use-view undo-source switch-game "
-    "run-tests stop-tests auto-results".split()
+    "run-tests stop-tests auto-results start-turn".split()
 )
 
 
@@ -57,6 +57,12 @@ class Operations:
         )
         self.joins = Counter(
             "ptm_admissions", "Seat and queue admission requests.", ["result"], registry=self.registry
+        )
+        self.offers = Counter(
+            "ptm_turn_offers",
+            "Resolved turn offers for queued viewers.",
+            ["result"],
+            registry=self.registry,
         )
         self.requests = Counter(
             "ptm_http_requests",
@@ -95,6 +101,7 @@ class Operations:
             "waiting": "Waiting players.",
             "returns": "Submitted games still in this room.",
             "receipts": "Finished players viewing a read-only result after seat release.",
+            "awaiting_start": "Occupied seats reserved for a viewer to start their turn.",
             "pending_returns": "Player captures awaiting confirmation.",
             "auto_results": "Automatic private results collection enabled for the room.",
             "results_save_failed": "Automatic or final save awaiting retry.",
@@ -225,6 +232,9 @@ class Operations:
             "joins_paused": bool(r and r.access.paused),
             "seats": s.limits.seats,
             "playing": sum(seat.player is not None for seat in r.seats) if r else 0,
+            "awaiting_start": sum(bool(seat.player and seat.player.offer_until) for seat in r.seats)
+            if r
+            else 0,
             "offline": sum(seat.op == "offline" for seat in r.seats) if r else 0,
             "waiting": len(r.waiting) if r else 0,
             "returns": len(r.reports) if r else 0,
