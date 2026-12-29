@@ -96,9 +96,58 @@ async def exercise(engine, out):
                 ensure(response.status == status, f"{path} failed with status {response.status}")
                 return await response.json()
 
+        async def spectators():
+            await studio.command(studio.secret, {"op": "lobby", "action": "open"})
+            await studio.command(
+                studio.secret,
+                {
+                    "op": "lobby",
+                    "action": "list",
+                    "lobby": studio.lobby.id,
+                    "room": room.access.id,
+                    "invite": room.invite,
+                },
+            )
+            headers = {"Authorization": "Bearer " + studio.lobby.token}
+            listing = room.access.listing
+
+            async def read(poster):
+                path = "/api/lobby" + ("/poster/" + listing.id if poster else "")
+                async with client.get(public + path, headers=headers) as response:
+                    if response.status == 429:
+                        ensure(int(response.headers["Retry-After"]) > 0, "Missing lobby retry delay")
+                        await response.read()
+                        return True
+                    ensure(response.status == 200, "Unexpected lobby response")
+                    if poster:
+                        ensure(await response.read() == room.point.first.jpeg, "Incorrect lobby poster")
+                    else:
+                        view = await response.json()
+                        ensure(view["room"]["id"] == listing.id, "Incorrect listing")
+                        ensure(listing.token not in json.dumps(view), "Lobby leaked the entry key")
+                    return False
+
+            start = time.monotonic()
+            polls = posters = 0
+            for _ in range(10):
+                sample = await asyncio.gather(*(read(i >= 60) for i in range(72)))
+                polls += sum(sample[:60])
+                posters += sum(sample[60:])
+            ensure(polls and posters and not room.players, "Could not reproduce a spectator rush")
+            results["lobby"] = {
+                "polls": 600,
+                "posters": 120,
+                "limited_polls": polls,
+                "limited_posters": posters,
+                "elapsed_ms": milliseconds(start),
+            }
+            print(f"Lobby delayed {polls} polls and {posters} previews. No games reserved.", flush=True)
+
         async def arrive():
             start = time.monotonic()
-            token = (await call("join", room.invite, {}))["ticket"]
+            selection = {"id": room.access.listing.id}
+            entry = await call("lobby/enter", studio.lobby.token, selection)
+            token = (await call("join", entry["entry"], {}))["ticket"]
             ws = await stack.enter_async_context(client.ws_connect(public + "/api/live", heartbeat=18))
             await ws.send_str(token)
             state = await ws.receive_json(timeout=10)
@@ -158,11 +207,14 @@ async def exercise(engine, out):
         async with asyncio.TaskGroup() as group:
             monitor = group.create_task(watch())
             try:
+                await spectators()
                 clients = await asyncio.gather(*(arrive() for _ in range(total)))
                 readers = [group.create_task(drain(ws)) for ws in clients]
                 ensure(set(seats) == set(range(1, limits.seats + 1)), "Seat missing")
                 ensure(set(queue) == set(range(1, limits.queue + 1)), "Queue position missing")
                 await call("join", room.invite, {}, 429)
+                await call("lobby/enter", studio.lobby.token, {"id": room.access.listing.id}, 429)
+                results["lobby"]["admitted"] = len(clients)
                 results.update(
                     active=len(seats), waiting=len(queue), join_ms=sorted(joined), excess_status=429
                 )

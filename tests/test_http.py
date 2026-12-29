@@ -275,6 +275,47 @@ async def test_stream_counts_are_private_and_disconnects_are_removed(studio, roo
         assert "ptm_stream_views 0.0" in studio.ops.prometheus().decode()
 
 
+async def test_lobby_spectators_cannot_exhaust_entry_or_game_requests(studio, room):
+    await studio.command(studio.secret, {"op": "lobby", "action": "open"})
+    await studio.command(
+        studio.secret,
+        {
+            "op": "lobby",
+            "action": "list",
+            "lobby": studio.lobby.id,
+            "room": room.access.id,
+            "invite": room.invite,
+        },
+    )
+    gate = Gateway(studio, origins=set(), viewer_only=True)
+    for window in gate.lobby_limits.values():
+        window.count = 1
+        window.seconds = 60
+    async with TestClient(TestServer(gate.app)) as viewer:
+        gate.origins.add(str(viewer.make_url("/")).rstrip("/"))
+        key = studio.lobby.token
+        page = auth(key)
+        url = "/api/lobby"
+        listing = room.access.listing
+        for path in (url, url + "/poster/" + listing.id):
+            assert (await viewer.get(path, headers=auth(new_key()))).status == 410
+            assert (await viewer.get(path, headers=page)).status == 200
+            response = await viewer.get(path, headers=page)
+            assert response.status == 429 and int(response.headers["Retry-After"]) > 0
+        select = {"id": listing.id}
+        entry = await viewer.post(url + "/enter", headers=page, json=select)
+        assert entry.status == 200 and not room.players
+        blocked = await viewer.post(url + "/enter", headers=page, json=select)
+        assert blocked.status == 429 and int(blocked.headers["Retry-After"]) > 0
+        guest = await join(viewer, (await entry.json())["entry"])
+        assert await join(viewer, listing.token, resume=guest["ticket"]) == guest
+        metrics = studio.ops.prometheus().decode()
+        for kind in ("poll", "poster", "enter"):
+            for result in ("allowed", "limited"):
+                assert f'ptm_lobby_requests_total{{kind="{kind}",result="{result}"}} 1.0' in metrics
+        assert all(value not in metrics for value in (key, listing.id, listing.token, guest["ticket"]))
+
+
 async def test_lobby_is_opt_in_and_authority_is_separate(studio, room):
     async with client(studio) as audience, client(studio, private=True) as local:
         creator = auth(studio.secret)

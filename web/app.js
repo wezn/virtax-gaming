@@ -589,6 +589,7 @@ async function api(path, token, data) {
     if (!response.ok || !result) {
       const error = Error(result?.error || 'The studio is unavailable. Try again shortly.')
       error.status = response.status
+      error.retryAfter = response.headers.get('Retry-After')
       throw error
     }
     return result

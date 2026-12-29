@@ -62,6 +62,12 @@ class Operations:
         self.joins = Counter(
             "ptm_admissions", "Seat and queue admission requests.", ["result"], registry=self.registry
         )
+        self.lobby_requests = Counter(
+            "ptm_lobby_requests",
+            "Valid lobby link requests by operation and rate limit decision.",
+            ["kind", "result"],
+            registry=self.registry,
+        )
         self.offers = Counter(
             "ptm_turn_offers",
             "Resolved turn offers for queued viewers.",

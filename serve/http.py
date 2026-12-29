@@ -83,8 +83,12 @@ class Gateway:
         self.arrivals = Window(max(50, population * 2), 10)
         self.viewer_checks = Window(3, 30)
         self.checking_viewer = False
-        self.lobby_views = Window(500, 2)
-        self.lobby_frames = Window(100, 2)
+        # Passive spectators must not consume a player's chance to enter.
+        self.lobby_limits = {
+            "poll": Window(500, 2),
+            "poster": Window(100, 2),
+            "enter": Window(max(100, population * 2), 2),
+        }
         self.app = web.Application(
             middlewares=[self.guard],
             client_max_size=4096,
@@ -257,21 +261,29 @@ class Gateway:
             player.claimed = True
         return player
 
-    async def lobby(self, req):
+    def lobby_request(self, req, kind):
+        if self.ops.draining:
+            raise Refused("The studio is shutting down.", 503)
         room = lobby.current(self.studio, bearer(req))
-        self.lobby_views.check()
+        try:
+            self.lobby_limits[kind].check()
+        except Refused:
+            self.ops.lobby_requests.labels(kind, "limited").inc()
+            raise
+        self.ops.lobby_requests.labels(kind, "allowed").inc()
+        return room
+
+    async def lobby(self, req):
+        room = self.lobby_request(req, "poll")
         return web.json_response(lobby.view(room) | {"server_time": round(time.time() * 1000)})
 
     async def poster(self, req):
-        room = lobby.current(self.studio, bearer(req))
-        room = lobby.listing(room, req.match_info["id"])
-        self.lobby_frames.check()
+        room = lobby.listing(self.lobby_request(req, "poster"), req.match_info["id"])
         return web.Response(body=room.point.first.jpeg, content_type="image/jpeg")
 
     async def enter(self, req):
         data = await payload(req)
-        room = lobby.current(self.studio, bearer(req))
-        self.lobby_views.check()
+        room = self.lobby_request(req, "enter")
         return web.json_response(lobby.enter(room, data.get("id")))
 
     async def join(self, req):

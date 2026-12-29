@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -183,6 +184,29 @@ def check(out, hardware=False):
         wide = tab(lobby, 1440)
         expect(wide.locator(".lobbyPoster img")).to_have_js_property("naturalWidth", 640)
         show(wide, "desktop")
+
+        def busy(route):
+            route.fulfill(status=429, headers={"Retry-After": "3"}, json={"error": "Busy, try again."})
+
+        # A spectator burst must leave the last picture in place, pause
+        # admission until fresh counts arrive, and never join on a retry.
+        wide.route("**/api/lobby", busy, times=1)
+        started = time.monotonic()
+        wide.evaluate("dispatchEvent(new Event('online'))")
+        button = wide.locator("#enterRound")
+        expect(button).to_have_text("Waiting for an update")
+        expect(button).to_be_disabled()
+        expect(wide.locator(".lobbyPoster img")).to_be_visible()
+        wide.evaluate("dispatchEvent(new Event('online'))")
+        expect(button).to_be_enabled(timeout=10000)
+        ensure(time.monotonic() - started >= 3, "Retried a lobby poll too early")
+        wide.route("**/api/lobby/enter", busy, times=1)
+        started = time.monotonic()
+        button.click()
+        expect(button).to_have_text("Busy, try again.")
+        wide.evaluate("dispatchEvent(new Event('online'))")
+        expect(button).to_be_enabled(timeout=10000)
+        ensure(time.monotonic() - started >= 3, "Retried a lobby entry too early")
         ensure(status()["room"]["joined"] == 0, "Lobby reserved a game")
         viewer_tab.locator("#enterRound").click()
         viewer_tab.wait_for_selector('[data-button="1"]:enabled')
@@ -202,7 +226,9 @@ def check(out, hardware=False):
         expect(panel.locator("[data-link]")).to_have_count(1)
         click(panel, "close")
         ensure(not status()["lobby"]["listed"], "Published without creator action")
+        viewer_tab.route("**/api/lobby/poster/*", busy)
         cli("list-room")
+        expect(viewer_tab.locator(".lobbyPlaceholder")).to_have_text("Preview unavailable", timeout=12000)
         expect(viewer_tab.locator("#enterRound")).to_be_enabled(timeout=12000)
         viewer_tab.locator("#enterRound").click()
         viewer_tab.wait_for_selector('[data-button="1"]:enabled')
@@ -221,6 +247,8 @@ def check(out, hardware=False):
             "rounds": 2,
             "visitors": 2,
             "automatic_admissions": 0,
+            "retry_after_observed": True,
+            "joined_without_preview": True,
             "resume_after_hide": True,
             "revoked": True,
         },

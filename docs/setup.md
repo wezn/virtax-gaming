@@ -137,6 +137,8 @@ Add `--constrained` to exercise a viewer reconnecting after the test drops the c
 
 Choose **Lobby** in the studio toolbar, then **Create lobby link**. Give this link to chat or attach it to your existing `!play` command. Use an HTTPS viewer origin for remote players. Link previews and spectators on the lobby page occupy no game slots. The page checks for updates every few seconds while visible. It displays a waiting message until you list a round.
 
+If many people arrive together, a preview may load later. Viewers can still join when the play button is active. If seat counts are out of date, the page waits for fresh availability before enabling the button again. It never enters a round automatically.
+
 1. Share a playable moment. In **Link options → Stream lobby** or the toolbar’s **Lobby** menu, choose **List this round**. Every new room starts hidden. Pass-only rooms cannot be listed.
 2. Visitors see the game title, challenge, original starting image, available seats, queue count and time left. They choose **Play this moment** or **Join the queue**. Admission limits still apply. Their game can appear on stream.
 3. **Pause joins** keeps the listing in place and blocks entry. **Hide round** retires the lobby’s entry to this round. It preserves direct play links, single-use passes and current tickets. **Reset links** or changing the room’s privacy also hides the round. A hidden listing may remain visible until the next refresh. The server checks the selected round again at entry.

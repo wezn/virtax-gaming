@@ -75,6 +75,7 @@ function waiting() {
 function round(room) {
   return `<section class="lobbyRound">
     <div class="lobbyPoster">
+      <span class="lobbyPlaceholder">Loading preview…</span>
       <img alt="Starting position for ${e(room.title)}" hidden>
       <span class="lobbyTick">START / TICK ${room.tick}</span>
     </div>
@@ -98,7 +99,10 @@ export function watchLobby(main, key, api, syncClock) {
   const headers = { Authorization: 'Bearer ' + key }
   let timer,
     picture,
+    fetchingPoster,
     selected,
+    nextCheck = 0,
+    nextPoster = 0,
     loading = false,
     entering = false,
     closed = false
@@ -106,6 +110,22 @@ export function watchLobby(main, key, api, syncClock) {
   function clearPoster() {
     if (picture) URL.revokeObjectURL(picture)
     picture = null
+    nextPoster = 0
+    fetchingPoster = null
+  }
+
+  function closeLobby() {
+    closed = true
+    clearTimeout(timer)
+    clearPoster()
+    tab.removeItem('ptm.lobby')
+    main.innerHTML = blank('Lobby closed', 'The creator can share a fresh lobby link for another stream.')
+  }
+
+  function retryTime(error, fallback) {
+    const seconds = Number(error.retryAfter)
+    const delay = seconds > 0 ? Math.min(seconds, 60) * 1000 : fallback
+    return Date.now() + delay + Math.random() * 1500
   }
 
   function show(room) {
@@ -141,8 +161,9 @@ export function watchLobby(main, key, api, syncClock) {
   }
 
   async function join() {
-    if (!selected || entering || closed) return
+    if (!selected || entering || closed || Date.now() < nextCheck) return
     const id = selected
+    clearTimeout(timer)
     entering = true
     const btn = main.querySelector('#enterRound')
     btn.disabled = true
@@ -154,49 +175,88 @@ export function watchLobby(main, key, api, syncClock) {
       location.assign('/play#' + entry)
     } catch (error) {
       entering = false
+      if (error.status === 410) return closeLobby()
       btn.textContent = error.message
-      schedule(1200)
+      nextCheck = retryTime(error, 1200)
+      schedule(0)
     }
   }
 
   function schedule(delay) {
     clearTimeout(timer)
-    if (!closed && !document.hidden) timer = setTimeout(refresh, delay)
+    if (!closed && !entering && !document.hidden)
+      timer = setTimeout(refresh, Math.max(delay, nextCheck - Date.now()))
   }
 
   async function read(path) {
     const response = await fetch(path, { headers, redirect: 'error', signal: AbortSignal.timeout(8000) })
-    if (response.status === 410) {
-      closed = true
-      clearPoster()
-      tab.removeItem('ptm.lobby')
-      main.innerHTML = blank('Lobby closed', 'The creator can share a fresh lobby link for another stream.')
+    if (!response.ok) {
+      const error = Error()
+      error.status = response.status
+      error.retryAfter = response.headers.get('Retry-After')
+      throw error
     }
-    if (!response.ok) throw Error()
     return response
+  }
+
+  // A picture is optional. It must never hold up availability checks or
+  // replace a newer round if this response arrives after the next poll.
+  async function preview(id) {
+    if (picture || fetchingPoster || Date.now() < nextPoster) return
+    const image = main.querySelector('.lobbyPoster img')
+    const label = main.querySelector('.lobbyPlaceholder')
+    fetchingPoster = image
+    try {
+      const response = await read('/api/lobby/poster/' + id)
+      const blob = await response.blob()
+      if (fetchingPoster !== image) return
+      picture = URL.createObjectURL(blob)
+      image.src = picture
+      await image.decode()
+      if (fetchingPoster !== image) return
+      image.hidden = false
+      label.hidden = true
+    } catch (error) {
+      if (fetchingPoster !== image || entering) return
+      if (error.status === 410) return closeLobby()
+      if (error.status === 409) return show(null)
+      clearPoster()
+      image.removeAttribute('src')
+      label.textContent = 'Preview unavailable'
+      nextPoster = retryTime(error, 2500)
+    } finally {
+      if (fetchingPoster === image) fetchingPoster = null
+    }
   }
 
   async function refresh() {
     if (closed || entering || loading || document.hidden) return
+    if (Date.now() < nextCheck) return schedule(0)
     loading = true
     try {
       const { room, server_time } = await (await read('/api/lobby')).json()
-      if (entering) return
+      if (entering || closed || Date.now() < nextCheck) return
       show(room)
       syncClock(server_time)
-      if (room && !picture) {
-        const response = await read('/api/lobby/poster/' + room.id)
-        const image = main.querySelector('.lobbyPoster img')
-        picture = URL.createObjectURL(await response.blob())
-        image.src = picture
-        image.hidden = false
+      if (room) preview(room.id)
+    } catch (error) {
+      if (closed || entering || Date.now() < nextCheck) return
+      if (error.status === 410) return closeLobby()
+      nextCheck = retryTime(error, 3000)
+      if (error.status === 429 && selected) {
+        main.querySelector('.lobbyCounts').textContent = 'Checking availability…'
+        const button = main.querySelector('#enterRound')
+        button.disabled = true
+        button.textContent = 'Waiting for an update'
+        return
       }
-    } catch {
-      if (!closed) {
-        clearPoster()
-        selected = undefined
-        main.innerHTML = blank('Checking the lobby', 'Waiting for the studio to reconnect.', true)
-      }
+      clearPoster()
+      selected = undefined
+      const message =
+        error.status === 429
+          ? 'Busy right now. Checking again shortly.'
+          : 'Waiting for the studio to reconnect.'
+      main.innerHTML = blank('Checking the lobby', message, true)
     } finally {
       loading = false
       schedule(3000 + Math.random() * 1500)
