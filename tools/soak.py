@@ -19,7 +19,53 @@ from tools.prove import ensure, save
 from tools.walkthrough import studio
 
 
-async def exercise(cli, viewer, out, rounds, hardware, *, stream=False):
+class Broadcast:
+    """A continuous read-only browser source across grid, takeover and idle views."""
+
+    def __init__(self, initial):
+        self.begin = initial["source"]["sha"]
+        self.modes = asyncio.Queue(maxsize=8)
+        self.frames = self.updates = self.returns = 0
+
+    async def watch(self, ws):
+        mode = None
+        async for msg in ws:
+            ensure(msg.type == aiohttp.WSMsgType.TEXT, "Missing broadcast state")
+            data = msg.json()
+            ensure(
+                data["role"] == "wall"
+                and "wall_key" not in data
+                and "lobby" not in data
+                and "reports" not in msg.data
+                and "Turn " not in msg.data,
+                "Private player data reached the broadcast",
+            )
+            packets = {}
+            for channel in data["updates"]:
+                raw = await ws.receive_bytes(timeout=10)
+                ensure(raw[0] == channel and raw[1:3] == b"\xff\xd8", "Wrong monitor on stream")
+                packets[channel] = raw[1:]
+                self.frames += 1
+            self.updates += 1
+            if data.get("review"):
+                next_mode = "run"
+                ensure(data["review"]["mode"] == "run", "Unexpected stream view")
+                if mode != next_mode:
+                    ensure(packets[4] == packets[8], "Takeover did not match the submitted monitor")
+                    self.returns += 1
+            else:
+                ensure(data["source"]["sha"] == self.begin, "Changed broadcast source")
+                next_mode = data["room"]["prompt"] if data["room"] else "idle"
+            if mode != next_mode:
+                self.modes.put_nowait(next_mode)
+                mode = next_mode
+        raise RuntimeError("The persistent broadcast disconnected")
+
+    async def wait(self, mode):
+        ensure(await asyncio.wait_for(self.modes.get(), 15) == mode, "Broadcast missed a transition")
+
+
+async def exercise(cli, viewer, out, rounds, hardware, *, stream=False, think_seconds=0):
     start = time.monotonic()
     url = urlsplit(await asyncio.to_thread(cli, "link"))
     host = url.fragment
@@ -70,6 +116,15 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False):
         await act(host, "lobby", action="open")
         lobby = (await call(host))["lobby"]
         result["engine"] = initial["engine"]
+        if stream:
+            readers = await stack.enter_async_context(asyncio.TaskGroup())
+            wall = await stack.enter_async_context(client.ws_connect(private + "wall", heartbeat=18))
+            await wall.send_str(initial["wall_key"])
+            broadcast = Broadcast(initial)
+            watch_wall = readers.create_task(broadcast.watch(wall))
+            stack.callback(watch_wall.cancel)
+            await broadcast.wait("idle")
+            result["think_seconds"] = think_seconds
 
         async def join(entry):
             return (await call(entry, "join", {}))["ticket"]
@@ -96,7 +151,7 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False):
         async def dash(token, power):
             # Deliver an identical concurrent request twice and check the turn advanced once.
             key = secrets.token_hex(16)
-            payload = {"op": "dash", "power": power}
+            payload = {"op": "dash", "power": power, "version": 0}
             await asyncio.gather(*(call(token, "action", payload, key=key) for _ in range(2)))
             state = (await call(token))["room"]
             ensure(
@@ -126,6 +181,7 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False):
             room = (await call(host))["room"]
             ensure(room["start"]["sha"] == begin and room["joined"] == 0, "Source changed")
             if stream:
+                await broadcast.wait(f"Check round {cycle}")
                 ensure(not room["collection"]["enabled"], "Previous room leaked a retention preference")
                 await act(host, "auto-results", room=room["access"]["id"], enabled=True, revision=0)
             ensure(not (await call(lobby["key"], "lobby"))["room"], "Unlisted game leaked")
@@ -154,6 +210,15 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False):
                     (live if state["seat"] else queued).append(ticket)
                     tasks.append(readers.create_task(watch(ws)))
                 ensure(len(live) == len(queued) == 3, "Admission split changed")
+                if think_seconds:
+                    # Keep all six player sockets idle across heartbeats, like
+                    # viewers watching the streamer explain the challenge.
+                    await asyncio.sleep(think_seconds)
+                    status = await call(host, "ops")
+                    ensure(
+                        status["sockets"] == 7 and status["waiting"] == status["playing"] == 3,
+                        "Lost an idle player or broadcast socket",
+                    )
                 await act(host, "access", action="rotate", room=room["access"]["id"])
                 await call(entry, "join", {}, expected=410)
                 for token in participants:
@@ -199,6 +264,8 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False):
                 )
                 count = 3
                 if stream:
+                    await act(host, "present", id=report["id"], view="run")
+                    await broadcast.wait("run")
                     # Alternate a full inbox with a partial final batch. Review
                     # stays open through the last captures and must not be cleared.
                     count = 6 if cycle % 2 else 5
@@ -214,6 +281,8 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False):
                         "Collection interrupted an open review",
                     )
                 await act(host, "back")
+                if stream:
+                    await broadcast.wait(f"Check round {cycle}")
                 if count == 6:
                     async with asyncio.timeout(30):
                         while True:
@@ -224,6 +293,7 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False):
                     ensure(not current["room"]["reports"], "Automatic collection left live returns")
                 await act(host, "end")
                 if stream:
+                    await broadcast.wait("idle")
                     await verify_batch(cycle, count)
                 reports += count
                 async with asyncio.timeout(15):
@@ -232,7 +302,7 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False):
             async with asyncio.timeout(10):
                 while True:
                     health = await call(host, "ops")
-                    if not health["sockets"]:
+                    if health["sockets"] == int(stream):
                         break
                     await asyncio.sleep(0.05)
             ensure(
@@ -273,6 +343,7 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False):
             elapsed_ms=milliseconds(start),
         )
         if stream:
+            ensure(broadcast.returns == rounds and not watch_wall.done(), "Interrupted broadcast")
             combined = await call(host, "results/" + ",".join(sorted(collected)))
             ensure(
                 combined["tests"] == 6
@@ -286,6 +357,9 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False):
                 distinct_tests=combined["tests"],
                 full_batches=(rounds + 1) // 2,
                 final_batches=rounds // 2,
+                broadcast_updates=broadcast.updates,
+                broadcast_frames=broadcast.frames,
+                matched_broadcasts=broadcast.returns,
             )
         await act(host, "lobby", action="close", lobby=lobby["id"])
         await call(lobby["key"], "lobby", expected=410)
@@ -308,14 +382,22 @@ async def remaining(prefix):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rounds", type=int, default=6)
+    parser.add_argument(
+        "--think-seconds",
+        type=int,
+        default=0,
+        help="Idle time for six live sockets in each stream round (0-180)",
+    )
     parser.add_argument("--hardware", action="store_true")
     parser.add_argument(
         "--stream", action="store_true", help="Also exercise timed queue offers and opt-in batch collection"
     )
     parser.add_argument("--out", type=Path, default=ROOT / ".build/soak")
     args = parser.parse_args()
-    if not 1 <= args.rounds <= 32:
-        parser.error("Choose 1-32 rounds")
+    if not 1 <= args.rounds <= 64:
+        parser.error("Choose 1-64 rounds")
+    if not 0 <= args.think_seconds <= 180 or (args.think_seconds and not args.stream):
+        parser.error("Use --stream with a think time between 0 and 180 seconds")
     args.out.mkdir(parents=True, exist_ok=True)
     options = ("--seats", "3", "--queue", "3") + (("--recover",) if args.hardware else ())
     if args.stream:
@@ -325,7 +407,15 @@ def main():
         args.out / "studio.log", not args.hardware, fast=True, options=options, state_dir=state
     ) as (cli, viewer):
         result, prefix = asyncio.run(
-            exercise(cli, viewer, args.out, args.rounds, args.hardware, stream=args.stream)
+            exercise(
+                cli,
+                viewer,
+                args.out,
+                args.rounds,
+                args.hardware,
+                stream=args.stream,
+                think_seconds=args.think_seconds,
+            )
         )
     if args.hardware:
         result["remaining"] = asyncio.run(remaining(prefix))
