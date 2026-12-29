@@ -278,9 +278,19 @@ export function creator(s, prompt, power, compare) {
 }
 
 function reviewTitle(s, report) {
+  const live = !!s.presenting
+  const present = cmd(
+    'present',
+    live ? 'Back to grid' : 'Show on stream',
+    'screen',
+    live ? 'onAir' : 'sub',
+    !live && s.busy,
+    `aria-pressed="${live}" title="${live ? 'OBS is showing this review. Return to the player grid.' : 'Send the game and comparisons to OBS. The note stays private.'}"`,
+  )
   const right = s.archived
     ? cmd('take', 'Reset takeover', 'reset', 'sub', s.busy, `data-id="${report.id}"`)
-    : (s.hardware
+    : present +
+      (s.hardware
         ? report.kept
           ? cmd('saved-link', 'Saved locally', 'check', 'plain', s.busy)
           : cmd(
@@ -290,8 +300,13 @@ function reviewTitle(s, report) {
               'sub',
               s.busy,
             )
-        : '') + cmd('back', 'Back to studio', 'back', 'sub', s.busy)
-  return title(report.author + '’s run', label(s.archived ? 'Saved review' : 'Takeover', 'on'), right)
+        : '') +
+      cmd('back', 'Back to studio', 'back', 'sub', s.busy)
+  return title(
+    report.author + '’s run',
+    label(s.archived ? 'Saved review' : live ? '<i></i> On stream' : 'Takeover', 'on'),
+    right,
+  )
 }
 function reviewMoves(s, compare) {
   const report = s.room.reports.find((x) => x.id === s.focus)
@@ -535,10 +550,86 @@ export function details(s) {
   return dialogHTML(
     'Session details',
     `<dl class="facts">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${e(v)}</dd></div>`).join('')}</dl>
-  <p>${s.hardware ? 'Each restore checks the process, simulation tick, tide checksum and every monitor pixel before admitting a player.' : 'Software preview reconstructs each start by replaying inputs in an independent native process. No VM is captured.'}</p>`,
+  <p>${s.hardware ? 'Each restore checks the process, simulation tick, game fingerprint and every monitor pixel before admitting a player.' : 'Software preview reconstructs each start by replaying inputs in an independent native process. No VM is captured.'}</p>`,
   )
 }
+
+function onStream(s) {
+  const { mode, author, moves, power, left, right, start, playing } = s.review
+  const run = mode === 'run'
+  const tide = mode === 'tide'
+  const kit = !!s.game
+  const heading = run
+    ? 'Developer takeover'
+    : kit
+      ? 'Route replay'
+      : tide
+        ? 'Does the tide matter?'
+        : 'Did the fix work?'
+  const action = kit ? moveCount(moves) : `${power}% power`
+  const source = run || kit ? e(author) + '’s return' : tide ? 'Restored tide' : 'Original gate'
+  const target = run ? 'Live game' : kit ? 'Replayed route' : tide ? 'Empty tide' : 'Patched gate'
+  const monitor = (data, name) => {
+    const waiting = !data.outcome && !data.tested
+    const status = waiting
+      ? data.testing
+        ? 'Replaying…'
+        : 'Restoring…'
+      : data.outcome === 'escaped'
+        ? 'Bypass'
+        : data.outcome === 'blocked'
+          ? 'Blocked'
+          : data.outcome === 'won'
+            ? 'Won'
+            : data.outcome === 'over'
+              ? 'Run over'
+              : data.passed
+                ? 'Matched'
+                : 'Score ' + data.score
+    const caption = run
+      ? `${kit ? 'Move' : 'Tick'} ${data.tick}`
+      : waiting
+        ? 'Shared start · ' + start
+        : kit
+          ? data.tested
+            ? moveCount(data.tested) + ' replayed'
+            : 'Move ' + data.tick
+          : tide
+            ? `Wind ${data.wind} · Tick ${data.tick}`
+            : `${data.blocked} of ${data.tested} powers blocked`
+    return `<section><div class="matchLabel"><strong>${name}</strong><span class="tag ${status === 'Bypass' ? 'warm' : waiting ? '' : 'on'}">${status}</span></div>
+      <div class="tile"><img data-frame="${data.channel}" alt="${name}" width="640" height="360"></div>
+      <div class="matchCount">${caption}</div></section>`
+  }
+  const result = run
+    ? playing
+      ? 'Playing from the returned game'
+      : 'The original return stays intact'
+    : !right.tested
+      ? 'Replaying from the shared moment…'
+      : kit
+        ? 'The score, board and pixels match'
+        : tide
+          ? left.outcome === right.outcome
+            ? 'The outcome stayed the same'
+            : 'Clearing the tide changed the outcome'
+          : right.passed && right.blocked === right.tested
+            ? left.passed
+              ? 'Both runs held the gate'
+              : 'The patch stopped the bypass'
+            : 'The patch failed the gate check'
+  return `<div class="multiview comparison" data-mode="${mode}">
+    <header><div class="brand"><img src="/icon.svg" alt="">Play This Moment</div>
+      <span class="mission">${e(s.game?.title || 'Neon Quay')}</span>
+      <span class="tag on"><i></i>${e(s.engine)}</span></header>
+    <div class="matchTitle"><h1>${heading}</h1><div>${e(author)} · ${action} · Shared tick ${start}</div></div>
+    <div class="tiles">${monitor(left, source) + monitor(right, target)}</div>
+    <div class="matchResult">${i(run ? 'fork' : tide ? 'water' : 'compare')}${result}</div>
+  </div>`
+}
+
 export function wall(s) {
+  if (s.review) return onStream(s)
   const r = s.room
   const tile = (n, name, g, op) => {
     const waiting = !name

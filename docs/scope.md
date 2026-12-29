@@ -7,7 +7,7 @@ A game developer is livestreaming an unreleased build. Someone in chat says the 
 | Person | What they do | How to tell it worked |
 | --- | --- | --- |
 | Creator | Start a trusted native game in a dedicated ARM64 guest. Move to an interesting turn, edit the challenge and share it. | All three seats match the source’s process, simulation, GPU fingerprint and first monitor image. The creator can keep playing. |
-| Stream operator | Add the read-only view to OBS. Paste one player URL in chat. | The stream shows the source and viewers’ games without controls, login links or private notes. |
+| Stream operator | Add the read-only view to OBS. Paste one player URL in chat. Show a return or fix on the same source when ready. | The stream switches between the four monitors and a side-by-side comparison. Controls, login links and private notes stay in the studio. |
 | Player | Join from a desktop or phone browser, make a move, retry or reload. | The server sends actual monitor frames. Retry restores the shared point. A reload can reclaim the same seat. Other players continue independently. |
 | Fourth player | Wait for a seat. | A departing player’s used copy is replaced. The next person starts at the creator’s original turn. |
 | Bug finder | Send the running game back with an optional note. | The studio receives that player’s capture and inputs. The creator can continue the actual returned state after the player leaves. |

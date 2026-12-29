@@ -270,3 +270,45 @@ async def test_closing_room_waits_for_inflight_report(studio, room, monkeypatch)
     assert studio.room is None
     assert studio.engine.points == {studio.begin.name}
     assert set(studio.engine.machines) == {studio.source.name}
+
+
+async def test_creator_can_stop_presenting_during_verification(studio, room, monkeypatch):
+    p = player(room)
+    await studio.command(p.ticket, {"op": "dash", "power": 85})
+    await studio.command(p.ticket, {"op": "report"})
+    await studio.command(studio.secret, {"op": "take", "id": p.reported})
+    show = {"op": "present", "id": p.reported, "view": "run"}
+    for bad_view in ("files", [], 1, None):
+        with reject(400):
+            await studio.command(studio.secret, show | {"view": bad_view})
+    for change in ({"id": "stale"}, {"view": "patch"}, {"view": "tide"}):
+        with reject(409):
+            await studio.command(studio.secret, show | change)
+    await studio.command(studio.secret, show)
+    entered, resume = asyncio.Event(), asyncio.Event()
+    restore = studio.engine.restore
+
+    async def delayed(point):
+        entered.set()
+        await resume.wait()
+        return await restore(point)
+
+    monkeypatch.setattr(studio.engine, "restore", delayed)
+    task = asyncio.create_task(studio.command(studio.secret, {"op": "test", "id": p.reported}))
+    try:
+        await asyncio.wait_for(entered.wait(), 3)
+        view, frames = studio.wall()
+        assert view["review"]["mode"] == "patch"
+        assert frames == {5: room.point.first, 6: room.point.first}
+        with reject(409):
+            await studio.command(studio.secret, show)
+        await studio.command(studio.secret, show | {"view": ""})
+        assert "review" not in studio.wall()[0] and not task.done()
+    finally:
+        resume.set()
+        await task
+    assert "review" not in studio.wall()[0]
+    await studio.command(studio.secret, show | {"view": "patch"})
+    assert studio.wall()[0]["review"]["right"]["passed"]
+    await studio.command(studio.secret, {"op": "end"})
+    assert not studio.presenting and set(studio.wall()[1]) == {0}

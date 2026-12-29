@@ -10,7 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from serve.game import ROOT
 from tools.prove import ensure, save
-from tools.walkthrough import CLI, Pictures, action, click, studio
+from tools.walkthrough import CLI, Pictures, action, check_stream, click, studio
 
 GAME = ROOT / ".build/startrail"
 
@@ -51,6 +51,10 @@ def exercise(out, *, preview=False, pics_class=Pictures, archive=False):
             report["start"] = initial["room"]["start"]
             report["renderer"] = initial["source"]["renderer"]
             ensure(initial["hardware"] != preview, "Wrong execution backend")
+            wall = browser.new_page(viewport={"width": 1920, "height": 1080})
+            wall.on("pageerror", lambda e: errors.append(e.name))
+            wall.goto(cli("wall"))
+            expect(wall.locator(".tiles .tile")).to_have_count(4)
             for seat in initial["room"]["seats"]:
                 ensure(
                     seat["game"]["field"] == report["start"]["field"]
@@ -72,7 +76,8 @@ def exercise(out, *, preview=False, pics_class=Pictures, archive=False):
             ensure(len({x["game"]["field"] for x in seats}) == 3, "Player routes were not independent")
             ensure(data["source"]["field"] == report["start"]["field"], "Source board changed")
             click(player, "report-note")
-            player.fill("#message", "I can reach the center. Can you finish my route?")
+            note = "I can reach the center. Can you finish my route?"
+            player.fill("#message", note)
             action(player, "report")
             admin.wait_for_selector('[data-do="take"]:enabled')
             action(admin, "take")
@@ -88,15 +93,21 @@ def exercise(out, *, preview=False, pics_class=Pictures, archive=False):
                 "Takeover drift",
             )
             pics.still(admin, "handback")
+            expect(wall.locator(".tiles .tile")).to_have_count(4)
+            action(admin, "present")
+            check_stream(wall, "run", "original return stays intact", note)
             with pics.clip(admin, "takeover"):
                 action(admin, "move", key="ArrowRight")
                 expect(admin.locator(".padInfo")).to_contain_text("Move 6")
+            expect(wall.locator(".matchCount")).to_have_text(["Move 5", "Move 6"])
+            pics.still(wall, "on-stream")
             report["advanced"] = status()["inspection"]["field"]
             ensure(report["advanced"] != r["handoff"]["field"], "Unable to continue")
             with pics.clip(admin, "follow"):
                 action(admin, "test")
                 admin.wait_for_selector(".verdict.pass")
             pics.still(admin, "replayed")
+            check_stream(wall, "patch", "score, board and pixels match", note)
             result = status()["room"]["reports"][0]["results"]["original"]
             ensure(result["frame"] == r["handoff"]["sha"], "Replayed route differs")
             report["replay"] = result
@@ -117,6 +128,8 @@ def exercise(out, *, preview=False, pics_class=Pictures, archive=False):
                 report["archive_bytes"] = status()["room"]["reports"][0]["kept"]
                 ensure(report["archive_bytes"] > 0, "Missing save")
             action(admin, "back")
+            expect(wall.locator(".tiles .tile")).to_have_count(4)
+            report["broadcast_verified"] = ["grid", "takeover", "route_replay", "back_to_grid"]
             click(admin, "end-confirm")
             action(admin, "end")
             expect(phone.locator(".blank")).to_contain_text("Session closed")
@@ -148,6 +161,7 @@ def reopen(key, out, pics, report):
                 "Saved return drift",
             )
             ensure(state["source"]["sha"] == report["start"]["sha"], "Saved start drift")
+            expect(admin.locator("[data-do=present]")).to_have_count(0)
             pics.still(admin, "reopened")
             action(admin, "move", key="ArrowRight")
             ensure(

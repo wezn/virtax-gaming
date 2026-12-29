@@ -63,13 +63,23 @@ async def test_sdk_return_and_replay(kit):
     trace = cases.trace(room.point, report.point)
     assert len(trace["steps"]) == 4 and trace["steps"][0] == {"at": 1, "button": 4}
     await kit.command(kit.secret, {"op": "take", "id": p.reported})
+    show = {"op": "present", "id": p.reported, "view": "run"}
+    await kit.command(kit.secret, show)
     await kit.command(kit.secret, {"op": "move", "button": 3})
     advanced = kit.inspection.frame.sha
     assert advanced != report.point.first.sha != kit.source.frame.sha
+    assert kit.wall()[1] == {8: report.point.first, 4: kit.inspection.frame}
     await kit.command(kit.secret, {"op": "test", "id": p.reported})
     assert report.results["original"]["passed"]
     assert report.screens["original"].sha == report.point.first.sha
     assert kit.inspection.frame.sha == advanced
+    state, frames = kit.wall()
+    assert state["review"]["moves"] == 4 and state["review"]["right"]["passed"]
+    assert frames == {8: report.point.first, 5: report.screens["original"]}
+    with pytest.raises(Refused):
+        await kit.command(kit.secret, show | {"view": "tide"})
+    await kit.command(kit.secret, {"op": "take", "id": p.reported})
+    assert "review" not in kit.wall()[0]
     with pytest.raises(Refused):
         await kit.command(kit.secret, {"op": "control", "id": p.reported})
 

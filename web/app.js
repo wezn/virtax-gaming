@@ -92,6 +92,7 @@ function render(s) {
   if (s.focus !== before?.focus) compare = 'run'
   if (s.busy === 'test') compare = 'patch'
   if (s.busy === 'control') compare = 'tide'
+  if (s.presenting) compare = s.presenting
   // Image updates never replace the range control as someone is dragging.
   const next =
     JSON.stringify(s, (k, v) =>
@@ -134,7 +135,13 @@ function render(s) {
       if (replacement) elem.replaceWith(replacement)
     }
   } else main.replaceChildren(content.content)
-  for (const [n, url] of channels) paint(n, url)
+  for (const [n, url] of channels) {
+    // When OBS cuts to a new scene, don't flash a previous return while waiting for the new JPEG.
+    if (broadcast && !main.querySelector(`img[data-frame="${n}"]`)) {
+      URL.revokeObjectURL(url)
+      channels.delete(n)
+    } else paint(n, url)
+  }
   if (focus) main.querySelector(focus)?.focus({ preventScroll: true })
   clocks()
   if (playing && before?.room && !before.room.seat && s.room?.seat)
@@ -304,7 +311,7 @@ async function act(op, button) {
         'Stream view',
         `<p>Use this read-only view in a browser window or an OBS Browser Source at 1920 × 1080. During a playtest it shows your source and each player’s copy.</p>
        ${maskedLink('Private OBS link', url)}
-       <p class="hint">Keep this link private. The stream view hides invite links, controls and player notes.</p>`,
+       <p class="hint">Keep this link private. Select Show on stream in a returned run to show the takeover and comparisons. Player notes, controls and links stay private.</p>`,
         `<a href="${e(url)}" class="btn primary" target="_blank" rel="noopener noreferrer">${i('external', 16)}Open stream view</a>`,
       ),
     )
@@ -316,6 +323,13 @@ async function act(op, button) {
     return toast('Fullscreen is unavailable on this device.')
   }
   if (op === 'edit') return editor(true)
+  if (op === 'present' || (op === 'show' && state.presenting)) {
+    if (retry) return
+    const report = state.room.reports.find((r) => r.id === state.focus)
+    const mode = report.results.diverged || !report.results.original ? 'run' : compare
+    const view = op === 'show' ? button.dataset.view : state.presenting ? '' : mode
+    return api('/api/action', ticket, { op: 'present', id: state.focus, view })
+  }
   if (op === 'show') {
     compare = button.dataset.view
     return render(state)

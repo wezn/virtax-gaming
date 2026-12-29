@@ -85,6 +85,15 @@ ssh -N -L 127.0.0.1:7850:127.0.0.1:7850 your-worker
 
 Get the studio URL with `./ptm link` on the worker. For OBS, use **Stream view** in the studio or run `./ptm wall`. Add that private URL as an OBS Browser Source at 1920 × 1080. Before sharing, it shows the source. With an active room it shows a four-way grid. The view has a distinct read-only credential and omits player notes and links. Keep the studio, OBS and worker URLs out of chat.
 
+### Show a bug and its fix on stream
+
+1. Open a returned run in the studio. OBS stays on the grid of four monitors while you read the note.
+2. Select **Show on stream**. The left image freezes the player’s return. The right image follows your next move. The same OBS source now follows the review tabs and replay buttons.
+3. In Neon Quay, choose **Test patch** for the original and patched gates, then **Replay without tide** to compare the restored and cleared water. In Startrail, use **Replay moves** to compare the returned board with the replay.
+4. Select **Back to grid** at any time, including during a replay. **Back to studio** also restores the grid. Each return starts private. Reopened local archives have no presentation control.
+
+Use the OBS view for your recording. Capturing the studio window itself would expose notes and private controls.
+
 ## 4. Invite remote viewers
 
 Both listeners bind to 127.0.0.1. A default link works on the same computer. For a remote audience, use a dedicated HTTPS origin with a reverse proxy on the worker and forward **only the viewer port**.

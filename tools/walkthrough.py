@@ -109,6 +109,23 @@ def action(page, op, *, key=None):
     ensure(response.value.ok, f"{op} failed ({response.value.status})")
 
 
+def check_stream(wall, mode, message, note):
+    """The OBS browser must follow the requested view without exposing the operator's UI."""
+    expect(wall.locator(".comparison")).to_have_attribute("data-mode", mode)
+    expect(wall.locator(".matchResult")).to_contain_text(message)
+    expect(wall.locator(".comparison img[data-frame]")).to_have_count(2)
+    expect(wall.locator("button:visible,textarea:visible,a:visible,input:visible")).to_have_count(0)
+    body = wall.locator("body").inner_text()
+    ensure(all(v not in body for v in (note, "undefined", "null", "/play#", "/studio#")), "Bad stream text")
+    ensure(
+        wall.evaluate("""() => [...document.querySelectorAll('.comparison *')].every(n => {
+              const b = n.getBoundingClientRect()
+              return b.left >= -1 && b.top >= -1 && b.right <= innerWidth + 1 && b.bottom <= innerHeight + 1
+        })"""),
+        "Broadcast is clipped",
+    )
+
+
 def observe(page):
     # Measure navigation to the first decoded, drawable game frame with active controls.
     return page.evaluate("""async () => {
@@ -282,20 +299,29 @@ def run_browser(browser, cli, viewer, pics, report):
     report["handoff"] = handoff
     report["takeover_ms"] = returned["inspection"]["ready_ms"]
     pics.still(admin, "returned")
+    expect(wall.locator(".tiles .tile")).to_have_count(4)
+    action(admin, "present")
+    check_stream(wall, "run", "original return stays intact", note)
     with pics.clip(admin, "jump"):
         action(admin, "jump")
-    ensure(status()["inspection"]["tick"] > handoff["tick"], "Returned game did not continue")
+    continued = status()["inspection"]["tick"]
+    ensure(continued > handoff["tick"], "Returned game did not continue")
+    expect(wall.locator(".matchCount")).to_have_text([f"Tick {handoff['tick']}", f"Tick {continued}"])
     with pics.clip(admin, "comparison"):
         action(admin, "test")
         admin.wait_for_selector(".verdict.pass")
     pics.still(admin, "patch")
     expect(admin.locator(".testView")).to_contain_text("19 of 19")
+    check_stream(wall, "patch", "patch stopped the bypass", note)
+    pics.still(wall, "on-stream")
     with pics.clip(admin, "clear"):
         action(admin, "control")
         expect(admin.locator(".verdict")).to_contain_text("changed the outcome")
     pics.still(admin, "tide")
+    check_stream(wall, "tide", "Clearing the tide changed the outcome", note)
     report["regression"] = status()["room"]["reports"][0]["results"]
     admin.locator('[data-view="patch"]').click()
+    check_stream(wall, "patch", "patch stopped the bypass", note)
     with admin.expect_download() as download:
         click(admin, "export")
     path = pics.out / "download.json"
@@ -304,7 +330,14 @@ def run_browser(browser, cli, viewer, pics, report):
     ensure(case["pixels"] == {"start": before["sha"], "observed": handoff["sha"]}, "Wrong export")
     admin.locator('[data-view="run"]').click()
     admin.wait_for_selector("[data-do=jump]:enabled")
+    check_stream(wall, "run", "original return stays intact", note)
+    action(admin, "present")
+    expect(wall.locator(".tiles .tile")).to_have_count(4)
+    action(admin, "present")
+    check_stream(wall, "run", "original return stays intact", note)
     action(admin, "back")
+    expect(wall.locator(".tiles .tile")).to_have_count(4)
+    report["broadcast_verified"] = ["grid", "takeover", "patch", "tide", "back_to_grid"]
     admin.wait_for_selector('[data-do="end-confirm"]:enabled')
     action(third, "leave")
     standby.wait_for_selector("#power:enabled")

@@ -380,6 +380,7 @@ class Studio:
         self.begin: Point | None = None
         self.inspection: Game | None = None
         self.focus = ""
+        self.presenting = ""
         self.busy = ""
         self.events: set[asyncio.Event] = set()
         self.started = time.time()
@@ -444,6 +445,61 @@ class Studio:
             raise Refused("Report not found.", 404)
         return self.room.reports[report_id]
 
+    def present(self, report_id, view):
+        """Only an explicitly selected, currently open return can replace the OBS grid."""
+        if not self.inspection or self.focus != report_id or self.archived:
+            raise Refused("Open a live return before showing it on stream.")
+        report = self.find(report_id)
+        if view not in ("", "run", "patch", "tide"):
+            raise Refused("Unknown stream view.", 400)
+        if view in ("patch", "tide"):
+            result = "cleared" if view == "tide" else "original" if self.bundle else "patched"
+            if result not in report.screens or report.results.get("diverged"):
+                raise Refused("Finish this comparison before showing it on stream.")
+        self.presenting = view
+        self.notify()
+
+    def review_wall(self):
+        # Build a separate, small payload. A report includes a private note, local
+        # archive identifiers and worker state that must never reach a browser source.
+        report = self.find(self.focus)
+        start = self.room.point
+        run = report.point
+        mode = self.presenting
+        view = {
+            "mode": mode,
+            "author": report.author,
+            "start": start.state["tick"],
+            "power": run.state.get("power"),
+            "moves": len(report.route),
+        }
+        frames = {}
+
+        def panel(channel, state, frame):
+            frames[channel] = frame
+            keys = ("tick", "wind", "score", "outcome", "tested", "blocked", "passed", "testing")
+            return {"channel": channel} | {k: state[k] for k in keys if k in state}
+
+        def trial(channel, name):
+            # Keep the audience on the known shared frame while the VM boots.
+            result = report.results.get(name, {})
+            return panel(channel, result, report.screens.get(name, start.first))
+
+        if mode == "run" or self.bundle:
+            view["left"] = panel(8, run.state, run.first)
+        else:
+            view["left"] = trial(5, "original")
+        if mode == "run":
+            view["right"] = panel(4, self.inspection.state, self.inspection.frame)
+            view["playing"] = self.inspection.busy
+        elif self.bundle:
+            view["right"] = trial(5, "original")
+        elif mode == "tide":
+            view["right"] = trial(7, "cleared")
+        else:
+            view["right"] = trial(6, "patched")
+        return view, frames
+
     def wall(self):
         """The local OBS source gets no host authority, player tickets or free-form notes."""
         data = {
@@ -459,6 +515,10 @@ class Studio:
         frames = {0: self.source.frame} if self.source else {}
         r = self.room
         if r and not r.closed and not r.preparing:
+            if self.presenting and self.inspection:
+                data["review"], frames = self.review_wall()
+                del data["source"]
+                return data, frames
             data["room"] = {
                 "tick": r.point.state["tick"],
                 "field": r.point.state["field"],
@@ -498,6 +558,7 @@ class Studio:
             data.update(
                 busy=self.busy,
                 focus=self.focus,
+                presenting=self.presenting,
                 capacity=SLOTS,
                 inspection=None,
                 source=None,
@@ -531,6 +592,9 @@ class Studio:
         return data, frames
 
     async def leave_review(self):
+        if self.presenting:
+            self.presenting = ""
+            self.notify()
         if self.inspection:
             await self.inspection.close()
         self.inspection = None
@@ -572,9 +636,14 @@ class Studio:
         if clear:
             if not report.results.get("original", {}).get("tested") or "diverged" in report.results:
                 raise Refused("Reproduce this run first.")
+            report.results.pop("cleared", None)
+            report.screens.pop("cleared", None)
         else:
             report.results.clear()
             report.screens.clear()
+        if self.presenting:
+            self.presenting = "tide" if clear else "patch"
+            self.notify()
 
         def update(key, replica, result):
             report.screens[key] = replica.frame
@@ -589,6 +658,8 @@ class Studio:
             else:
                 await cases.compare(self.engine, self.room.point, report.point, update)
         except Exception:
+            if self.presenting:
+                self.presenting = "run"
             if clear:
                 report.results.pop("cleared", None)
                 report.screens.pop("cleared", None)
@@ -603,6 +674,10 @@ class Studio:
         op = body["op"]
         if p:
             await self.room.action(p, op, body)
+            return
+        if op == "present" and body.get("view") == "":
+            # An operator can cut back to the grid even during a slow replay.
+            self.present(body.get("id"), "")
             return
         if self.stage != "ready" or self.busy:
             raise Refused("The studio is busy.")
@@ -647,6 +722,8 @@ class Studio:
                     await self.source.act(op, body["power"])
             elif op == "take":
                 await self.review(self.find(body.get("id")))
+            elif op == "present":
+                self.present(body.get("id"), body.get("view"))
             elif op == "dismiss":
                 report = self.find(body.get("id"))
                 if self.focus:

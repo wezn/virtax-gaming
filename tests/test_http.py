@@ -35,7 +35,7 @@ async def initial(ws, token):
     async with asyncio.timeout(3):
         state = await ws.receive_json()
         frames = {}
-        expected = 4 if state["role"] in ("creator", "wall") else 1
+        expected = 2 if state.get("review") else 4 if state["role"] in ("creator", "wall") else 1
         for _ in range(expected):
             img = await ws.receive_bytes()
             assert img[1:3] == b"\xff\xd8"
@@ -147,3 +147,59 @@ async def test_expected_origins_and_reconnect_burst(studio, room):
         resp = await web.post("/api/join", headers=auth(room.invite), json={})
         assert resp.status == 429
         assert len(room.players) == 1
+
+
+async def test_return_is_opt_in_and_broadcast_only_gets_selected_screens(studio, room):
+    p, bystander = (room.admit(room.invite, None) for _ in range(2))
+    note = "This private report must never appear on stream."
+    await studio.command(p.ticket, {"op": "dash", "power": 85})
+    await studio.command(p.ticket, {"op": "report", "note": note})
+    report = room.reports[p.reported]
+    present = {"op": "present", "id": report.id, "view": "run"}
+    hidden = (
+        studio.secret,
+        studio.wall_key,
+        p.ticket,
+        bystander.ticket,
+        room.invite,
+        note,
+        report.id,
+        report.point.name,
+        room.point.name,
+        studio.source.name,
+    )
+    async with client(studio, private=True) as private, client(studio) as public:
+
+        async def on_air(mode, expected):
+            async with private.ws_connect("/api/wall") as wall:
+                state, frames = await initial(wall, studio.wall_key)
+                assert "source" not in state and state["room"] is None
+                assert state["review"]["mode"] == mode
+                assert not any(item in json.dumps(state) for item in hidden)
+                assert frames == {k: v.jpeg for k, v in expected.items()}
+
+        async def change(token, status):
+            response = await private.post("/api/action", headers=auth(token), json=present)
+            assert response.status == status
+
+        await change(studio.secret, 409)
+        await studio.command(studio.secret, {"op": "take", "id": report.id})
+        await change(studio.wall_key, 401)
+        await change(bystander.ticket, 400)
+        assert (await public.post("/api/action", headers=auth(studio.secret), json=present)).status == 403
+        assert "review" not in studio.wall()[0]
+        await change(studio.secret, 200)
+        await on_air("run", {8: report.point.first, 4: studio.inspection.frame})
+        await studio.command(studio.secret, {"op": "jump"})
+        assert report.point.first != studio.inspection.frame
+        await on_air("run", {8: report.point.first, 4: studio.inspection.frame})
+        await studio.command(studio.secret, {"op": "test", "id": report.id})
+        await on_air("patch", {5: report.screens["original"], 6: report.screens["patched"]})
+        await studio.command(studio.secret, {"op": "control", "id": report.id})
+        await on_air("tide", {5: report.screens["original"], 7: report.screens["cleared"]})
+        state, frames = studio.view(bystander)
+        assert "review" not in state and "presenting" not in state
+        assert frames == {0: room.point.first}
+        await studio.command(studio.secret, {"op": "back"})
+        assert not studio.presenting and set(studio.wall()[1]) == {0, 1, 2, 3}
+        await change(studio.secret, 409)
