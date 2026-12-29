@@ -63,15 +63,21 @@ def return_and_restore(opener, cli, path, port, viewer, invitation):
     before = path / "before.zip"
     after = path / "after.zip"
     run(cli, "export-results", record, before)
-    meta = json.loads(run(cli, "backup", backup))
+    meta = json.loads(run(cli, "backup", backup, "--results-only"))
     ensure(
         meta["result_sets"] == 1 and meta == json.loads(run(cli, "verify-backup", backup)),
         "Installed backup verification failed",
     )
+    pin = [backup, "--sha256", meta["metadata_sha256"]]
+    listing = json.loads(run(cli, "verify-backup", *pin, "--list"))["inventory"]
+    ensure(listing["result_sets"][0]["id"] == record, "Backup listing is incomplete")
     run(cli, "forget-results", record)
-    plan = json.loads(run(cli, "restore", backup, "--dry-run"))
+    plan = json.loads(run(cli, "restore", *pin, "--result", record, "--dry-run"))
     ensure(plan["new_result_sets"] == 1 and not run(cli, "results"), "Restore dry run changed state")
-    ensure(json.loads(run(cli, "restore", backup)) == plan | {"dry_run": False}, "Restore failed")
+    ensure(
+        json.loads(run(cli, "restore", *pin, "--result", record)) == plan | {"dry_run": False},
+        "Restore failed",
+    )
     run(cli, "export-results", record, after)
     ensure(before.read_bytes() == after.read_bytes(), "Restored fixture changed")
     return report, record

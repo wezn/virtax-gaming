@@ -201,3 +201,83 @@ def test_results_only_and_empty_backups(original, switch, tmp_path):
     with pytest.raises(ValueError, match="No saved"):
         backup.create(tmp_path / "empty")
     assert not (tmp_path / "empty").exists()
+
+
+def test_small_backups_skip_vm_storage_and_still_check_private_records(original, switch, tmp_path):
+    src, run, key, dest = original
+    with storage.locked_dir(src / "library"), storage.locked_dir(src / "library" / run):
+        report = backup.create(dest, results_only=True)
+    assert report["runs"] == 0 and report["result_sets"] == 1
+    assert not list((dest / "library").iterdir())
+    assert report["bytes"] == (dest / "results" / (key + ".json")).stat().st_size
+    with storage.locked_dir(src / "results"), pytest.raises(storage.InUse):
+        backup.create(tmp_path / "locked", results_only=True)
+    results.forget(key, key)
+    with pytest.raises(ValueError, match="No saved results"):
+        backup.create(tmp_path / "empty", results_only=True)
+    assert library.Archive.read(run).verify()
+    other = switch(tmp_path / "fresh")
+    plan = backup.restore(dest, dry_run=True, digest=report["metadata_sha256"])
+    assert not other.exists() and plan["new_bytes"] == report["bytes"]
+    assert backup.restore(dest) == plan | {"dry_run": False}
+    assert results.read(key)["data"]["reports"][0]["note"] == "Preserve the note"
+    assert not (other / "library").exists()
+
+
+def test_exact_selection_verifies_all_sources_but_touches_only_chosen_stores(original, switch, tmp_path):
+    _, run, key, dest = original
+    library.classify(run, "fixed", "private label")
+    report = backup.create(dest)
+    digest = report["metadata_sha256"]
+    items = backup.inventory(dest, backup.verified(dest, digest=digest))
+    assert items["runs"][0]["id"] == run and items["runs"][0]["kind"] == "run"
+    assert items["result_sets"][0]["id"] == key and items["result_sets"][0]["reports"] == 1
+    assert not items["checks"]
+    assert all(
+        value not in json.dumps(items)
+        for value in ("Preserve the note", "private label", "author", "prompt", "note")
+    )
+    fresh = switch(tmp_path / "fresh")
+    for invalid in (
+        {"run_ids": [run, key]},
+        {"result_ids": [key[:8]]},
+        {"check_ids": [key]},
+        {"run_ids": ["../" + run]},
+        {"result_ids": [key], "results_only": True},
+        {"digest": "0" * 64},
+    ):
+        with pytest.raises(ValueError):
+            backup.restore(dest, **invalid)
+        assert not fresh.exists()
+    plan = backup.restore(dest, result_ids=[key, key], dry_run=True)
+    assert plan["selected_runs"] == plan["new_runs"] == plan["selected_checks"] == 0
+    assert plan["selected_result_sets"] == plan["new_result_sets"] == 1
+    assert plan["selected_bytes"] == plan["new_bytes"] < report["bytes"]
+    assert not fresh.exists()
+    assert backup.restore(dest, digest=digest, results_only=True) == plan | {"dry_run": False}
+    assert not (fresh / "library").exists()
+    with storage.locked_dir(fresh / "results"):
+        restored = backup.restore(dest, run_ids=[run])
+    assert restored["new_runs"] == 1 and restored["selected_result_sets"] == 0
+    assert library.Archive.read(run).verify()
+    library.classify(run, "open", "different label")
+    with storage.locked_dir(fresh / "library"):
+        assert backup.restore(dest, result_ids=[key])["new_bytes"] == 0
+    assert library.Archive.read(run).meta["label"] == "different label"
+    results.forget(key, key)
+    (dest / "library" / run / "start.vxpt").write_bytes(b"damaged unselected archive")
+    with pytest.raises(ValueError):
+        backup.restore(dest, result_ids=[key])
+    assert not results.path_for(key).exists()
+
+
+def test_results_only_never_falls_back_to_restoring_games(original, switch, tmp_path):
+    _, run, key, dest = original
+    results.forget(key, key)
+    assert backup.create(dest)["runs"] == 1
+    fresh = switch(tmp_path / "fresh")
+    with pytest.raises(ValueError, match="No saved results"):
+        backup.restore(dest, results_only=True)
+    assert not fresh.exists()
+    assert backup.restore(dest, run_ids=[run])["new_runs"] == 1
+    assert not (fresh / "results").exists()

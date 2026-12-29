@@ -108,6 +108,28 @@ def exercise(browser, out, hardware):
     result = command(source, "results").split()[0]
     check = command(source, "history").split()[0]
     command(source, "export-check", check, "before.xml")
+    small = private / "feedback"
+    cases = private / "report-only"
+    lightweight = json.loads(command(source, "backup", small.name, "--results-only"))
+    ensure(lightweight["runs"] == 0 and not list((small / "library").iterdir()), "VM in results backup")
+    ensure(lightweight["checks"] == lightweight["result_sets"] == 1, "Results backup incomplete")
+    pinned = (small.name, "--sha256", lightweight["metadata_sha256"])
+    listed = command(cases, "verify-backup", *pinned, "--list")
+    index = json.loads(listed)["inventory"]
+    ensure(
+        not cases.exists()
+        and index["checks"][0]["result_ids"] == [result]
+        and index["result_sets"][0]["id"] == result
+        and "Preserve this exact board." not in listed,
+        "Unsafe or incomplete backup index",
+    )
+    command(cases, "restore", *pinned, "--check", check)
+    ensure(not command(cases, "results") and not (cases / "library").exists(), "Copied unrelated data")
+    command(cases, "export-check", check, "selected.xml")
+    ensure((private / "before.xml").read_bytes() == (private / "selected.xml").read_bytes(), "Wrong test")
+    command(cases, "restore", *pinned, "--result", result)
+    ensure(result in command(cases, "results"), "Failed to add the selected batch")
+    report.update(results_only_bytes=lightweight["bytes"], selected_report=True, selected_batch=True)
     start = time.monotonic()
     data = json.loads(command(source, "backup", backup.name))
     ensure(
@@ -119,6 +141,12 @@ def exercise(browser, out, hardware):
     # Make the original directory unavailable, including all old credentials and leases.
     source.rename(private / "unavailable")
     ensure(json.loads(command(fresh, "verify-backup", backup.name)) == data, "Different manifest")
+    remaining = json.loads(command(cases, "restore", backup.name, "--results-only", "--dry-run"))
+    ensure(remaining["new_bytes"] == remaining["selected_runs"] == 0, "Selected an unrelated game")
+    if hardware:
+        match = json.loads(command(cases, "restore", backup.name, "--run", key, "--dry-run"))
+        ensure(match["new_runs"] == 1 and match["selected_result_sets"] == 0, "Wrong game selected")
+        report["selected_run_bytes"] = match["new_bytes"]
     plan = json.loads(command(fresh, "restore", backup.name, "--dry-run"))
     ensure(not fresh.exists() and plan["new_bytes"] == data["bytes"], "Dry-run wrote files or skipped data")
     start = time.monotonic()

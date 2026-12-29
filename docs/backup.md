@@ -30,6 +30,8 @@ SNAPSHOT="/mnt/private/ptm-$(date -u +%Y%m%dT%H%M%SZ)"
 
 The commands print JSON counts, total payload bytes and a metadata digest. Keep the digest with the independent copy. Verify it again after copying. Preserve ownership and private modes when transferring files. An empty library with no saved results returns an error so a misconfigured state path cannot silently produce an empty backup.
 
+For a quick copy of private results and test history after a stream, use `./ptm backup "$SNAPSHOT" --results-only` with a fresh destination. It skips the VM library and its locks. This saves player notes, test inputs and reports. It cannot restore a running game. Keep a separate full backup for named starts and playable returns.
+
 A backup holds read locks during copying. Avoid saving, editing or deleting items during that window. Active gameplay can continue. The command checks space, streams and hashes each file, rereads the staged copy, then renames the directory into place. If a lock is busy or a check fails, fix the issue and retry. The studio never rotates or deletes old backups. A forced power loss can leave an incomplete hidden `.ptm-backup-*` directory beside the chosen destination. Use only a completed directory with a valid manifest.
 
 ## Recover
@@ -45,6 +47,22 @@ Stop studios using the destination first. Run under the account that will own th
 ```
 
 The output gives `new_runs`, `new_result_sets`, `new_checks` and `new_bytes`. The counts `runs` and `new_runs` cover all library items. The counts `saved_starts` and `new_starts` show how many of those are single starting positions. The counts `checks` and `new_checks` cover test reports. Use a release with test history support to restore backups containing a `checks` directory. Older backups without one remain readable.
+
+### Recover one item
+
+Use `verify-backup --list` to see exact IDs, dates and the batches referenced by each test report. The listing omits aliases, labels, prompts and notes. Supply the original `metadata_sha256` value from your independent record as `DIGEST` to check that you have the intended snapshot.
+
+```sh
+./ptm verify-backup "$SNAPSHOT" --sha256 "$DIGEST" --list
+./ptm restore "$SNAPSHOT" --sha256 "$DIGEST" --check "$CHECK_ID" --dry-run
+./ptm restore "$SNAPSHOT" --sha256 "$DIGEST" --check "$CHECK_ID"
+```
+
+- `--check ID` restores only the test report. To recover the inputs and private notes too, add `--result ID` for each listed batch you want. A batch may have been deleted before the backup.
+- `--run ID` restores a kept game or a named start. Repeat or combine the three ID options to choose multiple items.
+- `--results-only` restores all batches and test history. Use it alone, without ID options.
+
+Every restore verifies the entire source backup, including unselected items. Only selected stores on the destination are locked. Check the `selected_*` counts for the selection and the `new_*` counts for how much will be added after skipping identical files. Unknown IDs, digest mismatches and damaged backup contents stop the restore before any destination files are written.
 
 Existing byte-identical items are skipped. If any matching ID has different content, including a changed label, the command stops before publishing new items. Recover into a fresh state directory to keep both versions. The tool never replaces a conflicting saved game. Each library item is verified in staging and published as a unit. Each result and each test report is written atomically. If a crash occurs between publications, rerun the same restore to add just the missing items. Incomplete VM staging directories can be removed by `ptm clean` after checking [worker recovery](setup.md#protect-a-room-during-an-interruption).
 

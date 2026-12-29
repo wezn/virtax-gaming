@@ -109,10 +109,10 @@ def record_types():
     )
 
 
-def scan(home, *, dest=None):
+def scan(home, *, dest=None, include_library=True):
     """Measure every file, checking the original per-save checksums as well."""
     live = dest is not None
-    runs = names(home / "library", library.KEY, live=live)
+    runs = names(home / "library", library.KEY, live=live) if include_library else []
     records = []
     for kind, folder, read_file, _ in record_types():
         source = folder if live else home / kind
@@ -123,6 +123,8 @@ def scan(home, *, dest=None):
             raise ValueError(f"Invalid number of saved {kind} in backup")
         records.extend((kind, source / name, read_file) for name in files)
     if not runs and not records:
+        if not include_library:
+            raise ValueError("No saved results or test reports to back up")
         raise ValueError("No saved games or results to back up")
     if dest:
         # Avoid starting a multi-GiB copy that cannot fit. Recheck as it streams.
@@ -176,10 +178,15 @@ def space(folder, size):
 
 
 @contextlib.contextmanager
-def lock_state(*, write=False):
+def lock_state(*, write=False, include_library=True, include_results=True):
     # Lock all visible pairs too. Relabel and delete hold the individual directory lock.
     with contextlib.ExitStack() as stack:
-        for path in (LOCAL, library.LIBRARY, results.FOLDER):
+        paths = [LOCAL]
+        if include_library:
+            paths.append(library.LIBRARY)
+        if include_results:
+            paths.append(results.FOLDER)
+        for path in paths:
             if write:
                 directory(path)
             elif not path.exists() and not path.is_symlink():
@@ -187,12 +194,13 @@ def lock_state(*, write=False):
             private(path)
             if path != LOCAL:
                 stack.enter_context(locked_dir(path, shared=not write))
-        for key in names(library.LIBRARY, library.KEY, live=True):
-            stack.enter_context(locked_dir(library.LIBRARY / key, shared=True))
+        if include_library:
+            for key in names(library.LIBRARY, library.KEY, live=True):
+                stack.enter_context(locked_dir(library.LIBRARY / key, shared=True))
         yield
 
 
-def create(path):
+def create(path, *, results_only=False):
     check_root(path)
     if path.exists():
         raise ValueError("Choose a new, unused backup directory")
@@ -200,8 +208,8 @@ def create(path):
     try:
         directory(temp / "library")
         directory(temp / "results")
-        with lock_state():
-            measured = scan(LOCAL, dest=temp)
+        with lock_state(include_library=not results_only):
+            measured = scan(LOCAL, dest=temp, include_library=not results_only)
         meta = {"format": FORMAT, "created": datetime.now(UTC).isoformat(), **measured}
         meta["metadata_sha256"] = library.fingerprint(meta)
         for sub in ("results", "library", "checks"):
@@ -220,7 +228,7 @@ def create(path):
             shutil.rmtree(temp)
 
 
-def verified(path):
+def verified(path, *, digest=None):
     check_root(path)
     private(path)
     manifest = path / MANIFEST
@@ -241,12 +249,67 @@ def verified(path):
             or datetime.fromisoformat(meta["created"]).tzinfo is None
         ):
             raise ValueError("Invalid backup manifest or metadata checksum")
+        if digest is not None and digest != meta["metadata_sha256"]:
+            raise ValueError("Backup metadata does not match the supplied SHA-256")
         actual = {"format": FORMAT, "created": meta["created"], **scan(path)}
         if library.fingerprint(actual) != meta["metadata_sha256"]:
             raise ValueError("Backup contents do not match the manifest")
     except RecursionError as exc:
         raise ValueError("Invalid backup manifest") from exc
     return meta
+
+
+def inventory(path, meta):
+    """Keep the listing useful without printing player names, notes or private labels."""
+    runs, batches, checks = [], [], []
+    for key, files in sorted(meta["library"].items()):
+        saved = library.Archive.read_directory(path / "library" / key, key)
+        runs.append(
+            {
+                "id": key,
+                "kind": "start" if saved.start_only else "run",
+                "saved": saved.meta["saved"],
+                "bytes": sum(item["size"] for item in files.values()),
+            }
+        )
+    for name in sorted(meta["results"]):
+        batch = results.read_file(path / "results" / name)
+        batches.append(
+            {"id": Path(name).stem, "saved": batch["saved"], "reports": len(batch["data"]["reports"])}
+        )
+    for name in sorted(meta.get("checks", {})):
+        report = history.read_file(path / "checks" / name)
+        checks.append(
+            {
+                "id": report["id"],
+                "started": report["started"],
+                "status": report["status"],
+                "result_ids": report["result_id"].split(","),
+            }
+        )
+    return {"runs": runs, "result_sets": batches, "checks": checks}
+
+
+def selection(meta, *, results_only, run_ids, result_ids, check_ids):
+    """Select exact IDs from a fully verified manifest. Never follow links to private notes."""
+    if results_only:
+        if run_ids or result_ids or check_ids:
+            raise ValueError("Use --results-only or select individual IDs")
+        if not meta["results"] and not meta.get("checks"):
+            raise ValueError("No saved results or test reports in this backup")
+        return {"library": {}, "results": meta["results"], "checks": meta.get("checks", {})}
+    if not (run_ids or result_ids or check_ids):
+        return meta
+    chosen = {}
+    for kind, ids in (("library", run_ids), ("results", result_ids), ("checks", check_ids)):
+        available = meta.get(kind, {})
+        chosen[kind] = {}
+        for key in ids:
+            name = key if kind == "library" else key + ".json"
+            if name not in available:
+                raise ValueError(f"Unknown {kind} ID. Use verify-backup --list for exact IDs.")
+            chosen[kind][name] = available[name]
+    return chosen
 
 
 def location(folder):
@@ -333,15 +396,28 @@ def publish(path, missing):
             atomic_bytes(target, raw)
 
 
-def restore(path, *, dry_run=False):
-    meta = verified(path)
-    with lock_state(write=not dry_run):
-        missing = plan_restore(meta)
+def restore(
+    path, *, dry_run=False, digest=None, results_only=False, run_ids=(), result_ids=(), check_ids=()
+):
+    meta = verified(path, digest=digest)
+    chosen = selection(
+        meta, results_only=results_only, run_ids=run_ids, result_ids=result_ids, check_ids=check_ids
+    )
+    with lock_state(
+        write=not dry_run,
+        include_library=bool(chosen["library"]),
+        include_results=bool(chosen["results"] or chosen.get("checks")),
+    ):
+        missing = plan_restore(chosen)
         if not dry_run:
             publish(path, missing)
         return {
             **summary(meta),
             "dry_run": dry_run,
+            "selected_runs": len(chosen["library"]),
+            "selected_result_sets": len(chosen["results"]),
+            "selected_checks": len(chosen.get("checks", {})),
+            "selected_bytes": size_of(chosen),
             "new_runs": len(missing["library"]),
             "new_starts": sum("run.vxpt" not in files for files in missing["library"].values()),
             "new_result_sets": len(missing["results"]),

@@ -213,6 +213,24 @@ async def test_private_history_rechecks_access_after_read(kit, run, monkeypatch)
         assert (await pending).status == 401
 
 
+async def test_selective_report_restore_requires_explicit_consent_for_notes(run, tmp_path, monkeypatch):
+    name = history.save(run)
+    target = tmp_path / "backup"
+    report = backup.create(target, results_only=True)
+    assert report["result_sets"] == report["checks"] == 1
+    items = backup.inventory(target, backup.verified(target))
+    assert items["checks"][0]["id"] == name
+    assert items["checks"][0]["result_ids"] == [run["result_id"]]
+    fresh = use(tmp_path / "restored", monkeypatch)
+    plan = backup.restore(target, check_ids=[name], dry_run=True)
+    assert plan["selected_checks"] == 1 and plan["selected_result_sets"] == 0 and not fresh.exists()
+    assert backup.restore(target, check_ids=[name]) == plan | {"dry_run": False}
+    assert not history.detail(name)["linked"] and not results.path_for(run["result_id"]).exists()
+    added = backup.restore(target, check_ids=[name], result_ids=[run["result_id"]])
+    assert added["new_result_sets"] == 1 and added["new_checks"] == 0
+    assert history.detail(name)["linked"] and not (fresh / "library").exists()
+
+
 @pytest.mark.parametrize("keep", [True, False])
 async def test_history_backup_restore_conflicts_and_dry_run(run, tmp_path, monkeypatch, keep):
     name = history.save(run)

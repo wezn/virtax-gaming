@@ -621,11 +621,22 @@ async def run(args):
         return starter.scaffold(args.directory, args.example, args.title)
     if args.mode in ("backup", "verify-backup", "restore"):
         if args.mode == "backup":
-            report = backup.create(args.path)
+            report = backup.create(args.path, results_only=args.results_only)
         elif args.mode == "verify-backup":
-            report = backup.summary(backup.verified(args.path))
+            meta = backup.verified(args.path, digest=args.sha256)
+            report = backup.summary(meta)
+            if args.list:
+                report["inventory"] = backup.inventory(args.path, meta)
         else:
-            report = backup.restore(args.path, dry_run=args.dry_run)
+            report = backup.restore(
+                args.path,
+                dry_run=args.dry_run,
+                digest=args.sha256,
+                results_only=args.results_only,
+                run_ids=args.run,
+                result_ids=args.result,
+                check_ids=args.check,
+            )
         print(json.dumps(report, indent=2))
         return
     directory(LOCAL)
@@ -920,7 +931,29 @@ def main():
             sub.add_argument("--ca-file", type=user_path, help="Trusted CA bundle for a private HTTPS site")
         if name in ("backup", "verify-backup", "restore"):
             sub.add_argument("path", type=user_path, help="Private backup directory")
+        if name in ("verify-backup", "restore"):
+            sub.add_argument("--sha256", help="Require the metadata_sha256 from a trusted copy")
+        if name in ("backup", "restore"):
+            sub.add_argument(
+                "--results-only",
+                action="store_true",
+                help="Include saved results and test history only, without VM snapshots",
+            )
+        if name == "verify-backup":
+            sub.add_argument("--list", action="store_true", help="List IDs and dates without player notes")
         if name == "restore":
+            for option, label in (
+                ("run", "run or named start"),
+                ("result", "batch"),
+                ("check", "test report"),
+            ):
+                sub.add_argument(
+                    "--" + option,
+                    action="append",
+                    default=[],
+                    metavar="ID",
+                    help=f"Select a specific {label}. Repeat to include more items.",
+                )
             sub.add_argument(
                 "--dry-run", action="store_true", help="Check storage and conflicts without writing"
             )

@@ -77,7 +77,7 @@ For a stream, `./ptm run --recover` protects the shared moment and submitted gam
 
 For a dedicated worker, build a release with `make package` or use `make package-offline` to include the locked Python wheels. Follow [Install and upgrade](docs/deploy.md). The installed launcher keeps a private configuration, library and recovery directory across upgrades. It includes a user service, a viewer-only Caddy configuration and a rollback command. [Operating a live playtest](docs/operations.md) covers readiness, Prometheus and recovery procedures.
 
-Use `./ptm backup DIRECTORY` to make a verified private copy of saved games, results and test history. If the worker goes offline, [recover submissions from a stopped protected room](docs/setup.md#recover-feedback-without-the-worker) before backup. [Rehearse recovery](docs/backup.md) before relying on an archive.
+Use `./ptm backup DIRECTORY` to make a verified private copy of saved games, results and test history. Add `--results-only` for a smaller copy without the VM snapshots. You can [restore one report or batch](docs/backup.md#recover-one-item) later. If the worker goes offline, [recover submissions from a stopped protected room](docs/setup.md#recover-feedback-without-the-worker) before backup. [Rehearse recovery](docs/backup.md) before relying on an archive.
 
 **Use trusted, offline games only.** The guest can submit native GPU work to the host. Leave OBS, your editor, accounts and chat outside the guest. The default installation opens no public port. The viewer accepts fixed game controls and a note. It cannot upload a program or select a worker command.
 
