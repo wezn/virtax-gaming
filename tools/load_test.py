@@ -2,21 +2,26 @@
 
 import argparse
 import asyncio
+import json
 import logging
+import secrets
+import tempfile
 import time
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import patch
 
 import aiohttp
 from aiohttp.test_utils import TestServer
 from playwright.async_api import async_playwright, expect
 
+from serve import results as saved_results
 from serve.admission import Limits
 from serve.game import milliseconds
 from serve.http import Gateway
 from serve.preview import Preview
-from serve.room import Studio
+from serve.room import MAX_REPORTS, Studio
 from serve.virtax import Virtax
 from tools.prove import ensure, save
 
@@ -35,6 +40,8 @@ async def exercise(engine, out):
             drift.append(max(0, milliseconds(t) - 100))
 
     async with AsyncExitStack() as stack:
+        local = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=out)))
+        stack.enter_context(patch.object(saved_results, "FOLDER", local / "results"))
         await stack.enter_async_context(engine)
         studio = Studio(engine, limits=limits)
         await studio.boot()
@@ -115,6 +122,39 @@ async def exercise(engine, out):
             ensure(state["game"]["power"] == power and state["attempts"] == 1, "Inputs crossed seats")
             return milliseconds(t)
 
+        async def report(token):
+            async with client.post(
+                public + "/api/action",
+                headers={"Authorization": "Bearer " + token},
+                json={"op": "report", "note": "Private test report"},
+            ) as response:
+                ensure(response.status in (200, 409), f"Submission failed with {response.status}")
+                return response.status
+
+        async def save_batch():
+            expected = list(reversed(room.reports))
+            body = {"op": "collect-results", "room": room.access.id, "reports": expected}
+            headers = {
+                "Authorization": "Bearer " + studio.secret,
+                "Idempotency-Key": secrets.token_hex(16),
+            }
+
+            async def send():
+                async with client.post(private + "/api/action", headers=headers, json=body) as response:
+                    ensure(response.status == 200, f"Collection failed with {response.status}")
+                    return await response.json()
+
+            left, right = await asyncio.gather(send(), send())
+            ensure(
+                left == right and left["cleared"] == len(expected), "Collection duplicated or incomplete"
+            )
+            record = await asyncio.to_thread(saved_results.read, left["id"])
+            rows = record["data"]["reports"]
+            ensure([r["id"] for r in reversed(rows)] == expected, "An unexpected report was saved")
+            ensure(not room.reports and not engine.retired.pending, "Incomplete checkpoint cleanup")
+            ensure("Private test report" not in json.dumps(studio.wall()[0]), "Leaked a private note")
+            return {r["fixture"]["observed"]["power"] for r in rows}
+
         async with asyncio.TaskGroup() as group:
             monitor = group.create_task(watch())
             try:
@@ -136,6 +176,32 @@ async def exercise(engine, out):
                 )
                 await wall.screenshot(path=out / "wall.png")
                 await admin.screenshot(path=out / "studio.png")
+                submitted = time.monotonic()
+                statuses = await asyncio.gather(*(report(t) for t in seats.values()))
+                refused = [t for t, code in zip(seats.values(), statuses, strict=True) if code == 409]
+                ensure(
+                    statuses.count(200) == len(room.reports) == MAX_REPORTS
+                    and len(refused) == limits.seats - MAX_REPORTS,
+                    "Report capacity changed under concurrent submission",
+                )
+                first = await save_batch()
+                ensure(
+                    all(code == 200 for code in await asyncio.gather(*(report(t) for t in refused))),
+                    "A player could not submit after the first batch",
+                )
+                second = await save_batch()
+                ensure(
+                    first.isdisjoint(second)
+                    and first | second == {50 + n * 5 for n in seats}
+                    and len(saved_results.catalogue()["sets"]) == 2,
+                    "Concurrent return lost or duplicated",
+                )
+                results.update(
+                    batch_sizes=[len(first), len(second)],
+                    retried=len(refused),
+                    capture_and_save_ms=milliseconds(submitted),
+                )
+                print("Eight reports saved in two batches. Both blocked submissions retried.", flush=True)
                 t = time.monotonic()
                 await asyncio.gather(*(call("action", token, {"op": "leave"}) for token in seats.values()))
                 results["turnover_ms"] = milliseconds(t)
