@@ -16,7 +16,8 @@ Use this after [worker setup](setup.md#2-prepare-the-real-worker). Run commands 
    With an [installed release](deploy.md), set the equivalent values in `studio.toml`, including `recover = true` and `ready_seconds = 30`. Use `./ptm start` from the installation directory or start the configured user service once.
 3. **Check the site.** In another terminal, run `./ptm health` and wait for readiness. Run `./ptm check-viewer --require-https`. For OBS on another computer, [forward the private port](setup.md#3-stream-from-a-different-computer).
 4. **Keep the links separate.** Open `./ptm link` privately. Put the URL from `./ptm wall` in an OBS Browser Source. Use only the game grid or a selected review on stream.
-5. **Rehearse from outside the network.** Run `./ptm pass` before opening a room. Use that one-use link on a phone over mobile data. Make a move, send a run and take it over in the studio. Confirm OBS shows the game and hides the note. End the private round.
+5. **Prepare your position.** On a GPU worker, use [Save a start](setup.md#save-a-start-before-the-stream) to keep a tricky position before rehearsal. Restore it between rounds with **Saved runs → Use as source**. This changes the game on OBS.
+6. **Rehearse from outside the network.** Run `./ptm pass` before opening a room. Use that one-use link on a phone over mobile data. Make a move, send a run and take it over in the studio. Confirm OBS shows the game and hides the note. End the private round.
 
 ## Go live
 

@@ -188,3 +188,11 @@ def test_stream_viewer_and_compatibility_rehearsals():
     assert len(set(web["views"])) == 32 and "test-feedback" in web["views"]
     assert {r["browser"] for r in web["browsers"]} == {"chromium", "firefox", "webkit"}
     assert all(r["axe"] and not r["violations"] and not r["errors"] for r in web["browsers"])
+
+
+def test_saved_starts_reopened_independently_of_original_library():
+    run = read("stream/starts.json")
+    assert run["hardware"] and run["clean_shutdown"] and run["original_process"]
+    assert run["starts"] == 3 and run["backup_bytes"] == 4_285_127_261
+    assert run["first"] != run["second"] == run["restored_player"]
+    assert run["independent_source"] and run["undo_verified"] and run["axe"]

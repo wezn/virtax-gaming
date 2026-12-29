@@ -370,6 +370,44 @@ async def remote(args):
             return
         async with client.get(base + "/api/state", allow_redirects=False) as r:
             state = await r.json()
+        if args.mode in ("save-start", "use-start"):
+            if not state.get("hardware") or state.get("archived") or state.get("stage") != "ready":
+                raise RuntimeError("Open the GPU studio and wait for a playable game.")
+            if args.mode == "save-start":
+                which = "shared" if args.shared else "source"
+                choices = state.get("start_options", ())
+                selected = next((x for x in choices if x["which"] == which), None)
+                if not selected:
+                    raise RuntimeError("Choose a playable source or use --shared in a live room.")
+                payload = {"op": "save-start", "label": library.start_label(args.label), **selected}
+            else:
+                if state["room"]:
+                    raise RuntimeError("End the room before changing the start.")
+                with library.open_saved(args.id) as saved:
+                    frame = saved.meta["start"]["sha"]
+                payload = {
+                    "op": "use-save",
+                    "id": args.id,
+                    "which": "start",
+                    "source": state["source"]["sha"],
+                    "version": state["source_version"],
+                    "frame": frame,
+                }
+            async with client.post(
+                base + "/api/action",
+                json=payload,
+                allow_redirects=False,
+                raise_for_status=False,
+                timeout=1500,
+            ) as response:
+                result = await response.json()
+                if response.status != 200 or not result.get("ok"):
+                    raise RuntimeError(result.get("error", "Could not use this starting position."))
+            if args.mode == "save-start":
+                print("Saved start", result["id"])
+            else:
+                print("Source and OBS now show the saved start from", args.id)
+            return 0
         if args.mode in ("auto-results", "save-end"):
             room = state.get("room")
             if not room or state.get("archived") or not (room["active"] or room["collection"]["holding"]):
@@ -447,7 +485,11 @@ async def remote(args):
             if state["stage"] != "ready":
                 raise RuntimeError("The game is still starting")
             if not state["room"]:
-                payload = {"op": "share", "private": args.mode == "pass"}
+                payload = {
+                    "op": "share",
+                    "private": args.mode == "pass",
+                    "version": state["source_version"],
+                }
                 async with client.post(base + "/api/action", json=payload, allow_redirects=False):
                     pass
             async with client.get(base + "/api/state", allow_redirects=False) as r:
@@ -539,7 +581,12 @@ async def run(args):
                 raise ValueError(
                     "This legacy save has no checksums. Reopen it to check its monitor frames."
                 )
-            print(f"{args.id}  Both VM archive checksums match.")
+            detail = (
+                "Starting position checksum matches."
+                if saved.start_only
+                else "Both VM archive checksums match."
+            )
+            print(f"{args.id}  {detail}")
     elif args.mode == "forget":
         library.forget(args.id)
     elif args.mode in ("run", "preview", "review"):
@@ -552,6 +599,10 @@ async def run(args):
         with claim_port(args.port):
             if args.mode == "review":
                 with library.open_saved(args.id) as saved:
+                    if saved.start_only:
+                        raise ValueError(
+                            "This is a saved start. Use ptm use-start ID in a matching GPU studio."
+                        )
                     await service(args, saved)
             else:
                 await service(args)
@@ -580,6 +631,8 @@ def main():
         ("preview", "Start a software replay studio"),
         ("review", "Reopen a saved start and playable return on this worker"),
         ("saved", "List private saves on disk"),
+        ("save-start", "Keep a named GPU starting position without waiting for a player"),
+        ("use-start", "Replace the source and OBS picture with a matching saved start"),
         ("backup", "Make a verified private copy of saved games and result sets"),
         ("verify-backup", "Check all files in a private backup without loading a guest"),
         ("restore", "Restore missing saves and results without overwriting existing data"),
@@ -588,8 +641,8 @@ def main():
         ("save-end", "Verify current reports in Results and close the room"),
         ("forget-results", "Permanently delete one saved result set by ID"),
         ("export-results", "Write a ZIP of distinct JSON fixtures without private notes"),
-        ("verify", "Check the integrity of both VM archives without starting a guest"),
-        ("forget", "Delete the private archive pair for one run"),
+        ("verify", "Check the integrity of a saved start or run without starting a guest"),
+        ("forget", "Delete a saved start or run from the private library"),
         ("link", "Print the private creator URL"),
         ("wall", "Print the local read-only URL for OBS"),
         ("share", "Prepare seats and print the player invitation"),
@@ -629,6 +682,8 @@ def main():
             "run",
             "preview",
             "review",
+            "save-start",
+            "use-start",
             "link",
             "wall",
             "share",
@@ -656,7 +711,20 @@ def main():
             "metrics",
         ):
             sub.add_argument("--port", type=port, default=7850)
-        if name in ("review", "forget", "verify", "discard-session", "export-results", "forget-results"):
+        if name == "save-start":
+            sub.add_argument("label", help="Private label, up to 64 printable characters")
+            sub.add_argument(
+                "--shared", action="store_true", help="Save the live room's fixed starting point"
+            )
+        if name in (
+            "review",
+            "forget",
+            "verify",
+            "use-start",
+            "discard-session",
+            "export-results",
+            "forget-results",
+        ):
             sub.add_argument("id")
         if name == "export-results":
             sub.add_argument("out", type=user_path, help="New .zip file")

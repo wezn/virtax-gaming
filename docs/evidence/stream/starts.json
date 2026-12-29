@@ -1,0 +1,20 @@
+{
+  "timestamp": "2026-12-29T05:54:08.438374+00:00",
+  "hardware": true,
+  "starts": 3,
+  "backup_bytes": 4285127261,
+  "first": "7afb06e8bc36fd90edf29a1fd8b496135b706af09fca188bad7644ca37bdaa4a",
+  "second": "74074d7eb7746cd126377cf330d45389c668e048d18d10b3917d778aaaf808ea",
+  "original_process": true,
+  "restored_player": "74074d7eb7746cd126377cf330d45389c668e048d18d10b3917d778aaaf808ea",
+  "independent_source": true,
+  "undo_verified": true,
+  "clean_shutdown": true,
+  "views": [
+    "save-start",
+    "saved-start",
+    "choose-start",
+    "start-confirm"
+  ],
+  "axe": true
+}

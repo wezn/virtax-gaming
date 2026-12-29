@@ -12,7 +12,7 @@ import {
   loading,
 } from './views.js'
 import { confirmAccess, roomControls } from './access.js'
-import { libraryList, libraryRows, savedDetail, forgetConfirm } from './library.js'
+import { libraryList, libraryRows, savedDetail, forgetConfirm, saveStartDialog } from './library.js'
 import { healthPanel } from './operations.js'
 import { chooseGame, gameDetails } from './games.js'
 import { checkProgress } from './checks.js'
@@ -532,7 +532,9 @@ function actionTimeout(op) {
   // A combined run can boot as many as 64 fresh games. The creator can
   // stop after the current test or reopen the latest report after a reload.
   if (op === 'run-tests') return 2 * 60 * 60 * 1000
-  if (['keep', 'open-save', 'verify-save', 'close-save', 'use-save', 'switch-game'].includes(op))
+  if (
+    ['keep', 'open-save', 'verify-save', 'close-save', 'use-save', 'switch-game', 'save-start'].includes(op)
+  )
     return 25 * 60 * 1000
   if (['test', 'control', 'end', 'share'].includes(op)) return 4 * 60 * 1000
   return 75000
@@ -554,7 +556,8 @@ async function api(path, token, data) {
     const response = await fetch(path, { ...opts, signal: AbortSignal.timeout(timeout) })
     if (
       response.ok &&
-      ((path.endsWith('/download') && response.headers.get('Content-Type') === 'application/zip') ||
+      ((path.endsWith('/preview') && response.headers.get('Content-Type') === 'image/jpeg') ||
+        (path.endsWith('/download') && response.headers.get('Content-Type') === 'application/zip') ||
         (path.endsWith('/junit') && response.headers.get('Content-Type') === 'application/xml'))
     )
       return response.blob()
@@ -674,28 +677,87 @@ async function manage(action, button) {
 }
 
 let library,
+  startOptions,
   search = ''
+function showLibrary() {
+  modal(libraryList(library, search, state.start_options?.length))
+}
+async function showSaved(run, message) {
+  modal(savedDetail(run, !!state.room, message))
+  const target = $('#startPicture')
+  if (!target) return
+  let url
+  try {
+    const bytes = await api('/api/library/' + run.id + '/start/preview', ticket)
+    if (!target.isConnected || !popup.open) return
+    const img = new Image()
+    img.alt = run.game + ' at tick ' + run.tick
+    url = img.src = URL.createObjectURL(bytes)
+    await img.decode()
+    if (target.isConnected && popup.open) target.replaceChildren(img)
+  } catch {
+    if (target.isConnected) target.textContent = 'Preview unavailable. Verify the saved file.'
+  } finally {
+    if (url) URL.revokeObjectURL(url)
+  }
+}
 async function savedRuns(op, id) {
   if (retry || !studio || pending) return
   if (op === 'library' || op === 'saved-list') {
     if (op === 'library') search = ''
     library = await api('/api/library', ticket)
-    return modal(libraryList(library, search))
+    return showLibrary()
+  }
+  if (op === 'new-start') {
+    startOptions = state.start_options
+    if (!startOptions?.length || state.busy) throw Error('Choose a playable position first.')
+    return modal(saveStartDialog(startOptions, state.game?.title || 'Neon Quay'))
+  }
+  if (op === 'save-start') {
+    const label = $('#startLabel').value.trim()
+    if (!label) {
+      $('#startLabel').focus()
+      throw Error('Add a private name for this start.')
+    }
+    const which = $('#startChoice')?.value || startOptions[0].which
+    const option = startOptions.find((item) => item.which === which)
+    pending = op
+    const dialog = $('#startLabel')
+    const save = popup.querySelector('[data-do="save-start"]')
+    save.disabled = dialog.disabled = true
+    if ($('#startChoice')) $('#startChoice').disabled = true
+    save.textContent = 'Saving…'
+    try {
+      const created = await api('/api/action', ticket, { op, label, ...option })
+      search = ''
+      library = await api('/api/library', ticket)
+      const item = library.runs.find((r) => r.id === created.id)
+      if (!popup.open || !dialog.isConnected || !item) return toast('Starting position saved.')
+      return showSaved(item, 'Starting position saved.')
+    } finally {
+      pending = null
+      if (dialog.isConnected) {
+        save.disabled = dialog.disabled = false
+        if ($('#startChoice')) $('#startChoice').disabled = false
+        save.textContent = 'Save start'
+      }
+    }
   }
   const run = library?.runs.find((r) => r.id === id)
   if (!run) throw Error('This saved run is no longer available.')
-  if (op === 'saved-detail') return modal(savedDetail(run, !!state.room))
+  if (op === 'saved-detail') return showSaved(run)
   if (op === 'forget-confirm') return modal(forgetConfirm(run))
   const data = { op, id }
   if (op === 'forget-save') data.confirm = id
-  if (op === 'classify') Object.assign(data, { status: $('#runStatus').value, label: $('#runLabel').value })
+  if (op === 'classify')
+    Object.assign(data, { status: $('#runStatus')?.value || 'open', label: $('#runLabel').value })
   pending = op
   try {
     if (op === 'verify-save')
       modal(
         dialogHTML(
           'Verifying files',
-          '<p role="status">Reading both private archives and checking their contents.</p>',
+          '<p role="status">Reading the private save and checking its contents.</p>',
         ),
       )
     if (op === 'open-save') popup.close()
@@ -703,13 +765,14 @@ async function savedRuns(op, id) {
     if (op === 'open-save' || !popup.open) return
     library = await api('/api/library', ticket)
     const updated = library.runs.find((r) => r.id === id)
-    if (!updated) return modal(libraryList(library, search))
-    return modal(
-      savedDetail(
-        updated,
-        !!state.room,
-        op === 'verify-save' ? 'Both file checksums match.' : 'Details saved.',
-      ),
+    if (!updated) return showLibrary()
+    return showSaved(
+      updated,
+      op === 'verify-save'
+        ? updated.start_only
+          ? 'File checksum matches.'
+          : 'Both file checksums match.'
+        : 'Details saved.',
     )
   } finally {
     pending = null
@@ -846,6 +909,8 @@ async function act(op, button) {
   if (
     [
       'library',
+      'new-start',
+      'save-start',
       'saved-list',
       'saved-detail',
       'forget-confirm',

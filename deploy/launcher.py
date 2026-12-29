@@ -27,6 +27,8 @@ PORT_MODES = {
     "rotate",
     "auto-results",
     "save-end",
+    "save-start",
+    "use-start",
     "rekey",
     "status",
     "games",

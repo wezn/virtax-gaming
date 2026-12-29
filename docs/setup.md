@@ -211,6 +211,28 @@ To exercise the configured maximum locally, run `.venv/bin/python -m tools.load_
 
 When people are waiting, the studio can replace a submitted game as soon as the next maintenance pass runs. The player who sent it sees a read-only copy of their own result for up to 45 seconds, even as the next person plays. A room can hold six of these receipts. Additional completed turns wait for a free receipt, departure or timeout. A receipt uses no game VM or queue position and cannot control its old seat.
 
+## Save a start before the stream
+
+On a GPU studio, open a game and play up to the position you want chat to try. Choose **Saved runs → Save a start**, enter a private name and select **Save start**. You can also use the layers button beside **Restart**. The position must be playable and within the game's setup limit. No player needs to join first.
+
+The **Current source** is the creator's game. During a room, **Shared start** is the point that players receive even if the creator has since moved. Saving either one leaves the room, OBS and any undo point alone. The library keeps one VM archive, its monitor image, game information and your private name. Allow several GiB. The [storage budget](#saved-runs-and-upgrades) applies to both saved starts and returned games.
+
+Between rooms, open the same build in **Games**. Choose **Saved runs**, search for the name and check the preview. Select **Use as source** and confirm to replace the game shown by OBS. The studio verifies the archive, process, game state and full monitor image before switching. **Undo switch** returns to the position you just left. **Restart** goes back to the boot position for this build. To share the saved start, edit the challenge if needed and press **S**.
+
+The operator can also run these commands from a second terminal with the same studio port and state directory.
+
+```sh
+./ptm save-start "Before the detour"
+./ptm save-start "Today's challenge" --shared  # When a room is live
+./ptm saved
+./ptm verify ID
+./ptm use-start ID                           # Between rooms, changes OBS
+```
+
+Replace `ID` with the 10-character ID printed by the save command. `use-start` also accepts the ID of a verified returned game and selects its starting snapshot. `review` is for a player return. A saved start has no player or note. Deleting a start removes its archive from the host and leaves games already restored from it running.
+
+Keep the matching build with your [backup](backup.md). A saved snapshot retains the original executable. To test an updated build, use [portable tests](replay.md) instead. Older releases that predate saved starts cannot open or back them up.
+
 ## Start the next playtest from a return
 
 In Startrail, make one move and share the room. Have a player move and send a run. Open that return and try one more move in **Takeover**. Choose **Use as source** below the monitor. Check the tick in the confirmation before switching. The source appears on OBS as soon as the studio verifies the new game. The player's note stays private.

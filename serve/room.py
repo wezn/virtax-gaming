@@ -853,6 +853,8 @@ class Studio:
         log.info("Recovered %d reports at tick %s. Joins paused.", len(room.reports), shared.state["tick"])
 
     async def reopen(self, saved):
+        if saved.start_only:
+            raise Refused("Use this starting position as a source in the matching game.")
         self.archived = True
         self.stage = "reopen"
         self.notify()
@@ -879,6 +881,8 @@ class Studio:
         async with contextlib.AsyncExitStack() as scope:
             try:
                 saved = scope.enter_context(library.open_saved(key))
+                if saved.start_only:
+                    raise Refused("Use this starting position as a source in the matching game.")
                 engine = await scope.enter_async_context(
                     Virtax(self.engine.home, bundle=saved.bundle(), restore_only=True)
                 )
@@ -1078,6 +1082,7 @@ class Studio:
                 inspection=None,
                 source=None,
                 source_version=self.source_version,
+                start_options=sources.start_options(self),
                 previous={"tick": self.previous.state["tick"], "frame": self.previous.first.sha}
                 if self.previous
                 else None,
@@ -1308,6 +1313,8 @@ class Studio:
                 await games.switch(self, body)
             elif op == "apply-build":
                 return await staging.apply(self, body)
+            elif op == "save-start":
+                return await sources.keep_start(self, body)
             elif op in ("use-view", "use-save", "undo-source"):
                 await sources.apply(self, body)
             elif op == "auto-results":

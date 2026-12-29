@@ -1308,6 +1308,28 @@ dialog h2 {
 .savedDetail strong {
   overflow-wrap: anywhere;
 }
+.startPicture {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  margin-top: 14px;
+  border-radius: 9px;
+  background: #101118;
+  overflow: hidden;
+  font-size: 14px;
+  color: var(--muted);
+}
+.startPicture img {
+  width: 100%;
+  display: block;
+}
+.savedDetail .line #runLabel {
+  flex: 1 1 140px;
+}
+.savedRow > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .fileActions {
   margin-top: 12px;
 }

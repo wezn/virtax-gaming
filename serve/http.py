@@ -121,6 +121,7 @@ class Gateway:
                     web.get("/api/case/{id}", self.case),
                     web.get("/api/replay/{id}", self.replay),
                     web.get("/api/library", self.catalogue),
+                    web.get("/api/library/{id}/{which}/preview", self.preview),
                     web.get("/api/results", self.results),
                     web.get("/api/results/{key}", self.results),
                     web.get("/api/results/{key}/reports/{number}", self.result_feedback),
@@ -348,6 +349,17 @@ class Gateway:
                 report.kept = saved.get(report.id, 0)
             self.studio.notify()
         return web.json_response(data)
+
+    async def preview(self, req):
+        token = bearer(req)
+        if self.auth(token) is not None or not self.studio.engine.hardware or self.studio.archived:
+            raise Refused("A GPU studio is required to preview a saved game.", 403)
+        try:
+            frame = await asyncio.to_thread(library.preview, req.match_info["id"], req.match_info["which"])
+        except (ValueError, OSError) as exc:
+            raise Refused("Could not load the saved picture.", 404) from exc
+        self.auth(token)
+        return web.Response(body=frame, content_type="image/jpeg")
 
     async def rekey(self, req):
         token = bearer(req)

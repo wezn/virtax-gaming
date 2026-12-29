@@ -10,6 +10,8 @@ A creator makes a move, presses **S** and pastes one link in chat. Three people 
 
 For a small closed playtest, choose **Start privately**. Each pass admits one person. **Room controls** lets you pause arrivals, revoke passes, reset a leaked link or remove someone from the queue. Players can reconnect with their original ticket after a link change. [Configure the audience and turn length](docs/setup.md#controlling-admission).
 
+**Prepare a challenge before going live.** On the GPU worker, [save a named start](docs/setup.md#save-a-start-before-the-stream) before anyone joins. After a shutdown, open its private preview and restore the same playable position. During a room you can keep the shared start even if the creator has moved on.
+
 For a whole stream, choose **Lobby → Create lobby link**. Pin it in chat once. After sharing a moment, select **List this round** to show its starting frame and open seats. A viewer can wait between rounds without occupying a game. Use `./ptm run --recover --ready-seconds 30` to give queued viewers 30 seconds to accept a seat before it passes to the next person. [How the stream lobby works](docs/setup.md#pin-one-link-for-the-stream).
 
 On the studio host, run `./ptm stage-game DIRECTORY` to [add a trusted build during the stream](docs/setup.md#stage-a-build-while-streaming). The studio takes a private copy so you can keep compiling. Test it or open **Games** between rooms to switch. The OBS source and lobby link stay live.

@@ -33,18 +33,85 @@ def available(studio):
 
 
 def choices(saved, pack, build):
-    if not build or saved.meta["format"] != library.FORMAT or bool(pack) != bool(saved.meta["game"]):
+    if (
+        not build
+        or saved.meta["format"] not in (library.FORMAT, library.START)
+        or bool(pack) != bool(saved.meta["game"])
+    ):
         return []
     if pack and (
         list(pack.controls) != saved.meta["game"]["controls"] or pack.title != saved.meta["game"]["title"]
     ):
         return []
     result = []
-    for which in ("start", "run"):
+    for which in library.point_names(saved.meta):
         item = saved.meta[which]
         if item.get("build") == build and playable(pack, item["state"], item["commands"]):
             result.append({"which": which, "tick": item["state"]["tick"], "frame": item["sha"]})
     return result
+
+
+def start_options(studio):
+    """Only the creator sees these preconditions. The current room's start never moves."""
+    room = studio.room
+    if (
+        not studio.engine.hardware
+        or studio.archived
+        or studio.saved_session
+        or studio.inspection
+        or not studio.source
+        or studio.stage != "ready"
+        or (room and not room.active)
+    ):
+        return []
+    game = studio.source
+    options = []
+    if (
+        not game.dead
+        and not game.broken
+        and game.frame
+        and playable(studio.bundle, game.state, game.commands)
+    ):
+        options.append(
+            {
+                "which": "source",
+                "frame": game.frame.sha,
+                "tick": game.state["tick"],
+                "version": studio.source_version,
+                "room": room.access.id if room else None,
+            }
+        )
+    if room and playable(studio.bundle, room.point.state, room.point.commands):
+        options.append(
+            {
+                "which": "shared",
+                "frame": room.point.first.sha,
+                "tick": room.point.state["tick"],
+                "room": room.access.id,
+            }
+        )
+    return options
+
+
+async def keep_start(studio, body):
+    """Archive the chosen frame without changing the source, undo slot, or a room's journal."""
+    which = body.get("which")
+    chosen = next((v for v in start_options(studio) if v["which"] == which), None)
+    if not chosen or any(type(body.get(k)) is not type(v) or body.get(k) != v for k, v in chosen.items()):
+        raise Refused("This start has changed. Choose a playable position again.")
+    try:
+        label = library.start_label(body.get("label"))
+    except ValueError as exc:
+        raise Refused(str(exc), 400) from exc
+    shared = which == "shared"
+    point = studio.room.point if shared else await studio.source.capture()
+    try:
+        if point.first.sha != chosen["frame"] or point.state["tick"] != chosen["tick"]:
+            raise Refused("The captured frame changed. Check the game before saving.")
+        return await library.save_start(studio.engine, point, label)
+    finally:
+        if not shared:
+            await studio.engine.retired.abandon(point.name, checkpoint=True)
 
 
 async def switch(studio, point, *, undo=False, close_review=False):
@@ -125,7 +192,7 @@ async def apply(studio, body):
             if not any(o["which"] == which and o["frame"] == body.get("frame") for o in options):
                 raise Refused("Choose a playable moment saved with this game build.")
             if not await asyncio.to_thread(saved.verify):
-                raise Refused("Only verified archive pairs can become a source.")
+                raise Refused("Only verified saves can become a source.")
             selected = await saved.point(engine, which)
             try:
                 await switch(studio, selected)

@@ -362,6 +362,19 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
                 saved = run(cli, "save-end", timeout=240).split()[-1]
                 ensure(saved in run(cli, "results"), "Missing final installed result set")
                 result["final_save_verified"] = True
+            if hardware:
+                current = json.loads(run(cli, "status"))["source"]
+                prepared = run(cli, "save-start", "Installed start", timeout=240).split()[-1]
+                ensure(prepared in run(cli, "saved"), "Missing installed start")
+                run(cli, "verify", prepared, timeout=240)
+                run(cli, "use-start", prepared, timeout=240)
+                reopened = json.loads(run(cli, "status"))["source"]
+                ensure(
+                    current["sha"] == reopened["sha"] and current["process"] == reopened["process"],
+                    "Installed starting position changed",
+                )
+                run(cli, "forget", prepared)
+                result["saved_start_verified"] = True
             run(cli, "stop", timeout=240)
             if proc:
                 ensure(proc.wait(timeout=30) == 0, "Studio failed on exit")

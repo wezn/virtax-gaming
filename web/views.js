@@ -312,6 +312,7 @@ export function creator(s, prompt, power, compare) {
     <div class="tools">
      ${s.game ? '' : cmd('pulse', 'Stir tide', 'water', 'sub', b || g.broken || g.pulses >= 6 || g.outcome !== 'ready')}
      ${cmd('reset', 'Restart', 'reset', 'plain', b)}
+     ${s.start_options?.length ? tool('new-start', 'Save a starting position', 'layers', b) : ''}
      <div class="push subtle">${r ? `Shared at tick ${r.tick} · ${r.preparing ? 'Preparing seats' : 'Source stays independent'}` : s.game ? 'Make a move or share this start.' : 'Try to dash past the pink gate.'}</div>
     </div>
     ${dataStrip(g, s.hardware)}

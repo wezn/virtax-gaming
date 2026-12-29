@@ -26,6 +26,8 @@ The [viewer check through Caddy](stream/proxy.json) used HTTPS and WSS on loopba
 
 The separate [64-board software exercise](stream/selection.json) used native Startrail processes with 64 distinct starting variants. The tester stopped one run, started another, reloaded the creator browser and opened the completed report. All 64 start and return image pairs matched, the ZIP and JUnit names agreed, and the first and last cases opened their original private notes.
 
+The [named starts rehearsal](stream/starts.json) kept three GPU snapshots of two distinct positions. The first came before opening the room. The creator moved on, then saved both the shared starting position and the current game. A private backup occupied 4,285,127,261 bytes. With the original library unavailable, a new studio restored both positions, including the process identifiers and original pixels. The creator used the [private preview](stream/saved-start.png) and undo, then deleted a saved file while its restored copy was running. A new player still received the correct board. The [exercise](../../tools/starts_test.py) runs on the prepared worker with `.venv/bin/python -m tools.starts_test`. Allow enough free space for three copies of the saved games plus room resources.
+
 The [browser checks](stream/browsers.json) cover 32 views in each of Chromium, Firefox and WebKit with axe enabled. They found no browser exceptions or automated accessibility violations in the tested views. This run used software rendering on Linux. Manual assistive technology checks and real phones on an external network remain separate checks.
 
 ## Neon Quay at tick 58

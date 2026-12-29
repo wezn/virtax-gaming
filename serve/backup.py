@@ -82,10 +82,10 @@ def stamp(path, dest=None):
 def pair(folder, key, dest=None):
     """Use locally enumerated names only. The manifest never supplies filesystem paths."""
     saved = library.Archive.read_directory(folder, key)
-    if {part.name for part in folder.iterdir()} != library.NAMES:
+    if {part.name for part in folder.iterdir()} != saved.files:
         raise ValueError(f"Unexpected files in saved run {key}")
-    files = {name: stamp(folder / name, dest / name if dest else None) for name in sorted(library.NAMES)}
-    archives = {name: files[name + ".vxpt"] for name in ("start", "run")}
+    files = {name: stamp(folder / name, dest / name if dest else None) for name in sorted(saved.files)}
+    archives = {name: files[name + ".vxpt"] for name in library.point_names(saved.meta)}
     if sum(x["size"] for x in archives.values()) != saved.meta["bytes"]:
         raise ValueError(f"Saved archive length mismatch for {key}")
     legacy = saved.meta["format"] == library.LEGACY
@@ -109,7 +109,8 @@ def scan(home, *, dest=None):
         for key in runs:
             folder = home / "library" / key
             private(folder)
-            size += sum((folder / name).lstat().st_size for name in library.NAMES)
+            saved = library.Archive.read_directory(folder, key)
+            size += sum((folder / name).lstat().st_size for name in saved.files)
         space(dest, size)
     measured = {"library": {}, "results": {}, "legacy_runs": 0}
     for key in runs:
@@ -134,6 +135,7 @@ def summary(data):
     return {
         "created": data["created"],
         "runs": len(data["library"]),
+        "saved_starts": sum("run.vxpt" not in files for files in data["library"].values()),
         "result_sets": len(data["results"]),
         "bytes": size_of(data),
         "legacy_runs": data["legacy_runs"],
@@ -304,6 +306,7 @@ def restore(path, *, dry_run=False):
             **summary(meta),
             "dry_run": dry_run,
             "new_runs": len(missing["library"]),
+            "new_starts": sum("run.vxpt" not in files for files in missing["library"].values()),
             "new_result_sets": len(missing["results"]),
             "new_bytes": size_of(missing),
         }
