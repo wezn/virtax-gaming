@@ -246,7 +246,14 @@ def test_stream_viewer_and_compatibility_rehearsals():
     assert link["private_routes_absent"] and link["draft_preserved"] and link["same_pixels"]
     assert link["address_limit"] == 429 and link["joined"] == 1
     web = read("stream/browsers.json")
-    assert len(set(web["views"])) == len(web["views"]) == 44
+    assert len(set(web["views"])) == len(web["views"]) == 49
+    assert {
+        "device-check",
+        "device-check-unavailable",
+        "device-check-offline",
+        "device-check-passed",
+        "device-check-blocked",
+    } <= set(web["views"])
     assert {
         "lobby-controls",
         "keep-lobby",

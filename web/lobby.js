@@ -72,6 +72,8 @@ export function confirmLobby() {
   )
 }
 
+const checkLink = `<a class="deviceLink" href="/check" target="_blank" rel="noopener noreferrer" aria-label="Check my connection in a new tab">Check my connection ${i('external', 14)}</a>`
+
 function waiting() {
   return `<section class="lobbyWait" role="status">
     <div class="lobbyArt" aria-hidden="true"><div class="lobbyOrbit">${i('group', 42)}</div></div>
@@ -79,6 +81,7 @@ function waiting() {
     <h1>Waiting for the next round</h1>
     <p>Keep this tab open. When the creator shares a playtest here, you can choose to join.</p>
     <div class="lobbyPolling line"><i></i> Checking for a new round</div>
+    ${checkLink}
   </section>`
 }
 
@@ -96,6 +99,7 @@ function round(room) {
       <div class="lobbyCounts line" role="status"></div>
       <button type="button" class="btn primary" id="enterRound" disabled></button>
       <p class="lobbyFine">Your game can appear on stream. Your controls affect only your copy. No download required.</p>
+      ${checkLink}
     </div>
   </section>`
 }

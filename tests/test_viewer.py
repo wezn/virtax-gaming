@@ -54,7 +54,9 @@ async def test_viewer_check_is_anonymous_and_cannot_affect_admission(studio, roo
         response = await viewer.check(origin, studio.instance)
         assert response["ready"] and response["same_studio"] and response["transport"] == "loopback"
         assert response["private_routes_hidden"] and response["websocket"]
-        assert response["lobby_page"] and response["matching_assets"] == len(viewer.assets()) - 1
+        assert response["lobby_page"] and response["device_check_page"]
+        assert response["matching_assets"] == len(viewer.assets()) - 2
+        assert [path for _, path, _ in seen].count("/check") == 1
         assert room.count == 0 and not room.players and not room.reports
         assert all(
             method == "GET" and "Authorization" not in headers and "Cookie" not in headers
@@ -109,7 +111,9 @@ async def test_websocket_redirect_is_not_followed(studio):
     assert not visited
 
 
-@pytest.mark.parametrize("route", ["/lobby", "/play", "/app.js", "/views.js", "/style.css", "/health"])
+@pytest.mark.parametrize(
+    "route", ["/lobby", "/play", "/check", "/app.js", "/check.js", "/views.js", "/style.css", "/health"]
+)
 async def test_reject_stale_proxy_files_and_untrusted_error_text(studio, route):
     gate = Gateway(studio, origins=set(), viewer_only=True)
     secret = "never-reprint-this-proxy-response"

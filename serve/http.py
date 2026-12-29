@@ -114,6 +114,7 @@ class Gateway:
         if not self.studio.archived:
             routes.extend(
                 [
+                    web.get("/check", self.device_check),
                     web.get("/lobby", self.index),
                     web.get("/api/lobby", self.lobby),
                     web.get("/api/lobby/poster/{id}", self.poster),
@@ -248,6 +249,9 @@ class Gateway:
 
     async def index(self, _):
         return web.FileResponse(WEB / "index.html")
+
+    async def device_check(self, _):
+        return web.FileResponse(WEB / "check.html")
 
     async def asset(self, req):
         # Static resources are enumerated at startup. Never use a request path to open a file.

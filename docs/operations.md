@@ -78,11 +78,24 @@ Run `./ptm check-viewer --require-https` on the studio host after startup and be
 
 Once the OBS scene is open, add `--require-stream-view` to check the private display connection as well. The command rechecks studio readiness after the viewer probe, includes `stream_views` in the result and exits with status 1 if the last connection has dropped.
 
-Both checks compare a public instance ID returned by the two health probes and read readiness. They verify the player and lobby pages, their response headers and the bytes of the studio's scripts and styles. They expect private routes to return 404 and confirm the WebSocket opens and rejects an anonymous message. If a file differs, purge stale caches and disable page injection or asset rewriting on the viewer origin.
+Both host checks compare a public instance ID returned by the two health probes and read readiness. They verify the player, lobby and connection test pages, their response headers and the bytes of the studio's scripts and styles. They expect private routes to return 404 and confirm the WebSocket opens and rejects an anonymous message. If a file differs, purge stale caches and disable page injection or asset rewriting on the viewer origin.
 
 The CLI prints JSON and exits 0 when ready, 1 when the site works but the studio is unavailable and 2 on a configuration or transport failure. Keep the `X-PTM-Instance` header intact on `/health`. It grants no access and rotates at startup.
 
-This checks connectivity from the host. Before inviting chat, also use an actual pass from the intended viewer network. A host-side probe cannot confirm another network's DNS, firewall, bandwidth or device behavior.
+### Check a viewer's device
+
+Open **Studio health → Open viewer connection test** or visit `/check` on the viewer origin from a phone on mobile data. You can share this address with chat before creating a lobby. For example, a site at `https://play.example.com` has a test at `https://play.example.com/check`. Leave off any invitation fragment. A waiting viewer can also choose **Check my connection** in the lobby to open the test in a new tab.
+
+Choose **Run check**. The browser reads `/ready`. If the studio is ready, the browser opens one WebSocket to `/api/live`, sends a fixed anonymous test string, checks the rejection reply and disconnects. The test never reads stored player tickets, drafts or invitations. It uses no pass, queue position or seat.
+
+| Display | What to try |
+| --- | --- |
+| Studio unreachable | Check the connection and address. Verify the proxy sends `/ready` to the viewer listener. |
+| Studio not ready | Let startup finish. Check the private health panel for worker or storage problems. |
+| Live connection failed | Try a regular browser outside the chat app or another network. Check WebSocket forwarding if several devices fail. |
+| Connection passed | Return to the lobby or use an invitation. The time includes opening the socket and receiving its first reply. It does not measure game response time or guarantee an available turn. |
+
+Rehearse an actual playtest with a one-use pass from the intended network to check the game controls, pictures and handback.
 
 ## Checking repeat play
 

@@ -73,6 +73,8 @@ export VIRTAX_SRC="$(realpath ../virtax-gpu)"
 
 The app starts on loopback. Use `./ptm wall` for an OBS Browser Source and `./ptm share` for the viewer invitation. To invite remote viewers, put the separate viewer port behind your own [HTTPS origin](docs/setup.md#4-invite-remote-viewers). Keep the studio and OBS URLs private. A chat link works without a Twitch account integration.
 
+Before sharing a game, send viewers to `/check` on that site or have them choose **Check my connection** in the lobby. The [device check](docs/operations.md#check-a-viewers-device) tests their browser and live connection without using a pass or a seat.
+
 For a stream, `./ptm run --recover` protects the shared moment and submitted games against an interrupted studio. [Recovery instructions](docs/setup.md#protect-a-room-during-an-interruption) explain what stays on the worker and how to resume with new links. **Link options → Show QR in OBS** offers the HTTPS player link on screen for up to two minutes.
 
 For a dedicated worker, build a release with `make package` or use `make package-offline` to include the locked Python wheels. Follow [Install and upgrade](docs/deploy.md). The installed launcher keeps a private configuration, library and recovery directory across upgrades. It includes a user service, a viewer-only Caddy configuration and a rollback command. [Operating a live playtest](docs/operations.md) covers readiness, Prometheus and recovery procedures.

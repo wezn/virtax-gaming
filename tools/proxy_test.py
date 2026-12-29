@@ -172,6 +172,50 @@ def scan_card(wall, cli, owner, invite, report):
     return opened
 
 
+def check_device(ctx, url, cli):
+    """The viewer may already have a play ticket. A check must leave it alone."""
+    phone = ctx.new_page()
+    frames, sockets, requests = [], [], []
+
+    def opened(ws):
+        sockets.append(ws.url)
+        ws.on("framesent", frames.append)
+
+    phone.add_init_script("""
+        sessionStorage.setItem('ptm.seat', 'untouched')
+        sessionStorage.setItem('ptm.draft', 'still typing')
+    """)
+    phone.on("websocket", opened)
+    phone.on("request", requests.append)
+    phone.goto(url + "/check#unused")
+    button = phone.locator("#testConnection")
+    expect(button).to_be_enabled()
+    ensure(phone.url == url + "/check" and not sockets, "Device used a link or opened a socket early")
+    button.click()
+    expect(phone.locator("#checkResult")).to_contain_text("Connection passed", timeout=20000)
+    ensure(sockets == [url.replace("https://", "wss://") + "/api/live"], "Wrong test socket")
+    ensure(frames == ["viewer-health-check"], "Device sent more than a fixed anonymous probe")
+    ensure(
+        all(
+            req.method == "GET"
+            and "authorization" not in req.headers
+            and urlsplit(req.url).path not in ("/api/join", "/api/lobby", "/api/state")
+            for req in requests
+        ),
+        "Device checked a private route or sent credentials",
+    )
+    ensure(
+        phone.evaluate(
+            "sessionStorage.getItem('ptm.seat') === 'untouched' && "
+            "sessionStorage.getItem('ptm.draft') === 'still typing'"
+        ),
+        "Device check modified play data",
+    )
+    phone.close()
+    ensure(json.loads(cli("status"))["room"]["joined"] == 0, "Device check reserved a game")
+    return {"wss": True, "anonymous": True, "preserved_tab": True, "reserved_seats": 0}
+
+
 def exercise(caddy, *, hardware=False, constrained=False, encoded_qr=False):
     if os.sep in caddy:
         caddy = str(Path(caddy).resolve(strict=True))
@@ -281,6 +325,7 @@ def exercise(caddy, *, hardware=False, constrained=False, encoded_qr=False):
                             ctx = browser.new_context(
                                 ignore_https_errors=True, viewport={"width": 390, "height": 844}
                             )
+                            report["device_check"] = check_device(ctx, url, cli)
                             for path in (
                                 "/studio",
                                 "/wall",

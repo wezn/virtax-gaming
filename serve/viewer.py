@@ -85,7 +85,7 @@ def assets():
     return {
         path.name: path.read_bytes()
         for path in sorted(root.iterdir())
-        if path.suffix in (".js", ".css") or path.name == "index.html"
+        if path.suffix in (".js", ".css") or path.name in ("index.html", "check.html")
     }
 
 
@@ -137,7 +137,7 @@ async def check(origin, expected, *, ca_file=None, require_https=False):
                 if r.status not in (200, 503) or await small_json(r) != {"ready": ready}:
                     raise ViewerProblem("Unexpected response from viewer readiness.")
             page = files.pop("index.html")
-            for route in ("/play", "/lobby"):
+            for route, content in (("/play", page), ("/lobby", page), ("/check", files.pop("check.html"))):
                 stage = "page " + route
                 async with client.get(origin + route, allow_redirects=False) as r:
                     if (
@@ -146,7 +146,7 @@ async def check(origin, expected, *, ca_file=None, require_https=False):
                         or "no-store" not in r.headers.get("Cache-Control", "").lower()
                         or "no-referrer" not in r.headers.get("Referrer-Policy", "").lower()
                         or "frame-ancestors 'none'" not in r.headers.get("Content-Security-Policy", "")
-                        or not await matches(r, page)
+                        or not await matches(r, content)
                     ):
                         raise ViewerProblem(f"Check the viewer page at {route} and proxy response headers.")
             stage = "scripts and styles"
@@ -190,6 +190,7 @@ async def check(origin, expected, *, ca_file=None, require_https=False):
         "same_studio": True,
         "viewer_page": True,
         "lobby_page": True,
+        "device_check_page": True,
         "matching_assets": len(files),
         "private_routes_hidden": True,
         "websocket": True,

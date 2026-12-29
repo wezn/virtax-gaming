@@ -68,6 +68,7 @@ export function viewerCheck(origin, compact = false) {
   return `<div class="viewerCheck">
     ${cmd('check-viewer', 'Check viewer site', 'external', 'textButton')}
     <p class="hint" role="status">${compact ? '' : remote ? 'Test HTTPS and live play from this host without taking a seat.' : 'Local rehearsal only. Remote play requires an HTTPS viewer address.'}</p>
+    ${compact ? '' : `<a class="deviceLink" href="${e(origin)}/check" target="_blank" rel="noopener noreferrer">Open viewer connection test ${i('external', 14)}</a>`}
   </div>`
 }
 
