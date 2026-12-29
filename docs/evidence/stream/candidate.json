@@ -1,0 +1,147 @@
+{
+  "timestamp": "2026-12-29T07:37:05.953703+00:00",
+  "hardware": true,
+  "completed": [
+    {
+      "round": 1,
+      "one_step_listing": false,
+      "ms": 26293,
+      "warm_ms": 5292,
+      "report_to_refill_ms": 9765,
+      "studio_rss_bytes": 81092608,
+      "open_files": 27,
+      "handbacks": 6
+    },
+    {
+      "round": 2,
+      "one_step_listing": true,
+      "ms": 25518,
+      "warm_ms": 5196,
+      "report_to_refill_ms": 11599,
+      "studio_rss_bytes": 85929984,
+      "open_files": 26,
+      "handbacks": 5
+    },
+    {
+      "round": 3,
+      "one_step_listing": false,
+      "ms": 31801,
+      "warm_ms": 5735,
+      "report_to_refill_ms": 11232,
+      "studio_rss_bytes": 84791296,
+      "open_files": 27,
+      "handbacks": 6
+    },
+    {
+      "round": 4,
+      "one_step_listing": true,
+      "ms": 24402,
+      "warm_ms": 5925,
+      "report_to_refill_ms": 9918,
+      "studio_rss_bytes": 87982080,
+      "open_files": 26,
+      "handbacks": 5
+    },
+    {
+      "round": 5,
+      "one_step_listing": false,
+      "ms": 26821,
+      "warm_ms": 5586,
+      "report_to_refill_ms": 9964,
+      "studio_rss_bytes": 86003712,
+      "open_files": 27,
+      "handbacks": 6
+    },
+    {
+      "round": 6,
+      "one_step_listing": true,
+      "ms": 28809,
+      "warm_ms": 5584,
+      "report_to_refill_ms": 14352,
+      "studio_rss_bytes": 86941696,
+      "open_files": 26,
+      "handbacks": 5
+    },
+    {
+      "round": 7,
+      "one_step_listing": false,
+      "ms": 26744,
+      "warm_ms": 5451,
+      "report_to_refill_ms": 10085,
+      "studio_rss_bytes": 87666688,
+      "open_files": 26,
+      "handbacks": 6
+    },
+    {
+      "round": 8,
+      "one_step_listing": true,
+      "ms": 25954,
+      "warm_ms": 7753,
+      "report_to_refill_ms": 10291,
+      "studio_rss_bytes": 90660864,
+      "open_files": 26,
+      "handbacks": 5
+    },
+    {
+      "round": 9,
+      "one_step_listing": false,
+      "ms": 27005,
+      "warm_ms": 5832,
+      "report_to_refill_ms": 10039,
+      "studio_rss_bytes": 91746304,
+      "open_files": 26,
+      "handbacks": 6
+    },
+    {
+      "round": 10,
+      "one_step_listing": true,
+      "ms": 24637,
+      "warm_ms": 5635,
+      "report_to_refill_ms": 10431,
+      "studio_rss_bytes": 88010752,
+      "open_files": 26,
+      "handbacks": 5
+    },
+    {
+      "round": 11,
+      "one_step_listing": false,
+      "ms": 29713,
+      "warm_ms": 5199,
+      "report_to_refill_ms": 13134,
+      "studio_rss_bytes": 92532736,
+      "open_files": 26,
+      "handbacks": 6
+    },
+    {
+      "round": 12,
+      "one_step_listing": true,
+      "ms": 25178,
+      "warm_ms": 5614,
+      "report_to_refill_ms": 10135,
+      "studio_rss_bytes": 91656192,
+      "open_files": 27,
+      "handbacks": 5
+    }
+  ],
+  "engine": "Virtax GPU",
+  "think_seconds": 0,
+  "verified_viewers": 72,
+  "verified_handbacks": 66,
+  "clean_rounds": 12,
+  "elapsed_ms": 339244,
+  "accepted_turn_offers": 36,
+  "verified_result_sets": 12,
+  "distinct_tests": 6,
+  "full_batches": 6,
+  "final_batches": 6,
+  "broadcast_updates": 1370,
+  "broadcast_frames": 1174,
+  "matched_broadcasts": 12,
+  "remaining": {
+    "networks": 0,
+    "machines": 0,
+    "disks": 0,
+    "points": 0
+  },
+  "clean_shutdown": true
+}

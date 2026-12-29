@@ -10,6 +10,8 @@ The [hour-long run](stream/hour.json) used revision `eeb2029` on the GB10. A sin
 
 Preparing three seats after capture took a median 5.72 seconds and a 95th percentile of 7.83 seconds. Refilling them from the start of three concurrent submissions took 9.97 and 12.71 seconds respectively. The 95th percentiles use nearest rank over 64 rounds. After each room the studio process alone held 23–29 open files. Its resident memory rose from 86.3 MiB after the first room to 101.3 MiB after the last, peaking at 101.6 MiB. These samples exclude worker and guest memory.
 
+The [12-round lobby rehearsal](stream/candidate.json) used revision `5f97964` with the new **Share to lobby** action. Six rooms opened unlisted and the creator listed each later. Six more appeared in the lobby as soon as all three seats passed verification. The script alternated these paths with one continuous read-only display. All 72 viewer sessions, 36 queue promotions, 66 submitted runs and 12 broadcast takeovers matched. The median time after capture to prepare three seats was 5.60 seconds. Refilling them after three simultaneous submissions took a median 10.21 seconds. The run took 5 minutes and 39 seconds and released all of its resources.
+
 For the [32-round GPU run](stream/rounds.json), one studio shared an unchanged Neon Quay game for 13 minutes and 34 seconds. Each round used three active players and three queued clients over loopback HTTP and WebSockets. The 192 sessions were spread across 32 rounds. These were scripted clients, with real GPU guests, moves and captures.
 
 - The first three players sent their games back. All 96 queued players accepted a timed offer and started on the original frame. The studio restored a return while more players submitted their runs.
@@ -18,11 +20,15 @@ For the [32-round GPU run](stream/rounds.json), one studio shared an unchanged N
 
 An earlier rehearsal exposed a timing issue. The guest could reply while the host still displayed the penultimate animation frame. The [current presenter and driver](../architecture.md#vm-and-gpu-path) compare the final RGB page before accepting a move. [Display tests](../../tests/test_display.py) inject late and stuck frames. The completed run above uses that check.
 
+### Regression tests from viewer reports
+
 In the [GPU browser exercise](stream/batches.json), the creator [combined three saved batches](stream/combined.png) containing eight reports into two Neon Quay tests. Both original dashes reproduced the return images. The replacement gate blocked all 19 power settings in each [JUnit result](stream/combined.xml). Selecting **Player reports** on the two cases accounted for all eight notes. Neither JUnit nor the ZIP contained those notes.
 
 The studio also ran two saved Startrail routes while OBS kept showing Neon Quay. The [compatible build](stream/compatible.xml) changed only the manifest and passed both strict image checks. A [deliberately broken build](stream/expected-failure.xml) awarded two points for one star. The test that collected it failed on score while the other passed. Both images still matched. The developer staged the builds on the host without interrupting OBS.
 
 In [Test history](stream/comparison.png), the creator saved a second, non-strict reference run before checking the scoring change. [The comparison](stream/comparison.json) found one new failure. Selecting the older build and reversing the comparison showed one fix. The strict run stayed out of the reference choices. After removing the original playtest and restarting the studio, the browser and CLI downloads of the strict run still matched the original JUnit file byte for byte.
+
+### Full rooms and timed turns
 
 In the [eight-seat exercise](stream/load.json), capture took 1.16 seconds and preparing eight seats took another 14.77 seconds. A burst of 600 lobby polls and 120 preview requests in 53 ms triggered 100 and 20 retry responses respectively. Those requests reserved no places. All 72 subsequent lobby entries received the starting JPEG within 24 ms on loopback. That measures scripted clients receiving bytes, excluding browser rendering.
 
@@ -30,21 +36,39 @@ Eight clients moved and 64 waited. The next join received HTTP 429. Six concurre
 
 Two failure drills used disposable state. A [locked results directory at expiry](stream/expiry.json) stopped the final save. The room released the seats, held the report and saved it after the lock cleared. A [staged game](stream/recovery.json) survived two forced exits and a suspension with the build’s original folder removed. The studio recovered two submissions, remembered automatic collection, kept a saved batch and recovered a subsequent submission. No resources belonging to the drill remained on the worker.
 
-The [viewer check through Caddy](stream/proxy.json) used HTTPS and WSS on loopback with 40 ms of delay each way and a 10 Mbps limit per direction per connection. It matched 15 assets, found one connected display and confirmed that the viewer origin hid the private routes. Joining took 844 ms. A new frame appeared 243 ms after a click. The viewer reconnected to the same pixels in 931 ms, kept a private draft and sent a single report.
+### Viewer site, lobby and QR codes
+
+The [viewer check through Caddy](stream/proxy.json) used revision `32b98e5`, HTTPS and WSS on loopback with 40 ms of delay each way and a 10 Mbps limit per direction per connection. It matched 16 assets, found one connected display and confirmed that the viewer origin hid the private routes. The anonymous device check passed on Chromium, Firefox and WebKit. Each browser preserved a test ticket and draft without reserving a seat.
+
+A Chromium player joined in 842 ms. A new frame appeared 244 ms after a click. The viewer reconnected to the same pixels in 917 ms, kept a private draft and sent a single report.
 
 The same test read three kinds of QR code from the stream page. It checked the waiting lobby, the lobby with a listed round and the direct play link. Each decoded at 1920, 1280 and 854 pixels wide. The test also encoded each full-size image with FFmpeg using H.264 at CRF 28 and 4:2:0 chroma subsampling, scaled to 1080p, 720p and 480p. All nine decoded frames matched their intended links. Opening the lobby reserved no seat. Test an actual phone and the final broadcast path separately.
 
 The [two-round lobby test](stream/lobby.json) used a narrow browser and a desktop browser. It checked manual entry, retry delays, a missing preview, returning between rounds and closing the lobby without ending a player's turn. Across [three launches](stream/lobby-restart.json), a browser tab stayed on its kept waiting link through a restart. The private links changed and the next room stayed hidden until the operator listed it. The viewer joined and played. A full reset revoked the link permanently and the operator also removed a replacement while the studio was stopped.
 
+### Large suites and feedback search
+
 The separate [64-board software exercise](stream/selection.json) used native Startrail processes with 64 distinct starting variants. The tester stopped one run, started another, reloaded the creator browser and opened the completed report. All 64 start and return image pairs matched, the ZIP and JUnit names agreed, and the first and last cases opened their original private notes. After saving the report and reloading, the JUnit bytes were identical and rerunning all 64 cases showed no changes.
 
 The [feedback search test](stream/feedback.json) populated all 256 batches with 1,536 simulated reports for 64 boards recorded in software. Opening the [private search view](stream/feedback.png) took 182 ms on this host. The studio warned that storage was full and reported one free slot after one batch was removed. Searching names and notes sent no requests. A 240-character note containing markup displayed as text. The individual JSON download matched the original case byte for byte and passed a strict replay in a new process.
+
+### Saved starts and recovery after expiry
 
 The [named starts rehearsal](stream/starts.json) kept three GPU snapshots of two distinct positions. The first came before opening the room. The creator moved on, then saved both the shared starting position and the current game. A private backup occupied 4,285,127,261 bytes. With the original library unavailable, a new studio restored both positions, including the process identifiers and original pixels. The creator used the [private preview](stream/saved-start.png) and undo, then deleted a saved file while its restored copy was running. A new player still received the correct board. The [exercise](../../tools/starts_test.py) runs on the prepared worker with `.venv/bin/python -m tools.starts_test`. Allow enough free space for three copies of the saved games plus room resources.
 
 The [expired room restart drill](stream/final-save.json) kept results storage locked, waited for the timer to expire, then killed only the disposable studio. Recovery brought up the private studio in 2.23 seconds without allocating viewer seats. Old links could not enter. A normal stop was refused, so the operator suspended the protected room. Both restart drills extracted feedback while the studio was stopped with no connection to the worker. Repeating the extraction left the same file and recovery record intact. When storage was available, the expired room finished with one verified batch containing the original note, frame hash and replay verdict. The drill left no worker resources.
 
+### Browser compatibility
+
 The [browser checks](stream/browsers.json) cover 49 views in each of Chromium, Firefox and WebKit with axe enabled. These include keeping a waiting link, sharing directly to the lobby and checking the stream connection. The [device check](stream/connection-check.png) covered a successful handshake, an unavailable studio, an unexpected proxy page and a failed WebSocket. There were no browser exceptions or automated accessibility violations in the tested views. This run used software rendering on Linux. Manual assistive technology checks and real phones on an external network remain separate checks.
+
+## Signal Cove from a new project
+
+[GPU run](stream/starter.json) · [Phone layout](stream/signal-cove.png) · [Replay file](stream/signal-cove.json) · [Start your own game](../../sdk/README.md#start-a-project)
+
+On revision `32b98e5`, the test generated a default Signal Cove project in a new directory, built and staged it, then removed the developer's build directory. The studio switched to its own copy. A viewer in a 390-pixel-wide Chromium window pressed **Left**, then **Center**, and returned the running puzzle with a private note. The creator opened that return and pressed **Right** to win.
+
+After shutdown the test rebuilt the game from its sources and ran the downloaded replay on the GPU in a fresh guest. The opening and returned images both matched the original pixels. The replay reproduced the score and beacon state. The private batch kept the note and the downloaded test excluded it. The studio, viewer and completed puzzle also passed the automated accessibility checks at their recorded window sizes, with layout checks from 320 to 1,280 CSS pixels.
 
 ## Neon Quay at tick 58
 
@@ -112,11 +136,13 @@ From a [prepared GPU checkout](../setup.md#2-prepare-the-real-worker), run the f
 ./ptm prove --out .build/proof
 .venv/bin/python -m tools.walkthrough
 .venv/bin/python -m tools.kit_walkthrough --archive
+.venv/bin/python -m tools.starter_test --hardware
 .venv/bin/python -m tools.recovery_test --hardware
 .venv/bin/python -m tools.capacity --hardware
 .venv/bin/python -m tools.proxy_test --hardware   # requires Caddy and OpenSSL
 .venv/bin/python -m tools.proxy_test --hardware --constrained --encoded-qr --all-browsers --out .build/reconnect.json
 .venv/bin/python -m tools.soak --hardware --stream --rounds 32
+.venv/bin/python -m tools.soak --hardware --stream --rounds 12 --out .build/lobby-rounds
 .venv/bin/python -m tools.soak --hardware --stream --rounds 64 --think-seconds 35 --out .build/hour-stream
 .venv/bin/python -m tools.load_test --hardware
 .venv/bin/python -m tools.lobby_test --hardware

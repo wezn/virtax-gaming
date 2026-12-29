@@ -58,7 +58,7 @@ make -C ../my-game check PTM="$PWD/ptm"
 ./ptm preview --game ../my-game/build
 ```
 
-Share the opening board. In the software preview, press **Left**, then **Center**, and send the run. Take it over in the studio and press **Right** to light all three towers. The GPU game can start on a different puzzle.
+Share the opening board. In the software preview, press **Left**, then **Center**, and send the run. Take it over in the studio and press **Right** to light all three towers. The GPU game can start on a different puzzle. See the [phone layout](docs/evidence/stream/signal-cove.png) and [GPU replay after a clean rebuild](docs/evidence/README.md#signal-cove-from-a-new-project).
 
 ## Run on Virtax
 
@@ -114,7 +114,7 @@ With a compatible kit game, choose **Download replay test** for a small JSON tes
 make lint
 make test
 .venv/bin/python -m playwright install chromium --only-shell
-make browser                              # Both games, software path
+make browser                              # All three games, software path
 ./ptm prove                               # GB10 capture, fork, control and cleanup
 .venv/bin/python -m tools.walkthrough      # Real browsers on the GPU worker
 .venv/bin/python -m tools.kit_walkthrough --archive
@@ -130,6 +130,7 @@ make browser                              # Both games, software path
 .venv/bin/python -m tools.backup_test --hardware
 .venv/bin/python -m tools.relay_test --hardware
 .venv/bin/python -m tools.games_test --hardware
+.venv/bin/python -m tools.starter_test --hardware
 .venv/bin/python -m tools.lobby_test --hardware
 .venv/bin/python -m tools.load_test --hardware
 .venv/bin/python -m tools.soak --hardware --stream --rounds 32

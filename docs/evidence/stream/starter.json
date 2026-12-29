@@ -1,0 +1,54 @@
+{
+  "timestamp": "2026-12-29T07:42:51.031573+00:00",
+  "hardware": true,
+  "engine": "Virtax GPU",
+  "build": "dd0b7a501e605c4805975dc414f75916ff2de36fb841ad9505b8eae055edb795",
+  "source": "a24361e69816ca8ef53e176e349913291c65fc16db5e3d95a2e83eb9da79c80c",
+  "returned": "71507bced07a3f612e82479557575a72de437dc032288f651012a634eb44f545",
+  "solution": [
+    1,
+    2,
+    3
+  ],
+  "takeover": "b4805aab9e1c990bd9fbe1d2d0c40771f4191e855093a65474933811b6642a30",
+  "outcome": "won",
+  "rebuild": {
+    "engine": "Virtax GPU",
+    "game": "Signal Cove",
+    "same_build": true,
+    "setup_moves": 0,
+    "tested": 2,
+    "observed": {
+      "tick": 2,
+      "field": "0000000000000019",
+      "score": 1,
+      "outcome": "ready"
+    },
+    "expected": {
+      "score": 1,
+      "outcome": "ready",
+      "field": "0000000000000019"
+    },
+    "initial_frame_equal": true,
+    "frame_equal": true,
+    "strict_pixels": true,
+    "passed": true,
+    "mismatches": [],
+    "elapsed_ms": 15260
+  },
+  "width_checks": [
+    320,
+    390,
+    768,
+    1280
+  ],
+  "views": [
+    "studio",
+    "phone",
+    "won"
+  ],
+  "axe": true,
+  "browser_errors": [],
+  "private_note_verified": true,
+  "independent_staging": true
+}

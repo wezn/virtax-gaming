@@ -114,7 +114,7 @@ def test_successive_rooms_keep_source_and_return_separate():
     assert case["steps"] == [{"at": 3, "button": 4}]
 
 
-@pytest.mark.parametrize(("file", "rounds"), [("rounds", 32), ("hour", 64)])
+@pytest.mark.parametrize(("file", "rounds"), [("rounds", 32), ("hour", 64), ("candidate", 12)])
 def test_stream_repeated_the_same_six_moves_across_every_batch(file, rounds):
     run = read(f"stream/{file}.json")
     samples = run["completed"]
@@ -126,6 +126,10 @@ def test_stream_repeated_the_same_six_moves_across_every_batch(file, rounds):
     assert run["verified_viewers"] == rounds * 6 and run["accepted_turn_offers"] == rounds * 3
     assert run["verified_handbacks"] == sum(row["handbacks"] for row in samples) == rounds * 11 // 2
     assert run["distinct_tests"] == 6
+    if file == "candidate":
+        assert [row["one_step_listing"] for row in samples] == [False, True] * 6
+        assert run["matched_broadcasts"] == 12
+        assert run["broadcast_updates"] >= 48 and run["broadcast_frames"] >= 48
     if file == "hour":
         assert run["think_seconds"] == 35 and run["elapsed_ms"] >= 3600000
         assert all(row["ms"] >= 35000 and row["studio_rss_bytes"] and row["open_files"] for row in samples)
@@ -239,7 +243,12 @@ def test_stream_viewer_and_compatibility_rehearsals():
     assert link["runs"] == 1 and link["one_way_delay_ms"] == 40
     assert link["mbps_per_direction_per_connection"] == 10
     assert link["viewer_check"]["transport"] == "https" and link["viewer_check"]["websocket"]
-    assert link["viewer_check"]["matching_assets"] == 15
+    assert link["viewer_check"]["matching_assets"] == 16
+    assert link["viewer_check"]["device_check_page"]
+    assert set(link["device_checks"]) == {"chromium", "firefox", "webkit"}
+    for check in link["device_checks"].values():
+        assert check["anonymous"] and check["preserved_tab"] and check["wss"]
+        assert check["reserved_seats"] == 0
     assert all(
         link["viewer_check"][key]
         for key in ("ready", "same_studio", "viewer_page", "lobby_page", "private_routes_hidden")
@@ -275,6 +284,33 @@ def test_stream_viewer_and_compatibility_rehearsals():
     )
     assert {r["browser"] for r in web["browsers"]} == {"chromium", "firefox", "webkit"}
     assert all(r["axe"] and not r["violations"] and not r["errors"] for r in web["browsers"])
+
+
+def test_signal_cove_kit_reproduces_the_visitor_and_the_creator_wins():
+    report = read("stream/starter.json")
+    exported = read("stream/signal-cove.json")
+    assert report["hardware"] and report["engine"] == "Virtax GPU"
+    assert report["axe"] and not report["browser_errors"] and report["independent_staging"]
+    assert report["width_checks"] == [320, 390, 768, 1280] and report["views"] == ["studio", "phone", "won"]
+    assert report["private_note_verified"] and report["outcome"] == "won"
+    assert len({report["source"], report["returned"], report["takeover"]}) == 3
+    assert exported["format"] == "moment.replay/v1" and exported["game_sha256"] == report["build"]
+    assert exported["pixels"] == {"start": report["source"], "observed": report["returned"]}
+    assert exported["steps"] == [
+        {"at": n, "button": button} for n, button in enumerate(report["solution"][:-1])
+    ]
+    assert "note" not in exported and "author" not in exported
+    replay = report["rebuild"]
+    assert replay["engine"] == report["engine"] and replay["game"] == exported["title"] == "Signal Cove"
+    assert replay["tested"] == len(exported["steps"]) and replay["strict_pixels"]
+    assert replay["expected"] == exported["expect"] and replay["observed"] == exported["observed"]
+    assert (
+        replay["same_build"]
+        and replay["passed"]
+        and replay["initial_frame_equal"]
+        and replay["frame_equal"]
+    )
+    assert not replay["mismatches"]
 
 
 def test_saved_starts_reopened_independently_of_original_library():
