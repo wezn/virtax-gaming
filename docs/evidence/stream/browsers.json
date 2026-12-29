@@ -1,0 +1,59 @@
+{
+  "views": [
+    "studio",
+    "trusted-builds",
+    "confirm-game",
+    "health",
+    "lobby",
+    "listed",
+    "queued",
+    "sharing",
+    "wall",
+    "player",
+    "return",
+    "draft",
+    "turn-offer",
+    "sent",
+    "promoted",
+    "controls",
+    "live",
+    "review",
+    "save-and-end",
+    "auto-batches",
+    "auto-enabled",
+    "results",
+    "collect",
+    "collected",
+    "closed",
+    "saved-details",
+    "choose-batches",
+    "combined",
+    "confirm-tests",
+    "test-report",
+    "test-feedback",
+    "reopen-report"
+  ],
+  "browsers": [
+    {
+      "browser": "chromium",
+      "version": "161.0.8219.4",
+      "axe": true,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "browser": "firefox",
+      "version": "162.0.1",
+      "axe": true,
+      "violations": [],
+      "errors": []
+    },
+    {
+      "browser": "webkit",
+      "version": "27.2",
+      "axe": true,
+      "violations": [],
+      "errors": []
+    }
+  ]
+}

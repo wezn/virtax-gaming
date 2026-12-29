@@ -1,0 +1,22 @@
+{
+  "timestamp": "2026-12-29T05:11:13.636028+00:00",
+  "startup_ms": [
+    14161,
+    5776,
+    5773,
+    5369
+  ],
+  "returns_before_crash": 2,
+  "verified_returns": 2,
+  "rotated": true,
+  "suspended": true,
+  "after_dismissal": 1,
+  "batch_survived_restart": true,
+  "next_return_recovered": true,
+  "auto_collection_preserved": true,
+  "final_batch_verified": true,
+  "staged_build_recovered": true,
+  "protected_removal_blocked": true,
+  "source_folder_removed": true,
+  "remaining_resources": 0
+}

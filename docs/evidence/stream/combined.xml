@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuite name="Play This Moment" tests="2" failures="0" errors="0" time="38.542">
+  <testcase name="neon-quay-01.json" classname="ptm.game" time="17.036">
+    <system-out>{"engine": "Virtax GPU", "initial_frame_equal": true, "original": {"actor": 532, "blocked": 15, "elapsed_ms": 708, "field": "0c35321e5ee454f0", "frame": "4eb62d685a6ab7bd3ba0930f6a6d7816a506835e9e59feb06926723d90e5812f", "frame_equal": true, "outcome": "escaped", "passed": false, "power": 85, "pulses": 0, "rule": "discrete", "tested": 19, "tick": 39, "wind": 0}, "patched": {"actor": 366, "blocked": 19, "elapsed_ms": 549, "field": "5774111255ebc223", "frame": "df941c515fba0f2fbb0e73c7f6b41034ec4ee0448965e1ae2cfcbc08af162100", "outcome": "blocked", "passed": true, "power": 85, "pulses": 0, "rule": "swept", "tested": 19, "tick": 34, "wind": 0}, "same_build": true}</system-out>
+  </testcase>
+  <testcase name="neon-quay-02.json" classname="ptm.game" time="21.506">
+    <system-out>{"engine": "Virtax GPU", "initial_frame_equal": true, "original": {"actor": 366, "blocked": 15, "elapsed_ms": 621, "field": "95c9e6e4b2fcbc9b", "frame": "e2a31deb057b2d48b0b47312501a190ace54522b53682be605f21e4db72d11fd", "frame_equal": true, "outcome": "blocked", "passed": true, "power": 55, "pulses": 0, "rule": "discrete", "tested": 19, "tick": 36, "wind": 0}, "patched": {"actor": 366, "blocked": 19, "elapsed_ms": 624, "field": "95c9e6e4b2fcbc9b", "frame": "e2a31deb057b2d48b0b47312501a190ace54522b53682be605f21e4db72d11fd", "outcome": "blocked", "passed": true, "power": 55, "pulses": 0, "rule": "swept", "tested": 19, "tick": 36, "wind": 0}, "same_build": true}</system-out>
+  </testcase>
+</testsuite>

@@ -1,0 +1,15 @@
+{
+  "timestamp": "2026-12-29T05:46:05.616508+00:00",
+  "hardware": true,
+  "seats": 1,
+  "players": 4,
+  "offer_seconds": 10,
+  "handoff_ms": 10169,
+  "reconnect_preserved_deadline": true,
+  "expired": 1,
+  "passed": 1,
+  "accepted": 1,
+  "unchanged_guest": true,
+  "same_start": true,
+  "clean_shutdown": true
+}

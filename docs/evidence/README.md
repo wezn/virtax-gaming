@@ -4,6 +4,30 @@
 
 These are individual runs on 29 December 2026. The host was ARM64 Linux 6.17.0-1031-nvidia with an NVIDIA GB10 and driver 580.173.02. The guest renderer reported `virgl (NVIDIA GB10/PCIe)`. The player, studio and stream view ran in separate Chromium contexts on the same host. Timings include local scheduling and recording overhead. Network distance, desktop composition, the OBS encoder and physical display latency are outside this measurement.
 
+## Stream rehearsal
+
+For the [32-round GPU run](stream/rounds.json), one studio shared an unchanged Neon Quay game for 13 minutes and 34 seconds. Each round used three active players and three queued clients over loopback HTTP and WebSockets. The 192 sessions were spread across 32 rounds. These were scripted clients, with real GPU guests, moves and captures.
+
+- The first three players sent their games back. All 96 queued players accepted a timed offer and started on the original frame. The studio restored a return while more players submitted their runs.
+- Sixteen batches filled automatically at six reports. Sixteen saved five reports at close. All 176 notes matched the expected submissions. Combining the 32 batches produced six distinct cases, one per dash setting, including the hashes of both full-resolution images.
+- The median time to prepare three seats after capture was 5.52 seconds. The median from starting three concurrent submissions to refilling the seats was 9.73 seconds. Post-round samples showed 25–26 open files and 80–91 MiB of resident memory for the studio process alone. Each closed round left only the source game and its reset point. The worker reported zero remaining resources for this rehearsal after shutdown.
+
+An earlier rehearsal exposed a timing issue. The guest could reply while the host still displayed the penultimate animation frame. The [current presenter and driver](../architecture.md#vm-and-gpu-path) compare the final RGB page before accepting a move. [Display tests](../../tests/test_display.py) inject late and stuck frames. The completed run above uses that check.
+
+In the [GPU browser exercise](stream/batches.json), the creator [combined three saved batches](stream/combined.png) containing eight reports into two Neon Quay tests. Both original dashes reproduced the return images. The replacement gate blocked all 19 power settings in each [JUnit result](stream/combined.xml). Selecting **Player reports** on the two cases accounted for all eight notes. Neither JUnit nor the ZIP contained those notes.
+
+The studio also ran two saved Startrail routes while OBS kept showing Neon Quay. The [compatible build](stream/compatible.xml) changed only the manifest and passed both strict image checks. A [deliberately broken build](stream/expected-failure.xml) awarded two points for one star. The test that collected it failed on score while the other passed. Both images still matched. The developer staged the builds on the host without interrupting OBS.
+
+In a separate [eight-seat exercise](stream/load.json), 72 connections received the start frame. Eight clients moved and 64 waited. The next join received HTTP 429. Six concurrent submissions filled the inbox. After collection the other two players retried successfully. Eight waiting players took fresh seats in order and closing the room revoked all 72 tickets. In [four Chromium contexts](stream/turns.json), a connected viewer missed a ten-second offer, another passed, and the third accepted the same untouched game. A reload kept the original deadline.
+
+Two failure drills used disposable state. A [locked results directory at expiry](stream/expiry.json) stopped the final save. The room released the seats, held the report and saved it after the lock cleared. A [staged game](stream/recovery.json) survived two forced exits and a suspension with the build’s original folder removed. The studio recovered two submissions, remembered automatic collection, kept a saved batch and recovered a subsequent submission. No resources belonging to the drill remained on the worker.
+
+The [viewer check through Caddy](stream/proxy.json) used HTTPS and WSS on loopback with an imposed 40 ms of delay each way and a 10 Mbps limit per direction per connection. The viewer reconnected to the same pixels, kept a private draft and sent a single report. The viewer origin rejected private routes. This exercise included the route that links a failed test to its original player reports.
+
+The separate [64-board software exercise](stream/selection.json) used native Startrail processes with 64 distinct starting variants. The tester stopped one run, started another, reloaded the creator browser and opened the completed report. All 64 start and return image pairs matched, the ZIP and JUnit names agreed, and the first and last cases opened their original private notes.
+
+The [browser checks](stream/browsers.json) cover 32 views in each of Chromium, Firefox and WebKit with axe enabled. They found no browser exceptions or automated accessibility violations in the tested views. This run used software rendering on Linux. Manual assistive technology checks and real phones on an external network remain separate checks.
+
 ## Neon Quay at tick 58
 
 [Browser and CLI data](neon/walkthrough.json) · [Exported test](neon/download.json) · [Studio](neon/studio.png) · [Phone viewport](neon/phone.png) · [Stream](neon/diverged.png) · [On-air fix](neon/on-stream.png) · [Patch](neon/patch.png) · [Control](neon/tide.png)
@@ -74,7 +98,17 @@ From a [prepared GPU checkout](../setup.md#2-prepare-the-real-worker), run the f
 .venv/bin/python -m tools.capacity --hardware
 .venv/bin/python -m tools.proxy_test --hardware   # requires Caddy and OpenSSL
 .venv/bin/python -m tools.proxy_test --hardware --constrained --out .build/reconnect.json
+.venv/bin/python -m tools.soak --hardware --stream --rounds 32
+.venv/bin/python -m tools.load_test --hardware
+.venv/bin/python -m tools.turns_test --hardware
+.venv/bin/python -m tools.collection_test --hardware
+.venv/bin/python -m tools.collection_test --hardware --expiry
+.venv/bin/python -m tools.results_test --hardware --kit
+.venv/bin/python -m tools.restart_test
+.venv/bin/python -m tools.suite_test
 ```
+
+See [browser checks](../operations.md#checking-the-browser-experience) for the other browser engines and the optional axe checks.
 
 To record fresh footage, start with the two data sources for the capacity and cleanup panel. The two capture commands then run the browser tests including the archive round trip. The editor needs FFmpeg with libx264. It assembles captured movement, held images, diagrams and captions into a silent H.264 video. The same frame counts produce nine MP4 chapters and a timestamped transcript in the recording directory. Scene lengths are edited for readability. Use the JSON logs for timing.
 

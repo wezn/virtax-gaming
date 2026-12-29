@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuite name="Play This Moment" tests="2" failures="0" errors="0" time="22.604">
+  <testcase name="replay-01.json" classname="ptm.game" time="12.753">
+    <system-out>{"elapsed_ms": 12461, "engine": "Virtax GPU", "expected": {"field": "eb848bd190e20dcf", "outcome": "ready", "score": 0}, "frame_equal": true, "game": "Startrail", "initial_frame_equal": true, "mismatches": [], "observed": {"field": "eb848bd190e20dcf", "outcome": "ready", "score": 0, "tick": 2}, "passed": true, "same_build": false, "setup_moves": 1, "strict_pixels": true, "tested": 1}</system-out>
+  </testcase>
+  <testcase name="replay-02.json" classname="ptm.game" time="9.851">
+    <system-out>{"elapsed_ms": 9585, "engine": "Virtax GPU", "expected": {"field": "1b40ecb46c8fcb2f", "outcome": "ready", "score": 1}, "frame_equal": true, "game": "Startrail", "initial_frame_equal": true, "mismatches": [], "observed": {"field": "1b40ecb46c8fcb2f", "outcome": "ready", "score": 1, "tick": 2}, "passed": true, "same_build": false, "setup_moves": 1, "strict_pixels": true, "tested": 1}</system-out>
+  </testcase>
+</testsuite>

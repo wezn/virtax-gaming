@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from xml.etree import ElementTree as ET
 
 from serve import cases
 from serve.game import ROOT
@@ -16,10 +17,15 @@ def read(name):
 
 def test_example_files_match_their_manifests():
     for base, filename in ((DOCS, "evidence/SHA256SUMS"), (DATA / "worker", "SHA256SUMS")):
+        recorded = set()
         for line in (base / filename).read_text().splitlines():
             expected, name = line.split("  ", 1)
+            assert name not in recorded
+            recorded.add(name)
             with (base / name).open("rb") as f:
                 assert hashlib.file_digest(f, "sha256").hexdigest() == expected, name
+        if base == DOCS:
+            assert {p.relative_to(DOCS).as_posix() for p in (DATA / "stream").iterdir()} <= recorded
 
 
 def test_recorded_gate_cases_match_the_returns_and_control():
@@ -102,3 +108,83 @@ def test_successive_rooms_keep_source_and_return_separate():
     assert session["restored_round_start"] == session["return"]
     assert case["setup"] == [3, 2, 3] and session["setup_moves"] == 3
     assert case["steps"] == [{"at": 3, "button": 4}]
+
+
+def test_stream_repeated_the_same_six_moves_across_every_batch():
+    run = read("stream/rounds.json")
+    samples = run["completed"]
+    assert run["hardware"] and run["clean_shutdown"] and not any(run["remaining"].values())
+    assert run["clean_rounds"] == len(samples) == run["verified_result_sets"] == 32
+    assert [row["round"] for row in samples] == list(range(1, 33))
+    assert [row["handbacks"] for row in samples] == [6, 5] * 16
+    assert run["full_batches"] == run["final_batches"] == 16
+    assert run["verified_viewers"] == 192 and run["accepted_turn_offers"] == 96
+    assert run["verified_handbacks"] == sum(row["handbacks"] for row in samples) == 176
+    assert run["distinct_tests"] == 6
+
+
+def test_full_capacity_and_timed_turns():
+    load = read("stream/load.json")
+    assert load["engine"] == "Virtax GPU"
+    assert load["active"] == load["promoted"] == len(load["move_ms"]) == 8
+    assert load["waiting"] == 64 and load["excess_status"] == 429
+    assert load["active"] + load["waiting"] == load["revoked"] == len(load["join_ms"]) == 72
+    assert load["batch_sizes"] == [6, 2] and load["retried"] == 2
+    handoff = read("stream/turns.json")
+    assert handoff["hardware"] and handoff["clean_shutdown"] and handoff["same_start"]
+    assert handoff["expired"] == handoff["passed"] == handoff["accepted"] == 1
+    assert handoff["unchanged_guest"] and handoff["reconnect_preserved_deadline"]
+
+
+def test_combined_suites_and_deliberate_score_change():
+    run = read("stream/batches.json")
+    assert run["hardware"] and run["clean_shutdown"] and run["matching_junit"]
+    assert run["selected_batches"] == 3 and run["reports"] == run["linked_reports"] == 8
+    assert run["distinct_tests"] == 2 and run["save_end"] and run["consent_reset"]
+    campaign = ET.parse(DATA / "stream/combined.xml")
+    observations = [json.loads(row.text) for row in campaign.findall("testcase/system-out")]
+    assert len(observations) == run["distinct_tests"]
+    assert all(row["original"]["frame_equal"] and row["patched"]["blocked"] == 19 for row in observations)
+    selection = read("stream/selection.json")
+    assert not selection["hardware"] and selection["strict_passes"] == 64
+    assert selection["stop_verified"] and selection["reloaded_while_running"]
+    assert selection["verified_first_and_last_reports"] and selection["unchanged_source"]
+    original = ET.parse(DATA / "stream/compatible.xml")
+    broken = ET.parse(DATA / "stream/expected-failure.xml")
+    assert len(original.findall("testcase")) == len(broken.findall("testcase")) == 2
+    assert not original.findall("testcase/failure") and not original.findall("testcase/error")
+    assert not broken.findall("testcase/error")
+    (failure,) = broken.findall("testcase/failure")
+    assert "score" in failure.text
+    changed = [json.loads(item.text) for item in broken.findall("testcase/system-out")]
+    assert len(changed) == 2 and all(row["frame_equal"] and row["initial_frame_equal"] for row in changed)
+    (mismatch,) = [item for item in changed if not item["passed"]]
+    assert mismatch["mismatches"] == ["score"]
+    assert mismatch["expected"]["score"] == 1 and mismatch["observed"]["score"] == 2
+
+
+def test_incomplete_saves_and_restarts_preserved_submissions():
+    expiry = read("stream/expiry.json")
+    assert (
+        expiry["hardware"] and expiry["expired"] and expiry["held_for_retry"] and expiry["clean_shutdown"]
+    )
+    recovery = read("stream/recovery.json")
+    assert recovery["verified_returns"] == recovery["returns_before_crash"] == 2
+    assert recovery["staged_build_recovered"] and recovery["source_folder_removed"]
+    assert recovery["protected_removal_blocked"] and recovery["auto_collection_preserved"]
+    assert recovery["next_return_recovered"] and recovery["final_batch_verified"]
+    assert recovery["remaining_resources"] == 0
+
+
+def test_stream_viewer_and_compatibility_rehearsals():
+    link = read("stream/proxy.json")
+    assert link["engine"] == "Virtax GPU" and link["sockets"] == ["wss", "wss"]
+    assert link["runs"] == 1 and link["one_way_delay_ms"] == 40
+    assert link["mbps_per_direction_per_connection"] == 10
+    assert link["viewer_check"]["transport"] == "https" and link["viewer_check"]["websocket"]
+    assert link["private_routes_absent"] and link["draft_preserved"] and link["same_pixels"]
+    assert link["address_limit"] == 429 and link["joined"] == 1
+    web = read("stream/browsers.json")
+    assert len(set(web["views"])) == 32 and "test-feedback" in web["views"]
+    assert {r["browser"] for r in web["browsers"]} == {"chromium", "firefox", "webkit"}
+    assert all(r["axe"] and not r["violations"] and not r["errors"] for r in web["browsers"])
