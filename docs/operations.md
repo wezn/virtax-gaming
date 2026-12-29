@@ -159,4 +159,6 @@ npm install --prefix .build/a11y --no-save --ignore-scripts axe-core@4.14.1
 .venv/bin/python -m tools.delivery_test --browser webkit
 ```
 
+With Caddy and OpenSSL installed, add `.venv/bin/python -m tools.proxy_test --constrained --all-browsers`. The [device check](#check-a-viewers-device) runs over HTTPS and WSS in Chromium, Firefox and WebKit. Each starts with a test ticket and draft in tab storage. The drill checks that the page leaves both intact and sends only the anonymous WebSocket probe. The full player, handback and reconnect exercise runs in Chromium.
+
 The report for each engine is under `.build/compatibility`. The audit library is only loaded by the test runner. Automated checks cannot establish accessibility conformance or replace testing with assistive technology and physical devices.

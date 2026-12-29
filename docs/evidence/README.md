@@ -115,7 +115,7 @@ From a [prepared GPU checkout](../setup.md#2-prepare-the-real-worker), run the f
 .venv/bin/python -m tools.recovery_test --hardware
 .venv/bin/python -m tools.capacity --hardware
 .venv/bin/python -m tools.proxy_test --hardware   # requires Caddy and OpenSSL
-.venv/bin/python -m tools.proxy_test --hardware --constrained --encoded-qr --out .build/reconnect.json
+.venv/bin/python -m tools.proxy_test --hardware --constrained --encoded-qr --all-browsers --out .build/reconnect.json
 .venv/bin/python -m tools.soak --hardware --stream --rounds 32
 .venv/bin/python -m tools.soak --hardware --stream --rounds 64 --think-seconds 35 --out .build/hour-stream
 .venv/bin/python -m tools.load_test --hardware
@@ -131,7 +131,7 @@ From a [prepared GPU checkout](../setup.md#2-prepare-the-real-worker), run the f
 .venv/bin/python -m tools.feedback_test
 ```
 
-See [browser checks](../operations.md#checking-the-browser-experience) for the other browser engines and the optional axe checks.
+See [browser checks](../operations.md#checking-the-browser-experience) to install Firefox and WebKit for `--all-browsers` and the optional axe checks. Omit `--all-browsers` for Chromium alone.
 
 To record fresh footage, start with the two data sources for the capacity and cleanup panel. The two capture commands then run the browser tests including the archive round trip. The editor needs FFmpeg with libx264. It assembles captured movement, held images, diagrams and captions into a silent H.264 video. The same frame counts produce nine MP4 chapters and a timestamped transcript in the recording directory. Scene lengths are edited for readability. Use the JSON logs for timing.
 

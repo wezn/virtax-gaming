@@ -216,7 +216,22 @@ def check_device(ctx, url, cli):
     return {"wss": True, "anonymous": True, "preserved_tab": True, "reserved_seats": 0}
 
 
-def exercise(caddy, *, hardware=False, constrained=False, encoded_qr=False):
+def check_devices(driver, ctx, url, cli, all_browsers):
+    results = {"chromium": check_device(ctx, url, cli)}
+    if all_browsers:
+        for engine in ("firefox", "webkit"):
+            browser = getattr(driver, engine).launch()
+            try:
+                extra = browser.new_context(
+                    ignore_https_errors=True, viewport={"width": 390, "height": 844}
+                )
+                results[engine] = check_device(extra, url, cli)
+            finally:
+                browser.close()
+    return results
+
+
+def exercise(caddy, *, hardware=False, constrained=False, encoded_qr=False, all_browsers=False):
     if os.sep in caddy:
         caddy = str(Path(caddy).resolve(strict=True))
     report = {
@@ -325,7 +340,7 @@ def exercise(caddy, *, hardware=False, constrained=False, encoded_qr=False):
                             ctx = browser.new_context(
                                 ignore_https_errors=True, viewport={"width": 390, "height": 844}
                             )
-                            report["device_check"] = check_device(ctx, url, cli)
+                            report["device_checks"] = check_devices(driver, ctx, url, cli, all_browsers)
                             for path in (
                                 "/studio",
                                 "/wall",
@@ -420,6 +435,11 @@ if __name__ == "__main__":
     parser.add_argument("--caddy", default="caddy", help="Caddy executable name or path")
     parser.add_argument("--hardware", action="store_true")
     parser.add_argument(
+        "--all-browsers",
+        action="store_true",
+        help="Also check the viewer's HTTPS and WSS diagnostic in Firefox and WebKit",
+    )
+    parser.add_argument(
         "--encoded-qr", action="store_true", help="Decode 1080p, 720p and 480p H.264 cards using FFmpeg"
     )
     parser.add_argument(
@@ -428,7 +448,11 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, help="Optional path for measured results")
     args = parser.parse_args()
     result = exercise(
-        args.caddy, hardware=args.hardware, constrained=args.constrained, encoded_qr=args.encoded_qr
+        args.caddy,
+        hardware=args.hardware,
+        constrained=args.constrained,
+        encoded_qr=args.encoded_qr,
+        all_browsers=args.all_browsers,
     )
     if args.out:
         args.out.parent.mkdir(exist_ok=True, parents=True)
