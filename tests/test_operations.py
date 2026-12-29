@@ -10,9 +10,43 @@ from serve.__main__ import monitoring_key
 from serve.admission import Refused, new_key
 from serve.library import StorageFull
 from serve.operations import STALE_SECONDS
-from serve.room import REPAIR_DELAYS
+from serve.preview import Preview
+from serve.room import REPAIR_DELAYS, Studio
 from serve.storage import GIB
 from serve.virtax import Virtax
+
+
+@pytest.mark.parametrize("healthy", [True, False])
+async def test_first_worker_probe_precedes_public_readiness(monkeypatch, healthy):
+    async with Preview(fast=True) as engine:
+        studio = Studio(engine)
+        probe = studio.ops.probe
+        async with client(studio, private=True) as admin:
+
+            async def delayed():
+                studio.ops.monitoring = True
+                # Accept real HTTP requests while inventory is still pending.
+                current = await admin.get("/api/state", headers=auth(studio.secret))
+                state = await current.json()
+                assert state["stage"] == "checking" and not state["warning"]
+                assert (await admin.get("/ready")).status == 503
+                with pytest.raises(Refused):
+                    await studio.command(studio.secret, {"op": "share"})
+                await probe()
+                studio.ops.worker_ok = healthy
+
+            monkeypatch.setattr(studio.ops, "probe", delayed)
+            if healthy:
+                await studio.boot(monitor=True)
+                assert studio.stage == "ready" and not studio.view(None)[0]["warning"]
+                assert (await admin.get("/ready")).status == 200
+            else:
+                with pytest.raises(RuntimeError, match="Worker unavailable"):
+                    await studio.boot(monitor=True)
+                assert studio.stage == "error" and (await admin.get("/ready")).status == 503
+                assert not any(e["event"] == "ready" for e in studio.ops.events)
+        await studio.source.close()
+        await engine.discard(studio.begin)
 
 
 async def test_liveness_readiness_metrics_and_redaction(studio, room):

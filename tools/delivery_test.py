@@ -116,15 +116,15 @@ def check(browser, out):
         panel = admin.locator(".roomControls")
         expect(panel).to_contain_text("New arrivals paused")
         cli("resume")
-        expect(panel).to_contain_text("Open to chat")
+        expect(panel).to_contain_text("Open on this computer")
         admin.evaluate("window.faults.release()")
         expect(admin.locator("html")).to_have_attribute("data-refresh", "released")
         # Wait until the response handler has also run, then check the manual refresh.
         admin.evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
-        expect(panel).to_contain_text("Open to chat")
+        expect(panel).to_contain_text("Open on this computer")
         click(admin, "close")
         click(admin, "access")
-        expect(panel).to_contain_text("Open to chat")
+        expect(panel).to_contain_text("Open on this computer")
         click(admin, "close")
 
         player.goto(invitation)

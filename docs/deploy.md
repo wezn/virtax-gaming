@@ -58,7 +58,9 @@ For a new build during a stream use `"$APP/ptm" stage-game /absolute/path/to/bui
 
 Use `ready_seconds = 30` if you want to [skip unattended queue spots](setup.md#controlling-admission). Existing profiles without this setting keep automatic handoffs. Before rolling back to an older launcher that predates this setting, remove the line from its profile.
 
-Run `"$APP/ptm" start` in the foreground for the first launch. In a second terminal set `APP` as above and check the following.
+Run `"$APP/ptm" start` in the foreground for the first launch. Open the private studio URL from that terminal. For a first test, choose **Try as player**, make a move, send the run and choose **Back to studio → Take over my run**. End the room after reviewing it.
+
+For a second test from another browser, set `APP` in a second terminal and run the following commands.
 
 ```sh
 "$APP/ptm" health
@@ -118,7 +120,9 @@ Keep the previous offline archive and its trusted digest. On a matching developm
 
 The test uses the previous installer, stages a build, returns a game, backs up results, installs the current checkout, rolls back and upgrades again. It verifies that saved test data, exported ZIP and JUnit files, settings and monitoring credentials survive. On hardware it also checks a protected room in each direction, extracts feedback from the older record, verifies a saved VM pair and reopens a named start after reactivation. See `.build/upgrade-test/upgrade.json` for the result. Omit `--hardware` for software rehearsal without protected rooms or VM archives.
 
-This drill targets the 0.4.0 to 0.5.0 upgrade. The older studio cannot use a 0.5.0 named start or test report. Leave those files in place and manage them after returning to the newer release. A previously saved ZIP or JUnit export stays readable separately. Complete any pending final save before switching releases.
+For the 0.6.0 release, use the trusted 0.5.0 archive as the previous release. End any practice session before switching versions.
+
+For older installations, 0.4.0 cannot use a 0.5.0 named start or test report. Leave those files in place and manage them after returning to the newer release. A previously saved ZIP or JUnit export stays readable separately. Complete any pending final save before switching releases.
 
 Before rolling back to 0.4.0, retire a [kept lobby](setup.md#pin-one-link-for-the-stream) with `"$APP/ptm" close-lobby` while running 0.5.0. If the service is already stopped, use `"$APP/ptm" close-lobby --offline`. The older release ignores that file. Leaving it in place can reactivate the old waiting link the next time 0.5.0 starts on the same port and viewer origin.
 

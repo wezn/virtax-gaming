@@ -121,10 +121,32 @@ def show_lobby(browser, cli, owner, url, report):
     wall = browser.new_page()
     wall.goto(cli("wall"))
     expect(wall.locator(".solo")).to_be_visible()
-    click(owner, "lobby")
+    # Exercise the system share affordance without invoking an OS picker
+    # or transmitting a real invitation. Cancellation must leave it usable.
+    owner.evaluate("""() => {
+      window.offered = []
+      Object.defineProperty(navigator, 'share', {value: async data => {
+        if (data.url === document.querySelector('#invite').value &&
+            Object.keys(data).sort().join(',') === 'title,url')
+          window.offered.push(new URL(data.url).pathname)
+        throw new DOMException('Cancelled', 'AbortError')
+      }})
+      Object.defineProperty(navigator, 'clipboard', {value: {
+        async writeText(text) { window.copiedLobby = text }
+      }})
+    }""")
+    expect(owner.locator('.pageTitle [data-do="share"]')).to_have_text("Share with chat")
+    click(owner, "wall")
+    expect(owner.locator('[data-do="share-link"]')).to_have_count(0)
+    owner.keyboard.press("Escape")
+    click(owner, "setup")
+    expect(owner.locator(".setupSteps")).to_contain_text(urlsplit(url).netloc)
+    expect(owner.locator("#streamStatus")).to_contain_text("1 stream view connected")
     action(owner, "lobby-open")
     link = cli("lobby")
     ensure(link.startswith(url + "/lobby#"), "Wrong lobby origin")
+    click(owner, "share-link")
+    expect(owner.locator("dialog")).to_be_visible()
     action(owner, "lobby-show-card")
     expect(owner.locator(".cardLive")).to_contain_text("Lobby QR on stream")
     opened = decode(wall, link, report, "waiting_qr_widths")
@@ -138,7 +160,15 @@ def show_lobby(browser, cli, owner, url, report):
     action(owner, "share")
     expect(wall.locator(".tile")).to_have_count(4)
     expect(wall.locator(".cardCode")).to_have_count(0)
+    click(owner, "share-link")
+    ensure(owner.evaluate("window.offered") == ["/lobby", "/play"], "Unexpected share data")
+    owner.keyboard.press("Escape")
     cli("list-room")
+    click(owner, "copy-pinned")
+    ensure(owner.evaluate("window.copiedLobby") == link, "A listed round copied the wrong URL")
+    click(owner, "link")
+    report["pinned_link_copied"] = True
+    report["share_sheet_simulated"] = True
     expect(phone.locator("#enterRound")).to_be_enabled(timeout=15000)
     cli("lobby-qr", "on")
     decode(wall, link, report, "listed_qr_widths")

@@ -14,11 +14,22 @@ sudo apt-get install build-essential linux-libc-dev libdrm-dev libegl-dev libgl-
 From this repository run the following as your normal user.
 
 ```sh
-make setup
 ./ptm preview
 ```
 
-Open the private studio URL printed in your terminal. For a background or redirected process use `./ptm link` in a second terminal. Every new process has new credentials. Click **Share with chat**, then **Open player**. Three separate tabs opened from the studio get separate seats. A reload in a tab attempts to rejoin its existing seat. The fourth player waits in the queue. A private browsing window is useful if your browser duplicates tab storage.
+First launch uses `uv sync --frozen --no-dev` to set up the runtime and builds the games. Run `make setup` if you also want the development and test tools.
+
+### Practice in one tab
+
+Open the private studio link printed in your terminal. For a background or redirected process, run `./ptm link` in a second terminal. Every new studio process has a new private link.
+
+1. Choose **Try as player** before you open a room. This prepares the configured seats in a pass-only room. Your source stays independent. A connected OBS view can still show this practice round.
+2. Make a move. In Neon Quay, try an **85%** dash. Choose **Send run** and confirm. You can leave the note empty.
+3. Choose **Back to studio → Take over my run**. You can keep playing from the returned game or test it. End the room before sharing another start.
+
+If you go back before sending, choose **Try as player** again for a fresh turn. When the tab cannot keep a session or already holds a seat, the studio offers **Open player** in a separate tab. Keep the studio tab open and use **Returned runs** there to take over.
+
+To try a queue, choose **Create local link** or press **S**. **Open player** opens a separate tab. The default setup has three seats, so a fourth player waits. Reloading a tab tries to resume its turn. A private window helps if your browser duplicates tab storage.
 
 The preview runs native game processes with Mesa software rendering. It replays their input history on restore. Startrail uses a fixed preview board. This checks the app, native rules, presentation and game hooks. It does not exercise GPU VM snapshots. Preview runs operator-selected executables as your user. Only run code you trust.
 
@@ -98,7 +109,7 @@ Keep the game on the worker. With SSH access, forward the studio port to the mac
 ssh -N -L 127.0.0.1:7850:127.0.0.1:7850 your-worker
 ```
 
-Get the studio URL with `./ptm link` on the worker. For OBS, use **Stream view** in the studio or run `./ptm wall`. Add that private URL as an OBS Browser Source at 1920 × 1080. Before sharing, it shows the source. With an active room it shows the source and players in a grid. The view has a distinct read-only credential. Keep the studio, OBS and worker URLs out of chat.
+Get the studio URL with `./ptm link` on the worker. For OBS, choose **Stream setup → Set up OBS → Copy OBS link** or run `./ptm wall`. Add that private URL as an OBS Browser Source at 1920 × 1080. Before sharing, it shows the source. With an active room it shows the source and players in a grid. The view has a distinct read-only credential. Keep the studio, OBS and worker URLs out of chat.
 
 With an HTTPS viewer origin and a public play link, choose **Link options → Show QR in OBS**. The grid switches to the original shared image, challenge and a scannable invitation. The code is generated locally. It grants the same access as posting the play link in chat. Select **Back to grid** to hide it early. It also disappears after two minutes, when you open a return, pause joins, change access or reset links. Hiding the code does not revoke it. If you record the stream, reset the link before publishing the recording. A pass-only room has no QR option.
 
@@ -141,10 +152,10 @@ Choose **Lobby** in the studio toolbar, then **Create lobby link**. Give this li
 
 If many people arrive together, a preview may load later. Viewers can still join when the play button is active. If seat counts are out of date, the page waits for fresh availability before enabling the button again. It never enters a round automatically.
 
-1. In **Playtest room**, choose **Share to lobby** to prepare the current position and list this round as soon as all copies pass verification. To check the round first, use **S** or **Share with chat** and then **Lobby → List this round**. Each round needs its own listing decision. Pass-only rooms cannot be listed.
+1. In the studio, choose **Share to lobby** to prepare the current position and list this round as soon as all copies pass verification. To check the round first, use **S** or **Direct play link** and then **Lobby → List this round**. Once the round is listed, **Copy lobby link** gives you the pinned link. **Link options** still has the single-round link. Each round needs its own listing decision. Pass-only rooms cannot be listed.
 2. Visitors see the game title, challenge, original starting image, available seats, queue count and time left. They choose **Play this moment** or **Join the queue**. Admission limits still apply. Their game can appear on stream.
 3. **Pause joins** keeps the listing in place and blocks entry. **Hide round** retires the lobby’s entry to this round. It preserves direct play links, single-use passes and current tickets. **Reset links** or changing the room’s privacy also hides the round. A hidden listing may remain visible until the next refresh. The server checks the selected round again at entry.
-4. End the round. **Back to lobby** takes viewers back to the waiting page in browsers with tab storage. List the next round when you are ready. **Close lobby** retires the pinned link permanently. By default a restart closes it, even when recovering a protected room.
+4. After sending a run, viewers who came through the lobby can choose **Back to lobby**. In browsers with tab storage they can wait for the next round or opt into another turn. Returning to the lobby takes no seat. End the round and list the next one when you are ready. **Close lobby** retires the pinned link permanently. By default a restart closes it, even when recovering a protected room.
 
 To survive an interruption, choose **Lobby → Keep across restarts → Keep link** or run `./ptm lobby --keep`. The URL stays the same. Anyone with that link can see future rounds you explicitly list. A viewer who left the lobby tab open can wait through a restart. The studio restores only the waiting page. Old round listings, player tickets, creator and OBS URLs expire. A recovered room starts private and paused. Check your game before opening it to chat and listing it again.
 
@@ -206,9 +217,9 @@ For a long queue, start with `./ptm run --ready-seconds 30`. An open seat still 
 
 **Room controls** shows **Waiting to start** and the remaining time. A reload can resume an offer without resetting the countdown. Extending a room allows the remainder of an offer that the room deadline cut short. The extra two minutes for a turn apply only after the player accepts. Leave the setting at zero for instant handoffs.
 
-**Share with chat** allows everyone holding the link to try to join. **Start privately** prepares the same copies and creates one pass. With no room open, `./ptm pass` does the same thing. With a room open, the command creates a pass without changing the admission policy. Copy each pass when it appears and give it to one person. Passes expire after ten minutes or when the room ends. A full queue or paused room leaves a pass unused. Whoever claims it first gets one seat or queue position.
+With an HTTPS viewer site, **Share with chat** gives anyone with the link a chance to join. On supported devices, **Share…** opens the system share menu for a public play or lobby link. The private OBS link and single-use passes have separate copy buttons. **Start privately** prepares the same copies and creates one pass. With no room open, `./ptm pass` does the same thing. With a room open, the command creates a pass without changing the admission policy. Copy each pass when it appears and give it to one person. Passes expire after ten minutes or when the room ends. A full queue or paused room leaves a pass unused. Whoever claims it first gets one seat or queue position.
 
-In **Room controls**, use **Pause joins** (`./ptm pause`) to temporarily stop arrivals, including passes. Existing turns and promotions continue. Select **Resume joins** (`./ptm resume`) to admit people again. **Passes only** revokes the chat link. **Open to chat** makes a fresh one. **Reset links** (`./ptm rotate`) replaces the chat link and revokes every unused pass. Run `./ptm share` to read the new public invitation.
+In **Room controls**, use **Pause joins** (`./ptm pause`) to temporarily stop arrivals, including passes. Existing turns and promotions continue. Select **Resume joins** (`./ptm resume`) to admit people again. **Passes only** revokes the chat link. **Open to chat** makes a fresh one. For local practice this button reads **Create local link**. **Reset links** (`./ptm rotate`) replaces the chat link and revokes every unused pass. Run `./ptm share` to read the new public invitation.
 
 **Room time** adds up to ten minutes to the current round. **+2 min** next to a player gives that person extra time. A turn cannot outlive the room. If the room deadline cut a turn short, extending the room lets that player use their remaining allowance. A room lasts at most three hours and a turn at most 30 minutes. Expired turns and issued passes never get extended. Players see a warning in the last minute, including while writing a report.
 

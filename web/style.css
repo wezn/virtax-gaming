@@ -570,6 +570,9 @@ img[data-frame]:not([src]) {
 .power-group {
   flex: 1;
 }
+.powerAdjust .square {
+  display: none;
+}
 .power-group label {
   display: flex;
   align-items: center;
@@ -753,11 +756,14 @@ dd,
 }
 .monitor:fullscreen .screen {
   width: 100%;
-  height: calc(100dvh - 100px);
+  flex: 1;
+  min-height: 0;
+  aspect-ratio: auto;
 }
 .monitor:fullscreen .controller {
   width: min(940px, 95%);
   margin: 0 auto;
+  flex: none;
 }
 .panelHead {
   justify-content: space-between;
@@ -805,6 +811,104 @@ h2 .ico {
   font-weight: 600;
   line-height: 1.55;
   letter-spacing: -0.2px;
+}
+.roomPlan {
+  padding: 0 var(--pad) 10px;
+}
+.roomFacts,
+.roomFacts span,
+.setupSteps h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.roomFacts {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+}
+.guide {
+  margin-block: 15px;
+  font-size: 13px;
+  color: var(--accent);
+}
+.inviteOption {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  width: 100%;
+  padding: 12px 0;
+  gap: 12px;
+  text-align: left;
+  border-top: 1px solid var(--line);
+  color: var(--lav);
+}
+.inviteOption strong {
+  color: var(--ink);
+}
+.inviteOption small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.inviteOption:hover:enabled strong,
+.inviteOption:hover:enabled .ico {
+  color: var(--accent);
+}
+.streamSetup {
+  width: 100%;
+  min-height: 32px;
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 13px;
+  padding: 0;
+}
+.streamSetup .ico:last-child,
+.submitted .btn {
+  margin-left: auto;
+}
+.copyProgress {
+  width: 100%;
+  accent-color: var(--accent);
+  height: 5px;
+}
+.setupSteps h3 {
+  gap: 9px;
+  color: var(--ink);
+  margin-bottom: 8px;
+}
+.setupSteps h3 .ico {
+  color: var(--lav);
+}
+.setupSteps section + section {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.setupSteps :is(strong, code) {
+  overflow-wrap: anywhere;
+}
+.setupSteps :is(p, details, code) {
+  margin-top: 5px;
+  font-size: 13px;
+}
+.setupSteps summary {
+  cursor: pointer;
+  color: var(--accent);
+  padding-block: 5px;
+}
+.setupSteps code {
+  display: block;
+  background: var(--bg);
+  border-radius: 8px;
+  padding: 10px;
+  font-family: var(--mono);
+  user-select: all;
+}
+.setupSteps .btn.sub {
+  margin-top: 12px;
 }
 .seats {
   padding: 0 var(--pad) 8px;
@@ -995,6 +1099,88 @@ em {
 }
 .watching .pageTitle {
   margin-bottom: 14px;
+}
+.expandedPlayer,
+.expandedPlayer main,
+.expandedPlayer .watching:first-child,
+.expandedPlayer .monitor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.expandedPlayer {
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  background: #090a0d;
+}
+.expandedPlayer main.wrap,
+.expandedPlayer .watching:first-child {
+  max-width: none;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+.expandedPlayer .site,
+.expandedPlayer main :is(.pageTitle, .question, .playDisclosure) {
+  display: none;
+}
+.expandedPlayer .monitor {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+.expandedPlayer .screen {
+  aspect-ratio: auto;
+  flex: 1;
+  min-height: 120px;
+  background: #090a0d;
+}
+.expandedPlayer .controller,
+.expandedPlayer .under {
+  flex: none;
+  width: min(950px, 100%);
+  margin-inline: auto;
+}
+.expandedPlayer .under {
+  justify-content: space-between;
+  padding: 10px 16px;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.expandedPlayer .hud .square {
+  width: 44px;
+  height: 44px;
+}
+@media (orientation: portrait) {
+  .expandedPlayer .screen {
+    background: radial-gradient(ellipse at center, #1e2035, #0d0e15 80%);
+  }
+}
+@media (max-height: 510px) {
+  .expandedPlayer .under > span {
+    display: none;
+  }
+  .expandedPlayer .under,
+  .expandedPlayer .controller {
+    padding-block: 6px;
+    min-height: 0;
+    gap: 6px;
+  }
+  .expandedPlayer .controller:has(.power-group) {
+    flex-direction: row;
+    align-items: center;
+    gap: 16px;
+  }
+  .expandedPlayer .powerAdjust {
+    margin-top: 0;
+  }
+  .expandedPlayer .gamepad .padInfo {
+    display: none;
+  }
 }
 .playDisclosure {
   display: flex;
@@ -1271,6 +1457,9 @@ dialog h2 {
 .dialogBody dl + p {
   margin-top: 16px;
 }
+.dialogBody p .timer {
+  display: inline-flex;
+}
 .dialogBody label {
   display: block;
   font-weight: 700;
@@ -1440,6 +1629,7 @@ textarea,
 .modalActions {
   padding: 0 var(--pad) var(--pad);
   justify-content: flex-end;
+  flex-wrap: wrap;
 }
 #connection:not([hidden]) {
   display: flex;
@@ -1657,6 +1847,50 @@ textarea,
     min-height: 79px;
     padding: 14px 16px;
   }
+  .controller:has(.power-group) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .powerAdjust {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    gap: 12px;
+    margin-top: 7px;
+  }
+  .powerAdjust .square {
+    display: flex;
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--line2);
+    background: #252632;
+    color: var(--ink);
+    border-radius: 11px;
+  }
+  .powerAdjust .slider {
+    height: 44px;
+    margin: 0;
+  }
+  .powerAdjust #power::-webkit-slider-thumb {
+    width: 26px;
+    height: 26px;
+  }
+  .powerAdjust #power::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+  }
+  .watching .actions .btn,
+  .controller .btn,
+  .modalActions .btn {
+    min-height: 44px;
+  }
+  .submitted {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .submitted .btn {
+    flex: auto;
+  }
   .dash {
     min-width: 105px;
     height: 45px;
@@ -1730,6 +1964,12 @@ textarea,
   }
   .under {
     flex-direction: column;
+  }
+  .watching .under .actions {
+    width: 100%;
+  }
+  .watching .under .actions .btn {
+    flex: 1;
   }
   .result {
     flex-wrap: wrap;
@@ -2369,6 +2609,18 @@ input#invite {
   font-size: 13px;
   color: var(--lav);
 }
+.lobbySent {
+  color: var(--accent);
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 13px;
+  margin-block: 16px -9px;
+}
+.lobbySent .ico {
+  align-self: start;
+  margin-top: 3px;
+}
 #enterRound {
   width: 100%;
   white-space: normal;
@@ -2488,7 +2740,20 @@ input#invite {
     display: block;
   }
   .nav {
-    gap: 5px;
+    gap: 3px;
+  }
+  .nav #lobby,
+  .nav #library,
+  .nav #shortcuts,
+  .nav:has(#lobby:not([hidden])) button.engine {
+    width: 40px;
+    height: 40px;
+    justify-content: center;
+    margin-right: 0;
+  }
+  .hud .square {
+    width: 40px;
+    height: 40px;
   }
 }
 @media (max-width: 365px) {
@@ -2497,6 +2762,11 @@ input#invite {
   }
   .lobbyContent {
     padding: 17px;
+  }
+  .nav #lobby,
+  .nav #library,
+  .nav:has(#lobby:not([hidden])) button.engine {
+    width: 36px;
   }
 }
 

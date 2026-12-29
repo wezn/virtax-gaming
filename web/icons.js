@@ -1,5 +1,7 @@
 // Compact, stroke-based controls that stay legible next to the pixel art.
 const paths = {
+  minus: 'M5 12h14',
+  plus: 'M5 12h14M12 5v14',
   games: 'M8 6h8q3 0 4 4l2 8q-1 4-4 1l-3-4H9l-3 4q-3 3-4-1l2-8q1-4 4-4M6 11h4m-2-2v4m7-1v.2m2-2.2v.2',
   scan: 'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6M3 12h18',
   lock: 'M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3M12 14v3',
@@ -12,6 +14,7 @@ const paths = {
   back: 'M20 12H4m6-6-6 6 6 6',
   external: 'M14 4h6v6m-1-5L9 15m0-11H4v16h16v-5',
   expand: 'M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4',
+  shrink: 'M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5',
   exit: 'M9 3H4v18h5m-1-9h13m-5-5 5 5-5 5',
   trash: 'M4 7h16M9 4h6M6 7l1 14h10l1-14M10 11v6m4-6v6',
   chip: 'M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3',

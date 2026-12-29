@@ -4,15 +4,37 @@ Give stream chat a playable copy of the game on screen. When someone finds a bug
 
 [Watch the 2m 41s hardware demo](docs/demo.mp4) · [Stream checklist](docs/stream.md) · [Setup and remote players](docs/setup.md) · [Bring a game](sdk/README.md) · [How the GPU fork works](docs/architecture.md) · [Measured runs](docs/evidence/README.md) · [Transcript](docs/transcript.md)
 
+## Try the whole loop
+
+On Linux with [the build tools and Mesa installed](docs/setup.md#1-build-the-games), run one command.
+
+```sh
+./ptm preview
+```
+
+1. Open the **private studio link** in your terminal. Choose **Try as player**. The studio makes a copy of Neon Quay and opens it in this tab.
+2. Set the power to **85%** and press **Dash**. On a phone, use **+** and **−** for small adjustments. Choose **Send run**, add a note if you like, then confirm.
+3. Choose **Back to studio → Take over my run**. Press **Jump** to keep playing from the returned position or **Test patch** to compare it with the fix. Choose **Back to studio → End room** when you finish.
+
+[See the studio](docs/evidence/practice/start.png) · [See the phone controls](docs/evidence/practice/player.png) · [See the returned run](docs/evidence/practice/handback.png)
+
+The first launch installs the locked runtime packages in a local environment. The preview runs native games in separate Mesa processes and reconstructs their input history. The [Virtax GPU path](#run-on-virtax) captures the running VM with its graphics state. Stop the studio with Ctrl-C or `./ptm stop`.
+
+## Invite players
+
+Local links work on this computer. For remote viewers, [configure an HTTPS viewer site](docs/setup.md#4-invite-remote-viewers), then open **Stream setup**. Check the site, copy the private OBS link into a Browser Source and decide whether to pin a lobby link for the stream.
+
 ![Neon Quay’s source and three GPU-backed player copies. Pip crosses the closed gate while the other two players stop.](docs/evidence/neon/diverged.png)
 
-A creator makes a move, presses **S** and pastes one link in chat. Three people can play immediately after the studio verifies their copies. Others wait for a clean seat. Each viewer controls a private instance in a browser without downloading the build. One read-only OBS source shows all four monitors. Select **Show on stream** in a returned run to show chat the takeover or a side-by-side fix while keeping the player’s note private.
+For a single round, choose **Share with chat** or press **S** and paste the play link in chat. Three people can play immediately after the studio verifies their copies. Others wait for a clean seat. Each viewer controls a private instance in a browser without downloading the build. One read-only OBS source shows all four monitors. Select **Show on stream** in a returned run to show chat the takeover or a side-by-side fix while keeping the player’s note private.
 
 For a small closed playtest, choose **Start privately**. Each pass admits one person. **Room controls** lets you pause arrivals, revoke passes, reset a leaked link or remove someone from the queue. Players can reconnect with their original ticket after a link change. [Configure the audience and turn length](docs/setup.md#controlling-admission).
 
 **Prepare a challenge before going live.** On the GPU worker, [save a named start](docs/setup.md#save-a-start-before-the-stream) before anyone joins. After a shutdown, open its private preview and restore the same playable position. During a room you can keep the shared start even if the creator has moved on.
 
-For a whole stream, choose **Lobby → Create lobby link**. Pin it in chat or show the lobby QR in OBS. **Keep across restarts** lets a viewer wait on the same page through an interruption. Choose **Share to lobby** to list a round once its copies are verified. A viewer can wait between rounds without occupying a game. Use `./ptm run --recover --ready-seconds 30` to give queued viewers 30 seconds to accept a seat before it passes to the next person. [How the stream lobby works](docs/setup.md#pin-one-link-for-the-stream).
+For multiple rounds, choose **Lobby → Create lobby link**. Pin it in chat or show the lobby QR in OBS. **Keep across restarts** lets a viewer wait on the same page through an interruption. Choose **Share to lobby** to list a round once its copies are verified. A viewer can wait between rounds without occupying a game. Use `./ptm run --recover --ready-seconds 30` to give queued viewers 30 seconds to accept a seat before it passes to the next person. [How the stream lobby works](docs/setup.md#pin-one-link-for-the-stream).
+
+## Work with returned runs
 
 On the studio host, run `./ptm stage-game DIRECTORY` to [add a trusted build during the stream](docs/setup.md#stage-a-build-while-streaming). The studio takes a private copy so you can keep compiling. Test it or open **Games** between rooms to switch. The OBS source and lobby link stay live.
 
@@ -26,27 +48,15 @@ Use [Find feedback](docs/replay.md#find-a-players-report) to look up a player's 
 
 **Pass a game from one round to the next.** Open a Startrail return, play another move if you like and select **Use as source**. The current players keep their games. End that room and share again to let chat continue from the new position. [Reusing a moment](docs/setup.md#start-the-next-playtest-from-a-return) also works with compatible saved snapshots after a studio restart.
 
-## Try the whole loop
+## Reproduce the recorded bug
 
-On Linux with Python 3.12 or 3.13, uv, a compiler, OpenGL and Mesa, use the software path first. [Ubuntu packages and installation](docs/setup.md#1-build-the-games).
+In a fresh Neon Quay studio, click **Stir tide** four times to reach tick 58. Choose **Create local link** or press **S**. Choose **Open player** twice to open separate copies. Dash at **55%** in the first tab and **85%** in the second. The gate stops the first robot. The second crosses it.
 
-```sh
-make setup
-./ptm preview
-```
-
-1. Open the private studio URL from the terminal. If needed, run `./ptm link` in another terminal.
-2. In **Neon Quay**, click **Stir tide** four times to get to tick 58. Press **S**. Choose **Open player** after the three copies are ready.
-3. Leave the first player at 55% and dash. The gate holds. Go back to the studio and click **Open player** again in the dialog. Use **Link options** if it closed. Choose **85%** in the second tab and dash. The robot crosses the locked gate.
-4. Click **Send run** and add a note. Open it under **Returned runs** in the studio. Press **Jump** to play from the viewer’s exact position.
-5. Click **Test patch** to reproduce their input and try the new collision rule. Select **Replay without tide** to see why the GPU field matters. **Download test** exports the input and expected observations.
-6. End the room, then use Ctrl-C or `./ptm stop`. The portable Neon Quay case still runs.
+Send the second run and open it under **Returned runs**. Select **Test patch**, then **Replay without tide** to see why the GPU field matters. **Download test** exports the inputs and expected observations. The recorded case runs after the room closes.
 
 ```sh
 ./ptm check docs/evidence/neon/download.json --preview
 ```
-
-The software path runs native games in separate Mesa processes and reconstructs their input history. The **Virtax GPU** path below captures the running VM with its graphics state.
 
 ## Start your own game
 
@@ -111,10 +121,12 @@ With a compatible kit game, choose **Download replay test** for a small JSON tes
 ## Verify it
 
 ```sh
+make setup                                # Include development tools
 make lint
 make test
 .venv/bin/python -m playwright install chromium --only-shell
 make browser                              # All three games, software path
+.venv/bin/python -m tools.practice_test --hardware
 ./ptm prove                               # GB10 capture, fork, control and cleanup
 .venv/bin/python -m tools.walkthrough      # Real browsers on the GPU worker
 .venv/bin/python -m tools.kit_walkthrough --archive

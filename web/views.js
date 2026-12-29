@@ -35,6 +35,8 @@ export function blank(title, detail, busy = false, button = '') {
 }
 
 export function loading(stage, hardware, name) {
+  if (stage === 'checking')
+    return blank('Checking the studio', 'Verifying the game and available space before you play.', true)
   if (stage === 'recovering')
     return blank(
       'Recovering the playtest',
@@ -63,7 +65,7 @@ function monitor(channel, title, game, options = {}) {
    <div class="screen">
     <img data-frame="${channel}" alt="${e(title)} game monitor" width="640" height="360">
     <div class="hud"><span class="osd"><span class="signal"></span>${e(title)}</span>
-    ${small ? '' : tool('expand', 'Toggle fullscreen', 'expand')}</div>
+    ${small || mask ? '' : tool('expand', 'Toggle fullscreen', 'expand')}</div>
     ${mask}
    </div>
    ${buttons}
@@ -93,9 +95,13 @@ function controller(g, busy, own, power, attempts = 0, max = 12) {
   return `<div class="controller">
   <div class="power-group">
    <label for="power"><span>Dash power</span><output for="power" id="strength">${power}%</output></label>
+   <div class="powerAdjust">
+   ${tool('power-down', 'Decrease power by 5%', 'minus', show || power <= 10, 'aria-controls="power"')}
    <div class="slider">
     <progress aria-hidden="true" id="fill" max="90" value="${power - 10}"></progress>
     <input id="power" type="range" aria-valuetext="${power}%" min="10" max="100" step="5" value="${power}" ${lock(show)}>
+   </div>
+   ${tool('power-up', 'Increase power by 5%', 'plus', show || power >= 100, 'aria-controls="power"')}
    </div>
   </div>
   <button type="button" data-do="dash" class="btn dash" ${lock(show)}>
@@ -214,31 +220,94 @@ function seatRow(n, s, shared, busy) {
  </div>`
 }
 
-function roomPanel(s, prompt) {
+// Keep S bound to an unlisted link. Publishing to everyone waiting in a
+// lobby always takes an explicit click, even if it is the main action.
+function invitations(s) {
+  const local = !s.viewer_url.startsWith('https://')
+  const disabled = s.busy || s.source.broken || s.source.outcome !== 'ready'
+  const main = s.lobby ? 'share-lobby' : local ? 'practice' : 'share'
+  const choices = [
+    ['practice', 'Try as player', 'play', 'Play a copy and send it back to this studio.'],
+    [
+      'share',
+      local ? 'Create local link' : s.lobby ? 'Direct play link' : 'Share with chat',
+      'link',
+      s.lobby
+        ? 'Open a round outside the lobby.'
+        : local
+          ? 'Open another player on this computer.'
+          : 'Anyone with the link can join this round.',
+    ],
+    ['share-private', 'Start privately', 'lock', 'Invite one person per pass.'],
+  ]
+  if (s.lobby)
+    choices.push(['share-lobby', 'Share to lobby', 'group', 'Everyone in your lobby will see this round.'])
+  const primary = choices.find(([op]) => op === main)
+  return {
+    local,
+    action: cmd(
+      main,
+      s.busy === 'share' ? dots() + 'Preparing…' : primary[1],
+      primary[2],
+      'primary',
+      disabled || (main === 'share-lobby' && s.warning),
+      main === 'share-lobby' ? `data-list-in="${e(s.lobby.id)}"` : '',
+    ),
+    guide: disabled && !s.busy ? 'Restart the source to open a new round.' : primary[3],
+    options: choices
+      .filter(([op]) => op !== main)
+      .map(
+        ([op, name, icon, detail]) =>
+          `<button class="inviteOption" type="button" data-do="${op}" ${lock(disabled)}>
+        ${i(icon, 18)}<span><strong>${name}</strong><small>${detail}</small></span>${i('arrow', 16)}
+      </button>`,
+      )
+      .join(''),
+  }
+}
+
+function roomPanel(s, prompt, invite) {
   const r = s.room
   const live = !!r?.active
   const n = r?.seats.filter((seat) => !!seat.name).length || 0
+  const turn = s.turn_seconds % 60 ? s.turn_seconds + ' sec' : s.turn_seconds / 60 + ' min'
+  const status = !r
+    ? label(invite.local ? 'Local only' : 'HTTPS', invite.local ? '' : 'on')
+    : r.preparing
+      ? label(`${r.seats.length} / ${s.capacity}`, 'warm')
+      : label(`${n} / ${s.capacity} playing`, live ? 'on' : '')
   return `<aside>
  <section class="panel room">
   <div class="panelHead"><h2>${i('group')}Playtest room</h2>
-  ${r?.preparing ? label(`${r.seats.length} / ${s.capacity}`, 'warm') : label(`${n} / ${s.capacity} playing`, live ? 'on' : '')}</div>
+  ${status}</div>
   <div class="prompt">
    <div class="line"><span class="eyebrow">Challenge</span>${r ? '' : tool('edit', 'Edit challenge', 'pen', s.busy)}</div>
    <p>“${e(r?.prompt || prompt)}”</p>
   </div>
-  <div class="seats">${Array.from({ length: s.capacity }, (_, n) => seatRow(n + 1, r?.seats[n], live, s.busy)).join('')}</div>
+  ${
+    !r
+      ? `<div class="roomPlan">
+    <div class="roomFacts"><span>${i('group', 15)}${s.capacity} ${s.capacity === 1 ? 'seat' : 'seats'}</span><span>${i('clock', 15)}${turn} turns</span>
+    <span>${s.queue_limit ? 'Queue of ' + s.queue_limit : 'No queue'}</span></div>
+    <p class="guide">${invite.guide}</p>
+    ${invite.options}
+  </div>`
+      : `<div class="seats">${Array.from({ length: s.capacity }, (_, n) => seatRow(n + 1, r.seats[n], live, s.busy)).join('')}</div>`
+  }
   <div class="roomFoot">
   ${r?.recovered && r.access.paused ? '<p class="resumeNotice" role="status">Recovered from the shared start. Previous play links have expired. Choose Room controls to reopen.</p>' : ''}
   ${
     live
       ? `<div class="line"><span>${r.queued} queued</span><em></em><span>${r.runs} ${r.runs === 1 ? 'run' : 'runs'}</span>
      <span class="push line">${i('clock', 14)}${timer(r.expires)}</span></div>
-     <div class="line accessLine"><span>${r.access.paused ? 'Joins paused' : r.access.private ? 'Passes only' : s.lobby?.listed ? 'Listed in lobby' : 'Open to chat'}</span>
+     <div class="line accessLine"><span>${r.access.paused ? 'Joins paused' : r.access.private ? 'Passes only' : s.lobby?.listed ? 'Listed in lobby' : invite.local ? 'Open on this computer' : 'Open to chat'}</span>
      <button class="textButton push" type="button" data-do="access">Room controls ${i('arrow', 14)}</button></div>`
       : r?.preparing
-        ? `<div class="line">${dots()} Checking copies against tick ${r.tick}</div>`
-        : `${!r && s.lobby ? `<div class="line accessLine">All lobby visitors ${cmd('share-lobby', 'Share to lobby', 'group', 'sub', s.busy || s.warning || s.source.broken || s.source.outcome !== 'ready', `data-list-in="${e(s.lobby.id)}"`)}</div>` : ''}
-          <div class="line accessLine">Invite one at a time ${cmd('share-private', 'Start privately', 'lock', 'sub', s.busy || s.source.broken || s.source.outcome !== 'ready')}</div>`
+        ? `<div class="line" role="status">${dots()} Checking copies against tick ${r.tick}</div>
+          <progress class="copyProgress" aria-label="Copies ready" value="${r.seats.length}" max="${s.capacity}"></progress>`
+        : `<button type="button" class="textButton streamSetup" data-do="setup">
+            ${i('screen', 17)}Stream setup ${i('arrow', 15)}</button>
+          <p>${invite.local ? 'Links work only on this computer.' : e(new URL(s.viewer_url).host)}</p>`
   }
   </div>
  </section>
@@ -250,7 +319,7 @@ function title(title, extra, right) {
   return `<div class="pageTitle"><div class="line title"><h1>${e(title)}</h1>${extra}</div><div class="line actions">${right}</div></div>`
 }
 
-export function creator(s, prompt, power, compare) {
+export function creator(s, prompt, power, compare, mine = null) {
   if (s.room?.closing)
     return blank(
       'Room closed',
@@ -276,6 +345,14 @@ export function creator(s, prompt, power, compare) {
     g = s.source,
     b = s.busy,
     live = r?.active
+  const invite = invitations(s)
+  const rehearsal = live && r.access.private && mine !== null
+  const ownRun = rehearsal && r.reports.find((report) => report.author === mine)
+  const privateAction = ownRun
+    ? cmd('take', 'Take over my run', 'play', 'primary', b, `data-id="${e(ownRun.id)}"`)
+    : rehearsal
+      ? cmd('practice-again', 'Try as player', 'play', 'primary', b)
+      : cmd('new-pass', 'New pass', 'lock', 'primary', b === 'end')
   const actions =
     (!r && s.games?.length > 1 ? cmd('games', 'Games', 'games', 'sub', b) : '') +
     tool('wall', 'Stream view for OBS', 'screen', false) +
@@ -284,22 +361,24 @@ export function creator(s, prompt, power, compare) {
         (r.access.paused
           ? cmd('access', 'Joins paused', 'pause', 'sub')
           : r.access.private
-            ? cmd('new-pass', 'New pass', 'lock', 'primary', b === 'end')
-            : cmd('copy', 'Copy play link', 'copy', 'primary', b === 'end') +
+            ? privateAction
+            : (s.lobby?.listed
+                ? cmd('copy-pinned', 'Copy lobby link', 'copy', 'primary', b === 'end')
+                : cmd('copy', 'Copy play link', 'copy', 'primary', b === 'end')) +
               tool('link', 'Link options', 'link', b === 'end'))
-      : cmd(
-          'share',
-          b === 'share' ? dots() + 'Preparing…' : 'Share with chat',
-          'share',
-          'primary',
-          !!b || g.broken || g.outcome !== 'ready',
-        ))
+      : invite.action)
   const status = live
     ? label(
-        r.access.paused ? 'Joins paused' : r.access.private ? 'Passes only' : '<i></i> Room live',
+        r.access.paused
+          ? 'Joins paused'
+          : rehearsal
+            ? 'Practice'
+            : r.access.private
+              ? 'Passes only'
+              : '<i></i> Room live',
         r.access.paused ? 'warm' : 'on',
       )
-    : label(r ? 'Starting' : 'Private', r ? 'warm' : '')
+    : label(r ? 'Starting' : invite.local ? 'This computer' : 'Private', r ? 'warm' : '')
   const controls = s.game ? pads(s.game, g, b, s.game.source_limit) : controller(g, b, true, power)
   return (
     title(s.game?.title || 'Neon Quay', status, actions) +
@@ -329,7 +408,7 @@ export function creator(s, prompt, power, compare) {
         : ''
     }
    </div>
-   ${roomPanel(s, prompt)}
+   ${roomPanel(s, prompt, invite)}
  </div>`
   )
 }
@@ -533,9 +612,9 @@ function testView(r, report, control) {
  </section>`
 }
 
-export function player(s, power) {
+export function player(s, power, returnTo) {
   return (
-    playerView(s, power) +
+    playerView(s, power, returnTo) +
     `<div class="watching playDisclosure">${i('screen', 16)}
     <span>Your game may appear on stream.</span>
     <button type="button" data-do="sharing" aria-haspopup="dialog">What’s shared?</button>
@@ -553,14 +632,14 @@ export function sharingDetails() {
   )
 }
 
-function playerView(s, power) {
+function playerView(s, power, returnTo) {
   const r = s.room
   const name = s.game?.title || 'Neon Quay'
   if (!r.seat)
     return `<div class="watching">
   ${title(name, label('Queued', 'warm'), cmd('leave', 'Leave queue', 'exit', 'plain'))}
-  ${monitor(0, 'Shared moment', null, { mask: `<div class="queue" role="status"><strong>You’re #${r.position} in line</strong><p>Keep this tab open. ${r.ready_seconds ? 'You’ll have up to ' + r.ready_seconds + ' seconds to start.' : 'Your game will load here.'}</p></div>` })}
-  <div class="under"><span>${e(r.player)} · ${r.queued} waiting</span>${r.next_turn ? `<span class="line">${r.ready_seconds ? 'Next seat check in' : 'Next turn ends in'} ${timer(r.next_turn)}</span>` : '<span>Preparing a fresh game</span>'}</div>
+  ${monitor(0, 'Shared moment', null, { mask: `<div class="queue" role="status"><strong>You’re #${r.position} in line</strong><p>Keep this tab open. ${r.ready_seconds ? 'When a seat opens, you’ll have up to ' + r.ready_seconds + ' seconds to start.' : 'Your turn starts here automatically.'}</p></div>` })}
+  <div class="under"><span>${e(r.player)} · ${r.queued} waiting</span>${r.next_turn ? `<span class="line">Next turn limit in ${timer(r.next_turn)}</span>` : '<span>Preparing a fresh game</span>'}</div>
   <p class="question">${i('chat')}<span>“${e(r.prompt)}”</span></p></div>`
   if (r.offered)
     return `<div class="watching">
@@ -577,9 +656,25 @@ function playerView(s, power) {
   const head = title(
     name,
     badge,
-    cmd('leave', r.reported ? 'Leave' : 'Leave seat', 'exit', 'plain', !!r.op),
+    r.reported
+      ? ''
+      : returnTo
+        ? cmd('leave', 'Back to ' + returnTo, 'back', 'plain', !!r.op)
+        : cmd('leave', 'Leave seat', 'exit', 'plain', !!r.op),
   )
-  if (s.game && !r.reported) {
+  if (r.reported) {
+    const practice = returnTo === 'studio'
+    const advice = practice
+      ? 'Take over your run when you get back to the studio.'
+      : returnTo
+        ? 'The creator has your run. You can wait in the lobby for the next round.'
+        : 'The creator can take over your game. You can close this tab.'
+    const receipt = `<div class="controller submitted">
+      <span class="iconbox">${i('check')}</span><div role="status"><strong>Run sent</strong><p>${advice}</p></div>
+      ${cmd('leave', returnTo ? 'Back to ' + returnTo : 'Done', returnTo ? 'back' : 'check', returnTo ? 'primary' : 'sub', !!r.op)}</div>`
+    return `<div class="watching">${head}${monitor(0, 'Your run', g, { buttons: receipt })}</div>`
+  }
+  if (s.game) {
     const moved = g.tick - r.tick
     const limit = Math.min(
       r.tick + s.game.path_limit,
@@ -599,12 +694,9 @@ function playerView(s, power) {
     </div><div class="line">${progress}<em></em>${i('clock', 14)}${timer(r.deadline)}</div></div>
    </div>`
   }
-  const bottom = r.reported
-    ? `<div class="controller submitted"><span class="iconbox">${i('check')}</span><div><strong>Run sent</strong><p>The creator can take over your game. You can close this tab.</p></div></div>`
-    : controller(g, r.op, false, power, r.attempts, r.limit)
-  const detail = r.reported
-    ? 'Thanks for playing.'
-    : r.attempts >= r.limit
+  const bottom = controller(g, r.op, false, power, r.attempts, r.limit)
+  const detail =
+    r.attempts >= r.limit
       ? 'Attempt limit reached. Send this run or leave your seat.'
       : g.outcome === 'ready'
         ? 'Choose a power and dash past the pink gate to grab the crystal.'

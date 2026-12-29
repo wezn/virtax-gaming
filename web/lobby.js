@@ -2,16 +2,18 @@ import { blank, cmd, dialogHTML, escapeHTML as e, i } from './views.js'
 import { tab } from './tab.js'
 import { viewerCheck } from './operations.js'
 
+export const lobbyURL = (s) => `${s.viewer_url || location.origin}/lobby#${s.lobby.key}`
+
 export function lobbyControls(s, maskedLink) {
   const { lobby, room } = s
   if (!lobby)
     return dialogHTML(
       'Stream lobby',
-      `<div data-lobby><p>Pin one link in chat for the whole stream. Viewers can wait here between rounds without using a seat.</p>
+      `<div data-lobby><p>${s.viewer_url.startsWith('https://') ? 'Pin one link in chat for the whole stream.' : 'Test a lobby on this computer. You’ll need an HTTPS viewer site to invite chat.'} Viewers can wait here between rounds without using a seat.</p>
       <p class="hint">You choose which open rooms appear. Private rounds stay hidden. The lobby closes when you stop the studio.</p></div>`,
       cmd('close', 'Cancel', '', 'plain') + cmd('lobby-open', 'Create lobby link', 'link', 'primary'),
     )
-  const url = `${s.viewer_url || location.origin}/lobby#${lobby.key}`
+  const url = lobbyURL(s)
   const retention = lobby.kept
     ? '<p class="hint positive">Link kept on this host. After a restart, visitors wait until you list a round.</p>'
     : lobby.inactive
@@ -30,7 +32,7 @@ export function lobbyControls(s, maskedLink) {
   const hint = lobby.listed
     ? 'Visitors can see the shared start and challenge. Hiding this round leaves direct play links and current turns alone.'
     : !room?.active
-      ? 'Share a moment, then list the room here when you’re ready.'
+      ? 'Choose Share to lobby in the studio to list your next round.'
       : room.access.private
         ? 'Pass-only rounds stay private. Open the room to chat before listing it.'
         : canList
@@ -39,12 +41,11 @@ export function lobbyControls(s, maskedLink) {
   return dialogHTML(
     'Stream lobby',
     `<div data-lobby>
-    <p>Pin this link for multiple rounds. Each new room starts hidden.</p>
-    ${maskedLink('Lobby link', url)}
+    <p>${s.viewer_url.startsWith('https://') ? 'Pin this link for multiple rounds.' : 'This lobby works only on this computer.'} Only rounds you list appear here.</p>
+    ${maskedLink('Lobby link', url, true)}
     ${retention}
     ${onStream}
     ${viewerCheck(s.viewer_url, true)}
-    ${s.viewer_url.startsWith('https://') ? '' : '<p class="hint">This link works on this computer. Configure an HTTPS viewer origin before inviting chat.</p>'}
     <div class="lobbyChoice">
       <strong class="line">${i(lobby.listed ? 'group' : 'lock', 17)}${lobby.listed ? 'Listed in the lobby' : 'No round listed'}</strong>
       <p class="hint">${hint}</p>
@@ -86,6 +87,7 @@ function waiting() {
 }
 
 function round(room) {
+  const played = tab.getItem('ptm.played') === room.id
   return `<section class="lobbyRound">
     <div class="lobbyPoster">
       <span class="lobbyPlaceholder">Loading preview…</span>
@@ -96,6 +98,7 @@ function round(room) {
       <div class="line"><span class="eyebrow">Stream playtest</span><span class="push line">${i('clock', 15)}<span class="timer" data-until="${room.expires}"></span></span></div>
       <h1>${e(room.title)}</h1>
       <p>${e(room.prompt)}</p>
+      ${played ? `<p class="lobbySent">${i('check', 16)} Run sent. Stay here for the next round or play again.</p>` : ''}
       <div class="lobbyCounts line" role="status"></div>
       <button type="button" class="btn primary" id="enterRound" disabled></button>
       <p class="lobbyFine">Your game can appear on stream. Your controls affect only your copy. No download required.</p>
@@ -155,6 +158,7 @@ export function watchLobby(main, key, api, syncClock) {
     const full = !room.free && room.waiting >= room.limit
     const btn = main.querySelector('#enterRound')
     const status = main.querySelector('.lobbyCounts')
+    const played = tab.getItem('ptm.played') === room.id
     const seats =
       room.seats === 1
         ? room.free
@@ -170,8 +174,8 @@ export function watchLobby(main, key, api, syncClock) {
         : full
           ? 'Round full · Checking for space'
           : room.free
-            ? i('play', 17) + 'Play this moment'
-            : i('group', 17) + 'Join the queue'
+            ? i('play', 17) + (played ? 'Play again' : 'Play this moment')
+            : i('group', 17) + (played ? 'Join the queue again' : 'Join the queue')
   }
 
   async function join() {
@@ -186,6 +190,7 @@ export function watchLobby(main, key, api, syncClock) {
       const { entry } = await api('/api/lobby/enter', key, { id })
       if (id !== selected || closed) throw Error('The creator changed rounds. Choose again.')
       tab.setItem('ptm.from-lobby', entry)
+      tab.setItem('ptm.listing', id)
       location.assign('/play#' + entry)
     } catch (error) {
       entering = false

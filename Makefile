@@ -37,6 +37,7 @@ package-offline: game
 test-release: game
 	$(PYTHON) -m tools.release_test
 browser: game
+	$(PYTHON) -m tools.practice_test
 	$(PYTHON) -m tools.walkthrough --preview --out .build/browser-preview
 	$(PYTHON) -m tools.kit_walkthrough --preview --out .build/kit-preview
 	$(PYTHON) -m tools.recovery_test

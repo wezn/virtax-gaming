@@ -395,7 +395,7 @@ class Room:
                 except Exception:
                     log.warning("Seat %d still unavailable", seat.number)
 
-    async def release(self, p: Player, *, only_expired=False, receipt=False):
+    async def release(self, p: Player, *, only_expired=False, receipt=False, expected_turn=None):
         if self.closed or self.players.get(p.ticket) is not p:
             return
         if p.finished:
@@ -422,6 +422,8 @@ class Room:
                 return
             if seat.player is not p:
                 return
+            if expected_turn is not None and expected_turn != p.turn_version:
+                raise Refused("Your run changed. Check the game before leaving.")
             if receipt:
                 if (
                     not p.reported
@@ -453,7 +455,9 @@ class Room:
         if self.closed or time.monotonic() >= self.until or self.players.get(p.ticket) is not p:
             raise Refused("This seat is closed.", 410)
         if op == "leave":
-            await self.release(p)
+            if "version" in request and type(request["version"]) is not int:
+                raise Refused("Choose the current turn.", 400)
+            await self.release(p, expected_turn=request.get("version"))
             return
         if p.finished:
             raise Refused("This run has already been returned.")
@@ -772,7 +776,7 @@ class Studio:
         for event in self.events:
             event.set()
 
-    async def boot(self, saved=None, resume=None):
+    async def boot(self, saved=None, resume=None, *, monitor=False):
         self.stage = "boot"
         self.error = ""
         self.notify()
@@ -789,7 +793,17 @@ class Studio:
                 self.stage = "capture"
                 self.notify()
                 self.begin = await self.source.capture()
+            if monitor:
+                # The listeners are already serving the loading screen. During
+                # the first inventory read the worker has no health sample yet.
+                self.stage = "checking"
+                self.notify()
+                await self.ops.probe()
+                if self.ops.draining:
+                    return
             self.stage = "ready"
+            if monitor and (issue := self.ops.startup_issue):
+                raise RuntimeError("Studio readiness check failed. " + issue)
             self.ops.event("ready")
         except Exception:
             log.exception("Startup failed")
@@ -1105,6 +1119,8 @@ class Studio:
                 focus="" if self.room and self.room.closed and not self.archived else self.focus,
                 presenting=self.presenting,
                 capacity=self.limits.seats,
+                queue_limit=self.limits.queue,
+                turn_seconds=self.limits.turn,
                 inspection=None,
                 source=None,
                 source_version=self.source_version,
@@ -1405,6 +1421,9 @@ class Studio:
                     raise Refused("This result set is missing or damaged.", 409) from exc
             elif op == "share":
                 publish = "list_in" in body
+                first_pass = body.get("first_pass", False)
+                if type(first_pass) is not bool or (first_pass and body.get("private") is not True):
+                    raise Refused("A first pass requires a private room.", 400)
                 if publish and (
                     not self.lobby
                     or body["list_in"] != self.lobby.id
@@ -1413,6 +1432,11 @@ class Studio:
                 ):
                     raise Refused("Choose the current lobby and a public starting position.")
                 await self.share(text(body.get("prompt", ""), 112), private=body.get("private", False))
+                if first_pass:
+                    # Issue the pass under the same creator operation as the capture.
+                    # A delayed client must never mint a pass for a replacement room.
+                    room = self.room
+                    return room.access.change({"room": room.access.id, "action": "pass"}, room.until)
                 if publish:
                     # Warming the copies may take seconds. The operator can
                     # still revoke or replace a lobby during that interval.

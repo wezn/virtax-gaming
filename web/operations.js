@@ -23,6 +23,38 @@ export function streamStatus(count) {
     : 'No stream view connected'
 }
 
+export function streamSetup(s) {
+  const remote = s.viewer_url.startsWith('https://')
+  const site = remote ? e(new URL(s.viewer_url).host) : 'This computer only'
+  const address = remote
+    ? viewerCheck(s.viewer_url)
+    : `<p>Try a turn here first. Inviting chat needs a separate HTTPS viewer site.</p>
+       <details><summary>How to invite remote viewers</summary>
+       <p>Use your own domain in place of play.example.com. On your next launch, add these options to your studio command.</p>
+       <code>--viewer-port 7852 --viewer-url https://play.example.com</code>
+       <p>Route HTTPS to the viewer port only. Keep the studio port private. See the Caddy example in docs/setup.md.</p></details>`
+  return dialogHTML(
+    'Stream setup',
+    `<div class="setupSteps">
+      <section><h3>${i('link')}Viewer site</h3><strong>${site}</strong>${address}</section>
+      <section><h3>${i('screen')}OBS browser source</h3>
+        <strong id="streamStatus" role="status" class="${s.stream_views ? 'positive' : ''}">${streamStatus(s.stream_views)}</strong>
+        <p>Use the private stream view at 1920 × 1080. Check the picture in OBS. Browser previews count as connections.</p>
+        ${cmd('wall', 'Set up OBS', 'screen', 'sub')}</section>
+      <section><h3>${i('group')}Lobby</h3>
+        <p>${
+          s.lobby
+            ? remote
+              ? 'Pin your lobby link once. Choose Share to lobby for each new round.'
+              : 'Your local lobby is ready to test between rounds.'
+            : 'Optional for a single round. Give viewers one place to wait between games.'
+        }</p>
+        ${s.lobby ? cmd('lobby', 'Manage lobby', 'group', 'sub') : cmd('lobby-open', 'Create lobby link', 'link', 'sub')}</section>
+    </div>`,
+    cmd('close', 'Back to studio', 'back', 'primary'),
+  )
+}
+
 const eventNames = {
   ready: 'Studio ready',
   share: 'Room opened',

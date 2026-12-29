@@ -189,6 +189,8 @@ class Operations:
         s = self.studio
         if self.draining:
             return "Studio shutting down"
+        if s.stage == "checking":
+            return "Checking the studio"
         if s.stage != "ready":
             return "Startup failed" if s.stage == "error" else "Starting the game"
         if not self.reachable:

@@ -56,6 +56,11 @@ async def test_turn_preconditions_survive_retries_identical_frames_and_lost_resp
         for _ in range(2):
             assert (await web.post("/api/action", json=body, headers=headers)).status == 200
         assert p.attempts == p.turn_version == 1
+        with reject(409):
+            await kit.command(p.ticket, {"op": "leave", "version": 0})
+        with reject(400):
+            await kit.command(p.ticket, {"op": "leave", "version": True})
+        assert kit.authorize(p.ticket) is p
         game = kit.view(p)[1][0].sha
         await kit.command(p.ticket, {"op": "retry", "version": 1})
         assert p.turn_version == 2 and kit.view(p)[1][0].sha == room.point.first.sha

@@ -1,0 +1,94 @@
+{
+  "timestamp": "2026-12-29T20:02:07.094257+00:00",
+  "one_way_delay_ms": 40,
+  "mbps_per_direction_per_connection": 10,
+  "h264": {
+    "encoder": "libx264",
+    "crf": 28,
+    "pixel_format": "yuv420p",
+    "waiting_qr_heights": [
+      1080,
+      720,
+      480
+    ],
+    "listed_qr_heights": [
+      1080,
+      720,
+      480
+    ],
+    "qr_heights": [
+      1080,
+      720,
+      480
+    ]
+  },
+  "viewer_check": {
+    "ready": true,
+    "transport": "https",
+    "same_studio": true,
+    "viewer_page": true,
+    "lobby_page": true,
+    "device_check_page": true,
+    "matching_assets": 16,
+    "private_routes_hidden": true,
+    "websocket": true,
+    "elapsed_ms": 2149
+  },
+  "waiting_qr_widths": [
+    1920,
+    1280,
+    854
+  ],
+  "pinned_link_copied": true,
+  "share_sheet_simulated": true,
+  "listed_qr_widths": [
+    1920,
+    1280,
+    854
+  ],
+  "lobby_scan_reserved_seats": 0,
+  "studio_viewer_check": true,
+  "stream_views_at_check": 1,
+  "qr_widths": [
+    1920,
+    1280,
+    854
+  ],
+  "device_checks": {
+    "chromium": {
+      "wss": true,
+      "anonymous": true,
+      "preserved_tab": true,
+      "reserved_seats": 0
+    },
+    "firefox": {
+      "wss": true,
+      "anonymous": true,
+      "preserved_tab": true,
+      "reserved_seats": 0
+    },
+    "webkit": {
+      "wss": true,
+      "anonymous": true,
+      "preserved_tab": true,
+      "reserved_seats": 0
+    }
+  },
+  "browser": "161.0.8219.4",
+  "join_ms": 854,
+  "address_limit": 429,
+  "click_to_frame_ms": 243,
+  "reconnect_ms": 758,
+  "same_pixels": true,
+  "draft_preserved": true,
+  "engine": "Virtax GPU",
+  "renderer": "virgl (NVIDIA GB10/PCIe)",
+  "sockets": [
+    "wss",
+    "wss"
+  ],
+  "joined": 1,
+  "runs": 1,
+  "private_routes_absent": true,
+  "handoff": "4eb62d685a6ab7bd3ba0930f6a6d7816a506835e9e59feb06926723d90e5812f"
+}

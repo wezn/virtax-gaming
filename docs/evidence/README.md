@@ -4,6 +4,16 @@
 
 These are individual runs on 29 December 2026. The host was ARM64 Linux 6.17.0-1031-nvidia with an NVIDIA GB10 and driver 580.173.02. The guest renderer reported `virgl (NVIDIA GB10/PCIe)`. The player, studio and stream view ran in separate Chromium contexts on the same host. Timings include local scheduling and recording overhead. Network distance, desktop composition, the OBS encoder and physical display latency are outside this measurement.
 
+## One-tab practice in 0.6.0
+
+[Open the studio](practice/start.png) · [Adjust power](practice/player.png) · [Send a turn](practice/sent.png) · [Take over](practice/handback.png) · [Continue the run](practice/takeover.png) · [Check the fix](practice/patch.png)
+
+In the [GPU rehearsal](practice/gpu.json), a player tried an 85% dash, returned the run at tick 39 and continued to tick 56 in the studio. The first takeover frame matched the returned frame. The patch then stopped all 19 dash settings. The rehearsal also revoked a pass before admission, recovered in the same tab and repeated the handback from an [expanded Startrail game](practice/expanded.png).
+
+The [browser checks](practice/browsers.json) cover 51 general screens and 12 practice screens in each of Chromium, Firefox and WebKit. They include keyboard and touch input, native fullscreen, in-page expansion, blocked clipboard and storage access, and checks with axe-core. The phone layouts use emulated viewports. The [HTTPS test](practice/https.json) exercised a real viewer proxy, a dropped connection and a simulated system share picker. It sent no invitation to an external app.
+
+To reproduce the practice flow, use `.venv/bin/python -m tools.practice_test --engines chromium firefox webkit` with the browser engines installed. Add `--axe /path/to/axe.min.js` for the automated accessibility checks. Use `--hardware` on a prepared GPU worker.
+
 ## Stream rehearsal
 
 The [hour-long run](stream/hour.json) used revision `eeb2029` on the GB10. A single read-only stream connection followed Neon Quay through 64 rooms in 65 minutes and 56 seconds. In each room three players and three queued viewers waited 35 seconds before play. These were scripted HTTP and WebSocket clients on the host. The test checked all 64 broadcast takeovers and 192 queue promotions, and matched 352 returned runs to 32 full batches of six and 32 closing batches of five. The six distinct cases retained both image hashes. The worker had no remaining resources from this run at shutdown.

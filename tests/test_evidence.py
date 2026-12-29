@@ -27,7 +27,8 @@ def test_example_files_match_their_manifests():
             with (base / name).open("rb") as f:
                 assert hashlib.file_digest(f, "sha256").hexdigest() == expected, name
         if base == DOCS:
-            assert {p.relative_to(DOCS).as_posix() for p in (DATA / "stream").iterdir()} <= recorded
+            for folder in ("stream", "practice"):
+                assert {p.relative_to(DOCS).as_posix() for p in (DATA / folder).iterdir()} <= recorded
 
 
 def test_recorded_gate_cases_match_the_returns_and_control():
@@ -284,6 +285,35 @@ def test_stream_viewer_and_compatibility_rehearsals():
     )
     assert {r["browser"] for r in web["browsers"]} == {"chromium", "firefox", "webkit"}
     assert all(r["axe"] and not r["violations"] and not r["errors"] for r in web["browsers"])
+
+
+def test_practice_returns_the_same_frame_and_keeps_the_next_step_available():
+    data = read("practice/browsers.json")
+    hardware = read("practice/gpu.json")
+    proxy = read("practice/https.json")
+    engines = {"chromium", "firefox", "webkit"}
+    assert set(data) == engines
+    assert hardware["hardware"] and proxy["engine"] == "Virtax GPU"
+    assert hardware["takeover_frame"] == proxy["handoff"]
+    assert proxy["pinned_link_copied"] and proxy["share_sheet_simulated"]
+    assert proxy["private_routes_absent"] and proxy["draft_preserved"] and proxy["same_pixels"]
+    assert len(set(hardware["checked"])) == 12
+    assert (hardware["returned_tick"], hardware["continued_tick"]) == (39, 56)
+    for engine, scenarios in data.items():
+        assert len(set(scenarios["general"]["checked"])) == 51
+        assert {"stream-setup", "turn-offer", "back-in-lobby"} <= set(scenarios["general"]["checked"])
+        assert scenarios["practice"]["checked"] == hardware["checked"]
+        assert not scenarios["practice"]["hardware"]
+        for report in scenarios.values():
+            assert report["browser"] == engine
+            assert report["axe"] and not report["errors"] and not report["violations"]
+    for trial in [hardware, *(r["practice"] for r in data.values())]:
+        assert trial["axe"] and not trial["errors"] and not trial["violations"]
+        assert trial["returned_in_same_tab"] and trial["reloaded"] and trial["expired_pass_recovered"]
+        assert trial["blocked_storage_fallback"] and trial["private_clipboard_fallback"]
+        assert trial["native_fullscreen"] and trial["expanded_kit_submission"]
+        assert trial["takeover"] and trial["continued_tick"] > trial["returned_tick"]
+        assert trial["patch_verified"]
 
 
 def test_signal_cove_kit_reproduces_the_visitor_and_the_creator_wins():

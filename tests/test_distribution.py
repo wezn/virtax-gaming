@@ -4,6 +4,8 @@ import hashlib
 import io
 import json
 import platform
+import shutil
+import subprocess
 import sys
 import tarfile
 import tomllib
@@ -24,6 +26,37 @@ TAGS = [Tag("cp312", "cp312", "linux_aarch64"), Tag("py3", "none", "any")]
 PAYLOAD = b"locked wheel content"
 SHA = hashlib.sha256(PAYLOAD).hexdigest()
 BASE = "https://files.pythonhosted.org/packages/12/34/aa/"
+
+
+def test_first_run_guide_and_preview_install_only_runtime_dependencies(tmp_path):
+    project = tmp_path / "fresh copy"
+    project.mkdir()
+    script = shutil.copy(ROOT / "ptm", project)
+    for argv in ([], ["--help"], ["-h"]):
+        help_text = subprocess.check_output([script, *argv], text=True, cwd=tmp_path)
+        assert "./ptm preview" in help_text and "Try as player" in help_text
+    assert not (project / ".venv").exists()
+
+    # Record the shell dispatch without needing a package index or a display.
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    for name, body in {
+        "uv": 'echo "uv $*"; mkdir -p .venv/bin; ln -s /bin/echo .venv/bin/python',
+        "make": 'echo "make $*"',
+    }.items():
+        tool = fake / name
+        tool.write_text("#!/bin/sh\nset -eu\n" + body + "\n")
+        tool.chmod(0o700)
+    for first in (True, False):
+        lines = subprocess.check_output(
+            [script, "preview", "--port", "7890"],
+            cwd=tmp_path,
+            text=True,
+            env={"PATH": f"{fake}:/usr/bin:/bin"},
+        ).splitlines()
+        if first:
+            assert lines.pop(0) == "uv sync --frozen --no-dev"
+        assert lines == ["make -s game", "-m serve preview --port 7890"]
 
 
 def test_installed_commands_follow_the_configured_port(tmp_path, monkeypatch):

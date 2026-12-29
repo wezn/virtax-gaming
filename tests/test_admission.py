@@ -75,6 +75,50 @@ async def test_time_extension_limits_and_expired_players_never_revive(studio, ro
         await add(c)
 
 
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"first_pass": True},
+        {"first_pass": True, "private": 1},
+        {"first_pass": "true", "private": True},
+        {"first_pass": True, "private": True, "list_in": "lobby"},
+    ],
+)
+async def test_first_pass_requires_a_private_unlisted_room(studio, options):
+    with reject(409 if "list_in" in options else 400):
+        await studio.command(studio.secret, {"op": "share", **options})
+    assert studio.room is None
+
+
+async def test_private_share_returns_one_retriable_pass_and_never_publishes_it(studio):
+    studio.limits = Limits(seats=1, queue=2, turn=90)
+    state = studio.view(None)[0]
+    assert (state["capacity"], state["queue_limit"], state["turn_seconds"]) == (1, 2, 90)
+    async with client(studio, private=True) as private:
+        headers = auth(studio.secret) | {"Idempotency-Key": "c" * 32}
+        share = {"op": "share", "private": True, "first_pass": True, "version": state["source_version"]}
+        replies = await asyncio.gather(
+            *(private.post("/api/action", json=share, headers=headers) for _ in range(2))
+        )
+        assert all(response.status == 200 for response in replies)
+        result, retry = [await response.json() for response in replies]
+        assert result == retry
+        token = result["pass"]
+        room = studio.room
+        assert room.access.private and len(room.access.passes) == 1
+        assert not studio.view(None)[0]["room"]["invite"]
+        assert token not in json.dumps(studio.view(None)[0])
+        assert token not in json.dumps(studio.wall()[0])
+        player = room.admit(token, None)
+        assert player.seat == 1
+        assert "wall_key" not in studio.view(player)[0]
+        assert room.admit(token, player.ticket) is player
+        with reject(410):
+            room.admit(token, None)
+        await studio.command(player.ticket, {"op": "leave"})
+        assert not room.players
+
+
 async def test_pass_only_room_reload_and_rotation(studio):
     await studio.command(studio.secret, {"op": "share", "private": True})
     room = studio.room

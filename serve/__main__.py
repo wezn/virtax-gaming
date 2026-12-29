@@ -334,16 +334,15 @@ async def service(args, saved=None):
         # Stop waits until listeners drain and the backend finishes teardown.
         private.publish_key = publish_key(final, key, s.secret)
         try:
-            print(f"{s.engine.label} · {url(args.port)}/studio", flush=True)
-            print(f"Get the private creator URL with ./ptm link --port {args.port}", flush=True)
+            print(f"{s.engine.label} · Starting the studio on port {args.port}", flush=True)
             if sys.stdout.isatty():
+                print("Open this private link on this computer. Keep it out of chat and OBS.", flush=True)
                 print(f"{url(args.port)}/studio#{s.secret}", flush=True)
-            await s.boot(saved, snapshot)
+            else:
+                print(f"Get the private creator URL with ./ptm link --port {args.port}", flush=True)
+            await s.boot(saved, snapshot, monitor=True)
             if stop.is_set():
                 return
-            await s.ops.probe()
-            if s.ops.startup_issue:
-                raise RuntimeError("Studio readiness check failed. " + s.ops.startup_issue)
             supervisor.notify("READY=1\nSTATUS=Studio ready on loopback")
             if s.room and s.room.collection.holding:
                 print(
@@ -583,10 +582,12 @@ async def remote(args):
                 raise RuntimeError("Open the stream lobby with ./ptm lobby first.")
             if publish and state["room"]:
                 raise RuntimeError("A room is already open. Use ./ptm list-room to list it.")
+            first_pass = args.mode == "pass" and not state["room"]
             if not state["room"]:
                 payload = {
                     "op": "share",
                     "private": args.mode == "pass",
+                    "first_pass": first_pass,
                     "version": state["source_version"],
                 }
                 if publish:
@@ -614,7 +615,11 @@ async def remote(args):
                 print((state["viewer_url"] or base) + "/lobby#" + current["key"])
                 return 0
             token = room["invite"]
-            if args.mode == "pass":
+            if first_pass:
+                if not any(p["id"] == result.get("id") for p in room["access"]["passes"]):
+                    raise RuntimeError("The room or pass changed. Check Room controls in the studio.")
+                token = result["pass"]
+            elif args.mode == "pass":
                 payload = {"op": "access", "action": "pass", "room": room["access"]["id"]}
                 async with client.post(base + "/api/action", json=payload, allow_redirects=False) as r:
                     token = (await r.json())["pass"]

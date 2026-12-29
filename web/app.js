@@ -13,13 +13,20 @@ import {
 } from './views.js'
 import { confirmAccess, roomControls } from './access.js'
 import { libraryList, libraryRows, savedDetail, forgetConfirm, saveStartDialog } from './library.js'
-import { healthPanel, runViewerCheck, storageNotices, streamStatus, viewerCheck } from './operations.js'
+import {
+  healthPanel,
+  runViewerCheck,
+  storageNotices,
+  streamSetup,
+  streamStatus,
+  viewerCheck,
+} from './operations.js'
 import { chooseGame, gameDetails } from './games.js'
 import { checkProgress } from './checks.js'
 import { confirmEnd, discardHeld, liveResults, resultsController } from './results.js'
 import { tab } from './tab.js'
 import { sourceChoice } from './sources.js'
-import { lobbyControls, confirmLobby, keepLobby, watchLobby } from './lobby.js'
+import { lobbyControls, confirmLobby, keepLobby, lobbyURL, watchLobby } from './lobby.js'
 
 const $ = (selector) => document.querySelector(selector)
 const main = $('#main'),
@@ -48,6 +55,8 @@ let switchingSource
 let nextGame
 let finished = false
 let reconnectTimer
+let expanded = false
+let previousScroll = 0
 let awaitingMove = null
 const moves = new Set(['move', 'dash', 'pulse', 'jump', 'retry'])
 const moveControls = [...moves, 'report-note'].map((op) => `[data-do="${op}"]:enabled`).join(',')
@@ -76,6 +85,15 @@ if (location.hash) {
   if (playing && tab.getItem('ptm.from-lobby') !== credential) tab.removeItem('ptm.from-lobby')
   tab.setItem(key, credential)
 }
+// Only a rehearsal started in this exact tab can lead back to the private studio.
+// A viewer URL, including one opened on the same computer, carries no return route.
+const practice =
+  playing && credential && tab.getItem('ptm.practice') === credential && !!tab.getItem('ptm.creator')
+const fromLobby =
+  playing && credential && tab.getItem('ptm.from-lobby') === credential && !!tab.getItem('ptm.lobby')
+const returnTo = practice ? 'studio' : fromLobby ? 'lobby' : ''
+if (playing && !practice) tab.removeItem('ptm.practice')
+if (practice) $('#place').textContent = 'Practice'
 window.addEventListener('hashchange', () => {
   if (location.hash) location.reload()
 })
@@ -102,7 +120,8 @@ function modal(html) {
   popup.scrollTop = 0
   clocks()
   const input = popup.querySelector('textarea, input:not([type="password"], [hidden], [type="checkbox"])')
-  if (input) {
+  // Let touch players confirm without first dismissing the soft keyboard.
+  if (input && !(playing && input.id === 'message' && matchMedia('(pointer: coarse)').matches)) {
     input.focus()
     input.select()
   } else if (switching) {
@@ -156,6 +175,36 @@ function paint(channel, url) {
     if (img.src !== url) img.src = url
 }
 
+function sizePlayer(open) {
+  if (open && !expanded) previousScroll = window.scrollY
+  const changed = open !== expanded
+  expanded = open
+  document.body.classList.toggle('expandedPlayer', open)
+  const button = main.querySelector('[data-do="expand"]')
+  if (button) {
+    button.title = open ? 'Exit fullscreen' : 'Expand game'
+    button.setAttribute('aria-label', button.title)
+    button.setAttribute('aria-pressed', String(open))
+    button.innerHTML = i(open ? 'shrink' : 'expand', 17)
+  }
+  if (changed) window.scrollTo(0, open ? 0 : previousScroll)
+}
+
+async function expandPlayer() {
+  if (expanded) return sizePlayer(false)
+  // Fullscreen the document so the timer, note editor and game controls
+  // stay with the picture. The same layout also works in a browser tab.
+  if (document.fullscreenEnabled) {
+    try {
+      await document.documentElement.requestFullscreen()
+      return // fullscreenchange handles both entry and exit.
+    } catch {
+      // Some embedded browsers expose the API but decline the request.
+    }
+  }
+  if (!finished) sizePlayer(true)
+}
+
 // The acknowledgement and the complete picture arrive on different connections.
 // Disable only controls that were usable, leaving server-side restrictions intact.
 function syncMoveControls() {
@@ -193,11 +242,16 @@ function render(s) {
       toast('Stream view disconnected. Check your OBS source.')
   }
   if (studio && popup.open) storageNotices(popup, s.storage_warnings)
+  if (studio && popup.open && $('#modal .setupSteps') && before?.lobby?.id !== s.lobby?.id)
+    modal(streamSetup(s))
   if (studio && popup.open && $('#modal [data-stream-link]') && before?.wall_key !== s.wall_key)
     popup.close()
   if (playing && s.room?.reported) {
+    if (practice && !before?.room?.reported) tab.setItem('ptm.handback', s.room.player)
+    if (fromLobby && !before?.room?.reported && tab.getItem('ptm.listing'))
+      tab.setItem('ptm.played', tab.getItem('ptm.listing'))
     tab.removeItem('ptm.draft')
-    if (popup.open && $('#modal [data-do="report"]')) popup.close()
+    if (popup.open && $('#modal [data-do="report"], #modal [data-do="discard-turn"]')) popup.close()
   }
   if (playing && popup.open && !before?.room?.seat && s.room?.seat) popup.close()
   if (playing && popup.open) updateReportForm()
@@ -273,7 +327,7 @@ function render(s) {
           (key, value) => (key === 'expires' ? undefined : value),
         )
       if (roster(s.room) !== roster(before.room)) {
-        $('#modal').innerHTML = roomControls(s.room)
+        $('#modal').innerHTML = roomControls(s.room, s.viewer_url)
         const target = [...popup.querySelectorAll('[data-do]')].find(
           (n) =>
             n.dataset.do === focused &&
@@ -367,7 +421,13 @@ function render(s) {
   else if (s.busy === 'close-save')
     html = blank('Closing the review', 'Returning to your original game.', true)
   else if (s.stage !== 'ready') html = loading(s.stage, s.hardware, s.game?.title || 'Neon Quay')
-  else html = broadcast ? wall(s) : playing ? player(s, power) : creator(s, prompt, power, compare)
+  else if (broadcast) html = wall(s)
+  else if (playing) html = player(s, power, returnTo)
+  else {
+    const rehearsal = s.room?.access.id === tab.getItem('ptm.rehearsal')
+    const mine = rehearsal ? tab.getItem('ptm.handback') || '' : null
+    html = creator(s, prompt, power, compare, mine)
+  }
   if (studio && warning)
     html =
       `<button data-do="health" type="button" class="serviceWarning line">${i('info', 16)}${e(warning)} · View status</button>` +
@@ -398,6 +458,7 @@ function render(s) {
       if (replacement) elem.replaceWith(replacement)
     }
   } else main.replaceChildren(content.content)
+  if (playing) sizePlayer(expanded)
   if (awaitingMove !== null || moves.has(pending)) syncMoveControls()
   if (seatScroll && main.querySelector('.seats')) main.querySelector('.seats').scrollTop = seatScroll
   for (const [n, url] of channels) {
@@ -408,6 +469,8 @@ function render(s) {
     } else paint(n, url)
   }
   if (focus) main.querySelector(focus)?.focus({ preventScroll: true })
+  if (playing && s.room?.reported && !before?.room?.reported)
+    main.querySelector('.submitted button')?.focus({ preventScroll: true })
   clocks()
   if (playing && before?.room && !before.room.seat && s.room?.seat)
     toast(
@@ -420,6 +483,10 @@ function render(s) {
 function end() {
   if (finished) return
   finished = true
+  if (expanded) {
+    sizePlayer(false)
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
+  }
   $('#timeWarning').hidden = true
   clearTimeout(reconnectTimer)
   main.inert = false
@@ -431,6 +498,7 @@ function end() {
   popup.close()
   notice.hidden = true
   if (playing) clearSeat()
+  if (practice) tab.removeItem('ptm.practice')
   const sent = state?.room?.reported
   const left = pending === 'leave'
   main.innerHTML = sent
@@ -453,19 +521,20 @@ function end() {
                 'Studio disconnected',
                 'Run ./ptm link in the project directory to get the current studio URL.',
               )
-  offerLobby()
+  offerReturn()
   for (const url of channels.values()) URL.revokeObjectURL(url)
   channels.clear()
   socket?.close()
+  if (left && returnTo) location.replace('/' + returnTo)
 }
 
-function offerLobby() {
-  if (playing && tab.getItem('ptm.lobby') && tab.getItem('ptm.from-lobby') === credential)
+function offerReturn() {
+  if (returnTo)
     main
       .querySelector('.blank')
       ?.insertAdjacentHTML(
         'beforeend',
-        '<a href="/lobby" class="btn sub">' + i('back', 17) + 'Back to lobby</a>',
+        `<a href="/${returnTo}" class="btn sub">${i('back', 17)}Back to ${returnTo}</a>`,
       )
 }
 
@@ -645,22 +714,36 @@ async function api(path, token, data) {
   }
 }
 
-function maskedLink(text, url) {
+function manualCopy(input) {
+  const help = $('#copyHelp')
+  if (input.type === 'text') {
+    input.focus()
+    input.select()
+    if (help) help.textContent = 'Link selected. Use your device’s Copy command.'
+  } else if (help) {
+    help.textContent = 'Clipboard unavailable. Choose Show to select the link, then copy it manually.'
+    $('#modal [data-do="reveal"]').focus()
+  }
+}
+
+function maskedLink(text, url, shareable = false) {
+  const offerShare = shareable && url.startsWith('https://') && typeof navigator.share === 'function'
   return `<label for="invite">${text}</label>
    <div class="line"><input type="password" id="invite" readonly autocomplete="off" value="${e(url)}">
-    ${cmd('reveal', 'Show', '', 'sub')}</div>`
+    ${cmd('reveal', 'Show', '', 'sub')}
+    ${offerShare ? cmd('share-link', 'Share…', 'share', 'sub') : ''}</div>`
 }
 
 function link() {
   if (!state?.room?.invite) return
   const url = invitation()
-  const local = ['127.0.0.1', 'localhost'].includes(new URL(url).hostname)
+  const local = !state.viewer_url.startsWith('https://')
   modal(
     dialogHTML(
-      'Play link ready',
-      `<p data-link>${state.capacity} private ${state.capacity === 1 ? 'copy starts' : 'copies start'} at tick ${state.room.tick}. Anyone with the link can play. ${state.room.queue_limit ? 'Extra viewers join a queue.' : 'There is no waiting list.'}</p>
-     ${maskedLink('Player link', url)}
-     <p class="hint">${local ? 'This link works on this computer. To invite remote viewers, configure the viewer port and HTTPS origin.' : 'Share this link in chat. Ending the room revokes it for everyone.'}</p>
+      local ? 'Local play link ready' : 'Play link ready',
+      `<p data-link>${local ? 'Open a player on this computer.' : 'Share this link in chat. Anyone with it can play.'} ${state.capacity} private ${state.capacity === 1 ? 'copy starts' : 'copies start'} at tick ${state.room.tick}. ${state.room.queue_limit ? 'Extra players join a queue.' : 'There is no waiting list.'}</p>
+     ${maskedLink('Player link', url, true)}
+     <p class="hint">${local ? 'This link works on this computer only. ' : ''}Ending the room revokes it for everyone.</p>
      ${viewerCheck(state.viewer_url, true)}
      <div class="cardPrompt">${cmd('lobby', state.lobby?.listed ? 'Listed in lobby' : 'Stream lobby', 'group', 'sub')}
      <p class="hint">Use one pinned link for multiple rounds.</p></div>
@@ -671,8 +754,8 @@ function link() {
        <p class="hint">Replaces the grid for two minutes. Anyone watching can scan the link to join.</p></div>`
          : ''
      }`,
-      `<a href="${e(url)}" class="btn sub" target="_blank" rel="noopener noreferrer">${i('external', 16)}Open player</a>` +
-        cmd('copy', 'Copy play link', 'copy', 'primary'),
+      `<a href="${e(url)}" class="btn ${local ? 'primary' : 'sub'}" target="_blank" rel="noopener noreferrer">${i('external', 16)}Open player</a>` +
+        cmd('copy', 'Copy play link', 'copy', local ? 'sub' : 'primary'),
     ),
   )
 }
@@ -700,35 +783,68 @@ async function manageLobby(op) {
   }
 }
 
+function showPass(result, rehearse = false) {
+  if (!state.room?.access.passes.some((p) => p.id === result.id))
+    return toast('This pass has expired or been revoked. Choose New pass to try again.')
+  // Keep practice on the studio listener. The studio credential, player
+  // pass and seat ticket stay in this tab and out of the address bar.
+  if (rehearse && !tab.temporary && !tab.getItem('ptm.seat') && !tab.getItem('ptm.join')) {
+    tab.removeItem('ptm.from-lobby')
+    tab.removeItem('ptm.draft')
+    tab.removeItem('ptm.handback')
+    tab.setItem('ptm.rehearsal', state.room.access.id)
+    tab.setItem('ptm.invite', result.pass)
+    tab.setItem('ptm.practice', result.pass)
+    if (!tab.temporary) {
+      location.replace('/play')
+      return
+    }
+    tab.removeItem('ptm.practice')
+    tab.removeItem('ptm.invite')
+  }
+  const url = rehearse ? location.origin + '/play#' + result.pass : invitation(result.pass)
+  const local = rehearse || !state.viewer_url.startsWith('https://')
+  return modal(
+    dialogHTML(
+      rehearse ? 'Open your practice turn' : 'Single-use pass',
+      `<p data-pass="${e(result.id)}">${
+        rehearse
+          ? 'Keep the studio open here. Play in a new tab, send your run and come back to this one.'
+          : local
+            ? 'One person can use this pass on this computer.'
+            : 'Send this link privately to one player. They can reload in the same tab.'
+      }
+        The pass expires in <span class="timer" data-until="${result.expires}"></span>.</p>
+      ${maskedLink('Player pass · ' + e(result.id), url)}
+      <p class="hint">This is the only time the link will be shown. Revoke unused passes under Room controls.</p>`,
+      `<a href="${e(url)}" class="btn ${local ? 'primary' : 'sub'}" target="_blank" rel="noopener noreferrer">${i('external', 16)}Open player</a>` +
+        cmd('copy-pass', 'Copy pass', 'copy', local ? 'sub' : 'primary'),
+    ),
+  )
+}
+
 async function manage(action, button) {
   if (retry || !state?.room?.active || manage.busy) return
   const room = state.room.access.id
   const data =
     action === 'remove-waiter'
       ? { op: action, name: button.dataset.name, room }
-      : { op: 'access', room, action: action === 'new-pass' ? 'pass' : action, id: button?.dataset.id }
+      : {
+          op: 'access',
+          room,
+          action: ['new-pass', 'practice-again'].includes(action) ? 'pass' : action,
+          id: button?.dataset.id,
+        }
   manage.busy = true
   try {
     const result = await api('/api/action', ticket, data)
     const fresh = await api('/api/state', ticket)
     render(fresh)
     if (state.room?.access.id !== room || !state.room.active) return
-    if (result.pass) {
-      const url = invitation(result.pass)
-      return modal(
-        dialogHTML(
-          'Single-use pass',
-          `<p data-pass="${e(result.id)}">Send this link privately to one player. They can reload in the same tab. It expires in <span class="timer" data-until="${result.expires}"></span>.</p>
-        ${maskedLink('Player pass · ' + e(result.id), url)}
-        <p class="hint">Copy it now. This is the only time the link will be shown. Revoke unused passes under Room controls.</p>`,
-          `<a href="${e(url)}" class="btn sub" target="_blank" rel="noopener noreferrer">${i('external', 16)}Open player</a>` +
-            cmd('copy-pass', 'Copy pass', 'copy', 'primary'),
-        ),
-      )
-    }
+    if (result.pass) return showPass(result, action === 'practice-again')
     if (['public', 'rotate'].includes(action) && !state.room.access.paused && state.room.invite)
       return link()
-    modal(roomControls(state.room))
+    modal(roomControls(state.room, state.viewer_url))
   } finally {
     manage.busy = false
   }
@@ -857,7 +973,7 @@ function help() {
     <dl><div><dt>Change power</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd></div>
     <div><dt>Dash or jump</dt><dd><kbd>Space</kbd></dd></div>
     <div><dt>Try again</dt><dd><kbd>R</kbd></dd></div>
-    ${playing ? '' : '<div><dt>Share with chat</dt><dd><kbd>S</kbd></dd></div>'}
+    ${playing ? '' : '<div><dt>Create a direct play link</dt><dd><kbd>S</kbd></dd></div>'}
     <div><dt>Fullscreen</dt><dd><kbd>F</kbd></dd></div>
     <div><dt>Help</dt><dd><kbd>?</kbd></dd></div></dl>
     <p>${
@@ -885,9 +1001,9 @@ function editor(creator, version = state.room?.turn_version) {
   modal(
     dialogHTML(
       creator ? 'Edit challenge' : 'Send your run',
-      `<p>${creator ? 'Give players one thing to try. This question stays with the shared moment.' : 'This ends your turn. The creator can save your game, inputs and note and show the gameplay on stream. Your note stays private to the studio. Leave out personal information.'}</p>
+      `<p>${creator ? 'Give players one thing to try. This question stays with the shared moment.' : 'Sending ends your turn. The creator can save your game, moves and note, and show the game on stream. Your note stays in the studio. Leave out personal information.'}</p>
       <label for="message">${creator ? 'Challenge' : 'Note to the creator (optional)'}</label>
-      <textarea id="message" rows="3" maxlength="${creator ? 112 : 240}" placeholder="What happened?">${creator ? e(prompt) : ''}</textarea>
+      <textarea id="message" rows="3" maxlength="${creator ? 112 : 240}" placeholder="${creator ? 'What should players try?' : 'What happened?'}">${creator ? e(prompt) : ''}</textarea>
       ${creator ? '' : '<p class="hint" id="inboxMessage" role="status" hidden>The creator’s inbox is full. Keep this window open. Send run will be available when a place opens.</p>'}`,
       cmd('close', 'Cancel', '', 'plain') +
         cmd(
@@ -918,6 +1034,13 @@ async function act(op, button) {
   if (op === 'reload') return begin()
   if (retry) return
   if (!state || finished) return
+  if (op === 'power-up' || op === 'power-down') {
+    const input = $('#power')
+    if (!input || input.disabled) return
+    op === 'power-up' ? input.stepUp() : input.stepDown()
+    return updatePower(input)
+  }
+  if (op === 'setup' && studio) return modal(streamSetup(state))
   if (op === 'lobby' || op.startsWith('lobby-')) return manageLobby(op)
   if (studio && ['games', 'game-details', 'game-confirm'].includes(op)) {
     if (pending || state.busy || !state.games || state.room) return
@@ -989,7 +1112,7 @@ async function act(op, button) {
     ].includes(op)
   )
     return savedRuns(op, button.dataset.id)
-  if (op === 'access' && state.room?.active) return modal(roomControls(state.room))
+  if (op === 'access' && state.room?.active) return modal(roomControls(state.room, state.viewer_url))
   if ((op === 'extend-room' || op === 'extend-turn') && studio && state.room?.active) {
     if (manage.busy) return
     const { access, clock_revision: revision } = state.room
@@ -1013,7 +1136,17 @@ async function act(op, button) {
   if (op === 'rotate-confirm' || op === 'remove-confirm')
     return modal(confirmAccess(op, button.dataset.name))
   if (
-    ['pause', 'resume', 'public', 'private', 'new-pass', 'revoke', 'rotate', 'remove-waiter'].includes(op)
+    [
+      'pause',
+      'resume',
+      'public',
+      'private',
+      'new-pass',
+      'practice-again',
+      'revoke',
+      'rotate',
+      'remove-waiter',
+    ].includes(op)
   )
     return manage(op, button)
   if (op === 'info') return modal(details(state))
@@ -1044,14 +1177,16 @@ async function act(op, button) {
        <p id="streamStatus" role="status" class="${state.stream_views ? 'positive' : ''}">${streamStatus(state.stream_views)}</p>
        <p class="hint">Includes browser previews. Check the picture in OBS before going live.</p>
        ${maskedLink('Private OBS link', url)}
-       <p class="hint">Keep this link private. Select Show on stream in a returned run to show the takeover and comparisons. Player notes, controls and links stay private.</p>`,
-        cmd('wall-reset-confirm', 'Replace link', 'reset', 'plain') +
-          `<a href="${e(url)}" class="btn primary" target="_blank" rel="noopener noreferrer">${i('external', 16)}Open stream view</a>`,
+       <p class="hint">Keep this link out of chat. Select Show on stream to show a takeover. Player notes and studio controls stay private.</p>
+       ${cmd('wall-reset-confirm', 'Replace link', 'reset', 'textButton')}`,
+        `<a href="${e(url)}" class="btn sub" target="_blank" rel="noopener noreferrer">${i('external', 16)}Open stream view</a>` +
+          cmd('copy-wall', 'Copy OBS link', 'copy', 'primary'),
       ),
     )
   }
   if (op === 'expand') {
     if (document.fullscreenElement) return document.exitFullscreen()
+    if (playing) return expandPlayer()
     const node = button.closest('.monitor') || $('.monitor')
     if (node?.requestFullscreen) return node.requestFullscreen()
     return toast('Fullscreen is unavailable on this device.')
@@ -1074,6 +1209,7 @@ async function act(op, button) {
     return render(state)
   }
   if (op === 'report-note') return editor(false)
+  if (playing && op === 'send-first') return editor(false, Number(button.dataset.version))
   if (op === 'save') {
     prompt = $('#message').value.trim().replace(/\s+/g, ' ') || defaultPrompt
     tab.setItem(promptKey, prompt)
@@ -1108,24 +1244,64 @@ async function act(op, button) {
     const input = $('#invite')
     input.type = input.type === 'text' ? 'password' : 'text'
     button.textContent = input.type === 'text' ? 'Hide' : 'Show'
-    if (input.type === 'text') input.select()
+    manualCopy(input)
     return
   }
-  if (op === 'copy' || op === 'copy-pass' || op === 'copy-lobby') {
-    try {
-      await navigator.clipboard.writeText(op === 'copy' ? invitation() : $('#invite').value)
-      popup.close()
-      toast(
-        op === 'copy-pass'
-          ? 'Single-use pass copied'
-          : op === 'copy-lobby'
-            ? 'Lobby link copied'
-            : 'Play link copied',
+  if (op === 'share-link' && studio && popup.open) {
+    // The share sheet is only for the current public player or lobby link.
+    const input = $('#invite')
+    const url = input.value
+    if (
+      !url.startsWith('https://') ||
+      !(
+        (state.lobby && url === lobbyURL(state)) ||
+        (state.room?.invite && !state.room.access.paused && url === invitation())
       )
+    )
+      return
+    try {
+      await navigator.share({ title: 'Play This Moment', url })
+      if (input === $('#invite')) popup.close()
+    } catch (err) {
+      if (err.name !== 'AbortError' && input === $('#invite') && popup.open)
+        throw Error('Sharing is unavailable. Use the copy button below to share this link.')
+    }
+    return
+  }
+  if (studio && ['copy', 'copy-pass', 'copy-lobby', 'copy-pinned', 'copy-wall'].includes(op)) {
+    const pinned = op === 'copy-pinned'
+    const url = op === 'copy' ? invitation() : pinned ? lobbyURL(state) : $('#invite').value
+    const original = popup.open && $('#invite')
+    try {
+      await navigator.clipboard.writeText(url)
+      if (original && original === $('#invite')) popup.close()
+      const what =
+        op === 'copy-pass'
+          ? 'Single-use pass'
+          : op === 'copy-wall'
+            ? 'Private OBS link'
+            : op === 'copy-lobby' || pinned
+              ? 'Lobby link'
+              : 'Play link'
+      toast(what + ' copied')
     } catch {
-      if (op === 'copy') link()
-      const hint = $('#modal .hint')
-      hint.textContent = 'Select Show and copy the link manually. ' + hint.textContent
+      if (original && (!popup.open || original !== $('#invite'))) return
+      if (!original && !popup.open) {
+        if (op === 'copy' && state.room?.invite && invitation() === url) link()
+        if (pinned && state.lobby && lobbyURL(state) === url) await manageLobby('lobby')
+      }
+      const input = $('#invite')
+      if (!popup.open || input?.value !== url)
+        return toast('Link changed. Open the latest link to copy it.')
+      let message = $('#copyHelp')
+      if (!message) {
+        message = document.createElement('p')
+        message.id = 'copyHelp'
+        message.className = 'hint attention'
+        message.setAttribute('role', 'status')
+        input.parentElement.after(message)
+      }
+      manualCopy(input)
     }
     return
   }
@@ -1194,7 +1370,26 @@ async function act(op, button) {
     return
   }
   if (pending || retry) return
+  if (playing && op === 'leave') {
+    const r = state.room
+    const canSend =
+      r.game && !r.game.broken && (state.game ? r.game.tick > r.tick : r.game.outcome !== 'ready')
+    if (!r.reported && (canSend || tab.getItem('ptm.draft')?.trim())) {
+      const version = `data-version="${r.turn_version}"`
+      return modal(
+        dialogHTML(
+          'Leave without sending?',
+          '<p>Leaving gives up your seat and discards this turn and any unsent note.</p>',
+          cmd('close', 'Keep playing', '', 'plain') +
+            cmd('discard-turn', 'Discard turn', '', 'danger', false, version) +
+            (canSend ? cmd('send-first', 'Send run', 'flag', 'primary', false, version) : ''),
+        ),
+      )
+    }
+  }
+  if (playing && op === 'discard-turn') op = 'leave'
   const data = { op }
+  if (playing && op === 'leave') data.version = Number(button.dataset.version ?? state.room.turn_version)
   if (state.room && ['free', 'recover'].includes(op)) data.room = state.room.access.id
   if (['end', 'save-end', 'discard-held'].includes(op)) {
     const { room, reports, revision } = button.dataset
@@ -1211,7 +1406,8 @@ async function act(op, button) {
     Object.assign(data, { op: 'release', seat: Number(button.dataset.seat), name: button.dataset.name })
   if (op === 'share') data.prompt = prompt
   if (op === 'share-lobby') Object.assign(data, { op: 'share', list_in: button.dataset.listIn, prompt })
-  if (op === 'share-private') Object.assign(data, { op: 'share', private: true, prompt })
+  if (op === 'share-private' || op === 'practice')
+    Object.assign(data, { op: 'share', private: true, first_pass: true, prompt })
   if (
     studio &&
     [
@@ -1260,9 +1456,9 @@ async function act(op, button) {
         state.lobby.listed
       toast(listed ? 'Round ready and listed in the lobby.' : 'The listing changed. Check the lobby.')
     }
-    if (op === 'share-private') {
-      if (!state?.room?.active) render(await api('/api/state', ticket))
-      return manage('new-pass')
+    if (op === 'share-private' || op === 'practice') {
+      render(await api('/api/state', ticket))
+      if (!finished) return showPass(response, op === 'practice')
     }
     if (op === 'leave') end()
     if (op === 'dismiss') toast('Run removed from the room.')
@@ -1293,6 +1489,8 @@ function updatePower(input) {
   input.setAttribute('aria-valuetext', power + '%')
   $('#strength').value = power + '%'
   $('#fill').value = power - 10
+  $('[data-do="power-down"]').disabled = power <= Number(input.min)
+  $('[data-do="power-up"]').disabled = power >= Number(input.max)
 }
 
 document.addEventListener('input', (ev) => {
@@ -1320,12 +1518,15 @@ document.addEventListener('click', (ev) => {
   if (ev.target === popup) popup.close()
 })
 document.addEventListener('fullscreenchange', () => {
+  if (playing) return sizePlayer(!!document.fullscreenElement && !finished)
   if (!document.fullscreenElement && state && !finished) {
     fingerprint = ''
     render(state)
   }
 })
 document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && expanded && !document.fullscreenElement && !popup.open)
+    return sizePlayer(false)
   if (broadcast || popup.open || ev.ctrlKey || ev.metaKey || ev.altKey || retry) return
   const input = $('#power')
   if (input && !input.disabled && ['ArrowLeft', 'ArrowRight'].includes(ev.key)) {
@@ -1401,11 +1602,24 @@ function begin() {
     })
   main.innerHTML = blank('Connecting', 'Checking your link…', true)
   return start().catch((err) => {
-    const stale = playing && err.status === 410 && tab.getItem('ptm.seat')
     const closed = err.status === 410
+    if (closed && practice) {
+      // A consumed or revoked pass cannot start a second turn. Retain the
+      // studio return route, without carrying a stale join into the next try.
+      clearSeat()
+      tab.removeItem(key)
+      tab.removeItem('ptm.practice')
+    }
+    const stale = playing && closed && tab.getItem('ptm.seat')
     main.innerHTML = blank(
-      closed ? 'Link expired' : err.status === 429 ? 'Room at capacity' : 'Unable to join',
-      err.message,
+      closed
+        ? practice
+          ? 'Practice turn closed'
+          : 'Link expired'
+        : err.status === 429
+          ? 'Room at capacity'
+          : 'Unable to join',
+      closed && practice ? 'Return to the studio and choose Try as player for a fresh turn.' : err.message,
       false,
       stale
         ? cmd('join-again', 'Try a new turn', 'reset', 'sub')
@@ -1413,7 +1627,7 @@ function begin() {
           ? ''
           : cmd('reload', 'Try again', 'reset', 'sub'),
     )
-    offerLobby()
+    offerReturn()
   })
 }
 begin()

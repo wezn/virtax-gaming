@@ -1,13 +1,14 @@
 import { cmd, dialogHTML, escapeHTML as e, i } from './views.js'
 
-export function roomControls(room) {
+export function roomControls(room, viewerURL) {
   const { access, waiting } = room
+  const remote = viewerURL.startsWith('https://')
   const seats = room.seats.filter((seat) => seat.name)
   const toggle = access.paused
     ? cmd('resume', 'Resume joins', 'play', 'primary')
     : cmd('pause', 'Pause joins', 'pause', 'sub')
   const mode = access.private
-    ? cmd('public', 'Open to chat', 'link', 'sub')
+    ? cmd('public', remote ? 'Open to chat' : 'Create local link', 'link', 'sub')
     : cmd('private', 'Passes only', 'lock', 'sub')
   const clock = (deadline) => `<span class="timer" data-until="${deadline}"></span>`
   const status = (p) =>
@@ -28,7 +29,7 @@ export function roomControls(room) {
   return dialogHTML(
     'Room controls',
     `<div class="roomControls">
-      <div class="line"><strong>${access.paused ? 'New arrivals paused' : access.private ? 'Single-use passes only' : 'Open to chat'}</strong>
+      <div class="line"><strong>${access.paused ? 'New arrivals paused' : access.private ? 'Single-use passes only' : remote ? 'Open to chat' : 'Open on this computer'}</strong>
         <div class="push">${toggle}</div></div>
       <p class="hint">${access.paused ? 'New arrivals must wait. ' : ''}Players already in the room keep their turns and places in line when you change access.</p>
       <div class="line decisions">${mode}${cmd('rotate-confirm', 'Reset links', 'reset', 'plain')}</div>

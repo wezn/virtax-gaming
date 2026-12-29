@@ -368,7 +368,8 @@ def run_browser(browser, cli, viewer, pics, report):
     expect(wall.locator(".tiles .tile")).to_have_count(4)
     report["broadcast_verified"] = ["grid", "takeover", "patch", "tide", "back_to_grid"]
     admin.wait_for_selector('[data-do="end-confirm"]:enabled')
-    action(third, "leave")
+    click(third, "leave")
+    action(third, "discard-turn")
     standby.wait_for_selector("#power:enabled")
     expect(standby.locator(".identity")).to_have_text("Sol")
     ensure(status()["room"]["seats"][2]["game"]["sha"] == before["sha"], "Queued player inherited progress")
