@@ -257,6 +257,50 @@ button.engine:hover {
 .healthPanel dl {
   margin: 16px 0 0;
 }
+.gameChoices {
+  display: grid;
+  gap: 10px;
+}
+.gameChoice,
+.gameSummary {
+  padding: 16px;
+  overflow-wrap: anywhere;
+  text-align: left;
+  color: var(--ink);
+  background: #22232d;
+  border: 1px solid var(--line2);
+  border-radius: 12px;
+}
+.gameChoice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+.gameChoice:disabled {
+  opacity: 1;
+  background: #18332e;
+  border-color: #316758;
+}
+.gameChoice:hover:enabled {
+  background: #2f303b;
+  border-color: var(--accent);
+}
+.gameChoice .line {
+  flex: none;
+}
+.gameChoice .small,
+.gameSummary .small {
+  margin-top: 5px;
+}
+.gameSummary p:last-child {
+  margin-bottom: 0;
+}
+.gameSummary,
+.gameSummary + p {
+  margin-bottom: 14px;
+}
 .healthPanel h3 {
   margin-top: 18px;
   font-size: 14px;

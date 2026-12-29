@@ -1,6 +1,7 @@
 # Copy this file to a private location and use it with deploy/install.py.
 backend = "gpu"     # "gpu" for Virtax, "preview" for headless software replay
 game = "neon-quay"  # "neon-quay", "startrail" or an absolute trusted game directory
+extra_games = []    # Absolute trusted build directories to offer between rooms
 port = 7850
 viewer_port = 7852
 viewer_url = ""     # HTTPS origin without a path, e.g. "https://play.example.com"

@@ -27,6 +27,8 @@ PORT_MODES = {
     "rotate",
     "rekey",
     "status",
+    "games",
+    "switch-game",
     "health",
     "check-viewer",
     "metrics",
@@ -102,12 +104,17 @@ def verify(release):
 
 def profile(path):
     cfg = tomllib.loads(path.read_text())
-    if set(cfg) != (OPTIONS | STRINGS | {"recover"}):
+    if set(cfg) - {"extra_games"} != (OPTIONS | STRINGS | {"recover"}):
         raise ValueError("Expected exactly the keys listed in deploy/studio.toml")
     if (
         any(type(cfg[key]) is not int for key in OPTIONS)
         or any(not isinstance(cfg[key], str) for key in STRINGS)
         or type(cfg["recover"]) is not bool
+        or not isinstance(cfg.get("extra_games", []), list)
+        or any(
+            not isinstance(game, str) or not Path(game).expanduser().is_absolute()
+            for game in cfg.get("extra_games", [])
+        )
         or cfg["backend"] not in ("gpu", "preview")
         or (
             cfg["game"] not in ("neon-quay", "startrail")
@@ -168,6 +175,8 @@ def invoke(root, release, args):
                 else Path(cfg["game"]).expanduser()
             )
             flags.extend(("--game", str(target)))
+        for game in cfg.get("extra_games", []):
+            flags.extend(("--also-game", str(Path(game).expanduser())))
         for key in sorted(OPTIONS - {"library_gib", "reserve_gib"}):
             flags.extend(("--" + key.replace("_", "-"), str(cfg[key])))
         if cfg["viewer_url"]:

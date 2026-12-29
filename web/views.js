@@ -256,6 +256,7 @@ export function creator(s, prompt, power, compare) {
     b = s.busy,
     live = r?.active
   const actions =
+    (!r && s.games?.length > 1 ? cmd('games', 'Games', 'games', 'sub', b) : '') +
     tool('wall', 'Stream view for OBS', 'screen', false) +
     (live
       ? cmd('end-confirm', 'End room', '', 'sub', b) +

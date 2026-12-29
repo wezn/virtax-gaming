@@ -1,5 +1,6 @@
 // Compact, stroke-based controls that stay legible next to the pixel art.
 const paths = {
+  games: 'M8 6h8q3 0 4 4l2 8q-1 4-4 1l-3-4H9l-3 4q-3 3-4-1l2-8q1-4 4-4M6 11h4m-2-2v4m7-1v.2m2-2.2v.2',
   scan: 'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6M3 12h18',
   lock: 'M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3M12 14v3',
   pause: 'M8 5v14M16 5v14',

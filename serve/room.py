@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import segno
 
-from . import bundle, cases, library, lobby, recovery, results, sources
+from . import bundle, cases, games, library, lobby, recovery, results, sources
 from .admission import MAX_QUEUE as MAX_QUEUE
 from .admission import Admission, Limits, Refused, Window, new_key, secret_equal, until
 from .delivery import Receipts
@@ -662,8 +662,11 @@ class Room:
 
 
 class Studio:
-    def __init__(self, engine, *, lifetime=2700, limits=None, audience="", recovery_port=None):
+    def __init__(
+        self, engine, *, lifetime=2700, limits=None, audience="", recovery_port=None, catalogue=None
+    ):
         self.engine = engine
+        self.games = catalogue
         self.bundle = engine.bundle
         self.lifetime = lifetime
         self.limits = limits or Limits()
@@ -708,6 +711,8 @@ class Studio:
                 await self.reopen(saved)
             else:
                 self.source = await self.engine.start()
+                if self.games and self.source.build != self.games.default:
+                    raise RuntimeError("The configured game changed during startup.")
                 self.source.changed = self.notify
                 self.stage = "capture"
                 self.notify()
@@ -992,6 +997,10 @@ class Studio:
             )
             if self.source and self.source.state:
                 s = self.source
+                if self.games and not self.archived:
+                    data["selected"] = s.build
+                    if not self.room:
+                        data["games"] = self.games.choices()
                 data["source"] = s.public() | {
                     "name": s.name,
                     "renderer": s.state["renderer"],
@@ -1162,6 +1171,12 @@ class Studio:
         if self.stage != "ready" or self.busy:
             raise Refused("The studio is busy.")
         if (
+            op in ("share", "reset", "pulse", "dash", "move")
+            and "version" in body
+            and (type(body["version"]) is not int or body["version"] != self.source_version)
+        ):
+            raise Refused("The source changed. Check the current game.")
+        if (
             op in ("end", "release", "recover")
             and "room" in body
             and (not self.room or body["room"] != self.room.access.id)
@@ -1190,6 +1205,8 @@ class Studio:
                     await asyncio.to_thread(library.manage, op, body)
                     if op == "forget-save" and self.room and body["id"] in self.room.reports:
                         self.room.reports[body["id"]].kept = 0
+            elif op == "switch-game":
+                await games.switch(self, body)
             elif op in ("use-view", "use-save", "undo-source"):
                 await sources.apply(self, body)
             elif op == "save-results":

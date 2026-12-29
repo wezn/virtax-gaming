@@ -52,6 +52,8 @@ Choose an absolute, dedicated path without symlinks or spaces. An existing empty
 
 Keep all settings in `$APP/studio.toml`. Unknown and missing fields are errors. Set `game` to `"neon-quay"`, `"startrail"` or the full path of a trusted [kit build](../sdk/README.md). Keep the build immutable during a playtest. Set `backend = "preview"` for a local software rehearsal. Configure the worker and Mesa paths before using `"gpu"`. Both listeners stay on loopback. To begin, leave `viewer_url` empty and `max_per_ip` at zero. See [settings and host sizing](setup.md#launch-on-virtax) for limits.
 
+To [switch between trusted builds](setup.md#switch-games-between-rounds) during a stream, optionally set `extra_games = ["/path/to/build-a", "/path/to/build-b"]` in the profile. The installed games and selected default are always included. Existing profiles without this field work unchanged.
+
 Run `"$APP/ptm" start` in the foreground for the first launch. In a second terminal set `APP` as above and check the following.
 
 ```sh

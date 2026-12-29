@@ -13,6 +13,7 @@ import {
 import { confirmAccess, roomControls } from './access.js'
 import { libraryList, libraryRows, savedDetail, forgetConfirm } from './library.js'
 import { healthPanel } from './operations.js'
+import { chooseGame, gameDetails } from './games.js'
 import { liveResults, resultsController } from './results.js'
 import { tab } from './tab.js'
 import { sourceChoice } from './sources.js'
@@ -42,6 +43,7 @@ let ticket,
 let power = 55
 let compare = 'run'
 let switchingSource
+let nextGame
 let finished = false
 let reconnectTimer
 let clockOffset = Date.now() - performance.now()
@@ -150,10 +152,16 @@ function render(s) {
     popup.close()
   if (playing && s.room?.reported) tab.removeItem('ptm.draft')
   if (playing && popup.open) updateReportForm()
-  if (!before || before.game?.title !== s.game?.title || before.archived !== s.archived) {
+  if (studio && popup.open && before?.selected !== s.selected) popup.close()
+  if (
+    !before ||
+    before.selected !== s.selected ||
+    before.game?.title !== s.game?.title ||
+    before.archived !== s.archived
+  ) {
     document.title = (s.game?.title || 'Neon Quay') + ' · Play This Moment'
     defaultPrompt = s.game?.challenge || 'I fixed the gate. Can you still dash through it?'
-    promptKey = s.game ? 'ptm.prompt.' + s.game.title : 'ptm.prompt'
+    promptKey = s.game ? 'ptm.prompt.' + (s.selected || s.game.title) : 'ptm.prompt'
     prompt = tab.getItem(promptKey) || defaultPrompt
   }
   if (before?.room && !s.room && popup.open) popup.close()
@@ -258,6 +266,12 @@ function render(s) {
   }
   let html
   if (s.stage === 'error') html = blank('Startup failed', s.error)
+  else if (s.busy === 'switch-game')
+    html = blank(
+      'Starting the next game',
+      'Checking the build, opening the game and capturing its first frame.',
+      true,
+    )
   else if (s.busy === 'open-save') html = loading('reopen')
   else if (s.busy === 'use-save')
     html = blank(
@@ -482,7 +496,7 @@ async function api(path, token, data) {
   // joins and status reads must return control to the user much sooner.
   const timeout = !command
     ? 12000
-    : ['keep', 'open-save', 'verify-save', 'close-save', 'use-save'].includes(data.op)
+    : ['keep', 'open-save', 'verify-save', 'close-save', 'use-save', 'switch-game'].includes(data.op)
       ? 1500000
       : ['test', 'control', 'end', 'share'].includes(data.op)
         ? 240000
@@ -733,6 +747,32 @@ async function act(op, button) {
   if (retry) return
   if (!state || finished) return
   if (op === 'lobby' || op.startsWith('lobby-')) return manageLobby(op)
+  if (studio && ['games', 'game-details', 'game-confirm'].includes(op)) {
+    if (pending || state.busy || !state.games || state.room) return
+    if (op === 'games') {
+      nextGame = null
+      return modal(chooseGame(state))
+    }
+    if (op === 'game-details') {
+      const choice = gameDetails(state, button.dataset.build)
+      nextGame = choice.data
+      return modal(choice.html)
+    }
+    if (!nextGame) return
+    const data = nextGame
+    nextGame = null
+    popup.close()
+    pending = data.op
+    try {
+      await api('/api/action', ticket, data)
+      render(await api('/api/state', ticket))
+      if (!finished && state.selected === data.build)
+        toast('New game ready. The lobby and OBS links are unchanged.')
+    } finally {
+      pending = null
+    }
+    return
+  }
   if (studio && (op === 'source-choice' || op === 'source-confirm')) {
     if (pending || state.busy) return
     if (op === 'source-choice') {
@@ -986,6 +1026,8 @@ async function act(op, button) {
     Object.assign(data, { op: 'release', seat: Number(button.dataset.seat), name: button.dataset.name })
   if (op === 'share') data.prompt = prompt
   if (op === 'share-private') Object.assign(data, { op: 'share', private: true, prompt })
+  if (studio && ['share', 'pulse', 'dash', 'move', 'reset'].includes(data.op))
+    data.version = state.source_version
   if (op === 'dash') data.power = power
   if (op === 'move') data.button = Number(button.dataset.button)
   if (op === 'report') data.note = $('#message').value

@@ -76,6 +76,7 @@ The estimate covers opening the room. Allow another 3 GiB per return, more space
 | `PTM_LIBRARY_GIB` | Maximum total size of stored VM archive pairs, default 64 GiB. |
 | `PTM_RESERVE_GIB` | Free space to keep on the host, default 4 GiB. |
 | `--game DIRECTORY` | Trusted SDK game. Omit it for Neon Quay. See [the kit](../sdk/README.md). |
+| `--also-game DIRECTORY` | Add a trusted build to the Games list. Repeat for additional builds. |
 | `--minutes 45` | Lifetime of each shared room. Accepts 1 to 180 minutes. |
 | `--seats 3` | Number of verified player copies to prepare, from 1 to 8. Every copy is a VM in hardware mode. |
 | `--queue 12` | Number of waiting places, from 0 to 64. Set to 0 for no queue. |
@@ -146,6 +147,23 @@ The local commands below can be used from an operator console. Only the first on
 ./ptm hide-room
 ./ptm close-lobby
 ```
+
+## Switch games between rounds
+
+End the current room and close any saved review. Select **Games** beside the OBS control, choose a build and confirm **Start game**. The studio and OBS keep the old game until the next build starts and the studio captures its opening frame. A successful switch releases the old source and its undo point. Saved runs, results, the OBS source and the lobby link remain available. Share and list the next room explicitly when you are ready.
+
+The two examples are available by default. To compare builds with the same title, check the build ID displayed in the picker. The host can approve up to eight distinct builds including the examples. Each extra directory must contain a trusted [kit game](../sdk/README.md).
+
+```sh
+./ptm run --recover --game /path/to/current-build --also-game /path/to/previous-build
+# In a second terminal, between rooms
+./ptm games
+./ptm switch-game BUILD_ID
+```
+
+Use a full ID or a unique prefix of at least eight hex digits. The studio checks the build against the bytes it read at startup before switching. Keep those directories immutable. Restart the studio to approve new or changed builds. The browser cannot supply a filesystem path or upload an executable.
+
+A fresh start opens the configured default. If the studio stopped with a protected room open after a switch, keep the default and the selected build available. The studio uses the saved build identity to reopen that room. A missing or changed build prevents recovery. Restore the original files and try again.
 
 ## Controlling admission
 

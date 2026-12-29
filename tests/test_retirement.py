@@ -201,7 +201,7 @@ async def test_directory_sync_retry_and_cancellation_cannot_resurrect_a_journal(
     await studio.command(studio.secret, {"op": "pulse"})
     source = SimpleNamespace(
         engine=SimpleNamespace(prefix=prefix, home=tmp_path),
-        studio=SimpleNamespace(begin=replace(studio.begin, name=prefix + "-p000001")),
+        studio=SimpleNamespace(begin=replace(studio.begin, name=prefix + "-p000001"), games=None),
         prompt="test",
         count=1,
         runs=1,

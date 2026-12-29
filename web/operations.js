@@ -17,6 +17,7 @@ const eventNames = {
   'use-view': 'Takeover copied to source',
   'use-save': 'Saved game copied to source',
   'undo-source': 'Previous source restored',
+  'switch-game': 'New game opened',
   'open-save': 'Private review opened',
   'close-save': 'Private review closed',
   'forget-save': 'Saved pair deleted',

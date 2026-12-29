@@ -22,7 +22,7 @@ from aiohttp import web
 
 from tools.stage import verify_stage
 
-from . import backup, ci, library, recovery, results, supervisor, viewer
+from . import backup, ci, games, library, recovery, results, supervisor, viewer
 from .admission import Limits
 from .bundle import Bundle
 from .game import ASSETS, BUILD, ROOT
@@ -221,6 +221,10 @@ async def service(args, saved=None):
     snapshot = recovery.for_port(OWNERS, args.port) if args.mode == "run" else None
     if snapshot and not recover:
         raise RuntimeError("A protected room exists on this port. Use --recover or ./ptm recoveries.")
+    catalogue = None
+    if not saved:
+        catalogue = await asyncio.to_thread(games.Catalogue.load, bundle, args.also_game)
+        bundle = catalogue.initial(snapshot)
     if getattr(args, "check_config", False):
         with contextlib.ExitStack() as sockets:
             for listen_port in filter(None, [args.port, args.viewer_port]):
@@ -254,6 +258,7 @@ async def service(args, saved=None):
             limits=limits,
             audience=audience,
             recovery_port=args.port if recover else None,
+            catalogue=catalogue,
         )
         # A standalone archive must never expose a broadcast route, even during boot.
         s.archived = saved is not None
@@ -344,6 +349,20 @@ async def remote(args):
             return
         async with client.get(base + "/api/state", allow_redirects=False) as r:
             state = await r.json()
+        if args.mode == "games":
+            if state.get("archived") or not state.get("games"):
+                raise RuntimeError("Close the room and any saved review to see available builds.")
+            print(json.dumps({"selected": state["selected"], "games": state["games"]}, indent=2))
+            return 0
+        if args.mode == "switch-game":
+            payload = games.request(state, args.build)
+            async with client.post(
+                base + "/api/action", json=payload, allow_redirects=False, timeout=900
+            ) as r:
+                if not (await r.json()).get("ok"):
+                    raise RuntimeError("Could not switch games")
+            print("Started build", payload["build"])
+            return 0
         if args.mode == "check-viewer":
             async with client.get(base + "/health", allow_redirects=False) as r:
                 expected = r.headers.get(viewer.INSTANCE)
@@ -521,6 +540,8 @@ def main():
         ("rotate", "Revoke all unclaimed links. Existing viewers keep their places"),
         ("rekey", "Replace OBS or all access links without closing the game"),
         ("status", "Show session state"),
+        ("games", "List trusted game builds available between playtests"),
+        ("switch-game", "Replace the idle source with a fresh game from ptm games"),
         ("health", "Report studio and worker readiness without credentials or player data"),
         ("check-viewer", "Check the configured viewer site and WebSocket without taking a seat"),
         ("metrics", "Print Prometheus metrics for the local studio"),
@@ -557,6 +578,8 @@ def main():
             "stop",
             "suspend",
             "status",
+            "games",
+            "switch-game",
             "health",
             "check-viewer",
             "metrics",
@@ -570,6 +593,8 @@ def main():
             sub.add_argument(
                 "--seats", type=int, default=3, help="Check resources for this many seats (1-8)"
             )
+        if name == "switch-game":
+            sub.add_argument("build", help="Unique build ID prefix of at least 8 hex digits")
         if name == "check-viewer":
             sub.add_argument(
                 "--require-https", action="store_true", help="Reject loopback-only configuration"
@@ -612,6 +637,13 @@ def main():
                 "--metrics-key-file", type=user_path, help="Optional read-only Prometheus credential file"
             )
             sub.add_argument("--game", type=user_path, help="Trusted local moment.game/v1 directory")
+            sub.add_argument(
+                "--also-game",
+                type=user_path,
+                action="append",
+                default=[],
+                help="Additional trusted build to choose between rooms. Repeat for more builds.",
+            )
             sub.add_argument(
                 "--viewer-port", type=port, help="Separate loopback listener without creator access"
             )

@@ -64,6 +64,7 @@ class Snapshot:
                 or type(state["runs"]) is not int
                 or not isinstance(state["prompt"], str)
                 or not isinstance(state["home"], str)
+                or ("switched_from" in state and not re.fullmatch("[a-f0-9]{64}", state["switched_from"]))
                 or not isinstance(state["reports"], list)
                 or len(state["reports"]) > 6
                 or len(item.points) != 2 + len(state["reports"])
@@ -127,6 +128,8 @@ class Journal:
                 for r in reports
             ],
         }
+        if room.studio.games and room.studio.games.default != room.point.build:
+            state["switched_from"] = room.studio.games.default
         state["metadata_sha256"] = fingerprint(state)
 
         def commit():

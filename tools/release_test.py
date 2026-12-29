@@ -113,7 +113,7 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
         "viewer_port": viewer,
         "backend": "gpu" if hardware else "preview",
         "seats": 2,
-        "game": "startrail",
+        "game": "neon-quay",
         "worker_home": str(HOME),
         "mesa_dir": str(STAGE),
     }.items():
@@ -258,6 +258,12 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
             run(cli, "check-viewer", "--require-https", expect=2)
             run(cli, "rollback", expect=2)
             run(*install, expect=1)
+            available = json.loads(run(cli, "games"))
+            selected = next(g["build"] for g in available["games"] if g["title"] == "Startrail")
+            ensure(available["selected"] != selected, "Unexpected startup game")
+            run(cli, "switch-game", selected[:12], timeout=900)
+            ensure(json.loads(run(cli, "games"))["selected"] == selected, "Failed to change games")
+            result["selected_game"] = "Startrail"
             invitation = run(cli, "share")
             ensure(invitation.startswith(f"http://127.0.0.1:{viewer}/play#"), "Wrong viewer address")
             request = Request(
@@ -296,10 +302,12 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
                     run("systemctl", "--user", "show", unit, "-p", "NRestarts", "--value") == "1",
                     "Unexpected restart count",
                 )
-                after = json.loads(run(cli, "status"))["room"]
+                restarted = json.loads(run(cli, "status"))
+                after = restarted["room"]
                 if hardware:
                     ensure(
                         after["recovered"]
+                        and restarted["selected"] == selected
                         and after["start"]["sha"] == room["start"]["sha"]
                         and after["access"]["private"]
                         and after["access"]["paused"],
@@ -315,7 +323,10 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
                     )
                     result["return_recovered"] = True
                 else:
-                    ensure(after is None, "Software session persisted")
+                    ensure(
+                        after is None and restarted["selected"] == available["selected"],
+                        "Software session persisted",
+                    )
                 ensure("Startrail" in run(cli, "results"), "Restart lost saved results")
                 result["new_creator_key"] = True
                 print("Systemd restarted the studio with new credentials", flush=True)

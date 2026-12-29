@@ -23,7 +23,7 @@ async def test_recovery_contains_only_immutable_points_and_no_credentials(studio
     report = replace(run, point=named(run.point, 3))
     source = SimpleNamespace(
         engine=SimpleNamespace(prefix=prefix, home=tmp_path),
-        studio=SimpleNamespace(begin=named(studio.begin, 1)),
+        studio=SimpleNamespace(begin=named(studio.begin, 1), games=None),
         prompt=room.prompt,
         count=room.count,
         runs=room.runs,

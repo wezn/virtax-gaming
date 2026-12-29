@@ -42,7 +42,7 @@ Start with [the example manifest](../examples/startrail/moment.json). The studio
   "title": "Startrail",
   "challenge": "Collect all three stars and reach the portal. Every tile you leave disappears.",
   "controls": ["Left", "Up", "Right", "Down"],
-    "replay": "variant-v1",
+  "replay": "variant-v1",
   "assets": ["board.frag"]
 }
 ```
@@ -66,6 +66,8 @@ Replace the game source, shader and manifest with your own. Link additional libr
 Run `./ptm certify .build/my-game --preview` first. Omit `--preview` on a prepared worker. The command probes every declared control from an independent copy, checks that the original stays unchanged, takes over a returned game and verifies the replay. You can select a specific challenge with `--setup 3 --moves 2,3,4,3`. A successful check covers that route and those controls on the selected backend.
 
 The optional `"replay": "variant-v1"` field tells the studio that the unsigned 32-bit value passed to `moment_start` and the player inputs determine the game’s observable state. Use the current SDK runner and a deterministic random number generator initialized from that value. Leave the field out for games that rely on external state, time or extra randomness. With the field present, certification also starts a fresh process with that variant and checks the two original monitor hashes.
+
+For a stream with several approved builds, supply one `--also-game DIRECTORY` per additional game. [Switch between rounds](../docs/setup.md#switch-games-between-rounds) from the studio using the build ID, even when two builds have the same title.
 
 ## Capture, return and replay
 
