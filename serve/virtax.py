@@ -1,0 +1,377 @@
+"""Manager for one private playtest on the ARM64 Virtax GPU worker.
+
+HTTP for lifecycle and input, vx over a local Unix socket for file copies,
+the renderer's read-only P operation for moving video. No worker authority
+is delegated to the browser.
+"""
+
+import asyncio
+import contextlib
+import fcntl
+import json
+import logging
+import os
+import re
+import secrets
+import time
+from pathlib import Path
+
+import aiohttp
+
+from tools.stage import verify_stage
+
+from .game import ASSETS, BUILD, PPM_SIZE, ROOT, Game, Point, milliseconds
+
+HOME = Path(os.environ.get("VIRTAX_HOME", Path.home() / "infrastructure/virtax-gpu")).resolve()
+IMAGE = os.environ.get("VIRTAX_IMAGE", "docker.io/library/ubuntu:24.04")
+OWNERS = ROOT / ".local/workers"
+log = logging.getLogger(__name__)
+
+LAUNCH = """cd /opt
+while ! test -e quay/start; do sleep 0.05; done
+cd quay
+exec ./quay --virtax"""
+INSTALL = """cd /opt/virtax-mesa
+tar -xf packages.tar --no-same-owner
+rm packages.tar
+sha256sum --quiet -c SHA256SUMS
+export APT_CONFIG=$PWD/apt.conf DEBIAN_FRONTEND=noninteractive
+apt-get -q update
+apt-get -q -o DPkg::Options::=--force-unsafe-io install --yes libegl1 libgbm1 libgl1-mesa-dri libopengl0
+cd /opt/quay
+tar -xf game.tar --no-same-owner
+chmod 755 quay
+rm game.tar
+touch start
+for i in $(seq 1 500); do test ! -s reply || exit 0; sleep 0.03; done
+echo 'no initial game state' >&2
+exit 1"""
+# All values arrive as positional arguments, never interpolated shell.
+INPUT = r"""cd /opt/quay
+printf '%s %s %s\n' "$1" "$2" "$3" > next
+mv next request
+i=0
+until grep -q "^{\"seq\":$1," reply; do
+  i=$((i+1)); test "$i" -lt 2000 || exit 2; sleep 0.01
+done
+cat reply"""
+
+
+class Virtax:
+    hardware = True
+    label = "Virtax GPU"
+
+    def __init__(self, home=HOME):
+        self.home = home
+        self.prefix = "ptm-" + secrets.token_hex(5)
+        self.lock = None
+        self.client = None
+        self.net_serial = None
+        self.machines = set()
+        self.points = set()
+
+    async def connect(self):
+        address = (self.home / "url").read_text().strip()
+        if not re.fullmatch(r"http://127\.0\.0\.1:\d+", address):
+            raise RuntimeError("Only a local worker is supported")
+        token = (self.home / "token").read_text().strip()
+        self.client = aiohttp.ClientSession(
+            base_url=address + "/api/v1/", headers={"Authorization": "Bearer " + token}
+        )
+        try:
+            node = (await self.api())["node"]
+            if not node["display"] or not node["virgl"] or not node["vgpu"]:
+                raise RuntimeError("Install and run the GPU worker with --gpu --virgl")
+            log.info(
+                "Worker %s / Linux %s, %s MiB available",
+                node["arch"],
+                node["kernel"],
+                node["available_kib"] // 1024,
+            )
+        except BaseException:
+            await self.client.close()
+            raise
+
+    async def __aenter__(self):
+        await self.connect()
+        try:
+            self.stage = await asyncio.to_thread(verify_stage)
+            OWNERS.mkdir(mode=0o700, parents=True, exist_ok=True)
+            self.lock = (OWNERS / self.prefix).open("x+")
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.save()
+            await self.api(
+                "networks",
+                {
+                    "name": self.prefix,
+                    "vgpu": True,
+                    "virgl": True,
+                    "display": True,
+                    "internet": False,
+                    "vgpu_memory_mib": 256,
+                },
+            )
+            net = await self.record("networks", self.prefix)
+            if net["internet"] or not net["display"]:
+                raise RuntimeError("Unexpected network permissions")
+            self.net_serial = net["serial"]
+            self.save()
+            return self
+        except BaseException:
+            await self.__aexit__(None, None, None)
+            raise
+
+    def save(self):
+        self.lock.seek(0)
+        self.lock.truncate()
+        json.dump(
+            {
+                "home": str(self.home),
+                "machines": sorted(self.machines),
+                "points": sorted(self.points),
+                "serial": self.net_serial,
+            },
+            self.lock,
+        )
+        self.lock.flush()
+
+    async def api(self, path="inventory", data=None, *, delete=False, timeout=180):  # noqa: ASYNC109
+        method = "DELETE" if delete else "POST" if data is not None else "GET"
+        async with self.client.request(
+            method, path, json=data, timeout=aiohttp.ClientTimeout(total=timeout), allow_redirects=False
+        ) as r:
+            if r.status != 200:
+                raise RuntimeError(f"Virtax {method} {path} {r.status} {(await r.text())[:550]}")
+            return await r.json()
+
+    async def record(self, kind, name):
+        for row in (await self.api())[kind]:
+            if row["name"] == name:
+                return row
+        raise RuntimeError(f"Missing {kind}/{name}")
+
+    async def script(self, vm, script, *args, timeout=40):  # noqa: ASYNC109
+        reply = await self.api(
+            f"machines/{vm}/exec",
+            {"command": ["/bin/sh", "-euc", script, "ptm", *map(str, args)], "timeout": timeout},
+            timeout=timeout + 10,
+        )
+        if reply["code"] != 0:
+            raise RuntimeError(
+                f"Guest command failed in {vm} ({reply['code']} signal {reply.get('signal')}) {reply['stderr'][-500:]}"
+            )
+        return reply["stdout"]
+
+    async def send(self, vm, file, dest):
+        proc = await asyncio.create_subprocess_exec(
+            self.home / "bin/vx",
+            "machine",
+            "fs",
+            "write",
+            vm,
+            dest,
+            "--input",
+            file,
+            "--mode",
+            "644",
+            env={**os.environ, "VIRTAX_LOCAL_SOCKET": str(self.home / "control.sock")},
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            _, err = await asyncio.wait_for(proc.communicate(), 180)
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+        if proc.returncode:
+            raise RuntimeError(err.decode(errors="replace")[-500:])
+
+    def reserve(self, kind):
+        name = self.prefix + "-" + kind + secrets.token_hex(3)
+        (self.points if kind == "p" else self.machines).add(name)
+        self.save()
+        return name
+
+    async def start(self):
+        import tarfile
+        import tempfile
+
+        t = time.monotonic()
+        vm = self.reserve("s")
+        try:
+            await self.api(
+                "machines",
+                {
+                    "name": vm,
+                    "image": IMAGE,
+                    "network": self.prefix,
+                    "network_serial": self.net_serial,
+                    "cpus": 2,
+                    "memory_mib": 768,
+                    "disk_mib": 1536,
+                    "command": ["/bin/sh", "-ec", LAUNCH],
+                },
+                timeout=600,
+            )
+            log.info("Booted %s, staging Mesa", vm)
+            await self.script(vm, "mkdir -p /opt/virtax-mesa /opt/quay")
+            await self.send(vm, self.stage, "/opt/virtax-mesa/packages.tar")
+            with tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "game.tar"
+                with tarfile.open(path, "w") as archive:
+                    for item in ASSETS:
+                        archive.add(BUILD / item, arcname=item)
+                await self.send(vm, path, "/opt/quay/game.tar")
+            await self.script(vm, INSTALL, timeout=120)
+            game = await Game(self, vm).initialize()
+            if not game.state["renderer"].startswith("virgl"):
+                raise RuntimeError("The guest is not rendering via VirGL")
+            game.ready_ms = milliseconds(t)
+            log.info("Game running on %s (%d ms)", game.state["renderer"], game.ready_ms)
+            return game
+        except BaseException:
+            with contextlib.suppress(Exception):
+                log.error("Guest output: %s", str(await self.api(f"machines/{vm}/logs"))[-900:])
+            await self.remove(vm)
+            raise
+
+    async def input(self, vm, seq, op, power):
+        if op == "patch":
+            await self.send(vm, BUILD / "gate.so", "/opt/quay/gate.so")
+        return json.loads(await self.script(vm, INPUT, seq, op, power))
+
+    async def renderer(self, vm, cmd: bytes):
+        if vm not in self.machines or cmd not in (b"I", b"P"):
+            raise ValueError("Unknown monitor")
+        async with asyncio.timeout(6):
+            reader, writer = await asyncio.open_unix_connection(self.home / "machines" / vm / "virgl.ctrl")
+            try:
+                writer.write(cmd)
+                await writer.drain()
+                parts = bytearray()
+                while chunk := await reader.read(256 * 1024):
+                    parts += chunk
+                    if len(parts) > PPM_SIZE:
+                        raise ValueError("Oversize renderer reply")
+                if cmd == b"P" and len(parts) != PPM_SIZE:
+                    raise RuntimeError(f"Screen unavailable {bytes(parts[:120])!r}")
+                return bytes(parts)
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+    async def screen(self, vm):
+        return await self.renderer(vm, b"P")
+
+    async def capture(self, vm):
+        info = json.loads(await self.renderer(vm, b"I"))
+        if not info["checkpointable"]:
+            raise RuntimeError("The graphics journal cannot be saved. Start a new run.")
+        point = self.reserve("p")
+        try:
+            await self.api(f"machines/{vm}/capture", {"name": point})
+            record = await self.record("points", point)
+            if not (record["virgl"] and record["virgl_bytes"] and record["display"]):
+                raise RuntimeError("Missing graphics checkpoint or scanout")
+            return point, record
+        except BaseException:
+            await self.discard(point)
+            raise
+
+    async def restore(self, point: Point):
+        if point.name not in self.points:
+            raise ValueError("Unknown restore point")
+        vm = self.reserve("v")
+        t = time.monotonic()
+        try:
+            await self.api(
+                f"points/{point.name}/clone",
+                {"name": vm, "network": self.prefix, "network_serial": self.net_serial},
+            )
+            game = await Game(self, vm, point.commands).initialize(point)
+            game.ready_ms = milliseconds(t)
+            log.info(
+                "Restored %s from %s in %d ms, verified monitor %s",
+                vm,
+                point.name,
+                game.ready_ms,
+                game.frame.sha[:10],
+            )
+            return game
+        except BaseException:
+            await self.remove(vm)
+            raise
+
+    async def discard(self, point):
+        name = point if isinstance(point, str) else point.name
+        if name in self.points:
+            if any(p["name"] == name for p in (await self.api())["points"]):
+                await self.api(f"points/{name}", delete=True)
+            self.points.remove(name)
+            self.save()
+
+    async def remove(self, vm):
+        if vm not in self.machines:
+            return
+        inv = await self.api()
+        machine = next((m for m in inv["machines"] if m["name"] == vm), None)
+        if machine:
+            if machine["network"] != self.prefix or machine["disk"] != vm:
+                raise RuntimeError("Unexpected machine ownership")
+            if machine["phase"] != "stopped":
+                await self.api(f"machines/{vm}/force-stop", {})
+            await self.api(f"machines/{vm}", delete=True)
+        if any(row["name"] == vm for row in inv["disks"]):
+            await self.api(f"disks/{vm}", delete=True)
+        self.machines.remove(vm)
+        self.save()
+
+    async def cleanup(self):
+        inv = await self.api()
+        net = next((n for n in inv["networks"] if n["name"] == self.prefix), None)
+        if net and self.net_serial and self.net_serial != net["serial"]:
+            raise RuntimeError("Network has changed ownership")
+        for name in list(self.machines):
+            await self.remove(name)
+        for name in list(self.points):
+            await self.discard(name)
+        if net:
+            await self.api(f"networks/{self.prefix}", delete=True)
+        (OWNERS / self.prefix).unlink(missing_ok=True)
+
+    async def __aexit__(self, *ignored):
+        try:
+            if self.lock:
+                await self.cleanup()
+        finally:
+            if self.lock:
+                self.lock.close()
+            await self.client.close()
+
+    @classmethod
+    async def reap(cls, home=HOME):
+        """Recover exact resources from a crashed process. Skip active leases."""
+        for lease in sorted(OWNERS.glob("ptm-*")):
+            if not re.fullmatch("ptm-[0-9a-f]{10}", lease.name):
+                continue
+            with lease.open("r+") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    continue
+                spec = json.load(lock)
+                if spec["home"] != str(home):
+                    continue
+                v = cls(home)
+                v.lock = lock
+                v.prefix = lease.name
+                v.machines = set(spec["machines"])
+                v.points = set(spec["points"])
+                v.net_serial = spec["serial"]
+                for item in v.points | v.machines:
+                    if not re.fullmatch(lease.name + "-[svp][0-9a-f]{6}", item):
+                        raise RuntimeError("Unexpected resource in lease")
+                await v.connect()
+                await v.__aexit__(None, None, None)
+                log.info("Removed abandoned lease %s", v.prefix)
