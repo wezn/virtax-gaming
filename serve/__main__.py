@@ -22,7 +22,7 @@ from aiohttp import web
 
 from tools.stage import verify_stage
 
-from . import ci, library, recovery, supervisor
+from . import ci, library, recovery, results, supervisor
 from .admission import Limits
 from .bundle import Bundle
 from .game import ASSETS, BUILD, ROOT
@@ -407,6 +407,18 @@ async def run(args):
         library.reap_incomplete()
     elif args.mode == "saved":
         library.listing()
+    elif args.mode == "results":
+        results.listing()
+    elif args.mode == "forget-results":
+        results.forget(args.id, args.id)
+    elif args.mode == "export-results":
+        if args.out.suffix != ".zip":
+            raise ValueError("Choose a new .zip file.")
+        meta = results.read(args.id)
+        raw = results.archive(meta)
+        with args.out.open("xb") as f:
+            f.write(raw)
+        print(f"Wrote {len(results.fixtures(meta))} distinct fixtures to {args.out}")
     elif args.mode == "verify":
         with library.open_saved(args.id) as saved:
             if not await asyncio.to_thread(saved.verify):
@@ -452,6 +464,9 @@ def main():
         ("preview", "Start a software replay studio"),
         ("review", "Reopen a saved start and playable return on this worker"),
         ("saved", "List private saves on disk"),
+        ("results", "List private playtest results without printing notes"),
+        ("forget-results", "Permanently delete one saved result set by ID"),
+        ("export-results", "Write a ZIP of distinct JSON fixtures without private notes"),
         ("verify", "Check the integrity of both VM archives without starting a guest"),
         ("forget", "Delete the private archive pair for one run"),
         ("link", "Print the private creator URL"),
@@ -504,8 +519,10 @@ def main():
             "metrics",
         ):
             sub.add_argument("--port", type=port, default=7850)
-        if name in ("review", "forget", "verify", "discard-session"):
+        if name in ("review", "forget", "verify", "discard-session", "export-results", "forget-results"):
             sub.add_argument("id")
+        if name == "export-results":
+            sub.add_argument("out", type=user_path, help="New .zip file")
         if name == "rekey":
             sub.add_argument(
                 "scope", choices=("wall", "all"), help="OBS only or creator, OBS and invitations"
@@ -556,7 +573,11 @@ def main():
         if name in ("check", "suite", "certify"):
             sub.add_argument("--preview", action="store_true", help="Use deterministic software replay")
         if name in ("check", "suite"):
-            sub.add_argument("file" if name == "check" else "directory", type=user_path)
+            sub.add_argument(
+                "file" if name == "check" else "directory",
+                type=user_path,
+                help="JSON fixture" if name == "check" else "Folder or Play This Moment ZIP",
+            )
             sub.add_argument(
                 "--rule",
                 choices=["original", "patched", "compare"],

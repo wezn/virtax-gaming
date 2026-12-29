@@ -10,7 +10,7 @@ import time
 from aiohttp import WSMsgType, web
 from prometheus_client import CONTENT_TYPE_LATEST
 
-from . import cases, library, lobby, replay
+from . import cases, library, lobby, replay, results
 from .admission import Window
 from .delivery import request_key
 from .game import ROOT
@@ -118,6 +118,9 @@ class Gateway:
                     web.get("/api/case/{id}", self.case),
                     web.get("/api/replay/{id}", self.replay),
                     web.get("/api/library", self.catalogue),
+                    web.get("/api/results", self.results),
+                    web.get("/api/results/{key}", self.results),
+                    web.get("/api/results/{key}/download", self.download_results),
                     web.get("/api/ops", self.summary),
                     web.get("/metrics", self.metrics),
                     web.post("/api/stop", self.halt),
@@ -344,6 +347,35 @@ class Gateway:
         self.studio.rekey(data.get("scope"), self.publish_key)
         # Never send replacement credentials to the retiring browser.
         return web.json_response({"ok": True})
+
+    async def saved_results(self, req):
+        token = bearer(req)
+        if self.auth(token) is not None or self.studio.archived:
+            raise Refused("Local creator access required.", 403)
+        key = req.match_info.get("key")
+        try:
+            value = (
+                await asyncio.to_thread(results.read, key)
+                if key
+                else await asyncio.to_thread(results.catalogue)
+            )
+        except (ValueError, OSError) as exc:
+            raise Refused("This result set is missing or damaged.", 404) from exc
+        self.auth(token)
+        return value
+
+    async def results(self, req):
+        data = await self.saved_results(req)
+        return web.json_response(results.view(data, detail=True) if "key" in req.match_info else data)
+
+    async def download_results(self, req):
+        data = await self.saved_results(req)
+        key = req.match_info["key"]
+        return web.Response(
+            body=results.archive(data),
+            content_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="playtest-{key}.zip"'},
+        )
 
     async def halt(self, req):
         if self.auth(bearer(req)) is not None or self.stop is None:

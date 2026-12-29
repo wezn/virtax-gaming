@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import segno
 
-from . import bundle, cases, library, lobby, recovery
+from . import bundle, cases, library, lobby, recovery, results
 from .admission import MAX_QUEUE as MAX_QUEUE
 from .admission import Admission, Limits, Refused, Window, new_key, secret_equal, until
 from .delivery import Receipts
@@ -623,6 +623,7 @@ class Room:
             "start": point_info(self.point),
             "warm_ms": self.elapsed_ms,
             "joined": self.count,
+            "pending": self.pending,
         }
 
     async def close(self):
@@ -1163,6 +1164,19 @@ class Studio:
                     await asyncio.to_thread(library.manage, op, body)
                     if op == "forget-save" and self.room and body["id"] in self.room.reports:
                         self.room.reports[body["id"]].kept = 0
+            elif op == "save-results":
+                data = results.capture(self.room, body)
+                try:
+                    return {"id": await asyncio.to_thread(results.save, data)}
+                except (ValueError, OSError) as exc:
+                    raise Refused(
+                        "Could not save the results. Check storage and file integrity.", 503
+                    ) from exc
+            elif op == "forget-results":
+                try:
+                    await asyncio.to_thread(results.forget, body.get("id"), body.get("confirm"))
+                except (ValueError, OSError) as exc:
+                    raise Refused("This result set is missing or damaged.", 409) from exc
             elif op == "share":
                 await self.share(text(body.get("prompt", ""), 112), private=body.get("private", False))
             elif op == "move" and self.bundle:
@@ -1178,6 +1192,13 @@ class Studio:
                     raise Refused("This route has finished.")
                 await game.act("move", body["button"])
             elif op == "end":
+                if (
+                    self.room
+                    and not self.room.closed
+                    and "reports" in body
+                    and (self.room.pending or body["reports"] != list(reversed(self.room.reports)))
+                ):
+                    raise Refused("Returns changed. Check the latest reports before ending the room.")
                 await self.end()
             elif op == "reset":
                 game = await self.engine.restore(self.begin)

@@ -34,7 +34,10 @@ def read_json(path: Path):
     if not path.is_file():
         raise ValueError("Expected a regular JSON file")
     with path.open("rb") as source:
-        raw = source.read(8193)
+        return decode_json(source.read(8193))
+
+
+def decode_json(raw):
     if len(raw) > 8192:
         raise ValueError("Case exceeds 8 KiB")
 

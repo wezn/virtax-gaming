@@ -30,7 +30,28 @@ The runner initializes the declared variant and applies the creator's setup move
 | `1` | A test ran and the observed result failed an assertion. |
 | `2` | A test could not run reliably, including invalid data, an incompatible starting position, a game ending before the recorded route finished or a worker error. |
 
-`suite` reads 1–64 ordinary `*.json` files in one directory in sorted order. It continues after individual failures and reports the counts of passed, failed and errored cases. Any error takes precedence in the exit code. Use one game per directory. Keep downloaded input traces outside it. `--junit REPORT.xml` writes an XML report for a single test or a suite. Standard output contains JSON and diagnostic logs go to standard error.
+`suite` reads 1–64 ordinary `*.json` files in one directory in sorted order or the ZIP produced by **Download tests**. It reads the ZIP in memory without extracting files. It continues after individual failures and reports the counts of passed, failed and errored cases. Any error takes precedence in the exit code. Use one game per directory. Keep downloaded input traces outside it. `--junit REPORT.xml` writes an XML report for a single test or a suite. Standard output contains JSON and diagnostic logs go to standard error.
+
+## Saving playtest results
+
+Open **Results** beside **Returned runs** in the studio. Choose **Save reports** before dismissing a return or ending the room. The private record contains the current reports, player aliases, notes, challenge, build ID, inputs, expected observations and any completed checks. It also records how many people joined and how many runs started at the time of saving. Runs include retries. A save does not subscribe to later reports. Save again to record a changed set. Repeating a save with identical data reuses the existing record.
+
+You can search saved playtests by game, challenge, build or ID after restarting. A record can outlive its live room, playable archives and the game build. It contains no guest files or memory. For an interactive review after a restart, also select **Keep run** in the GPU studio.
+
+Use **Download tests** to export distinct JSON cases. If two people submit the same exact case, both reports remain visible with the same test number. Their notes, aliases, the challenge and private studio metadata stay out of the ZIP. The game state and inputs can reveal unreleased mechanics. Review before sharing. Games without the replay contract offer **Download traces** for inspection only.
+
+The following commands list result sets and export one without opening a browser. Replace `RESULT_ID` with the ID shown on your machine. Choose a new ZIP filename each time.
+
+```sh
+./ptm results
+./ptm export-results RESULT_ID playtest.zip
+# Neon Quay
+./ptm suite playtest.zip --preview --junit .build/neon.xml
+# For an exported Startrail playtest
+./ptm suite playtest.zip --game .build/startrail --preview --junit .build/board.xml
+```
+
+The studio holds up to 256 immutable sets under `$PTM_STATE_DIR/results`. Each record is at most 96 KiB. Saving respects the free-space reserve. No record is automatically evicted. Use **Delete** from the chosen set or `./ptm forget-results RESULT_ID` to permanently remove it. Other sets, live reports, VM pairs and exported files have separate lifetimes.
 
 Game-state checks are portable across renderers when the game is deterministic. Mesa software rendering and the GPU can produce different pixels for the same state. The runner reports `initial_frame_equal` and `frame_equal` for each kit case. Add `--strict-pixels` to require both exact full-resolution display hashes as well. This is useful for visual regression on a fixed renderer. Live snapshot restores always check the full display.
 

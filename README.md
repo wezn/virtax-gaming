@@ -12,6 +12,8 @@ For a small closed playtest, choose **Start privately**. Each pass admits one pe
 
 For a whole stream, choose **Lobby → Create lobby link**. Pin it in chat once. After sharing a moment, select **List this round** to show its starting frame and open seats. A viewer can wait between rounds without occupying a game. [How the stream lobby works](docs/setup.md#pin-one-link-for-the-stream).
 
+Before you end a room, open **Returned runs → Results**. Save the current reports and notes privately. Download the tests as one ZIP and run it with `./ptm suite playtest.zip --preview`. The export combines identical cases and excludes names and notes. [Saving playtest results](docs/replay.md#saving-playtest-results) works with both the GPU studio and software preview.
+
 ## Try the whole loop
 
 On Linux with Python 3.12 or 3.13, uv, a compiler, OpenGL and Mesa, use the software path first. [Ubuntu packages and installation](docs/setup.md#1-build-the-games).
@@ -92,6 +94,7 @@ make browser                              # Both games, software path
 .venv/bin/python -m tools.capacity --hardware
 .venv/bin/python -m tools.access_test --hardware
 .venv/bin/python -m tools.operations_test --hardware
+.venv/bin/python -m tools.results_test --hardware --kit
 .venv/bin/python -m tools.lobby_test --hardware
 .venv/bin/python -m tools.load_test --hardware
 .venv/bin/python -m tools.soak --hardware --rounds 12

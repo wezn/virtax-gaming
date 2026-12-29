@@ -13,6 +13,7 @@ import {
 import { confirmAccess, roomControls } from './access.js'
 import { libraryList, libraryRows, savedDetail, forgetConfirm } from './library.js'
 import { healthPanel } from './operations.js'
+import { liveResults, resultsController } from './results.js'
 import { tab } from './tab.js'
 import { lobbyControls, confirmLobby, watchLobby } from './lobby.js'
 
@@ -46,6 +47,12 @@ const channels = new Map()
 const digits = (n) => String(n).padStart(2, '0')
 const invitation = (token = state.room.invite) => `${state.viewer_url || location.origin}/play#${token}`
 const headers = (token) => ({ Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' })
+const results = resultsController({
+  getState: () => state,
+  api: (path, data) => api(path, ticket, data),
+  modal,
+  dialog: popup,
+})
 
 $('#shortcuts').innerHTML = i('key', 20)
 $('#library').innerHTML = i('layers', 17) + '<span>Saved runs</span>'
@@ -152,7 +159,17 @@ function render(s) {
     popup.close()
   if (studio && s.room && popup.open) {
     if (before?.room?.access?.id !== s.room.access.id) popup.close()
-    else if ($('#modal .roomControls')) {
+    else if ($('#resultLive')) {
+      const key = (st) =>
+        JSON.stringify([
+          st.busy,
+          st.room.pending,
+          st.room.joined,
+          st.room.runs,
+          st.room.reports.map((r) => r.id),
+        ])
+      if (key(s) !== key(before)) $('#resultLive').innerHTML = liveResults(s)
+    } else if ($('#modal .roomControls')) {
       const active = document.activeElement
       const focused = active?.dataset.do
       const pos = popup.scrollTop
@@ -450,6 +467,12 @@ async function api(path, token, data) {
   if (path === '/api/action') opts.headers['Idempotency-Key'] = requestId()
   const send = async () => {
     const response = await fetch(path, opts)
+    if (
+      response.ok &&
+      path.endsWith('/download') &&
+      response.headers.get('Content-Type') === 'application/zip'
+    )
+      return response.blob()
     const result = await response.json().catch(() => null)
     if (!response.ok || !result) {
       const error = Error(result?.error || 'The studio is unavailable. Try again shortly.')
@@ -672,6 +695,8 @@ async function act(op, button) {
   if (!state || finished) return
   if (op === 'lobby' || op.startsWith('lobby-')) return manageLobby(op)
   if (op === 'health' && studio) return modal(healthPanel(await api('/api/ops', ticket)))
+  if (studio && (op.startsWith('result-') || ['results', 'save-results', 'forget-results'].includes(op)))
+    return results.act(op, button)
   if (
     [
       'library',
@@ -822,8 +847,19 @@ async function act(op, button) {
     return modal(
       dialogHTML(
         'End this room?',
-        '<p>This revokes the link and removes every player copy and unsaved return. Saved runs and downloaded tests stay on disk.</p>',
-        cmd('close', 'Keep playing', '', 'plain') + cmd('end', 'End room', 'trash', 'danger'),
+        '<p>This revokes the link and removes every player copy and unsaved return. Saved runs, saved results and downloaded tests stay on disk.</p>' +
+          (state.room.reports.length
+            ? `<div class="cardPrompt">${cmd('results', 'Review results', 'flag', 'sub')}<p class="hint">Save reports and inputs before ending the room.</p></div>`
+            : ''),
+        cmd('close', 'Keep playing', '', 'plain') +
+          cmd(
+            'end',
+            'End room',
+            'trash',
+            'danger',
+            false,
+            `data-reports="${e(state.room.reports.map((r) => r.id).join(','))}"`,
+          ),
       ),
     )
   if (op === 'keep-confirm') {
@@ -883,6 +919,8 @@ async function act(op, button) {
   if (pending || retry) return
   const data = { op }
   if (state.room && ['end', 'free', 'recover'].includes(op)) data.room = state.room.access.id
+  if (op === 'end' && button.dataset.reports != null)
+    data.reports = button.dataset.reports ? button.dataset.reports.split(',') : []
   if (op === 'dismiss') data.id = button.dataset.id
   if (op === 'recover') data.seat = Number(button.dataset.seat)
   if (op === 'free')
@@ -936,6 +974,7 @@ function updatePower(input) {
 
 document.addEventListener('input', (ev) => {
   if (ev.target.id === 'power') updatePower(ev.target)
+  if (ev.target.id === 'resultSearch') results.search(ev.target)
   if (ev.target.id === 'savedSearch') {
     search = ev.target.value
     $('#savedRows').innerHTML = libraryRows(library.runs, search)

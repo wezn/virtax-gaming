@@ -1,0 +1,223 @@
+import asyncio
+import io
+import json
+import subprocess
+import zipfile
+from dataclasses import replace
+from xml.etree import ElementTree as ET
+
+import pytest
+from test_http import auth, client
+from test_room import reject
+
+from serve import cases, ci, replay, results
+from serve.bundle import Bundle
+from serve.game import ROOT
+from serve.preview import Preview
+from serve.room import Studio
+from serve.storage import locked_dir
+
+STAR = ROOT / ".build/startrail"
+
+
+@pytest.fixture(autouse=True)
+def store(tmp_path, monkeypatch):
+    monkeypatch.setattr(results, "FOLDER", tmp_path / "results")
+    monkeypatch.setenv("PTM_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("QUAY_FAST", "1")
+
+
+def save_request(room):
+    return {"op": "save-results", "room": room.access.id, "reports": list(reversed(room.reports))}
+
+
+async def send(s, power, note):
+    room = s.room
+    p = room.admit(room.invite, None)
+    await s.command(p.ticket, {"op": "dash", "power": power})
+    await s.command(p.ticket, {"op": "report", "note": note})
+    return p
+
+
+async def test_collections_are_private_and_deduplicate_only_the_executable_test(studio, room, tmp_path):
+    first = await send(studio, 85, "Internal tester's issue")
+    second = await send(studio, 85, "<different message>")
+    await send(studio, 55, "third note")
+    await studio.command(studio.secret, {"op": "take", "id": first.reported})
+    await studio.command(studio.secret, {"op": "test", "id": first.reported})
+    await studio.command(studio.secret, {"op": "back"})
+    request = save_request(room)
+    async with client(studio, private=True) as local, client(studio) as public:
+
+        async def action(token, body=request):
+            return await local.post("/api/action", headers=auth(token), json=body)
+
+        assert (await action(first.ticket)).status == 409
+        assert (await action(studio.wall_key)).status == 401
+        created = await action(studio.secret)
+        assert created.status == 200
+        key = (await created.json())["id"]
+        assert (await (await action(studio.secret)).json())["id"] == key
+        route = "/api/results/" + key
+        for path in ("/api/results", route, route + "/download"):
+            assert (await public.get(path, headers=auth(studio.secret))).status == 404
+            assert (await local.get(path, headers=auth(second.ticket))).status == 403
+            assert (await local.get(path, headers=auth(studio.wall_key))).status == 401
+            assert (await local.get(path)).status == 401
+        item = await (await local.get(route, headers=auth(studio.secret))).json()
+        assert [r["test"] for r in item["items"]] == [1, 1, 2]
+        assert item["items"][0]["verification"] == "fixed"
+        assert item["items"][1]["note"] == "<different message>"
+        assert item["tests"] == 2 and item["reports"] == 3
+        assert len(results.catalogue()["sets"]) == 1
+        content = results.path_for(key).read_text()
+        for secret in (
+            studio.secret,
+            studio.wall_key,
+            first.ticket,
+            room.invite,
+            room.point.name,
+            studio.source.name,
+        ):
+            assert secret not in content
+        assert "fixture" not in json.dumps(studio.wall()[0])
+        await studio.end()
+        download = await local.get(route + "/download", headers=auth(studio.secret))
+        assert download.status == 200 and download.content_type == "application/zip"
+        assert download.headers["Cache-Control"] == "no-store"
+        raw = await download.read()
+        assert raw == results.archive(results.read(key))
+        for secret in (room.prompt, first.name, "tester", "different message", "third note", key):
+            assert secret.encode() not in raw
+        with zipfile.ZipFile(io.BytesIO(raw)) as z:
+            assert z.namelist() == ["neon-quay-01.json", "neon-quay-02.json"]
+            for name in z.namelist():
+                cases.validate(json.loads(z.read(name)))
+        output = tmp_path / "export.zip"
+        cmd = [ROOT / "ptm", "export-results", key, output]
+        proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, timeout=15)
+        assert proc.returncode == 0 and output.read_bytes() == raw and not output.stat().st_mode & 0o077
+        proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, timeout=15)
+        assert proc.returncode == 2 and output.read_bytes() == raw
+        report = tmp_path / "test.xml"
+        ran = await asyncio.to_thread(
+            subprocess.run,
+            [ROOT / "ptm", "suite", output, "--preview", "--junit", report],
+            capture_output=True,
+            timeout=45,
+        )
+        assert ran.returncode == 0 and json.loads(ran.stdout)["passed"] == 2
+        assert ET.parse(report).getroot().get("tests") == "2"
+        forget = {"op": "forget-results", "id": key}
+        assert (await action(studio.secret, forget)).status == 400
+        assert (await action(studio.secret, forget | {"confirm": key})).status == 200
+        assert (await local.get(route, headers=auth(studio.secret))).status == 404
+        assert not results.catalogue()["sets"] and output.is_file()
+
+
+@pytest.mark.parametrize("portable", [False, True])
+async def test_game_kit_saved_tests_include_variant_only_for_compatible_games(tmp_path, portable):
+    game = Bundle.read(STAR)
+    if not portable:
+        game = replace(game, replay=None)
+    async with Preview(fast=True, bundle=game) as engine:
+        studio = Studio(engine)
+        await studio.boot()
+        await studio.command(studio.secret, {"op": "move", "button": 3})
+        await studio.share("Private challenge")
+        room = studio.room
+        p = room.admit(room.invite, None)
+        for button in (2, 4):
+            await studio.command(p.ticket, {"op": "move", "button": button})
+        await studio.command(p.ticket, {"op": "report", "note": "This should stay private"})
+        result = await studio.command(studio.secret, save_request(room))
+        await studio.end()
+    bundle = results.read(result["id"])
+    info = results.view(bundle, detail=True)
+    assert info["items"][0]["moves"] == [game.controls[1], game.controls[3]]
+    assert info["runnable"] == portable
+    path = tmp_path / "suite.zip"
+    path.write_bytes(results.archive(bundle))
+    assert b"Private challenge" not in path.read_bytes() and b"stay private" not in path.read_bytes()
+    if not portable:
+        with pytest.raises(ValueError, match="traces"):
+            ci.files(path)
+        return
+    case = json.loads(ci.files(path)[0].raw)
+    replay.validate(game, case)
+    assert case["setup"] == [3]
+    async with Preview(fast=True, bundle=game) as test:
+        assert not (await replay.run(test, case, strict_pixels=True))["mismatches"]
+
+
+async def test_stale_result_saves_and_closes_are_rejected(studio, room):
+    empty = save_request(room)
+    with reject(409):
+        await studio.command(studio.secret, empty)
+    await send(studio, 85, "first")
+    old = save_request(room)
+    with reject(409):
+        await studio.command(studio.secret, old | {"room": "stale"})
+    room.pending = 1
+    with reject(409):
+        await studio.command(studio.secret, old)
+    room.pending = 0
+    await send(studio, 90, "new")
+    for request in (old, old | {"op": "end"}):
+        with reject(409):
+            await studio.command(studio.secret, request)
+    assert room.active and len(room.reports) == 2 and not results.catalogue()["sets"]
+
+
+async def test_quota_damaged_results_and_concurrent_writers_leave_reports_playable(
+    studio, room, monkeypatch
+):
+    player = await send(studio, 85, "first")
+    req = save_request(room)
+    with monkeypatch.context() as m:
+        m.setattr(results, "MAX_SETS", 0)
+        with reject(507):
+            await studio.command(studio.secret, req)
+    with locked_dir(results.FOLDER), reject(409):
+        await studio.command(studio.secret, req)
+    saved = await studio.command(studio.secret, req)
+    key = saved["id"]
+    path = results.path_for(key)
+    assert path.stat().st_mode & 0o077 == 0
+    path.write_text(path.read_text().replace("first", "other"))
+    with pytest.raises(ValueError):
+        results.read(key)
+    assert results.catalogue()["unreadable"] == [key]
+    with reject(503):
+        await studio.command(studio.secret, req)
+    assert not results.catalogue()["sets"]
+    await studio.command(studio.secret, {"op": "take", "id": player.reported})
+    assert studio.inspection.frame == room.reports[player.reported].point.first
+
+
+def test_only_bounded_data_packages_are_accepted(tmp_path):
+    path = tmp_path / "case.zip"
+
+    def check(name, raw=b"{}", compression=zipfile.ZIP_STORED):
+        with zipfile.ZipFile(path, "w", compression=compression) as z:
+            z.writestr(name, raw)
+        with pytest.raises(ValueError):
+            ci.files(path)
+
+    for name in ("../outside.json", "run.py", "folder/replay-01.json", "/file", "replay-01.json.exe"):
+        check(name)
+    check("replay-01.json", b"z" * 8193)
+    check("replay-01.json", compression=zipfile.ZIP_DEFLATED)
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("replay-01.json", "{}")
+        with pytest.warns(UserWarning):
+            z.writestr("replay-01.json", "{}")
+    with pytest.raises(ValueError):
+        ci.files(path)
+    path.write_bytes(b"bad archive")
+    with pytest.raises(ValueError):
+        ci.files(path)
+    path.write_bytes(b"x" * (ci.MAX_ZIP + 1))
+    with pytest.raises(ValueError):
+        ci.files(path)
+    assert list(tmp_path.iterdir()) == [path]

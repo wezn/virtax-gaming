@@ -1,10 +1,13 @@
 """Run local test files against an explicitly chosen, trusted build. Emit JSON and JUnit."""
 
+import io
 import json
 import re
 import sys
 import time
 import xml.etree.ElementTree as ET
+import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import aiohttp
@@ -18,9 +21,54 @@ from .verification import certify, route
 from .virtax import Virtax
 
 MAX_CASES = 64
+MAX_ZIP = MAX_CASES * (8192 + 256)
+
+
+@dataclass(frozen=True)
+class PackedCase:
+    name: str
+    raw: bytes
+
+
+def packed_files(path):
+    """Only the data-only ZIP format we emit. Never extract archive members."""
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Choose an ordinary Play This Moment ZIP file")
+    with path.open("rb") as f:
+        raw = f.read(MAX_ZIP + 1)
+    if len(raw) > MAX_ZIP:
+        raise ValueError("Test package is too large")
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            if not 1 <= len(archive.infolist()) <= MAX_CASES:
+                raise ValueError("Unexpected test count in ZIP")
+            selected = {}
+            for info in archive.infolist():
+                name = info.filename
+                if name.startswith("inputs-"):
+                    raise ValueError("Input traces need a captured game. Choose a replay test ZIP.")
+                if (
+                    name in selected
+                    or not re.fullmatch(r"(neon-quay|replay)-[0-9]{2}\.json", name)
+                    or name != info.orig_filename
+                    or info.compress_type != zipfile.ZIP_STORED
+                    or info.flag_bits
+                    or not 1 <= info.file_size <= 8192
+                    or info.compress_size != info.file_size
+                ):
+                    raise ValueError("Expected a ZIP of distinct, uncompressed playtest fixtures")
+                data = archive.read(info)
+                if len(data) != info.file_size:
+                    raise ValueError("Unexpected test size")
+                selected[name] = PackedCase(name, data)
+            return [selected[name] for name in sorted(selected)]
+    except (zipfile.BadZipFile, NotImplementedError, EOFError, UnicodeError) as exc:
+        raise ValueError("Unreadable test ZIP") from exc
 
 
 def files(folder):
+    if folder.suffix.lower() == ".zip" and not folder.is_dir():
+        return packed_files(folder)
     if not folder.is_dir():
         raise ValueError("Choose a folder of JSON test cases")
     selected = []
@@ -66,8 +114,12 @@ def junit(path, report):
     atomic_bytes(path, ET.tostring(root, encoding="utf-8", xml_declaration=True))
 
 
-async def one(path: Path, bundle, args):
-    case = replay.read(path, bundle) if bundle else cases.read(path)
+async def one(path: Path | PackedCase, bundle, args):
+    case = cases.decode_json(path.raw) if isinstance(path, PackedCase) else cases.read_json(path)
+    if bundle:
+        replay.validate(bundle, case)
+    else:
+        cases.validate(case)
     async with (Preview if args.preview else Virtax)(bundle=bundle) as engine:
         if bundle:
             result = await replay.run(engine, case, strict_pixels=args.strict_pixels)
@@ -109,7 +161,7 @@ async def run(args):
     if args.junit and (
         args.junit.suffix.lower() != ".xml"
         or args.junit.is_symlink()
-        or any(p.resolve() == args.junit.resolve() for p in paths)
+        or any(isinstance(p, Path) and p.resolve() == args.junit.resolve() for p in paths)
     ):
         raise ValueError("Choose a separate .xml file for the JUnit report")
     begin = time.monotonic()

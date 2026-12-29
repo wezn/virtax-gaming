@@ -30,16 +30,21 @@ def port_pair():
 
 
 @contextlib.contextmanager
-def studio(logfile, preview, *, fast=False, game=None, review=None, viewer_url=None, options=()):
+def studio(
+    logfile, preview, *, fast=False, game=None, review=None, viewer_url=None, options=(), state_dir=None
+):
     port, viewer = port_pair()
     private = keyfile(port)
     env = os.environ.copy()
+    if state_dir:
+        private = state_dir.resolve() / private.name
+        env["PTM_STATE_DIR"] = str(state_dir.resolve())
     if fast and preview:
         env["QUAY_FAST"] = "1"
 
     def cli(cmd, *arguments):
         return subprocess.check_output(
-            [CLI, cmd, *arguments, "--port", str(port)], timeout=240, text=True
+            [CLI, cmd, *arguments, "--port", str(port)], timeout=240, text=True, env=env
         ).strip()
 
     with (

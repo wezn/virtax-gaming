@@ -40,6 +40,8 @@ browser: game
 	$(PYTHON) -m tools.capacity
 	$(PYTHON) -m tools.access_test
 	$(PYTHON) -m tools.operations_test
+	$(PYTHON) -m tools.results_test --out .build/results-neon
+	$(PYTHON) -m tools.results_test --kit --out .build/results-startrail
 	$(PYTHON) -m tools.lobby_test
 	$(PYTHON) -m tools.load_test
 	$(PYTHON) -m tools.soak --rounds 3
