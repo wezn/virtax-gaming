@@ -2,7 +2,7 @@
 
 Give stream chat a playable copy of the game on screen. When someone finds a bug, **open their running game, take the next move, and turn their inputs into a test**.
 
-[Watch the 2m 41s hardware demo](docs/demo.mp4) · [Transcript](docs/transcript.md) · [Setup and remote players](docs/setup.md) · [How the GPU fork works](docs/architecture.md) · [Bring a game](sdk/README.md) · [Measured runs](docs/evidence/README.md)
+[Watch the 2m 41s hardware demo](docs/demo.mp4) · [Stream checklist](docs/stream.md) · [Setup and remote players](docs/setup.md) · [Bring a game](sdk/README.md) · [How the GPU fork works](docs/architecture.md) · [Measured runs](docs/evidence/README.md) · [Transcript](docs/transcript.md)
 
 ![Neon Quay’s source and three GPU-backed player copies. Pip crosses the closed gate while the other two players stop.](docs/evidence/neon/diverged.png)
 
@@ -16,7 +16,7 @@ On the studio host, run `./ptm stage-game DIRECTORY` to [add a trusted build dur
 
 Open **Returned runs → Results** to keep reports and notes privately. For a busy stream, enable [automatic batches](docs/replay.md#automatic-batches) for the room. Each six returns are saved and checked before their playable copies are released. The last batch is saved at closing. In manual mode you can choose **Save and end**.
 
-Between rooms, open a saved playtest and [run its tests against a new build](docs/replay.md#run-saved-tests-in-the-studio). OBS stays on the current game. Download the JUnit report or export the tests as one ZIP for `./ptm suite`. Identical cases run once. Both downloads exclude player aliases and notes.
+Between rooms, [combine batches](docs/replay.md#combine-batches) and [run the tests against a new build](docs/replay.md#run-saved-tests-in-the-studio). OBS stays on the current game. Identical cases run once. Open **Player reports** on a failed test to see who hit it and what they wrote. Download JUnit or export the cases as one ZIP for `./ptm suite`. Both downloads exclude player aliases and notes.
 
 **Pass a game from one round to the next.** Open a Startrail return, play another move if you like and select **Use as source**. The current players keep their games. End that room and share again to let chat continue from the new position. [Reusing a moment](docs/setup.md#start-the-next-playtest-from-a-return) also works with compatible saved snapshots after a studio restart.
 

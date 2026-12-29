@@ -20,7 +20,7 @@ from .storage import atomic_bytes
 from .verification import certify, route
 from .virtax import Virtax
 
-MAX_CASES = 64
+MAX_CASES = cases.MAX_CASES
 MAX_ZIP = MAX_CASES * (8192 + 256)
 
 

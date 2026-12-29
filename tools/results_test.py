@@ -224,6 +224,13 @@ def check(browser, out, state, hardware, kit):
             expect(admin.locator("#dialog")).to_contain_text("1 of 2 passed", timeout=15000)
             expect(admin.locator("#dialog")).to_contain_text("Expected score 1, got 2")
             fit(admin, "regression")
+            row = admin.locator(".resultRow").filter(has_text="Expected score 1, got 2")
+            row.locator('[data-do="result-feedback"]').click()
+            expect(admin.locator("#dialogTitle")).to_contain_text("Player reports for test")
+            expect(admin.locator(".resultNote").first).to_be_visible()
+            expect(wall.locator("body")).not_to_contain_text("Same route on my phone.")
+            click(admin, "result-last")
+            expect(admin.locator("#dialog")).to_contain_text("Expected score 1, got 2")
             with admin.expect_download() as download:
                 click(admin, "result-junit")
             failed = out / "regression.xml"

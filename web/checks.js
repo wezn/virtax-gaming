@@ -44,6 +44,7 @@ export function checkDialog(record, state) {
       'Run ' + label(record.tests) + '?',
       `<div class="checkConfirm resultDetail">
         <strong>${e(record.title)}</strong>
+        ${record.batches ? `<p class="small">${record.batches.length} batches · ${record.reports} reports</p>` : ''}
         <dl><div><dt>Recorded build</dt><dd>${short(record.build)}</dd></div>
           ${record.builds.length === 1 ? `<div><dt>Test build</dt><dd>${short(candidate)}</dd></div>` : ''}</dl>
         ${record.builds.length > 1 ? `<label for="testBuild">Test build</label><select id="testBuild">${record.builds.map(option).join('')}</select>` : ''}
@@ -76,6 +77,27 @@ export function checkProgress(run) {
   )
 }
 
+export function checkFeedback(run, detail) {
+  const route = detail.power == null ? detail.moves.join(' → ') : 'Dash at ' + detail.power + '% power'
+  const row = (item) => {
+    const when = new Date(item.when).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    return `<article class="resultRow">
+      <div class="line"><strong>${e(item.author)}</strong><span class="small">${e(when)}</span></div>
+      <p class="small">${e(item.prompt)}</p>
+      ${item.note ? `<p class="resultNote">${e(item.note)}</p>` : '<p class="small">No note sent</p>'}
+    </article>`
+  }
+  return dialogHTML(
+    'Player reports for test ' + detail.test,
+    `<div class="resultDetail">
+      <strong>${e(route)}</strong>
+      <p class="hint">These reports stay private. Test downloads and JUnit exclude player names and notes.</p>
+      <div class="resultItems">${detail.reports.map(row).join('')}</div>
+    </div>`,
+    cmd('result-last', 'Back to tests', 'back', 'plain', false, attr(run.id)),
+  )
+}
+
 export function checkReport(run) {
   const stopped = run.status === 'stopped'
   const row = (item, index) => {
@@ -103,6 +125,7 @@ export function checkReport(run) {
           .join('') || ''
       }
       ${test ? `<p class="small">${pixels ? 'Both images matched' : !test.initial_frame_equal && !same ? 'Both images changed' : same ? 'Starting image changed' : 'Return image changed'}</p>` : ''}
+      ${cmd('result-feedback', 'Player reports', 'flag', 'plain', false, attr(run.id) + ` data-number="${index + 1}" aria-label="Player reports for test ${index + 1}"`)}
     </article>`
   }
   return dialogHTML(
@@ -111,6 +134,7 @@ export function checkReport(run) {
       <strong>${e(run.title)}</strong>
       <p class="small">Build ${short(run.build)} · ${(run.elapsed_ms / 1000).toFixed(1)}s</p>
       ${run.build !== run.recorded ? `<p class="small">Recorded on ${short(run.recorded)}</p>` : ''}
+      ${run.batches > 1 ? cmd('result-open', 'View ' + run.batches + ' batches', 'layers', 'sub wide', false, attr(run.result_id)) : ''}
       ${stopped ? `<p class="attention">${e(run.reason)} · ${run.cases.length} of ${run.total} completed</p>` : ''}
       <div class="resultItems">${run.cases.map(row).join('')}</div>
       <p class="hint">${run.strict_pixels ? 'Identical pixels were required.' : 'Image changes are informational.'} This report lasts until the next test run, game change or restart.</p>

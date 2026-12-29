@@ -1327,7 +1327,7 @@ class Studio:
             elif op == "forget-results":
                 try:
                     await asyncio.to_thread(results.forget, body.get("id"), body.get("confirm"))
-                    if self.check_run and self.check_run["result_id"] == body.get("id"):
+                    if self.check_run and body.get("id") in self.check_run["result_id"].split(","):
                         self.check_run = None
                 except (ValueError, OSError) as exc:
                     raise Refused("This result set is missing or damaged.", 409) from exc

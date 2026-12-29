@@ -123,6 +123,7 @@ class Gateway:
                     web.get("/api/library", self.catalogue),
                     web.get("/api/results", self.results),
                     web.get("/api/results/{key}", self.results),
+                    web.get("/api/results/{key}/reports/{number}", self.result_feedback),
                     web.get("/api/results/{key}/download", self.download_results),
                     web.get("/api/checks/{key}/junit", self.download_junit),
                     web.get("/api/ops", self.summary),
@@ -364,7 +365,7 @@ class Gateway:
         key = req.match_info.get("key")
         try:
             value = (
-                await asyncio.to_thread(results.read, key)
+                await asyncio.to_thread(results.selection, key)
                 if key
                 else await asyncio.to_thread(results.catalogue)
             )
@@ -381,6 +382,13 @@ class Gateway:
             results.view(data, detail=True) | {"builds": checks.choices(self.studio, data)}
         )
 
+    async def result_feedback(self, req):
+        data = await self.saved_results(req)
+        number = req.match_info["number"]
+        if not re.fullmatch("[1-9][0-9]?", number):
+            raise Refused("No saved test with this number.", 404)
+        return web.json_response(results.feedback(data, int(number)))
+
     async def download_junit(self, req):
         if self.auth(bearer(req)) is not None or self.studio.archived:
             raise Refused("Local creator access required.", 403)
@@ -393,7 +401,11 @@ class Gateway:
 
     async def download_results(self, req):
         data = await self.saved_results(req)
-        key = req.match_info["key"]
+        key = (
+            results.identity(data["selection"])
+            if data["format"] == results.SUITE
+            else req.match_info["key"]
+        )
         return web.Response(
             body=results.archive(data),
             content_type="application/zip",

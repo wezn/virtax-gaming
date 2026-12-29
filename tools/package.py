@@ -34,6 +34,7 @@ def files(root):
         "docs/deploy.md",
         "docs/replay.md",
         "docs/setup.md",
+        "docs/stream.md",
         "sdk/README.md",
         "sdk/moment.h",
         "sdk/runner.c",

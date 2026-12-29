@@ -962,6 +962,36 @@ em {
 .watching .pageTitle {
   margin-bottom: 14px;
 }
+.playDisclosure {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  border-top: 1px solid #2b2c39;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 8px 0;
+}
+.playDisclosure span {
+  line-height: 1.6;
+}
+.playDisclosure button {
+  min-height: 44px;
+  font-weight: 600;
+  color: var(--lav);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.playDisclosure button:hover {
+  color: white;
+}
+.sharingInfo {
+  display: grid;
+  gap: 14px;
+}
+.sharingInfo strong {
+  color: #f7f8ff;
+}
 .identity {
   padding: 4px 11px 4px 5px;
   border-radius: 9px;
@@ -2393,6 +2423,39 @@ input#invite {
 }
 .resultList .savedRow > div {
   min-width: 0;
+}
+.batchActions {
+  margin: 12px 0 6px;
+  min-height: 44px;
+}
+.batchRow {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 14px 8px;
+  gap: 14px;
+  text-align: left;
+  cursor: pointer;
+  border-top: 1px solid var(--line2);
+}
+.batchRow:hover,
+.batchRow:has(:checked) {
+  background: #1b2630;
+}
+.batchRow input {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  accent-color: var(--accent);
+}
+.batchRow > span {
+  min-width: 0;
+  flex: 1;
+}
+.batchRow .small {
+  display: block;
+  margin-top: 5px;
+  line-height: 1.55;
 }
 .resultList .savedRow p {
   display: -webkit-box;

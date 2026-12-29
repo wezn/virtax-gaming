@@ -1,5 +1,6 @@
 import { cmd, dialogHTML, escapeHTML as e, i } from './views.js'
-import { checkDialog, checkOption, checkReport } from './checks.js'
+import { checkDialog, checkFeedback, checkOption, checkReport } from './checks.js'
+import { batchPicker, sameBuild, suiteDetail } from './batches.js'
 
 const n = (count, noun) => count + ' ' + noun + (count === 1 ? '' : 's')
 const attrs = (r) => `data-id="${e(r.id)}"`
@@ -129,7 +130,8 @@ function list(data, state, query) {
   )
 }
 
-function detail(r, justSaved, cleared, state) {
+function detail(r, justSaved, cleared, state, catalogue) {
+  if (r.batches) return suiteDetail(r, state)
   const test = r.runnable ? 'Test' : 'Trace'
   const description = r.runnable
     ? 'The ZIP contains one JSON test per distinct case. Run it with ./ptm suite. For a kit game, add --game and the build directory.'
@@ -152,6 +154,7 @@ function detail(r, justSaved, cleared, state) {
       <p class="resultPrompt">${e(r.prompt)}</p>
       ${counts(r.joined, r.runs, r.reports, r.tests, r.runnable)}
       <div id="resultBuilds">${checkOption(r, state)}</div>
+      ${r.runnable && sameBuild(r, catalogue).some((item) => item.id !== r.id) ? cmd('result-combine', 'Combine batches…', 'layers', 'sub wide') : ''}
       <div class="resultItems">${r.items.map(row).join('')}</div>
       <div class="line resultFile"><span class="small">Tick ${r.tick} · Build <span class="mono">${e(r.build.slice(0, 10))}</span></span>
         ${cmd('result-delete', 'Delete', 'trash', 'plain push', false, attrs(r))}</div>
@@ -193,7 +196,7 @@ export function resultsController({ getState, api, modal, dialog, render }) {
     } else {
       // A confirmation may refer to a removed build. Require a fresh choice.
       launch = null
-      modal(detail(record, false, false, getState()))
+      modal(detail(record, false, false, getState(), catalogue))
     }
   }
   async function refresh() {
@@ -247,16 +250,28 @@ export function resultsController({ getState, api, modal, dialog, render }) {
         if (dialog.open) await show()
         return
       }
+      if (op === 'result-combine') {
+        if (!current?.runnable) throw Error('Open a saved playtest first.')
+        catalogue = await api('/api/results')
+        const options = sameBuild(current, catalogue)
+        if (options.length < 2) throw Error('Save two test batches from the same build first.')
+        if (dialog.open) batchPicker(dialog, modal, current, options)
+        return
+      }
       if (op === 'result-check') {
         if (current?.id !== id) throw Error('Open the playtest again.')
         const next = checkDialog(current, getState())
         launch = next.data
         return modal(next.html)
       }
-      if (op === 'result-last') {
+      if (op === 'result-last' || op === 'result-feedback') {
         const run = getState().check_run
         if (run?.id !== id || getState().busy) throw Error('This report is no longer available.')
-        return modal(checkReport(run))
+        if (op === 'result-last') return modal(checkReport(run))
+        const detail = await api(`/api/results/${run.result_id}/reports/${button.dataset.number}`)
+        if (dialog.open && button.isConnected && getState().check_run?.id === id)
+          modal(checkFeedback(run, detail))
+        return
       }
       if (op === 'result-run') {
         if (!launch) return
@@ -314,7 +329,9 @@ export function resultsController({ getState, api, modal, dialog, render }) {
         const blob = await api(junit ? '/api/checks/' + id + '/junit' : '/api/results/' + id + '/download')
         const anchor = document.createElement('a')
         anchor.href = URL.createObjectURL(blob)
-        anchor.download = junit ? 'playtest-check-' + id + '.xml' : 'playtest-' + id + '.zip'
+        anchor.download = junit
+          ? 'playtest-check-' + id + '.xml'
+          : 'playtest-' + (current?.suite_id || id) + '.zip'
         anchor.click()
         setTimeout(() => URL.revokeObjectURL(anchor.href), 2000)
         return
@@ -333,7 +350,7 @@ export function resultsController({ getState, api, modal, dialog, render }) {
       const record = await api('/api/results/' + key)
       if (dialog.open) {
         current = record
-        modal(detail(record, saved, cleared, getState()))
+        modal(detail(record, saved, cleared, getState(), catalogue))
       }
     } finally {
       working = false

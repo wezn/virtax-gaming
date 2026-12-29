@@ -528,7 +528,7 @@ async def run(args):
     elif args.mode == "export-results":
         if args.out.suffix != ".zip":
             raise ValueError("Choose a new .zip file.")
-        meta = results.read(args.id)
+        meta = results.selection(",".join([args.id, *args.include]))
         raw = results.archive(meta)
         with args.out.open("xb") as f:
             f.write(raw)
@@ -660,6 +660,13 @@ def main():
             sub.add_argument("id")
         if name == "export-results":
             sub.add_argument("out", type=user_path, help="New .zip file")
+            sub.add_argument(
+                "--include",
+                metavar="ID",
+                action="append",
+                default=[],
+                help="Add a saved test batch recorded on the same game build. Repeat for more.",
+            )
         if name == "auto-results":
             sub.add_argument("setting", choices=("on", "off"))
         if name == "doctor":

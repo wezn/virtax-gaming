@@ -51,6 +51,8 @@ def run(out, *, hardware):
             expect(waiting.locator(".queue")).to_contain_text("10 seconds")
             queued.append(waiting)
         idle, passing, playing = queued
+        click(passing, "sharing")
+        expect(passing.locator("#dialog")).to_contain_text("save a copy")
         action(player, "dash")
         click(player, "report-note")
         player.fill("#message", "Private test note")
@@ -77,6 +79,7 @@ def run(out, *, hardware):
         ensure(abs(int(timer.get_attribute("data-until")) - deadline) <= 5, "Reload extended the offer")
         ensure(state()["seats"][0]["connected"], "Unattended tab has no open socket")
         passing.wait_for_selector(".turnOffer", timeout=17000)
+        expect(passing.locator("#dialog")).to_be_hidden()
         elapsed = time.monotonic() - offered_at
         expect(idle.locator(".blank")).to_contain_text("Seat released")
         expect(playing.locator(".queue")).to_contain_text("#1 in line")

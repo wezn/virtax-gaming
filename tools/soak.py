@@ -273,9 +273,17 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False):
             elapsed_ms=milliseconds(start),
         )
         if stream:
+            combined = await call(host, "results/" + ",".join(sorted(collected)))
+            ensure(
+                combined["tests"] == 6
+                and combined["reports"] == reports
+                and len(combined.get("batches", [combined])) == rounds,
+                "Repeated moves did not produce the same six fixtures across all saved batches",
+            )
             result.update(
                 accepted_turn_offers=rounds * 3,
                 verified_result_sets=len(collected),
+                distinct_tests=combined["tests"],
                 full_batches=(rounds + 1) // 2,
                 final_batches=rounds // 2,
             )

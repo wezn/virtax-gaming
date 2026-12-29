@@ -530,6 +530,26 @@ function testView(r, report, control) {
 }
 
 export function player(s, power) {
+  return (
+    playerView(s, power) +
+    `<div class="watching playDisclosure">${i('screen', 16)}
+    <span>Your game may appear on stream.</span>
+    <button type="button" data-do="sharing" aria-haspopup="dialog">What’s shared?</button>
+  </div>`
+  )
+}
+
+export function sharingDetails() {
+  return dialogHTML(
+    'What’s shared?',
+    `<div class="sharingInfo"><p><strong>On stream</strong><br>The creator can show your game, progress and assigned player name. This page doesn’t use your camera, microphone or desktop.</p>
+     <p><strong>When you send a run</strong><br>The creator can continue your game, save a copy and use your moves in a test. Leaving the room does not delete saved copies.</p>
+     <p><strong>Your note</strong><br>The creator can read and save it. It stays out of the stream view and exported tests. Please leave out personal information.</p></div>`,
+    cmd('close', 'Got it', 'check', 'primary'),
+  )
+}
+
+function playerView(s, power) {
   const r = s.room
   const name = s.game?.title || 'Neon Quay'
   if (!r.seat)

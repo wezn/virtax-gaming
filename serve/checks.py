@@ -87,7 +87,7 @@ async def run(studio, body):
     ):
         raise Refused("The selected game changed. Review the build before testing.")
     try:
-        record = await asyncio.to_thread(results.read, body.get("id"))
+        record = await asyncio.to_thread(results.selection, body.get("id"))
     except (OSError, ValueError) as exc:
         raise Refused("This result set is missing or damaged.", 404) from exc
     key = body.get("candidate", body["build"])
@@ -109,6 +109,7 @@ async def run(studio, body):
     report = studio.check_run = {
         "id": secrets.token_hex(8),
         "result_id": body["id"],
+        "batches": len(record.get("batches", ())) or 1,
         "build": key,
         "recorded": tests[0]["game_sha256"],
         "title": record["data"]["title"],

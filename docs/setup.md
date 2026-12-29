@@ -187,6 +187,8 @@ With the studio stopped, `./ptm stage-game DIRECTORY --offline` and `./ptm unsta
 
 ## Controlling admission
 
+Viewers can open **What’s shared?** in the queue and during play. The OBS view can show their assigned name, game and progress. The app does not capture the viewer's desktop, camera or microphone. Sending a run lets the creator play it, keep a copy and make a test from its inputs. Notes are visible in the private studio and can be saved there. They stay out of OBS, test ZIPs and JUnit. Leaving a room does not erase saved copies.
+
 For a long queue, start with `./ptm run --ready-seconds 30`. An open seat still starts immediately. Someone who waited in line sees **Start my turn** or **Pass seat** with a countdown. A pass or timeout releases that clean copy to the next person, even with the tab open. The play timer starts on acceptance. The room deadline and normal disconnection limit still apply. A missed offer ends that ticket, so someone admitted with a private pass will need a new one.
 
 **Room controls** shows **Waiting to start** and the remaining time. A reload can resume an offer without resetting the countdown. Extending a room allows the remainder of an offer that the room deadline cut short. The extra two minutes for a turn apply only after the player accepts. Leave the setting at zero for instant handoffs.

@@ -17,6 +17,7 @@ from .storage import LOCAL, atomic_json, directory, gib_setting, locked_dir, reg
 
 FOLDER = LOCAL / "results"
 FORMAT = "moment.results/v1"
+SUITE = "moment.suite/v1"  # Temporary, never written to the results directory.
 TRACE = "moment.inputs/v1"
 KEY = r"[a-f0-9]{16}"
 MAX_SETS = 256
@@ -194,6 +195,52 @@ def read(key):
     return read_file(path_for(key))
 
 
+def selection(identifier):
+    """Read one immutable set, or assemble a temporary suite of explicitly selected sets."""
+    if not isinstance(identifier, str) or "," not in identifier:
+        return read(identifier)
+    keys = identifier.split(",")
+    if (
+        len(keys) > cases.MAX_CASES
+        or any(not re.fullmatch(KEY, key) for key in keys)
+        or len(set(keys)) != len(keys)
+    ):
+        raise Refused(f"Choose up to {cases.MAX_CASES} different saved batches.", 400)
+    records = [read(key) for key in sorted(keys)]
+    header = records[0]["data"]
+    example = header["reports"][0]["fixture"]
+    if example["format"] == TRACE:
+        raise Refused("Only runnable tests can be combined.")
+    reports = {}
+    batches = []
+    for meta in records:
+        data = meta["data"]
+        first = data["reports"][0]["fixture"]
+        if (
+            data["title"] != header["title"]
+            or data["controls"] != header["controls"]
+            or first["format"] != example["format"]
+            or first["game_sha256"] != example["game_sha256"]
+        ):
+            raise Refused("Choose test batches recorded on the same game build.")
+        summary = view(meta)
+        batches.append({k: summary[k] for k in ("id", "prompt", "reports", "tests", "saved")})
+        for row in data["reports"]:
+            # A manual save and a later full batch can contain the same report
+            # with a different verification status. Count the submission once.
+            mark = (row["id"], row["when"], row["author"], row["note"], pack_json(row["fixture"]))
+            reports.setdefault(mark, {**row, "prompt": data["prompt"]})
+    combined = {
+        "format": SUITE,
+        "data": {**header, "reports": list(reports.values())},
+        "batches": batches,
+        "selection": ",".join(sorted(keys)),
+    }
+    if len(fixtures(combined)) > cases.MAX_CASES:
+        raise Refused(f"Choose fewer batches. A suite holds up to {cases.MAX_CASES} distinct tests.")
+    return combined
+
+
 def save(data):
     key = identity(data)
     path = path_for(key)
@@ -241,10 +288,47 @@ def fixtures(meta):
     return list(dict.fromkeys(pack_json(row["fixture"]) for row in meta["data"]["reports"]))
 
 
+def feedback(meta, number):
+    """Map the one-based ZIP and JUnit test number back to its private submissions."""
+    tests = fixtures(meta)
+    if not 1 <= number <= len(tests):
+        raise Refused("No saved test with this number.", 404)
+    selected = tests[number - 1]
+    data = meta["data"]
+    case = json.loads(selected)
+    return {
+        "test": number,
+        "power": case["observed"].get("power"),
+        "moves": [data["controls"][step["button"] - 1] for step in case.get("steps", [])],
+        "reports": [
+            {
+                "author": row["author"],
+                "note": row["note"],
+                "when": row["when"],
+                "prompt": row.get("prompt", data["prompt"]),
+            }
+            for row in data["reports"]
+            if pack_json(row["fixture"]) == selected
+        ],
+    }
+
+
 def view(meta, *, detail=False):
     data = meta["data"]
     first = data["reports"][0]["fixture"]
     unique = fixtures(meta)
+    if meta["format"] == SUITE:
+        return {
+            "id": meta["selection"],
+            "suite_id": identity(meta["selection"]),
+            "batches": meta["batches"],
+            "title": data["title"],
+            "build": first["game_sha256"],
+            "runnable": True,
+            "supports_pixels": first["format"] == replay.FORMAT,
+            "reports": len(data["reports"]),
+            "tests": len(unique),
+        }
     result = {k: data[k] for k in ("title", "prompt", "engine", "runs", "joined")}
     result.update(
         id=identity(data),

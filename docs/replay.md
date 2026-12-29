@@ -50,6 +50,14 @@ The terminal offers the same controls. Use `./ptm auto-results on` to opt in or 
 
 After a failed automatic save the studio keeps the returns. It retries a full inbox every 30 seconds while the room is live. If the last save fails at expiry, player access ends and the studio holds the reports privately for [recovery](operations.md#when-results-cannot-be-saved). In manual mode, an unsuccessful **Save and end** leaves an active room open on its original timer. Retry before it expires.
 
+### Combine batches
+
+Open **Results**, select a saved playtest and choose **Combine batches**. Select other batches from the same recorded game build and choose **Review suite**. The summary shows how many reports and distinct runnable tests you have. Use **Change selection** to adjust the list, **Download tests** for a ZIP, or **Run tests** between rooms. You can test a compatible newer build even though all the recordings must come from one build.
+
+You can select up to 64 batches with up to 64 distinct tests in total. The selection is temporary. Each original batch stays in Results. If you saved a report manually before an automatic save, it counts once. If two players submitted identical fixtures, including their recorded images, both reports point to the same test. The order you select the batches in does not affect the ZIP or test numbers. A missing, damaged or incompatible batch stops the whole selection before any game starts. Input-only traces need their original start and cannot be combined into a runnable suite.
+
+In a test report, choose **Player reports** to review the corresponding moves, challenges and player notes. This view is private to the creator. The notes stay in the original batches. Removing any selected batch clears the studio's report for that suite. A **Keep run** archive has a separate lifetime.
+
 ### Exporting test cases
 
 Use **Download tests** to export distinct JSON cases. If two people submit the same exact case, both reports remain visible with the same test number. Their notes, aliases, the challenge and private studio metadata stay out of the ZIP. The game state and inputs can reveal unreleased mechanics. Review before sharing. Games without the replay contract offer **Download traces** for inspection only.
@@ -59,6 +67,8 @@ The following commands list result sets and export one without opening a browser
 ```sh
 ./ptm results
 ./ptm export-results RESULT_ID playtest.zip
+# To export several batches as one suite, repeat --include with each additional ID
+./ptm export-results FIRST_ID stream.zip --include SECOND_ID --include THIRD_ID
 # Neon Quay
 ./ptm suite playtest.zip --preview --junit .build/neon.xml
 # For an exported Startrail playtest

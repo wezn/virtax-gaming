@@ -56,7 +56,7 @@ This checks connectivity from the host. Before inviting chat, also use an actual
 
 ## Checking repeat play
 
-For a rehearsal with the queue and private results enabled, run `.venv/bin/python -m tools.soak --hardware --stream --rounds 32`. The next three players must accept their offers. They send two or three additional reports while the creator reviews the first group. The check alternates full batches with partial batches at close, verifies every saved note and removes only the disposable studio's state on success.
+For a rehearsal with the queue and private results enabled, run `.venv/bin/python -m tools.soak --hardware --stream --rounds 32`. The next three players must accept their offers. They send two or three additional reports while the creator reviews the first group. The check alternates full batches with partial batches at close and verifies every saved note. It combines all batches and checks that the six repeated moves produced exactly six distinct fixtures, including the recorded start and return pixels. On success it removes the disposable studio's state.
 
 For queues with [timed offers](setup.md#controlling-admission), `ptm_awaiting_start` counts the seats reserved for someone to accept. These are included in `ptm_playing`. The counter `ptm_turn_offers_total` groups outcomes by `accepted`, `expired` or `released`. A high expiry rate might mean the start window is too short for your audience. Use `.venv/bin/python -m tools.turns_test --hardware` to exercise an unattended tab, a reload, a pass and an accepted turn in four browsers.
 

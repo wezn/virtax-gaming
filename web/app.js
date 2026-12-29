@@ -2,6 +2,7 @@ import {
   blank,
   creator,
   player,
+  sharingDetails,
   wall,
   dialogHTML,
   details,
@@ -155,6 +156,7 @@ function render(s) {
   if (studio && popup.open && $('#modal [data-stream-link]') && before?.wall_key !== s.wall_key)
     popup.close()
   if (playing && s.room?.reported) tab.removeItem('ptm.draft')
+  if (playing && popup.open && !before?.room?.seat && s.room?.seat) popup.close()
   if (playing && popup.open) updateReportForm()
   if (studio && popup.open && before?.selected !== s.selected) popup.close()
   if (
@@ -526,21 +528,21 @@ function requestId() {
     .join('')
 }
 
+function actionTimeout(op) {
+  // A combined run can boot as many as 64 fresh games. The creator can
+  // stop after the current test or reopen the latest report after a reload.
+  if (op === 'run-tests') return 2 * 60 * 60 * 1000
+  if (['keep', 'open-save', 'verify-save', 'close-save', 'use-save', 'switch-game'].includes(op))
+    return 25 * 60 * 1000
+  if (['test', 'control', 'end', 'share'].includes(op)) return 4 * 60 * 1000
+  return 75000
+}
+
 async function api(path, token, data) {
   const start = performance.now()
   const startedAt = Date.now()
   const command = path === '/api/action'
-  // An archive transfer can stream two large VM snapshots. Ordinary moves,
-  // joins and status reads must return control to the user much sooner.
-  const timeout = !command
-    ? 12000
-    : ['keep', 'open-save', 'verify-save', 'close-save', 'use-save', 'switch-game', 'run-tests'].includes(
-          data.op,
-        )
-      ? 1500000
-      : ['test', 'control', 'end', 'share'].includes(data.op)
-        ? 240000
-        : 75000
+  const timeout = command ? actionTimeout(data.op) : 12000
   const opts = {
     method: data ? 'POST' : 'GET',
     headers: headers(token),
@@ -778,6 +780,7 @@ function editor(creator) {
 async function act(op, button) {
   if (op === 'reconnect') return retryNow()
   if (op === 'help') return help()
+  if (op === 'sharing' && playing) return modal(sharingDetails())
   if (op === 'close') return popup.close()
   if (op === 'join-again') {
     clearSeat()

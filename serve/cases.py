@@ -6,6 +6,8 @@ from pathlib import Path
 
 from .game import POWERS, SAME, WORLD, Game, Point, match, power_ok
 
+MAX_CASES = 64
+
 SCHEMA = "neon-quay.gate/v1"
 PREDICATE = "locked_gate_blocks_dash"
 
