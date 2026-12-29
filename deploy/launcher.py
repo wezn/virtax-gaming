@@ -15,6 +15,7 @@ from pathlib import Path
 
 PORT_MODES = {
     "lobby",
+    "lobby-qr",
     "list-room",
     "hide-room",
     "close-lobby",

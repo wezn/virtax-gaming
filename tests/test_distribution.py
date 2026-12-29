@@ -13,7 +13,9 @@ import pytest
 from packaging.requirements import Requirement
 from packaging.tags import Tag, sys_tags
 
+from deploy import launcher
 from deploy.launcher import verify
+from serve.__main__ import PORT_MODES
 from serve.game import ROOT
 from tools import wheels
 from tools.upgrade_test import unpack
@@ -22,6 +24,25 @@ TAGS = [Tag("cp312", "cp312", "linux_aarch64"), Tag("py3", "none", "any")]
 PAYLOAD = b"locked wheel content"
 SHA = hashlib.sha256(PAYLOAD).hexdigest()
 BASE = "https://files.pythonhosted.org/packages/12/34/aa/"
+
+
+def test_installed_commands_follow_the_configured_port(tmp_path, monkeypatch):
+    assert PORT_MODES == launcher.PORT_MODES
+    settings = {
+        "port": 27462,
+        "library_gib": 8,
+        "reserve_gib": 1,
+        "worker_home": "/worker",
+        "mesa_dir": "/mesa",
+        "image": "ubuntu",
+    }
+    monkeypatch.setattr(launcher, "profile", lambda _: settings)
+    for mode in sorted(PORT_MODES):
+        args, _ = launcher.invoke(tmp_path, tmp_path / "release", [mode])
+        assert args[-3:] == [mode, "--port", "27462"]
+        for flag in (["--port", "30123"], ["--port=30123"]):
+            args, _ = launcher.invoke(tmp_path, tmp_path / "release", [mode, *flag])
+            assert args[3:] == [mode, *flag]
 
 
 @pytest.mark.parametrize(

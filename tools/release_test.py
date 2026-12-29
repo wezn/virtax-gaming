@@ -242,6 +242,7 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
                 "rollback",
                 "preflight",
                 "check-viewer",
+                "lobby-qr",
                 "backup",
                 "new-game",
                 "recover-results",
@@ -354,6 +355,12 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
             run(cli, "unstage-game", selected[:12], "--offline", expect=2)
             result["selected_game"] = "Startrail"
             result["live_build_staged"] = True
+            lobby = run(cli, "lobby")
+            ensure(run(cli, "share", "--lobby") == lobby, "One-step listing returned the wrong link")
+            run(cli, "lobby-qr", "off")
+            run(cli, "lobby-qr", "on", expect=2)
+            ensure(json.loads(run(cli, "status"))["lobby"]["listed"], "Missing installed lobby listing")
+            result["one_step_listing"] = True
             invitation = run(cli, "share")
             ensure(invitation.startswith(f"http://127.0.0.1:{viewer}/play#"), "Wrong viewer address")
             request = Request(

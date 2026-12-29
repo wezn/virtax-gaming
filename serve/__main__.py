@@ -46,6 +46,41 @@ from .sizing import POINT_GIB, RoomBudget
 from .storage import GIB, LOCAL, directory, gib_setting, regular
 from .virtax import HOME, OWNERS, Virtax
 
+# The system-Python launcher runs before the application environment loads.
+# Its independent port list is checked against these commands at build time.
+PORT_MODES = {
+    "review",
+    "save-start",
+    "use-start",
+    "save-check",
+    "link",
+    "wall",
+    "share",
+    "pass",
+    "lobby",
+    "lobby-qr",
+    "list-room",
+    "hide-room",
+    "close-lobby",
+    "pause",
+    "resume",
+    "rotate",
+    "rekey",
+    "auto-results",
+    "save-end",
+    "stop",
+    "suspend",
+    "status",
+    "games",
+    "stage-game",
+    "staged",
+    "unstage-game",
+    "switch-game",
+    "health",
+    "check-viewer",
+    "metrics",
+}
+
 CALLER = Path(os.environ.get("PTM_CALLER_DIR", os.getcwd()))
 
 
@@ -849,40 +884,7 @@ def main():
             sub.add_argument("directory", type=user_path, help="New project directory")
             sub.add_argument("--example", choices=tuple(starter.EXAMPLES), default="signal-cove")
             sub.add_argument("--title", help="Game title, up to 42 printable characters")
-        if name in (
-            "run",
-            "preview",
-            "review",
-            "save-start",
-            "use-start",
-            "save-check",
-            "link",
-            "wall",
-            "share",
-            "pass",
-            "lobby",
-            "lobby-qr",
-            "list-room",
-            "hide-room",
-            "close-lobby",
-            "pause",
-            "resume",
-            "rotate",
-            "rekey",
-            "auto-results",
-            "save-end",
-            "stop",
-            "suspend",
-            "status",
-            "games",
-            "stage-game",
-            "staged",
-            "unstage-game",
-            "switch-game",
-            "health",
-            "check-viewer",
-            "metrics",
-        ):
+        if name in PORT_MODES or name in ("run", "preview"):
             sub.add_argument("--port", type=port, default=7850)
         if name == "save-check":
             sub.add_argument("id", nargs="?", help="Require this exact run to still be current")
