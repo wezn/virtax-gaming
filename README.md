@@ -12,7 +12,7 @@ For a small closed playtest, choose **Start privately**. Each pass admits one pe
 
 For a whole stream, choose **Lobby → Create lobby link**. Pin it in chat once. After sharing a moment, select **List this round** to show its starting frame and open seats. A viewer can wait between rounds without occupying a game. Use `./ptm run --recover --ready-seconds 30` to give queued viewers 30 seconds to accept a seat before it passes to the next person. [How the stream lobby works](docs/setup.md#pin-one-link-for-the-stream).
 
-Between rooms, open **Games** to [change games or builds](docs/setup.md#switch-games-between-rounds). The OBS source and lobby link stay live. Both examples are included. You can add your own trusted builds at launch.
+On the studio host, run `./ptm stage-game DIRECTORY` to [add a trusted build during the stream](docs/setup.md#stage-a-build-while-streaming). The studio takes a private copy so you can keep compiling. Test it or open **Games** between rooms to switch. The OBS source and lobby link stay live.
 
 Open **Returned runs → Results** to keep reports and notes privately. For a busy stream, enable [automatic batches](docs/replay.md#automatic-batches) for the room. Each six returns are saved and checked before their playable copies are released. The last batch is saved at closing. In manual mode you can choose **Save and end**.
 
@@ -111,7 +111,7 @@ make browser                              # Both games, software path
 .venv/bin/python -m tools.games_test --hardware
 .venv/bin/python -m tools.lobby_test --hardware
 .venv/bin/python -m tools.load_test --hardware
-.venv/bin/python -m tools.soak --hardware --rounds 12
+.venv/bin/python -m tools.soak --hardware --stream --rounds 12
 .venv/bin/python -m tools.restart_test
 .venv/bin/python -m tools.release_test --with-wheels --systemd --hardware
 ```

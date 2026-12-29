@@ -8,7 +8,7 @@ Use a private, encrypted disk with enough free space for a complete copy. Keep a
 | Every saved **Results** collection, including private notes and test inputs | Yes |
 | Live or suspended rooms, unsubmitted games, temporary worker resources and leases | No |
 | Studio, player and OBS links, metrics credentials, proxy settings and worker profile | No |
-| Release, games, SDK sources, configuration and exported fixtures outside these stores | No |
+| Release, staged builds, other games, SDK sources, configuration and exported fixtures outside these stores | No |
 
 Keep a compatible release, trusted game build, worker and settings separately. A suspended room depends on the original worker volume. Use **Keep run** for returns that need to survive loss of that volume. For a small portable test use [Results](replay.md#saving-playtest-results).
 

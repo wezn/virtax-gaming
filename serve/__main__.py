@@ -22,8 +22,8 @@ from aiohttp import web
 
 from tools.stage import verify_stage
 
-from . import backup, ci, games, library, recovery, results, supervisor, viewer
-from .admission import Limits
+from . import backup, ci, games, library, recovery, results, staging, supervisor, viewer
+from .admission import Limits, Refused
 from .bundle import Bundle
 from .game import ASSETS, BUILD, ROOT
 from .http import Gateway
@@ -221,9 +221,14 @@ async def service(args, saved=None):
     snapshot = recovery.for_port(OWNERS, args.port) if args.mode == "run" else None
     if snapshot and not recover:
         raise RuntimeError("A protected room exists on this port. Use --recover or ./ptm recoveries.")
-    catalogue = None
+    catalogue = store = None
     if not saved:
-        catalogue = await asyncio.to_thread(games.Catalogue.load, bundle, args.also_game)
+        configured = await asyncio.to_thread(games.Catalogue.load, bundle, args.also_game)
+        paused = recovery.for_port(OWNERS, args.port) if preview else None
+        store = staging.Store(
+            LOCAL, args.port, configured, suspended=paused.meta["point"]["build"] if paused else None
+        )
+        catalogue = await asyncio.to_thread(store.load)
         bundle = catalogue.initial(snapshot)
     if getattr(args, "check_config", False):
         with contextlib.ExitStack() as sockets:
@@ -259,6 +264,7 @@ async def service(args, saved=None):
             audience=audience,
             recovery_port=args.port if recover else None,
             catalogue=catalogue,
+            build_store=store,
         )
         # A standalone archive must never expose a broadcast route, even during boot.
         s.archived = saved is not None
@@ -319,6 +325,17 @@ async def remote(args):
     async with aiohttp.ClientSession(
         headers={"Authorization": "Bearer " + ticket}, raise_for_status=True
     ) as client:
+        if args.mode in ("stage-game", "unstage-game"):
+            store = staging.Store(LOCAL, args.port)
+            with build_approval(store, args) as approval:
+                async with client.post(
+                    base + "/api/action", json=approval, allow_redirects=False, raise_for_status=False
+                ) as response:
+                    result = await response.json()
+                    if response.status != 200 or not result.get("ok"):
+                        raise RuntimeError(result.get("error", "The studio refused the build change."))
+                    print("Staged" if args.mode == "stage-game" else "Unstaged", result["build"])
+            return 0
         if args.mode == "rekey":
             async with client.post(
                 base + "/api/rekey", json={"scope": args.scope}, allow_redirects=False
@@ -461,6 +478,12 @@ async def remote(args):
             print(json.dumps(state, indent=2))
 
 
+def build_approval(store, args):
+    return (
+        store.prepare(source=args.game) if args.mode == "stage-game" else store.prepare(remove=args.build)
+    )
+
+
 async def run(args):
     if args.mode in ("backup", "verify-backup", "restore"):
         if args.mode == "backup":
@@ -480,8 +503,22 @@ async def run(args):
         await Virtax.reap(discard=args.id)
     elif args.mode == "clean":
         reap_keys(LOCAL)
+        staging.reap(LOCAL)
         await Virtax.reap()
         library.reap_incomplete()
+    elif args.mode == "staged":
+        staging.Store(LOCAL, args.port).listing()
+    elif args.mode in ("stage-game", "unstage-game") and args.offline:
+        with claim_port(args.port):
+            snapshot = recovery.for_port(OWNERS, args.port)
+            store = staging.Store(LOCAL, args.port)
+            with build_approval(store, args) as approval:
+                _, key = store.commit(
+                    approval["receipt"],
+                    None,
+                    protected=snapshot.meta["point"]["build"] if snapshot else None,
+                )
+                print("Staged" if args.mode == "stage-game" else "Unstaged", key)
     elif args.mode == "saved":
         library.listing()
     elif args.mode == "results":
@@ -567,6 +604,9 @@ def main():
         ("rekey", "Replace OBS or all access links without closing the game"),
         ("status", "Show session state"),
         ("games", "List trusted game builds available between playtests"),
+        ("stage-game", "Approve a private copy of a trusted kit build for this studio port"),
+        ("staged", "List and verify staged builds on this host"),
+        ("unstage-game", "Delete an unused staged copy from this studio port"),
         ("switch-game", "Replace the idle source with a fresh game from ptm games"),
         ("health", "Report studio and worker readiness without credentials or player data"),
         ("check-viewer", "Check the configured viewer site and WebSocket without taking a seat"),
@@ -607,6 +647,9 @@ def main():
             "suspend",
             "status",
             "games",
+            "stage-game",
+            "staged",
+            "unstage-game",
             "switch-game",
             "health",
             "check-viewer",
@@ -623,7 +666,13 @@ def main():
             sub.add_argument(
                 "--seats", type=int, default=3, help="Check resources for this many seats (1-8)"
             )
-        if name == "switch-game":
+        if name in ("stage-game", "unstage-game"):
+            sub.add_argument(
+                "--offline", action="store_true", help="Change builds while this studio is stopped"
+            )
+        if name == "stage-game":
+            sub.add_argument("game", type=user_path, help="Directory of a trusted local SDK build")
+        if name in ("switch-game", "unstage-game"):
             sub.add_argument("build", help="Unique build ID prefix of at least 8 hex digits")
         if name == "check-viewer":
             sub.add_argument(
@@ -726,7 +775,7 @@ def main():
             sub.add_argument("--out", type=user_path, default=ROOT / ".build/proof")
     try:
         return asyncio.run(run(parser.parse_args()))
-    except (OSError, RuntimeError, ValueError, aiohttp.ClientError, TimeoutError) as e:
+    except (OSError, RuntimeError, ValueError, Refused, aiohttp.ClientError, TimeoutError) as e:
         print(f"ptm: {e}", file=sys.stderr)
         return 2
 

@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -108,6 +109,7 @@ async def test_restart(out):
 
     async def recover_session(log, old):
         state = await start(log)
+        ensure(state["selected"] == staged_id, "Recovery did not select the staged game")
         room = state["room"]
         ensure(
             room["active"] and room["access"]["private"] and room["access"]["paused"],
@@ -133,7 +135,15 @@ async def test_restart(out):
     with (out / "studio.log").open("w") as log:
         async with aiohttp.ClientSession() as http:
             try:
-                await start(log)
+                opening = await start(log)
+                candidate = data / "developer-build"
+                shutil.copytree(ROOT / ".build/startrail", candidate)
+                manifest = candidate / "moment.json"
+                manifest.write_text(manifest.read_text().replace("Startrail", "Startrail Recovery"))
+                staged_id = (await cli("stage-game", str(candidate), "--port", str(port))).split()[-1]
+                shutil.rmtree(candidate)
+                await cli("switch-game", staged_id, "--port", str(port))
+                await cli("unstage-game", staged_id, "--port", str(port), expected=2)
                 await act("move", button=1)
                 await act("share", prompt="Finish this route")
                 await cli("auto-results", "on", "--port", str(port))
@@ -169,6 +179,8 @@ async def test_restart(out):
                 await inventory(0, 4, 1)
                 await cli("run", "--port", str(port), expected=2)
                 await cli("run", "--recover", "--port", str(port), expected=2)
+                await cli("unstage-game", staged_id, "--offline", "--port", str(port), expected=2)
+                ensure(staged_id in await cli("staged", "--port", str(port)), "Protected build removed")
                 ensure(prefix in await cli("recoveries"), "Wrong build destroyed recovery")
                 recovered = await recover_session(log, before)
                 ensure(
@@ -228,6 +240,9 @@ async def test_restart(out):
                 )
                 await cli("forget-results", saved_id)
                 ensure(not marker.path.exists(), "Ended room still protected")
+                await cli("switch-game", opening["selected"], "--port", str(port))
+                await cli("unstage-game", staged_id, "--port", str(port))
+                ensure(not await cli("staged", "--port", str(port)), "Staged build was retained")
                 await cli("stop", "--port", str(port))
                 ensure(await proc.wait() == 0, "Studio teardown failed")
                 await inventory(0, 0, 0)
@@ -240,6 +255,9 @@ async def test_restart(out):
                     next_return_recovered=True,
                     auto_collection_preserved=True,
                     final_batch_verified=True,
+                    staged_build_recovered=True,
+                    protected_removal_blocked=True,
+                    source_folder_removed=True,
                     remaining_resources=0,
                 )
                 save(out / "recovery.json", results)

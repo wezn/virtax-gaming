@@ -18,6 +18,7 @@ const eventNames = {
   'use-save': 'Saved game copied to source',
   'undo-source': 'Previous source restored',
   'switch-game': 'New game opened',
+  'apply-build': 'Trusted build list updated',
   'run-tests': 'Test run finished',
   'stop-tests': 'Stopping after this test',
   'save-results': 'Playtest results saved',

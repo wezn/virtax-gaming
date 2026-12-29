@@ -8,7 +8,7 @@ export function checkOption(record, state) {
   if (!record.runnable || state.archived) return ''
   if (state.room) return '<p class="hint">End the room to run these tests in the studio.</p>'
   if (!record.builds?.length)
-    return '<p class="hint">No compatible build is available. Start the studio with a replayable build that has the same title and controls.</p>'
+    return '<p class="hint">No compatible build is available. Use <code>./ptm stage-game DIRECTORY</code> on the host with a replayable build that has the same title and controls.</p>'
   const [first] = record.builds
   return `<div class="currentResults">
     <strong>Run in the studio</strong>
@@ -22,7 +22,14 @@ export function checkDialog(record, state) {
     throw Error('Choose a compatible build between rooms.')
   const [candidate] = record.builds
   const option = (key) => {
-    const tag = key === record.build ? ' · Recorded' : key === state.selected ? ' · Open' : ''
+    const tag =
+      key === record.build
+        ? ' · Recorded'
+        : key === state.selected
+          ? ' · Open'
+          : state.games?.some((game) => game.build === key && game.staged)
+            ? ' · Staged'
+            : ''
     return `<option value="${e(key)}">${e(key.slice(0, 12) + tag)}</option>`
   }
   return {

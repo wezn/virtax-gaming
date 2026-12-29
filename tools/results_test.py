@@ -134,7 +134,7 @@ def check(browser, out, state, hardware, kit):
         manifest = candidate / "moment.json"
         manifest.write_text(manifest.read_text() + "\n")
         wrong = scoring_regression(state)
-        options = ("--also-game", str(candidate), "--also-game", str(wrong))
+        options = ("--also-game", str(candidate))
     with studio(
         out / "after.log",
         not hardware,
@@ -210,8 +210,16 @@ def check(browser, out, state, hardware, kit):
         if kit:
             # The two routes go above and below the first column. Exactly one
             # hits a star regardless of the randomly selected board.
+            broken_id = build_id(Bundle.read(wrong))
+            expect(admin.locator("#resultBuilds")).to_contain_text("2 compatible builds")
+            ensure(broken_id in cli("stage-game", str(wrong)), "Host did not stage the candidate")
+            ensure(broken_id in cli("staged"), "Staged build failed private verification")
+            # The studio must use the approved copy even if the developer goes on to rebuild.
+            (wrong / "game").unlink()
+            expect(admin.locator("#resultBuilds")).to_contain_text("3 compatible builds")
             click(admin, "result-check")
-            admin.select_option("#testBuild", value=build_id(Bundle.read(wrong)))
+            admin.select_option("#testBuild", value=broken_id)
+            expect(admin.locator("#testBuild option:checked")).to_contain_text("Staged")
             action(admin, "result-run")
             expect(admin.locator("#dialog")).to_contain_text("1 of 2 passed", timeout=15000)
             expect(admin.locator("#dialog")).to_contain_text("Expected score 1, got 2")
@@ -227,6 +235,13 @@ def check(browser, out, state, hardware, kit):
             print("Detected the scoring regression in one route. The other passed.", flush=True)
             click(admin, "result-back")
             click(admin, "result-open")
+            click(admin, "result-check")
+            admin.select_option("#testBuild", value=broken_id)
+            ensure(broken_id in cli("unstage-game", broken_id[:12]), "Could not unstage candidate")
+            expect(admin.locator("#resultBuilds")).to_contain_text("2 compatible builds")
+            expect(admin.locator('[data-do="result-run"]')).to_have_count(0)
+            ensure(not cli("staged"), "Unstaged build still listed")
+            print("Live staging updated the open Results view and invalidated a stale choice.", flush=True)
         click(admin, "result-delete")
         click(admin, "result-open")
         expect(admin.locator(".resultRow")).to_have_count(3)

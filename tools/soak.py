@@ -4,6 +4,8 @@ import argparse
 import asyncio
 import contextlib
 import secrets
+import shutil
+import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,13 +19,15 @@ from tools.prove import ensure, save
 from tools.walkthrough import studio
 
 
-async def exercise(cli, viewer, out, rounds, hardware):
+async def exercise(cli, viewer, out, rounds, hardware, *, stream=False):
     start = time.monotonic()
     url = urlsplit(await asyncio.to_thread(cli, "link"))
     host = url.fragment
     private = f"http://{url.netloc}/api/"
     public = f"http://127.0.0.1:{viewer}/api/"
     result = {"timestamp": datetime.now(UTC).isoformat(), "hardware": hardware, "completed": []}
+    collected = set()
+    reports = 0
     async with contextlib.AsyncExitStack() as stack:
         client = await stack.enter_async_context(
             aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=120))
@@ -100,11 +104,30 @@ async def exercise(cli, viewer, out, rounds, hardware):
             )
             return state["game"]["sha"]
 
+        async def verify_batch(cycle, count):
+            catalogue = await call(host, "results")
+            keys = {item["id"] for item in catalogue["sets"]}
+            ensure(len(keys) == cycle and collected < keys, "Missing, duplicate or overwritten batch")
+            (key,) = keys - collected
+            record = await call(host, f"results/{key}")
+            ensure(
+                record["prompt"] == f"Check round {cycle}"
+                and record["reports"] == count
+                and record["tests"] == count
+                and record["joined"] == 6
+                and sorted(row["note"] for row in record["items"]) == [f"Turn {n}" for n in range(count)],
+                "Saved batch did not match the playtest",
+            )
+            collected.add(key)
+
         for cycle in range(1, rounds + 1):
             t = time.monotonic()
             await act(host, "share", prompt=f"Check round {cycle}")
             room = (await call(host))["room"]
             ensure(room["start"]["sha"] == begin and room["joined"] == 0, "Source changed")
+            if stream:
+                ensure(not room["collection"]["enabled"], "Previous room leaked a retention preference")
+                await act(host, "auto-results", room=room["access"]["id"], enabled=True, revision=0)
             ensure(not (await call(lobby["key"], "lobby"))["room"], "Unlisted game leaked")
             await act(
                 host,
@@ -153,6 +176,12 @@ async def exercise(cli, viewer, out, rounds, hardware):
                 ensure(state["room"]["joined"] == 6 and len(state["room"]["reports"]) == 3, "Lost returns")
                 for ticket in queued:
                     view = (await call(ticket))["room"]
+                    if stream:
+                        ensure(
+                            view["offered"] and "game" not in view, "A queued turn started without consent"
+                        )
+                        await act(ticket, "start-turn")
+                        view = (await call(ticket))["room"]
                     ensure(
                         view["seat"] and view["game"]["sha"] == begin, "New player inherited old progress"
                     )
@@ -168,8 +197,35 @@ async def exercise(cli, viewer, out, rounds, hardware):
                 ensure(
                     (await call(host))["inspection"]["sha"] == report["handoff"]["sha"], "Takeover drift"
                 )
+                count = 3
+                if stream:
+                    # Alternate a full inbox with a partial final batch. Review
+                    # stays open through the last captures and must not be cleared.
+                    count = 6 if cycle % 2 else 5
+                    await asyncio.gather(
+                        *(
+                            act(ticket, "report", note=f"Turn {idx}")
+                            for idx, ticket in enumerate(queued[: count - 3], start=3)
+                        )
+                    )
+                    reviewing = await call(host)
+                    ensure(
+                        reviewing["focus"] == report["id"] and len(reviewing["room"]["reports"]) == count,
+                        "Collection interrupted an open review",
+                    )
                 await act(host, "back")
+                if count == 6:
+                    async with asyncio.timeout(30):
+                        while True:
+                            current = await call(host)
+                            if not current["busy"] and current["room"]["collection"]["batches"]:
+                                break
+                            await asyncio.sleep(0.1)
+                    ensure(not current["room"]["reports"], "Automatic collection left live returns")
                 await act(host, "end")
+                if stream:
+                    await verify_batch(cycle, count)
+                reports += count
                 async with asyncio.timeout(15):
                     await asyncio.gather(*tasks)
                 ensure(all(task.result() > 0 for task in tasks), "Missing live updates")
@@ -183,6 +239,8 @@ async def exercise(cli, viewer, out, rounds, hardware):
                 health["ready"]
                 and not health["receipts"]
                 and not health["pending_returns"]
+                and not health["awaiting_start"]
+                and not health["cleanup_pending"]
                 and health["guests"] == health["points"] == 1,
                 "Unexpected process, socket, or checkpoint after closing the room",
             )
@@ -200,6 +258,7 @@ async def exercise(cli, viewer, out, rounds, hardware):
                 "report_to_refill_ms": change,
                 "studio_rss_bytes": health["studio_resident_bytes"],
                 "open_files": health["studio_open_files"],
+                "handbacks": count,
             }
             result["completed"].append(info)
             print(
@@ -209,10 +268,17 @@ async def exercise(cli, viewer, out, rounds, hardware):
             save(out / "soak.json", result)
         result.update(
             verified_viewers=rounds * 6,
-            verified_handbacks=rounds * 3,
+            verified_handbacks=reports,
             clean_rounds=rounds,
             elapsed_ms=milliseconds(start),
         )
+        if stream:
+            result.update(
+                accepted_turn_offers=rounds * 3,
+                verified_result_sets=len(collected),
+                full_batches=(rounds + 1) // 2,
+                final_batches=rounds // 2,
+            )
         await act(host, "lobby", action="close", lobby=lobby["id"])
         await call(lobby["key"], "lobby", expected=410)
     return result, prefix
@@ -235,17 +301,29 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rounds", type=int, default=6)
     parser.add_argument("--hardware", action="store_true")
+    parser.add_argument(
+        "--stream", action="store_true", help="Also exercise timed queue offers and opt-in batch collection"
+    )
     parser.add_argument("--out", type=Path, default=ROOT / ".build/soak")
     args = parser.parse_args()
     if not 1 <= args.rounds <= 32:
         parser.error("Choose 1-32 rounds")
     args.out.mkdir(parents=True, exist_ok=True)
     options = ("--seats", "3", "--queue", "3") + (("--recover",) if args.hardware else ())
-    with studio(args.out / "studio.log", not args.hardware, fast=True, options=options) as (cli, viewer):
-        result, prefix = asyncio.run(exercise(cli, viewer, args.out, args.rounds, args.hardware))
+    if args.stream:
+        options += ("--ready-seconds", "60")
+    state = Path(tempfile.mkdtemp(prefix="disposable-", dir=args.out))
+    with studio(
+        args.out / "studio.log", not args.hardware, fast=True, options=options, state_dir=state
+    ) as (cli, viewer):
+        result, prefix = asyncio.run(
+            exercise(cli, viewer, args.out, args.rounds, args.hardware, stream=args.stream)
+        )
     if args.hardware:
         result["remaining"] = asyncio.run(remaining(prefix))
         ensure(not any(result["remaining"].values()), "Worker resources left after shutdown")
+    ensure(not list((state / "workers").glob("ptm-*")), "Worker lease not removed")
+    shutil.rmtree(state)
     result["clean_shutdown"] = True
     save(args.out / "soak.json", result)
     print("Reconciliation and shutdown verified.", flush=True)

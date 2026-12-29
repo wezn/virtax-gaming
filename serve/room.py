@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import segno
 
-from . import bundle, cases, checks, collection, games, library, lobby, recovery, results, sources
+from . import bundle, cases, checks, collection, games, library, lobby, recovery, results, sources, staging
 from .admission import MAX_QUEUE as MAX_QUEUE
 from .admission import Admission, Limits, Refused, Window, new_key, secret_equal, until
 from .delivery import Receipts
@@ -728,10 +728,19 @@ class Room:
 
 class Studio:
     def __init__(
-        self, engine, *, lifetime=2700, limits=None, audience="", recovery_port=None, catalogue=None
+        self,
+        engine,
+        *,
+        lifetime=2700,
+        limits=None,
+        audience="",
+        recovery_port=None,
+        catalogue=None,
+        build_store=None,
     ):
         self.engine = engine
         self.games = catalogue
+        self.build_store = build_store
         self.check_run = None
         self.bundle = engine.bundle
         self.lifetime = lifetime
@@ -1297,6 +1306,8 @@ class Studio:
                 return await checks.run(self, body)
             elif op == "switch-game":
                 await games.switch(self, body)
+            elif op == "apply-build":
+                return await staging.apply(self, body)
             elif op in ("use-view", "use-save", "undo-source"):
                 await sources.apply(self, body)
             elif op == "auto-results":

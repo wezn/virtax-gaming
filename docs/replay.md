@@ -71,7 +71,7 @@ Game-state checks are portable across renderers when the game is deterministic. 
 
 ## Run saved tests in the studio
 
-End the live room and close any saved review. Choose **Results**, open a saved playtest and select **Run tests**. You can test either included game or a compatible [build approved at launch](setup.md#switch-games-between-rounds). When there is a choice, check the build ID before confirming. The selected game must match the recorded title, buttons and replay contract. Trace-only results still require the original snapshots.
+End the live room and close any saved review. Choose **Results**, open a saved playtest and select **Run tests**. You can test either included game, a build approved at launch or a [build staged during the stream](setup.md#stage-a-build-while-streaming). When there is a choice, check the build ID before confirming. The selected game must match the recorded title, buttons and replay contract. Trace-only results still require the original snapshots.
 
 Each distinct case runs in a fresh game with the same assertions as `./ptm suite`. Neon Quay replays the original move and checks all 19 power settings with the patch. For kit games, select **Require identical start and return pixels** to treat either changed image as a failure. Leave it clear to compare game state across renderers.
 

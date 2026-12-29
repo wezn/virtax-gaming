@@ -67,7 +67,7 @@ Run `./ptm certify .build/my-game --preview` first. Omit `--preview` on a prepar
 
 The optional `"replay": "variant-v1"` field tells the studio that the unsigned 32-bit value passed to `moment_start` and the player inputs determine the game’s observable state. Use the current SDK runner and a deterministic random number generator initialized from that value. Leave the field out for games that rely on external state, time or extra randomness. With the field present, certification also starts a fresh process with that variant and checks the two original monitor hashes.
 
-For a stream with several approved builds, supply one `--also-game DIRECTORY` per additional game. [Switch between rounds](../docs/setup.md#switch-games-between-rounds) from the studio using the build ID, even when two builds have the same title.
+For a stream with several approved builds, supply one `--also-game DIRECTORY` per additional game. Use [`./ptm stage-game DIRECTORY`](../docs/setup.md#stage-a-build-while-streaming) to add a verified copy of a new build to a running studio. [Switch between rounds](../docs/setup.md#switch-games-between-rounds) from the studio using the build ID, even when two builds have the same title.
 
 ## Capture, return and replay
 

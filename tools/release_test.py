@@ -113,6 +113,7 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
         "viewer_port": viewer,
         "backend": "gpu" if hardware else "preview",
         "seats": 2,
+        "ready_seconds": 30,
         "game": "neon-quay",
         "worker_home": str(HOME),
         "mesa_dir": str(STAGE),
@@ -259,11 +260,20 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
             run(cli, "rollback", expect=2)
             run(*install, expect=1)
             available = json.loads(run(cli, "games"))
-            selected = next(g["build"] for g in available["games"] if g["title"] == "Startrail")
+            candidate = path / "staging-candidate"
+            shutil.copytree(source / ".build/startrail", candidate)
+            manifest = candidate / "moment.json"
+            manifest.write_text(manifest.read_text() + "\n")
+            selected = run(cli, "stage-game", candidate).split()[-1]
+            shutil.rmtree(candidate)
+            ensure(selected in run(cli, "staged"), "Installed launcher staged the wrong game")
             ensure(available["selected"] != selected, "Unexpected startup game")
             run(cli, "switch-game", selected[:12], timeout=900)
             ensure(json.loads(run(cli, "games"))["selected"] == selected, "Failed to change games")
+            run(cli, "unstage-game", selected[:12], expect=2)
+            run(cli, "unstage-game", selected[:12], "--offline", expect=2)
             result["selected_game"] = "Startrail"
+            result["live_build_staged"] = True
             invitation = run(cli, "share")
             ensure(invitation.startswith(f"http://127.0.0.1:{viewer}/play#"), "Wrong viewer address")
             request = Request(
@@ -272,6 +282,9 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
             with opener.open(request, timeout=3) as response:
                 ensure(b"ptm_room_active 1.0" in response.read(), "Metrics authentication")
             room = json.loads(run(cli, "status"))["room"]
+            ensure(room["ready_seconds"] == 30, "Launcher did not apply the queue policy")
+            run(cli, "auto-results", "on")
+            ensure(json.loads(run(cli, "status"))["room"]["collection"]["enabled"], "No automatic saves")
             ensure(len(room["seats"]) == 2 and "invite" not in room, "Wrong seat count or status leaked")
             report = return_and_restore(opener, cli, path, port, viewer, invitation)
             result["results_round_trip"] = True
@@ -307,6 +320,7 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
                 if hardware:
                     ensure(
                         after["recovered"]
+                        and after["collection"]["enabled"]
                         and restarted["selected"] == selected
                         and after["start"]["sha"] == room["start"]["sha"]
                         and after["access"]["private"]
@@ -330,6 +344,10 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
                 ensure("Startrail" in run(cli, "results"), "Restart lost saved results")
                 result["new_creator_key"] = True
                 print("Systemd restarted the studio with new credentials", flush=True)
+            if not systemd or hardware:
+                saved = run(cli, "save-end", timeout=240).split()[-1]
+                ensure(saved in run(cli, "results"), "Missing final installed result set")
+                result["final_save_verified"] = True
             run(cli, "stop", timeout=240)
             if proc:
                 ensure(proc.wait(timeout=30) == 0, "Studio failed on exit")
@@ -340,6 +358,8 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
                 proc.terminate()
                 proc.wait(timeout=240)
             run(cli, "clean")
+    run(cli, "unstage-game", selected[:12], "--offline")
+    ensure(not run(cli, "staged"), "Installed launcher retained the staged copy")
     if hardware:
         run(cli, "prove", timeout=600)
         proof = json.loads((state / "proof/proof.json").read_bytes())

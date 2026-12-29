@@ -12,6 +12,7 @@ MAX_SOURCE = 12
 MAX_PATH = 16
 MAX_PLAY = 32
 MAX_REVIEW = 12
+MAX_BYTES = 96 << 20
 RESERVED = {
     "game",
     "moment.json",
@@ -99,7 +100,7 @@ class Bundle:
             if path.is_symlink() or not path.is_file():
                 raise ValueError(f"Expected a regular file named {filename}")
             size += path.stat().st_size
-        if size > 96 * 1024 * 1024 or not os.access(root / "game", os.X_OK):
+        if size > MAX_BYTES or not os.access(root / "game", os.X_OK):
             raise ValueError("Expected a runnable game and at most 96 MiB of files")
         return cls(root, title, challenge, controls, files, data.get("replay"))
 

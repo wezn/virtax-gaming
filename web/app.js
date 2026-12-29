@@ -158,6 +158,18 @@ function render(s) {
   if (playing && popup.open) updateReportForm()
   if (studio && popup.open && before?.selected !== s.selected) popup.close()
   if (
+    studio &&
+    popup.open &&
+    s.games &&
+    before?.games &&
+    s.games.map((g) => g.build).join() !== before.games.map((g) => g.build).join()
+  ) {
+    if ($('#modal .gameChoices, #modal .gameSummary')) {
+      nextGame = null
+      modal(chooseGame(s))
+    } else results.buildsChanged().catch(() => toast('Reopen Results to see the available builds.'))
+  }
+  if (
     !before ||
     before.selected !== s.selected ||
     before.game?.title !== s.game?.title ||

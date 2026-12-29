@@ -15,6 +15,7 @@ MAX_GAMES = 8
 class Catalogue:
     default: str
     builds: dict[str, Bundle | None]
+    staged: frozenset[str] = frozenset()
 
     @classmethod
     def load(cls, primary, extras):
@@ -47,6 +48,7 @@ class Catalogue:
                 "controls": list(pack.controls) if pack else ["Stir tide", "Dash"],
                 "replay": bool(not pack or pack.replay),
                 "default": key == self.default,
+                "staged": key in self.staged,
             }
             for key, pack in self.builds.items()
         ]

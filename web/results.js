@@ -151,7 +151,7 @@ function detail(r, justSaved, cleared, state) {
       <strong>${e(r.title)}</strong><p class="small">${date(r)} · ${e(r.engine)}</p>
       <p class="resultPrompt">${e(r.prompt)}</p>
       ${counts(r.joined, r.runs, r.reports, r.tests, r.runnable)}
-      ${checkOption(r, state)}
+      <div id="resultBuilds">${checkOption(r, state)}</div>
       <div class="resultItems">${r.items.map(row).join('')}</div>
       <div class="line resultFile"><span class="small">Tick ${r.tick} · Build <span class="mono">${e(r.build.slice(0, 10))}</span></span>
         ${cmd('result-delete', 'Delete', 'trash', 'plain push', false, attrs(r))}</div>
@@ -180,6 +180,21 @@ export function resultsController({ getState, api, modal, dialog, render }) {
   async function show() {
     catalogue = await api('/api/results')
     modal(list(catalogue, getState(), query))
+  }
+  async function buildsChanged() {
+    const target = dialog.querySelector('#resultBuilds, [data-do="result-run"]')
+    if (!target || !current || !dialog.open) return
+    const id = ++refreshId
+    const record = await api('/api/results/' + current.id)
+    if (!dialog.open || !target.isConnected || id !== refreshId) return
+    current = record
+    if (target.id === 'resultBuilds') {
+      target.innerHTML = checkOption(record, getState())
+    } else {
+      // A confirmation may refer to a removed build. Require a fresh choice.
+      launch = null
+      modal(detail(record, false, false, getState()))
+    }
   }
   async function refresh() {
     const target = dialog.querySelector('#resultRows')
@@ -328,5 +343,5 @@ export function resultsController({ getState, api, modal, dialog, render }) {
     query = input.value
     dialog.querySelector('#resultRows').innerHTML = rows(catalogue.sets, query)
   }
-  return { act, search, refresh }
+  return { act, search, refresh, buildsChanged }
 }

@@ -162,9 +162,28 @@ The two examples are available by default. To compare builds with the same title
 ./ptm switch-game BUILD_ID
 ```
 
-Use a full ID or a unique prefix of at least eight hex digits. The studio checks the build against the bytes it read at startup before switching. Keep those directories immutable. Restart the studio to approve new or changed builds. The browser cannot supply a filesystem path or upload an executable.
+Use a full ID or a unique prefix of at least eight hex digits. The studio checks each build against its approved bytes before switching. Keep directories named at launch immutable. The browser cannot supply a filesystem path or upload an executable.
 
 A fresh start opens the configured default. If the studio stopped with a protected room open after a switch, keep the default and the selected build available. The studio uses the saved build identity to reopen that room. A missing or changed build prevents recovery. Restore the original files and try again.
+
+## Stage a build while streaming
+
+When a fix is ready, use the host account to approve a local [kit build](../sdk/README.md). Run these commands from a second terminal. They work with either GPU or preview studios. Specify `--port` when using a different studio port.
+
+```sh
+./ptm stage-game /path/to/finished-build
+./ptm staged
+# Between rooms, after checking the build in Results
+./ptm switch-game BUILD_ID
+```
+
+Only stage trusted native programs. The studio copies the executable, manifest and declared assets into a private directory, verifies their combined build ID and then lists the build in **Games**. It does not launch it. Staging can run while players use the previous build. Rebuilding in the original directory leaves the approved copy unchanged. Stage the new output again to add another version. The studio accepts eight distinct builds including startup choices and both examples.
+
+Use **Results → Run tests** to [check the new build](replay.md#run-saved-tests-in-the-studio) before showing it. Approval or removal updates an open game picker and the compatible test builds. A pending confirmation may need a fresh selection. Staged builds persist under `$PTM_STATE_DIR/builds-PORT` and are available to the studio on that port after a restart. Keep original artifacts separately. The [saved-game backup](backup.md) excludes staged executables.
+
+`./ptm unstage-game BUILD_ID` permanently deletes one staged copy. First switch away from it and finish any protected room that uses it. A build configured at launch remains available from its configured directory. Previously collected results and saved runs stay on disk.
+
+With the studio stopped, `./ptm stage-game DIRECTORY --offline` and `./ptm unstage-game BUILD_ID --offline` take the studio's exclusive port lock. Use these commands to recover a missing build or remove a damaged, unused copy listed by `./ptm staged`. The offline command cannot know all the next launch's extra builds. Run preflight with your intended profile to check the combined limit. If a protected build is damaged, preserve the existing files and restore the exact approved bytes from the original trusted artifact. The studio refuses to delete the build referenced by that room.
 
 ## Controlling admission
 

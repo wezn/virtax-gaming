@@ -2,7 +2,7 @@ import { cmd, dialogHTML, escapeHTML as e, i } from './views.js'
 
 function identity(game) {
   return `<strong>${e(game.title)}</strong>
-    <span class="small">Build <span class="mono">${e(game.build.slice(0, 12))}</span>${game.default ? ' · Default' : ''}</span>`
+    <span class="small">Build <span class="mono">${e(game.build.slice(0, 12))}</span>${game.default ? ' · Default' : game.staged ? ' · Staged' : ''}</span>`
 }
 
 export function chooseGame(state) {
@@ -16,7 +16,7 @@ export function chooseGame(state) {
   return dialogHTML(
     'Choose a game',
     `<div class="gameChoices">${cards.join('')}</div>
-    <p class="hint">These builds were loaded from the studio host. The lobby and OBS links stay the same when you switch.</p>`,
+    <p class="hint">Stage a trusted build on the host with <code>./ptm stage-game DIRECTORY</code>. Switching games keeps the lobby and OBS links.</p>`,
   )
 }
 
