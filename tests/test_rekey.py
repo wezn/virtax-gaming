@@ -87,7 +87,7 @@ async def test_publication_failure_and_slow_private_read(studio, room, monkeypat
     reading = asyncio.Event()
     release = asyncio.Event()
 
-    def catalogue():
+    def catalogue(options=None):
         loop.call_soon_threadsafe(reading.set)
         asyncio.run_coroutine_threadsafe(release.wait(), loop).result(5)
         return {"runs": [], "secret": "late read"}

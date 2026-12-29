@@ -2,6 +2,8 @@
 
 import pytest
 
+from serve.bundle import Bundle
+from serve.game import ROOT
 from serve.preview import Preview
 from serve.room import Studio
 
@@ -22,3 +24,16 @@ async def studio():
 async def room(studio):
     await studio.command(studio.secret, {"op": "share"})
     return studio.room
+
+
+@pytest.fixture
+async def kit():
+    pack = Bundle.read(ROOT / ".build/startrail")
+    async with Preview(fast=True, bundle=pack) as e:
+        s = Studio(e)
+        await s.boot()
+        yield s
+        await s.end()
+        await s.source.close()
+        await e.discard(s.begin)
+        assert not e.machines and not e.points

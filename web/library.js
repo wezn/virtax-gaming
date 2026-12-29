@@ -61,8 +61,26 @@ export function savedDetail(r, blocked, message = '') {
        ${r.checksums ? cmd('verify-save', 'Verify files', 'layers', 'plain', false, attrs(r)) : '<span class="hint">Legacy save</span>'}
        ${cmd('forget-confirm', 'Delete', 'trash', 'plain push', false, attrs(r))}
      </div>
+     ${
+       !blocked && r.sources?.length
+         ? `<div class="savedSources">
+       <strong>Start another playtest</strong><div class="line">${r.sources
+         .map((item) =>
+           cmd(
+             'source-choice',
+             (item.which === 'start' ? 'Start' : 'Return') + ' · Tick ' + e(item.tick),
+             'play',
+             'sub',
+             false,
+             attrs(r) + ' data-which="' + e(item.which) + '"',
+           ),
+         )
+         .join('')}</div>
+     </div>`
+         : ''
+     }
      ${message ? `<p class="positive" role="status">${e(message)}</p>` : ''}
-     <p class="hint">${blocked ? 'End your current room before opening a saved game.' : 'This opens in a private review. The stream stays on your source.'}</p>
+     <p class="hint">${blocked ? 'End your current room before opening a saved game.' : 'Open review keeps the game private and leaves your stream on the current source.'}</p>
     </div>`,
     cmd('saved-list', 'Back', 'back', 'plain') +
       cmd('open-save', 'Open review', 'play', 'primary', blocked, attrs(r)),

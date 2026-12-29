@@ -163,6 +163,16 @@ To exercise the configured maximum locally, run `.venv/bin/python -m tools.load_
 
 When people are waiting, the studio can replace a submitted game as soon as the next maintenance pass runs. The player who sent it sees a read-only copy of their own result for up to 45 seconds, even as the next person plays. A room can hold six of these receipts. Additional completed turns wait for a free receipt, departure or timeout. A receipt uses no game VM or queue position and cannot control its old seat.
 
+## Start the next playtest from a return
+
+In Startrail, make one move and share the room. Have a player move and send a run. Open that return and try one more move in **Takeover**. Choose **Use as source** below the monitor. Check the tick in the confirmation before switching. The source appears on OBS as soon as the studio verifies the new game. The player's note stays private.
+
+The other players, queue and original shared position stay in place. You can still open the original return. When ready, save any results you need and **End room**. Edit the challenge and share the new position. Each player starts on an independent copy. A portable replay for the next room includes all earlier inputs as setup.
+
+**Undo switch** restores the previous source, including its original GPU state. It leaves the current playtest intact. This one-step undo occupies one temporary checkpoint. Restarting the game, switching again or stopping the studio discards the previous undo point. Crash recovery protects a live room's shared start and submissions. Use **Keep run** for a permanent snapshot pair.
+
+The button appears on active kit game takeovers up to move 12. Finished games and longer routes are still reviewable. After a restart, with no room open, select **Saved runs** and choose a saved pair. **Start another playtest** offers compatible, playable snapshots from the same build. Choose **Start** for the original shared position or **Return** for the exact submitted game. The studio verifies the saved pair and checks the loaded monitor before replacing the source. **Open review** keeps the archive private. Neon Quay supports the original saved start. A completed dash cannot start a new dash.
+
 ## Saved runs and upgrades
 
 Before the first launch of a long-lived installation, choose a directory outside the code checkout. Run each operator command under the service account with the same setting. The launcher creates an absent directory with mode 0700. If the path already exists it must belong to that account and be private.

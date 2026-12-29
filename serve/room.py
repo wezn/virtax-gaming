@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import segno
 
-from . import bundle, cases, library, lobby, recovery, results
+from . import bundle, cases, library, lobby, recovery, results, sources
 from .admission import MAX_QUEUE as MAX_QUEUE
 from .admission import Admission, Limits, Refused, Window, new_key, secret_equal, until
 from .delivery import Receipts
@@ -677,6 +677,8 @@ class Studio:
         self.lobby = None
         self.room: Room | None = None
         self.source: Game | None = None
+        self.source_version = 0
+        self.previous: Point | None = None
         self.begin: Point | None = None
         self.inspection: Game | None = None
         self.focus = ""
@@ -978,6 +980,11 @@ class Studio:
                 capacity=self.limits.seats,
                 inspection=None,
                 source=None,
+                source_version=self.source_version,
+                previous={"tick": self.previous.state["tick"], "frame": self.previous.first.sha}
+                if self.previous
+                else None,
+                use_view=sources.available(self),
                 archived=self.archived,
                 recoverable=self.journal is not None,
                 warning=self.ops.reason if self.stage == "ready" else "",
@@ -1179,6 +1186,8 @@ class Studio:
                     await asyncio.to_thread(library.manage, op, body)
                     if op == "forget-save" and self.room and body["id"] in self.room.reports:
                         self.room.reports[body["id"]].kept = 0
+            elif op in ("use-view", "use-save", "undo-source"):
+                await sources.apply(self, body)
             elif op == "save-results":
                 data = results.capture(self.room, body)
                 try:
@@ -1219,7 +1228,11 @@ class Studio:
                 game = await self.engine.restore(self.begin)
                 game.changed = self.notify
                 prior, self.source = self.source, game
+                self.source_version += 1
+                saved, self.previous = self.previous, None
                 await prior.retire()
+                if saved:
+                    await self.engine.retired.abandon(saved.name, checkpoint=True)
             elif op in ("pulse", "dash"):
                 if self.source.state["outcome"] != "ready":
                     raise Refused("Reset the source first.")

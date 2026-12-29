@@ -14,6 +14,8 @@ For a whole stream, choose **Lobby → Create lobby link**. Pin it in chat once.
 
 Before you end a room, open **Returned runs → Results**. Save the current reports and notes privately. Download the tests as one ZIP and run it with `./ptm suite playtest.zip --preview`. The export combines identical cases and excludes names and notes. [Saving playtest results](docs/replay.md#saving-playtest-results) works with both the GPU studio and software preview.
 
+**Pass a game from one round to the next.** Open a Startrail return, play another move if you like and select **Use as source**. The current players keep their games. End that room and share again to let chat continue from the new position. [Reusing a moment](docs/setup.md#start-the-next-playtest-from-a-return) also works with compatible saved snapshots after a studio restart.
+
 ## Try the whole loop
 
 On Linux with Python 3.12 or 3.13, uv, a compiler, OpenGL and Mesa, use the software path first. [Ubuntu packages and installation](docs/setup.md#1-build-the-games).
@@ -98,6 +100,7 @@ make browser                              # Both games, software path
 .venv/bin/python -m tools.operations_test --hardware
 .venv/bin/python -m tools.results_test --hardware --kit
 .venv/bin/python -m tools.backup_test --hardware
+.venv/bin/python -m tools.relay_test --hardware
 .venv/bin/python -m tools.lobby_test --hardware
 .venv/bin/python -m tools.load_test --hardware
 .venv/bin/python -m tools.soak --hardware --rounds 12

@@ -102,3 +102,9 @@ The studio had 23 file descriptors at every post-round sample and its resident m
 ## Restoring a saved Startrail game
 
 The [GB10 recovery drill](backup.json) copied and verified 3,038,915,232 bytes in 4.47 seconds on local storage. With the original directory unavailable, the operator checked the backup, ran a dry run and restored it into empty storage in 6.22 seconds for the restore command alone. A second restore skipped every file. The original shared screen, the submitted game and its next move all matched after importing the pair. An exported regression from the restored results passed in a fresh guest. [Repeat the drill](../backup.md#rehearse-on-a-disposable-studio) on the same worker type.
+
+## Starting a second round from a takeover
+
+The [three-round GB10 rehearsal](rounds/rounds.json) started a room on a random board. A player moved, the creator took over and moved again, then made that position the source. The current room kept the old start. The next two guests both matched the takeover screen. Undo restored the initial source without changing the second room. Its [downloaded replay](rounds/relay.json) includes the first three moves as setup and reproduced the next move after a fresh boot.
+
+After a shutdown the studio opened each archived position as the source and prepared a third room from the player's return. Both guests matched the original return. Repeat with `.venv/bin/python -m tools.relay_test --hardware` on a compatible worker.

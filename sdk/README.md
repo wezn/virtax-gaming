@@ -70,6 +70,7 @@ The optional `"replay": "variant-v1"` field tells the studio that the unsigned 3
 ## Capture, return and replay
 
 - During setup the source can use up to 12 moves. Share at any active turn.
+- **Use as source** can make an active takeover through move 12 the starting position for another room. The whole route up to that point becomes the next replay's setup. See [starting another playtest from a return](../docs/setup.md#start-the-next-playtest-from-a-return).
 - Players have up to 16 moves on one route, 32 total across retries. Retry restores the shared point. Returning a run ends the player's turn. The creator can continue an active return for up to 12 more moves.
 - A replay checks the turn of each input and compares the final score, phase, fingerprint and monitor image. If a game reads time, fresh randomness or external state after capture, replay can diverge. The returned checkpoint remains available for takeover.
 - **Download inputs** writes a `moment.inputs/v1` trace containing the build hash, starting observation, ordered buttons with turns, returned observation and display hashes. It contains no VM memory. A trace alone cannot recreate an arbitrary random board.

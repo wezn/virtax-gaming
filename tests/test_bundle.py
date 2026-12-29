@@ -6,23 +6,9 @@ import pytest
 from serve import cases
 from serve.bundle import Bundle
 from serve.game import ROOT
-from serve.preview import Preview
-from serve.room import Refused, Studio
+from serve.room import Refused
 
 GAME = ROOT / ".build/startrail"
-
-
-@pytest.fixture
-async def kit():
-    pack = Bundle.read(GAME)
-    async with Preview(fast=True, bundle=pack) as e:
-        s = Studio(e)
-        await s.boot()
-        yield s
-        await s.end()
-        await s.source.close()
-        await e.discard(s.begin)
-        assert not e.machines and not e.points
 
 
 async def test_sample_is_winnable(kit):

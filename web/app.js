@@ -15,6 +15,7 @@ import { libraryList, libraryRows, savedDetail, forgetConfirm } from './library.
 import { healthPanel } from './operations.js'
 import { liveResults, resultsController } from './results.js'
 import { tab } from './tab.js'
+import { sourceChoice } from './sources.js'
 import { lobbyControls, confirmLobby, watchLobby } from './lobby.js'
 
 const $ = (selector) => document.querySelector(selector)
@@ -40,6 +41,7 @@ let ticket,
   retry = 0
 let power = 55
 let compare = 'run'
+let switchingSource
 let finished = false
 let reconnectTimer
 let clockOffset = Date.now() - performance.now()
@@ -257,6 +259,12 @@ function render(s) {
   let html
   if (s.stage === 'error') html = blank('Startup failed', s.error)
   else if (s.busy === 'open-save') html = loading('reopen')
+  else if (s.busy === 'use-save')
+    html = blank(
+      'Preparing the new source',
+      'Checking the saved files and restoring the selected game.',
+      true,
+    )
   else if (s.busy === 'close-save')
     html = blank('Closing the review', 'Returning to your original game.', true)
   else if (s.stage !== 'ready') html = loading(s.stage, s.hardware, s.game?.title || 'Neon Quay')
@@ -474,7 +482,7 @@ async function api(path, token, data) {
   // joins and status reads must return control to the user much sooner.
   const timeout = !command
     ? 12000
-    : ['keep', 'open-save', 'verify-save', 'close-save'].includes(data.op)
+    : ['keep', 'open-save', 'verify-save', 'close-save', 'use-save'].includes(data.op)
       ? 1500000
       : ['test', 'control', 'end', 'share'].includes(data.op)
         ? 240000
@@ -725,6 +733,26 @@ async function act(op, button) {
   if (retry) return
   if (!state || finished) return
   if (op === 'lobby' || op.startsWith('lobby-')) return manageLobby(op)
+  if (studio && (op === 'source-choice' || op === 'source-confirm')) {
+    if (pending || state.busy) return
+    if (op === 'source-choice') {
+      const choice = sourceChoice(state, button, library)
+      switchingSource = choice.data
+      return modal(choice.html)
+    }
+    const data = switchingSource
+    switchingSource = null
+    if (!data) return
+    popup.close()
+    pending = data.op
+    try {
+      await api('/api/action', ticket, data)
+      if (!finished) toast(data.op === 'undo-source' ? 'Previous source restored.' : 'New source ready.')
+    } finally {
+      pending = null
+    }
+    return
+  }
   if (op === 'health' && studio) return modal(healthPanel(await api('/api/ops', ticket)))
   if (studio && (op.startsWith('result-') || ['results', 'save-results', 'forget-results'].includes(op)))
     return results.act(op, button)

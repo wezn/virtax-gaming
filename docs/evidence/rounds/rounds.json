@@ -1,0 +1,12 @@
+{
+  "timestamp": "2026-12-29T04:23:00.250935+00:00",
+  "hardware": true,
+  "start": "402d6d4ed235bec5e48115891080f8596312f160d65e160f7f8b1c63449ecd35",
+  "return": "95a334185cae547c2b1a817e121ffffa5b9ca7f0c950d135b0937e3899ef2be6",
+  "takeover": "71fde5cabc3f4fdebaaafc8510f12b934de151f9a65a4bbc76ee65d829f58120",
+  "setup_moves": 3,
+  "round_two_start": "71fde5cabc3f4fdebaaafc8510f12b934de151f9a65a4bbc76ee65d829f58120",
+  "undo_independent": true,
+  "restored_round_start": "95a334185cae547c2b1a817e121ffffa5b9ca7f0c950d135b0937e3899ef2be6",
+  "replay_verified": true
+}

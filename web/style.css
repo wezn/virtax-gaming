@@ -2349,23 +2349,48 @@ input#invite {
   border-top: 1px solid var(--line2);
   padding-top: 8px;
 }
-dialog:has(.resultDetail, .resultList) {
+dialog:has(.resultDetail, .resultList, .savedDetail) {
   width: min(560px, 94vw);
 }
-#modal:has(.resultDetail, .resultList) {
+#modal:has(.resultDetail, .resultList, .savedDetail) {
   display: flex;
   flex-direction: column;
   max-height: 90dvh;
 }
-#modal:has(.resultDetail, .resultList) > .panelHead {
+#modal:has(.resultDetail, .resultList, .savedDetail) > .panelHead {
   flex-shrink: 0;
 }
-.dialogBody:has(.resultDetail, .resultList) {
+.dialogBody:has(.resultDetail, .resultList, .savedDetail) {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-#modal:has(.resultDetail) > .modalActions {
+#modal:has(.resultDetail, .savedDetail) > .modalActions {
   flex-shrink: 0;
   border-top: 1px solid var(--line);
   padding-block: 14px;
+}
+.sourceChoice,
+.sourceUndo {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 12px 0;
+  color: var(--muted);
+}
+.sourceChoice {
+  border-top: 1px solid var(--line);
+}
+.sourceUndo {
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+.sourceUndo .btn {
+  color: var(--accent);
+}
+.savedSources {
+  border-block: 1px solid var(--line);
+  margin: 14px 0;
+  padding: 12px 0 16px;
+}
+.savedSources .line {
+  margin-top: 10px;
 }

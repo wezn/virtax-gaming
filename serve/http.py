@@ -11,7 +11,7 @@ import time
 from aiohttp import WSMsgType, web
 from prometheus_client import CONTENT_TYPE_LATEST
 
-from . import cases, library, lobby, replay, results, viewer
+from . import cases, library, lobby, replay, results, sources, viewer
 from .admission import Window
 from .delivery import request_key
 from .game import ROOT
@@ -336,7 +336,9 @@ class Gateway:
         token = bearer(req)
         if self.auth(token) is not None or not self.studio.engine.hardware or self.studio.archived:
             raise Refused("A GPU studio is required to manage saved runs.", 403)
-        data = await asyncio.to_thread(library.catalogue)
+        pack = self.studio.bundle
+        build = self.studio.source.build if self.studio.source else None
+        data = await asyncio.to_thread(library.catalogue, lambda saved: sources.choices(saved, pack, build))
         self.auth(token)  # The operator may have replaced the creator key during the read.
         if self.studio.room:
             saved = {r["id"]: r["bytes"] for r in data["runs"]}

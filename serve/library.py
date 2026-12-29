@@ -282,15 +282,19 @@ def open_saved(key, *, shared=True):
         yield Archive.read(key)
 
 
-def catalogue():
+def catalogue(options=None):
     stats = usage()
     runs = []
     damaged = []
     for path in LIBRARY.iterdir():
         if re.fullmatch(KEY, path.name):
             try:
-                runs.append(Archive.read(path.name).summary())
-            except (ValueError, OSError):
+                saved = Archive.read(path.name)
+                run = saved.summary()
+                if options:
+                    run["sources"] = options(saved)
+                runs.append(run)
+            except (ValueError, OSError, TypeError, KeyError):
                 damaged.append(path.name)
     runs.sort(key=lambda item: item["saved"], reverse=True)
     return {"storage": stats, "runs": runs, "unreadable": sorted(damaged)}

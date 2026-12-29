@@ -287,6 +287,7 @@ export function creator(s, prompt, power, compare) {
     `<div class="workspace">
    <div class="primaryCol">
     ${monitor(0, 'Source', g, { buttons: controls })}
+    ${s.previous ? `<div class="sourceUndo line"><span>${b === 'undo-source' ? 'Restoring previous game…' : 'Previous source · Tick ' + s.previous.tick}</span>${cmd('source-choice', 'Undo switch', 'reset', 'plain', b, 'data-which="undo"')}</div>` : ''}
     <div class="tools">
      ${s.game ? '' : cmd('pulse', 'Stir tide', 'water', 'sub', b || g.broken || g.pulses >= 6 || g.outcome !== 'ready')}
      ${cmd('reset', 'Restart', 'reset', 'plain', b)}
@@ -377,6 +378,7 @@ function reviewMoves(s, compare) {
     }
     ${side}
     ${dataStrip(g, s.hardware)}
+    ${!replay && s.use_view ? `<div class="sourceChoice line"><span>Start the next playtest here</span>${cmd('source-choice', b === 'use-view' ? 'Switching…' : 'Use as source', 'play', 'sub', b, 'data-which="view"')}</div>` : ''}
    </div>
    <aside>
     <section class="panel details">

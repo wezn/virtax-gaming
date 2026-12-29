@@ -91,3 +91,14 @@ def test_backup_drill_verified_three_distinct_screens_and_a_fresh_boot():
     assert len(set(report["matched_frames"].values())) == 3
     assert all(len(bytes.fromhex(value)) == 32 for value in report["matched_frames"].values())
     assert 0 < report["backup_ms"] + report["restore_ms"] < report["total_ms"]
+
+
+def test_successive_rooms_keep_source_and_return_separate():
+    session = read("rounds/rounds.json")
+    case = read("rounds/relay.json")
+    assert session["hardware"] and session["undo_independent"] and session["replay_verified"]
+    assert len({session[k] for k in ("start", "return", "takeover")}) == 3
+    assert session["round_two_start"] == session["takeover"] == case["pixels"]["start"]
+    assert session["restored_round_start"] == session["return"]
+    assert case["setup"] == [3, 2, 3] and session["setup_moves"] == 3
+    assert case["steps"] == [{"at": 3, "button": 4}]
