@@ -750,6 +750,10 @@ h2 .ico {
   justify-content: space-between;
   flex-wrap: wrap;
 }
+.resumeNotice {
+  color: var(--accent);
+  margin-bottom: 10px;
+}
 .accessLine + .accessLine,
 .roomFoot .line + .line {
   margin-top: 8px;

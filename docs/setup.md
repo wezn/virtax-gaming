@@ -154,6 +154,24 @@ Open a returned game and choose **Keep run** to retain a private copy. The **Sav
 
 After ending the current room, use **Open review**. The review has its own private worker session. The stream continues to show your original source. Close the review to return to the same source. The terminal equivalents are `./ptm saved`, `./ptm verify ID` and `./ptm review ID`. The library refuses to remove or relabel a pair while it is being reviewed. **Delete** or `./ptm forget ID` permanently deletes that saved pair. A quota failure leaves live returns available. No automatic eviction occurs.
 
+## Protect a room during an interruption
+
+Use `./ptm run --recover` to opt in on a GPU worker. It records the shared start, the source reset point, submitted games and their notes on this host. A return is acknowledged only after its recovery record is committed. This uses the worker’s existing checkpoints. It does not duplicate each checkpoint in the saved-run library. Player tickets, invites, unsent drafts, player actions after the last submission and the creator's later moves are outside the recovery record.
+
+```sh
+./ptm run --recover --game .build/startrail --port 7850
+# From a second terminal, after sharing a room
+./ptm suspend --port 7850
+./ptm recoveries
+./ptm run --recover --game .build/startrail --port 7850
+```
+
+On an unexpected process exit, run `./ptm clean` and then the same launch command. Recovery requires the original worker, state directory, port and exact game build. The room opens again from its shared point with a new timer, fresh seats and **joins paused**. Use `./ptm link` and `./ptm wall` for new private URLs. Check the returns, resume joins and issue new passes or choose **Open to chat**. Old credentials cannot resume.
+
+In this mode, Ctrl-C, SIGTERM and `./ptm suspend` release running guests and retain the recoverable room. **End room**, room expiry during operation or `./ptm stop` removes that record and its checkpoints. To permanently discard a stopped session without reopening it, use `./ptm discard-session SESSION_ID` with an ID from `./ptm recoveries`. Explicit saved pairs remain independent. A suspended session occupies worker disk until resumed or discarded. Recovery cannot replace backups or reconstruct a lost worker volume.
+
+Run `.venv/bin/python -m tools.restart_test` on a prepared worker for a disposable crash and recovery drill. It uses a separate state directory and stops only the studio it created.
+
 ## Operations and recovery
 
 - `./ptm status` shows session details without the owner, invitation or OBS credentials. Player notes are visible to the creator.

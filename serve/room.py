@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import segno
 
-from . import bundle, cases, library
+from . import bundle, cases, library, recovery
 from .admission import MAX_QUEUE as MAX_QUEUE
 from .admission import Admission, Limits, Refused, Window, new_key, secret_equal, until
 from .delivery import Receipts
@@ -137,6 +137,8 @@ class Room:
         self.runs = 0
         self.elapsed_ms = 0
         self.pending = 0
+        self.return_lock = asyncio.Lock()
+        self.recovered = False
         self.card = ""
         self.card_until = 0
         self._hide: asyncio.TimerHandle | None = None
@@ -188,6 +190,8 @@ class Room:
             replica.changed = self.notify
             self.seats.append(Seat(n, replica))
             self.notify()
+        if self.studio.journal and not self.recovered:
+            await self.studio.journal.write(self, ())
         self.elapsed_ms = milliseconds(t)
         self.until = time.monotonic() + self.studio.lifetime
         self.preparing = False
@@ -365,11 +369,33 @@ class Room:
             report = Report(secrets.token_hex(5), p.name, note, handoff, int(time.time() * 1000))
             if self.engine.bundle:
                 report.route = tuple(value for _, value in handoff.commands[len(self.point.commands) :])
-            self.reports[report.id] = report
-            p.reported = report.id
-            p.until = min(p.until, time.monotonic() + GRACE)
+            async with self.return_lock:
+                if self.studio.journal and not self.closed:
+                    try:
+                        await self.studio.journal.write(self, [*self.reports.values(), report])
+                    except Exception:
+                        await self.engine.discard(handoff)
+                        raise
+                self.reports[report.id] = report
+                p.reported = report.id
+                p.until = min(p.until, time.monotonic() + GRACE)
         finally:
             self.pending -= 1
+
+    async def dismiss(self, report):
+        # Remove the reference before discarding the checkpoint. Recovery
+        # can safely ignore an extra point, never a missing one.
+        async with self.return_lock:
+            journal = self.studio.journal
+            if journal:
+                await journal.write(self, [r for r in self.reports.values() if r is not report])
+            try:
+                await self.engine.discard(report.point)
+            except Exception:
+                if journal:
+                    await journal.write(self, self.reports.values())
+                raise
+            del self.reports[report.id]
 
     async def expire(self):
         before = len(self.access.passes)
@@ -426,6 +452,7 @@ class Room:
         ]
         return info | {
             "active": self.active,
+            "recovered": self.recovered,
             "card_until": until(self.card_until) if self.card else None,
             "invite": self.invite if self.active and not self.access.private else "",
             "access": self.access.view(),
@@ -442,6 +469,9 @@ class Room:
         self.closed = True
         self.hide_card()
         self.notify()
+        if self.studio.journal:
+            async with self.return_lock:
+                self.studio.journal.clear()
         for seat in self.seats:
             async with seat.lock:
                 await seat.game.close()
@@ -453,12 +483,14 @@ class Room:
 
 
 class Studio:
-    def __init__(self, engine, *, lifetime=2700, limits=None, audience=""):
+    def __init__(self, engine, *, lifetime=2700, limits=None, audience="", recovery_port=None):
         self.engine = engine
         self.bundle = engine.bundle
         self.lifetime = lifetime
         self.limits = limits or Limits()
         self.audience = audience
+        self.journal = recovery.Journal(engine.recovery_file, recovery_port) if recovery_port else None
+        self.discard_on_exit = False
         self.secret = new_key()
         self.receipts = Receipts()
         self.wall_key = new_key()
@@ -481,12 +513,14 @@ class Studio:
         for event in self.events:
             event.set()
 
-    async def boot(self, saved=None):
+    async def boot(self, saved=None, resume=None):
         self.stage = "boot"
         self.error = ""
         self.notify()
         try:
-            if saved:
+            if resume:
+                await self.resume_room(resume)
+            elif saved:
                 await self.reopen(saved)
             else:
                 self.source = await self.engine.start()
@@ -502,6 +536,40 @@ class Studio:
             raise
         finally:
             self.notify()
+
+    def finish(self):
+        if self.journal and self.discard_on_exit:
+            self.journal.clear()
+
+    async def resume_room(self, snapshot):
+        if not self.journal or self.journal.path != snapshot.path:
+            raise RuntimeError("Recovery file does not belong to this studio")
+        self.stage = "recovering"
+        self.notify()
+        meta = snapshot.meta
+
+        def point(item):
+            return library.point_from(item, item["name"])
+
+        self.begin = point(meta["begin"])
+        shared = point(meta["point"])
+        self.source = await self.engine.restore(shared)
+        self.source.changed = self.notify
+        room = self.room = Room(self, shared, meta["prompt"], private=True)
+        room.access.paused = True
+        room.recovered = True
+        room.count, room.runs = meta["joined"], meta["runs"]
+        for data in meta["reports"]:
+            returned = point(data["point"])
+            report = Report(data["id"], data["author"], data["note"], returned, data["when"])
+            if self.bundle:
+                report.route = tuple(v for _, v in returned.commands[len(shared.commands) :])
+            with contextlib.suppress(ValueError, OSError):
+                report.kept = library.Archive.read(report.id).meta["bytes"]
+            room.reports[report.id] = report
+        # A failure here keeps the original protected points for another attempt.
+        await room.prepare()
+        log.info("Recovered %d reports at tick %s. Joins paused.", len(room.reports), shared.state["tick"])
 
     async def reopen(self, saved):
         self.archived = True
@@ -703,6 +771,7 @@ class Studio:
                 inspection=None,
                 source=None,
                 archived=self.archived,
+                recoverable=self.journal is not None,
             )
             if self.source and self.source.state:
                 s = self.source
@@ -918,8 +987,7 @@ class Studio:
                     raise Refused("Close the current review before removing a run.")
                 # Keep the live entry if the worker cannot discard its point.
                 # Explicitly archived pairs have a separate, independent lifetime.
-                await self.engine.discard(report.point)
-                del self.room.reports[report.id]
+                await self.room.dismiss(report)
             elif op == "keep" and self.engine.hardware:
                 r = self.find(body.get("id"))
                 if r.id != self.focus:

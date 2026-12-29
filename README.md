@@ -45,6 +45,8 @@ export VIRTAX_SRC="$(realpath ../virtax-gpu)"
 
 The app starts on loopback. Use `./ptm wall` for an OBS Browser Source and `./ptm share` for the viewer invitation. To invite remote viewers, put the separate viewer port behind your own [HTTPS origin](docs/setup.md#4-invite-remote-viewers). Keep the studio and OBS URLs private. A chat link works without a Twitch account integration.
 
+For a stream, `./ptm run --recover` protects the shared moment and submitted games against an interrupted studio. [Recovery instructions](docs/setup.md#protect-a-room-during-an-interruption) explain what stays on the worker and how to resume with new links. **Link options → Show QR in OBS** offers the HTTPS player link on screen for up to two minutes.
+
 **Use trusted, offline games only.** The guest can submit native GPU work to the host. Leave OBS, your editor, accounts and chat outside the guest. The default installation opens no public port. The viewer accepts fixed game controls and a note. It cannot upload a program or select a worker command.
 
 ## What makes the handback useful

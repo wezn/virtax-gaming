@@ -76,6 +76,7 @@ class Gateway:
                     web.get("/api/case/{id}", self.case),
                     web.get("/api/library", self.catalogue),
                     web.post("/api/stop", self.halt),
+                    web.post("/api/suspend", self.halt),
                 ]
             )
         for path in WEB.rglob("*"):
@@ -202,6 +203,11 @@ class Gateway:
     async def halt(self, req):
         if self.auth(bearer(req)) is not None or self.stop is None:
             raise Refused("Creator access required.", 403)
+        if req.path == "/api/suspend":
+            if not self.studio.journal or not self.studio.room or not self.studio.room.active:
+                raise Refused("Suspending requires an active room started with --recover.")
+        else:
+            self.studio.discard_on_exit = True
         asyncio.get_running_loop().call_later(0.1, self.stop.set)
         return web.json_response({"ok": True})
 

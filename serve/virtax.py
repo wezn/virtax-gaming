@@ -22,9 +22,10 @@ import aiohttp
 
 from tools.stage import verify_stage
 
+from . import recovery
 from .game import ASSETS, BUILD, PPM_SIZE, Game, Point, milliseconds
 from .library import StorageFull
-from .storage import LOCAL, directory, sync_dir
+from .storage import LOCAL, directory, regular, sync_dir
 
 HOME = Path(os.environ.get("VIRTAX_HOME", Path.home() / "infrastructure/virtax-gpu")).resolve()
 IMAGE = os.environ.get("VIRTAX_IMAGE", "docker.io/library/ubuntu:24.04")
@@ -65,9 +66,10 @@ class Virtax:
     hardware = True
     label = "Virtax GPU"
 
-    def __init__(self, home=HOME, *, bundle=None, restore_only=False):
+    def __init__(self, home=HOME, *, bundle=None, restore_only=False, resume=None):
         self.bundle = bundle
         self.restore_only = restore_only
+        self.resume = resume
         self.home = home
         self.prefix = "ptm-" + secrets.token_hex(5)
         self.lock = None
@@ -99,6 +101,8 @@ class Virtax:
             raise
 
     async def __aenter__(self):
+        if self.resume:
+            return await self.reconnect(self.resume)
         await self.connect()
         try:
             if not self.restore_only:
@@ -392,11 +396,15 @@ class Virtax:
         self.machines.remove(vm)
         self.save()
 
+    async def release_resources(self):
+        if self.recovery_file.exists():
+            await self.standby(recovery.Snapshot.read(self.recovery_file))
+            log.info("Retained protected session %s", self.prefix)
+            return
+        await self.cleanup()
+
     async def cleanup(self):
-        inv = await self.api()
-        net = next((n for n in inv["networks"] if n["name"] == self.prefix), None)
-        if net and self.net_serial and self.net_serial != net["serial"]:
-            raise RuntimeError("Network has changed ownership")
+        net = await self.validate_ownership()
         for name in list(self.machines):
             await self.remove(name)
         for name in list(self.points):
@@ -409,45 +417,141 @@ class Virtax:
     async def __aexit__(self, *ignored):
         try:
             if self.lock:
-                await self.cleanup()
+                await self.release_resources()
         finally:
             if self.lock:
                 self.lock.close()
             await self.client.close()
 
+    @property
+    def recovery_file(self):
+        return (OWNERS / self.prefix).with_suffix(".room")
+
+    def claim(self, prefix):
+        """Load an exact, unlocked lease. No mutations before identity checks."""
+        if not re.fullmatch(recovery.LEASE, prefix):
+            raise ValueError("Invalid studio session ID")
+        directory(OWNERS)
+        lease = OWNERS / prefix
+        if not regular(lease):
+            raise ValueError("Unexpected worker lease")
+        lock = lease.open("r+")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if not os.path.samestat(lease.stat(), os.fstat(lock.fileno())):
+                raise RuntimeError("Worker lease changed")
+            manifest = lease.with_suffix(".json")
+            if not manifest.is_file():
+                if not os.fstat(lock.fileno()).st_size:
+                    return False
+                spec = json.load(lock)
+            elif regular(manifest):
+                spec = json.loads(manifest.read_text())
+            else:
+                raise RuntimeError("Unexpected lease manifest")
+            if spec["home"] != str(self.home):
+                return False
+            self.prefix = prefix
+            self.machines = set(spec["machines"])
+            self.points = set(spec["points"])
+            self.net_serial = spec["serial"]
+            for kind, items in (("[sv]", self.machines), ("p", self.points)):
+                if any(not re.fullmatch(prefix + "-" + kind + "[0-9a-f]{6}", item) for item in items):
+                    raise RuntimeError("Unexpected resource in lease")
+            self.lock = lock
+            return True
+        finally:
+            if self.lock is not lock:
+                lock.close()
+
+    async def validate_ownership(self, snapshot=None):
+        inv = await self.api()
+        net = next((n for n in inv["networks"] if n["name"] == self.prefix), None)
+        if net and self.net_serial and self.net_serial != net["serial"]:
+            raise RuntimeError("Network has changed ownership")
+        for machine in inv["machines"]:
+            if machine["name"] in self.machines and (
+                machine["network"] != self.prefix or machine["disk"] != machine["name"]
+            ):
+                raise RuntimeError("Unexpected machine ownership")
+        for disk in inv["disks"]:
+            if disk["name"] in self.machines and disk.get("machine") not in ("", None, disk["name"]):
+                raise RuntimeError("Unexpected disk ownership")
+        for point in inv["points"]:
+            if point["name"] in self.points and (
+                point["network"] != self.prefix or point["network_serial"] != self.net_serial
+            ):
+                raise RuntimeError("Unexpected point ownership")
+        if snapshot:
+            if (
+                not net
+                or not self.net_serial
+                or net["internet"]
+                or not net["display"]
+                or snapshot.meta["home"] != str(self.home)
+                or not snapshot.points <= self.points
+                or not snapshot.points <= {item["name"] for item in inv["points"]}
+            ):
+                raise RuntimeError("Cannot find the original worker network or all protected points.")
+        return net
+
+    async def standby(self, snapshot):
+        """Release guest resources. Keep only the points covered by the durable journal."""
+        await self.validate_ownership(snapshot)
+        for name in list(self.machines):
+            await self.remove(name)
+        for name in self.points - snapshot.points:
+            await self.discard(name)
+
+    async def reconnect(self, snapshot):
+        await snapshot.check_game(self.bundle)
+        if not self.claim(snapshot.prefix):
+            raise RuntimeError("Wrong worker for this recovery")
+        try:
+            current = recovery.Snapshot.read(self.recovery_file)
+            if current.meta != snapshot.meta:
+                raise RuntimeError("Recovery changed. Start the studio again.")
+            await self.connect()
+            if not self.restore_only:
+                self.stage = await asyncio.to_thread(verify_stage)
+            await self.standby(snapshot)
+            return self
+        except BaseException:
+            if self.client:
+                await self.client.close()
+            self.lock.close()
+            raise
+
     @classmethod
-    async def reap(cls, home=HOME):
+    async def reap(cls, home=HOME, *, discard=None):
         """Recover exact resources from a crashed process. Skip active leases."""
-        for lease in sorted(OWNERS.glob("ptm-*")):
-            if not re.fullmatch("ptm-[0-9a-f]{10}", lease.name):
+        if discard is not None and not re.fullmatch(recovery.LEASE, discard):
+            raise ValueError("Expected a session ID from ./ptm recoveries")
+        if not OWNERS.is_dir() and discard is None:
+            return
+        directory(OWNERS)
+        leases = [OWNERS / discard] if discard else sorted(OWNERS.glob("ptm-*"))
+        for lease in leases:
+            if not re.fullmatch(recovery.LEASE, lease.name):
                 continue
-            with lease.open("r+") as lock:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    continue
-                manifest = lease.with_suffix(".json")
-                if not manifest.is_file():
-                    # A new process takes the lock before reserving anything.
-                    # Older releases stored the manifest in the lock itself.
-                    if not os.fstat(lock.fileno()).st_size:
-                        continue
-                    spec = json.load(lock)
-                else:
-                    spec = json.loads(manifest.read_text())
-                if spec["home"] != str(home):
-                    continue
-                v = cls(home)
-                v.lock = lock
-                v.prefix = lease.name
-                v.machines = set(spec["machines"])
-                v.points = set(spec["points"])
-                v.net_serial = spec["serial"]
-                for kind, items in (("[sv]", v.machines), ("p", v.points)):
-                    if any(
-                        not re.fullmatch(lease.name + "-" + kind + "[0-9a-f]{6}", item) for item in items
-                    ):
-                        raise RuntimeError("Unexpected resource in lease")
+            v = cls(home)
+            try:
+                claimed = v.claim(lease.name)
+            except (BlockingIOError, FileNotFoundError) as exc:
+                if discard:
+                    raise RuntimeError("No stopped recovery with that ID") from exc
+                continue
+            if not claimed:
+                if discard:
+                    raise RuntimeError("Cannot find a recovery for this worker")
+                continue
+            with v.lock:
                 await v.connect()
-                await v.__aexit__(None, None, None)
-                log.info("Removed abandoned lease %s", v.prefix)
+                try:
+                    if discard:
+                        saved = recovery.Snapshot.read(v.recovery_file)
+                        await v.validate_ownership(saved)
+                        recovery.Journal(v.recovery_file, saved.meta["port"]).clear()
+                    await v.release_resources()
+                finally:
+                    await v.client.close()

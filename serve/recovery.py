@@ -1,0 +1,131 @@
+"""Recover immutable moments from a stopped GPU studio without persisting browser credentials."""
+
+import asyncio
+import json
+import re
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from .game import build_id
+from .library import KEY, describe, fingerprint
+from .storage import atomic_json, regular, sync_dir
+
+FORMAT = "moment.room/v1"
+LEASE = r"ptm-[0-9a-f]{10}"
+
+
+def record(point):
+    return describe(point) | {"name": point.name}
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    path: Path
+    meta: dict
+
+    @property
+    def prefix(self):
+        return self.path.stem
+
+    @property
+    def points(self):
+        names = [self.meta["begin"]["name"], self.meta["point"]["name"]]
+        names.extend(r["point"]["name"] for r in self.meta["reports"])
+        return set(names)
+
+    @classmethod
+    def read(cls, path):
+        if (
+            not re.fullmatch(LEASE + r"\.room", path.name)
+            or not regular(path)
+            or path.stat().st_size > 12 << 20
+            or path.stat().st_mode & 0o077
+        ):
+            raise ValueError("Invalid room recovery file")
+        state = json.loads(path.read_bytes())
+        if (
+            not isinstance(state, dict)
+            or state.get("format") != FORMAT
+            or state.get("metadata_sha256") != fingerprint(state)
+            or state.get("prefix") != path.stem
+        ):
+            raise ValueError(f"Cannot verify recovery record {path.name}")
+        item = cls(path, state)
+        try:
+            if (
+                type(state["port"]) is not int
+                or type(state["joined"]) is not int
+                or type(state["runs"]) is not int
+                or not isinstance(state["prompt"], str)
+                or not isinstance(state["home"], str)
+                or not isinstance(state["reports"], list)
+                or len(state["reports"]) > 6
+                or len(item.points) != 2 + len(state["reports"])
+                or any(not re.fullmatch(item.prefix + "-p[0-9a-f]{6}", name) for name in item.points)
+                or any(not re.fullmatch(KEY, r["id"]) for r in state["reports"])
+            ):
+                raise ValueError("Unexpected points or reports in recovery")
+            datetime.fromisoformat(state["saved"])
+        except (KeyError, TypeError, IndexError) as exc:
+            raise ValueError("Malformed room recovery file") from exc
+        return item
+
+    async def check_game(self, bundle):
+        actual = await asyncio.to_thread(build_id, bundle)
+        if actual != self.meta["point"]["build"] or actual != self.meta["begin"]["build"]:
+            raise ValueError(
+                "Saved room belongs to a different game build. Use the original --game directory."
+            )
+
+
+def available(owners):
+    if owners.is_symlink():
+        raise ValueError("Unexpected worker state directory")
+    for path in sorted(owners.glob("ptm-*.room")):
+        yield Snapshot.read(path)
+
+
+def for_port(owners, port):
+    matches = [x for x in available(owners) if x.meta["port"] == port]
+    if len(matches) > 1:
+        raise RuntimeError("More than one saved room for this studio port. Check ./ptm recoveries.")
+    return matches[0] if matches else None
+
+
+def listing(owners):
+    for item in available(owners):
+        m = item.meta
+        print(f"{item.prefix}  port {m['port']}  {m['saved'][:16]} UTC  {len(m['reports'])} reports")
+
+
+class Journal:
+    def __init__(self, path, port):
+        self.path = path
+        self.port = port
+
+    async def write(self, room, reports):
+        """Called under the room's handback lock, before acknowledging a return."""
+        state = {
+            "format": FORMAT,
+            "port": self.port,
+            "saved": datetime.now(UTC).isoformat(),
+            "prefix": room.engine.prefix,
+            "home": str(room.engine.home),
+            "prompt": room.prompt,
+            "joined": room.count,
+            "runs": room.runs,
+            "begin": record(room.studio.begin),
+            "point": record(room.point),
+            "reports": [
+                {"id": r.id, "author": r.author, "when": r.when, "note": r.note, "point": record(r.point)}
+                for r in reports
+            ],
+        }
+        state["metadata_sha256"] = fingerprint(state)
+        await asyncio.to_thread(atomic_json, self.path, state)
+
+    def clear(self):
+        if self.path.exists():
+            self.path.unlink()
+            sync_dir(self.path.parent)

@@ -21,7 +21,7 @@ from aiohttp import web
 
 from tools.stage import verify_stage
 
-from . import cases, library
+from . import cases, library, recovery
 from .admission import Limits
 from .bundle import Bundle
 from .game import ASSETS, BUILD, ROOT
@@ -29,7 +29,7 @@ from .http import Gateway
 from .preview import Preview
 from .room import Studio
 from .storage import LOCAL, directory, regular
-from .virtax import HOME, Virtax
+from .virtax import HOME, OWNERS, Virtax
 
 CALLER = Path(os.environ.get("PTM_CALLER_DIR", os.getcwd()))
 
@@ -140,6 +140,21 @@ def reap_keys(local):
                 path.unlink()
 
 
+@contextlib.contextmanager
+def claim_port(number):
+    # Keep this lock until the engine has stopped. The listener closes earlier.
+    path = keyfile(number).with_suffix(".lock")
+    fd = os.open(path, os.O_CREAT | os.O_NOFOLLOW | os.O_RDWR, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("This studio is running or still closing.") from exc
+        yield
+    finally:
+        os.close(fd)
+
+
 async def service(args, saved=None):
     limits = Limits(args.seats, args.queue, args.turn_seconds, args.max_per_ip)
     if limits.per_ip and not args.viewer_url:
@@ -148,14 +163,29 @@ async def service(args, saved=None):
     if not bundle:
         check_build()
     preview = args.mode == "preview"
+    recover = args.mode == "run" and args.recover
+    snapshot = recovery.for_port(OWNERS, args.port) if args.mode == "run" else None
+    if snapshot and not recover:
+        raise RuntimeError("A protected room exists on this port. Use --recover or ./ptm recoveries.")
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
-    engine = Preview(bundle=bundle) if preview else Virtax(bundle=bundle, restore_only=bool(saved))
+    engine = (
+        Preview(bundle=bundle)
+        if preview
+        else Virtax(bundle=bundle, restore_only=bool(saved), resume=snapshot)
+    )
     key = keyfile(args.port)
     async with contextlib.AsyncExitStack() as final, engine, contextlib.AsyncExitStack() as stack:
         audience = args.viewer_url or (url(args.viewer_port) if args.viewer_port else "")
-        s = Studio(engine, lifetime=args.minutes * 60, limits=limits, audience=audience)
+        s = Studio(
+            engine,
+            lifetime=args.minutes * 60,
+            limits=limits,
+            audience=audience,
+            recovery_port=args.port if recover else None,
+        )
+        stack.callback(s.finish)
         stack.push_async_callback(s.close_saved)
         if args.viewer_port:
             gate = Gateway(s, origins=origins(args.viewer_port) | {audience}, viewer_only=True)
@@ -171,8 +201,11 @@ async def service(args, saved=None):
             print(f"Get the private creator URL with ./ptm link --port {args.port}", flush=True)
             if sys.stdout.isatty():
                 print(f"{url(args.port)}/studio#{s.secret}", flush=True)
-            await s.boot(saved)
-            print("Ready. Press Ctrl-C to close the studio and remove its resources.", flush=True)
+            await s.boot(saved, snapshot)
+            if recover:
+                print("Ready. Ctrl-C retains an open room. Use ./ptm stop to remove it.", flush=True)
+            else:
+                print("Ready. Press Ctrl-C to close the studio and remove its resources.", flush=True)
             sweeper = asyncio.create_task(s.maintain())
             try:
                 await stop.wait()
@@ -196,8 +229,8 @@ async def remote(args):
     async with aiohttp.ClientSession(
         headers={"Authorization": "Bearer " + ticket}, raise_for_status=True
     ) as client:
-        if args.mode == "stop":
-            async with client.post(base + "/api/stop", allow_redirects=False):
+        if args.mode in ("stop", "suspend"):
+            async with client.post(base + "/api/" + args.mode, allow_redirects=False):
                 pass
             async with asyncio.timeout(200):
                 while key.is_file() and key.read_text() == ticket:  # noqa: ASYNC110
@@ -244,6 +277,10 @@ async def run(args):
     directory(LOCAL)
     if args.mode == "doctor":
         await doctor()
+    elif args.mode == "recoveries":
+        recovery.listing(OWNERS)
+    elif args.mode == "discard-session":
+        await Virtax.reap(discard=args.id)
     elif args.mode == "clean":
         reap_keys(LOCAL)
         await Virtax.reap()
@@ -266,11 +303,12 @@ async def run(args):
             raise ValueError("The viewer port must be different from the studio port")
         if not 1 <= args.minutes <= 180:
             raise ValueError("Use a playtest duration of 1 to 180 minutes")
-        if args.mode == "review":
-            with library.open_saved(args.id) as saved:
-                await service(args, saved)
-        else:
-            await service(args)
+        with claim_port(args.port):
+            if args.mode == "review":
+                with library.open_saved(args.id) as saved:
+                    await service(args, saved)
+            else:
+                await service(args)
     elif args.mode == "check":
         check_build()
         case = cases.read(args.file)
@@ -311,6 +349,9 @@ def main():
         ("rotate", "Revoke all unclaimed links. Existing viewers keep their places"),
         ("status", "Show session state"),
         ("stop", "Request shutdown"),
+        ("suspend", "Close a protected studio and keep its shared point and submitted runs"),
+        ("recoveries", "List protected studio sessions"),
+        ("discard-session", "Permanently discard a stopped recovery by session ID"),
         ("doctor", "Check the worker installation"),
         ("clean", "Remove orphaned resources from crashed sessions"),
         ("check", "Run an exported JSON regression"),
@@ -329,11 +370,18 @@ def main():
             "resume",
             "rotate",
             "stop",
+            "suspend",
             "status",
         ):
             sub.add_argument("--port", type=port, default=7850)
-        if name in ("review", "forget", "verify"):
+        if name in ("review", "forget", "verify", "discard-session"):
             sub.add_argument("id")
+        if name == "run":
+            sub.add_argument(
+                "--recover",
+                action="store_true",
+                help="Protect and resume the room on this worker and studio port",
+            )
         if name == "review":
             sub.set_defaults(
                 minutes=45,

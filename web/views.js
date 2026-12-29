@@ -35,6 +35,12 @@ export function blank(title, detail, busy = false, button = '') {
 }
 
 export function loading(stage, hardware, name) {
+  if (stage === 'recovering')
+    return blank(
+      'Recovering the playtest',
+      'Checking the shared game and preparing fresh player copies. Joins will stay paused.',
+      true,
+    )
   if (stage === 'reopen')
     return blank(
       'Reopening saved game',
@@ -212,6 +218,7 @@ function roomPanel(s, prompt) {
   </div>
   <div class="seats">${Array.from({ length: s.capacity }, (_, n) => seatRow(n + 1, r?.seats[n], live, s.busy)).join('')}</div>
   <div class="roomFoot">
+  ${r?.recovered && r.access.paused ? '<p class="resumeNotice" role="status">Recovered from the shared start. Existing links have expired. Choose Room controls to reopen.</p>' : ''}
   ${
     live
       ? `<div class="line"><span>${r.queued} queued</span><em></em><span>${r.runs} ${r.runs === 1 ? 'run' : 'runs'}</span>
@@ -280,7 +287,9 @@ export function creator(s, prompt, power, compare) {
       live
         ? `<div class="runFacts">
      <span>${i('check', 14)}${r.seats.length} starts verified</span>
-     <span>Capture ${r.start.capture_ms} ms</span><span>Seats ready ${sec(r.warm_ms)}</span></div>`
+     <span>Capture ${r.start.capture_ms} ms</span><span>Seats ready ${sec(r.warm_ms)}</span>
+     ${s.recoverable ? `<span>${i('layers', 14)} Crash recovery on</span>` : ''}
+     </div>`
         : ''
     }
    </div>
@@ -562,6 +571,7 @@ export function details(s) {
       ...(s.hardware ? [['VirGL state', (r.start.gpu_bytes / 1048576).toFixed(1) + ' MiB']] : []),
       ...r.seats.map((seat) => ['Seat ' + seat.number, seat.machine + ' · ' + seat.ready_ms + ' ms']),
     )
+  if (s.recoverable) rows.push(['Crash recovery', 'Shared start and returns'])
   if (s.inspection) rows.push(['Returned copy', s.inspection.name], ['Current tick', s.inspection.tick])
   return dialogHTML(
     'Session details',
