@@ -14,6 +14,7 @@ import { confirmAccess, roomControls } from './access.js'
 import { libraryList, libraryRows, savedDetail, forgetConfirm } from './library.js'
 import { healthPanel } from './operations.js'
 import { chooseGame, gameDetails } from './games.js'
+import { checkProgress } from './checks.js'
 import { liveResults, resultsController } from './results.js'
 import { tab } from './tab.js'
 import { sourceChoice } from './sources.js'
@@ -56,6 +57,7 @@ const results = resultsController({
   api: (path, data) => api(path, ticket, data),
   modal,
   dialog: popup,
+  render,
 })
 
 $('#shortcuts').innerHTML = i('key', 20)
@@ -266,6 +268,7 @@ function render(s) {
   }
   let html
   if (s.stage === 'error') html = blank('Startup failed', s.error)
+  else if (studio && s.busy === 'run-tests') html = checkProgress(s.check_run)
   else if (s.busy === 'switch-game')
     html = blank(
       'Starting the next game',
@@ -496,7 +499,9 @@ async function api(path, token, data) {
   // joins and status reads must return control to the user much sooner.
   const timeout = !command
     ? 12000
-    : ['keep', 'open-save', 'verify-save', 'close-save', 'use-save', 'switch-game'].includes(data.op)
+    : ['keep', 'open-save', 'verify-save', 'close-save', 'use-save', 'switch-game', 'run-tests'].includes(
+          data.op,
+        )
       ? 1500000
       : ['test', 'control', 'end', 'share'].includes(data.op)
         ? 240000
@@ -512,8 +517,8 @@ async function api(path, token, data) {
     const response = await fetch(path, { ...opts, signal: AbortSignal.timeout(timeout) })
     if (
       response.ok &&
-      path.endsWith('/download') &&
-      response.headers.get('Content-Type') === 'application/zip'
+      ((path.endsWith('/download') && response.headers.get('Content-Type') === 'application/zip') ||
+        (path.endsWith('/junit') && response.headers.get('Content-Type') === 'application/xml'))
     )
       return response.blob()
     const result = await response.json().catch(() => null)

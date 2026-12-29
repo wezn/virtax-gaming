@@ -234,6 +234,7 @@ def view(meta, *, detail=False):
         runnable=first["format"] != TRACE,
     )
     if detail:
+        result["supports_pixels"] = first["format"] == replay.FORMAT
         result["items"] = []
         for report in data["reports"]:
             case = report["fixture"]

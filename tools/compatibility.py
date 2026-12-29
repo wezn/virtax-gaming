@@ -140,6 +140,18 @@ def exercise(browser, engine, out, axe=None):
         action(admin, "end")
         expect(queued.locator(".blank")).to_contain_text("Session closed")
         audit(queued, "closed", small=True)
+        click(admin, "results")
+        click(admin, "result-open")
+        admin.wait_for_selector('[data-do="result-check"]:enabled')
+        audit(admin, "saved-details", small=True)
+        click(admin, "result-check")
+        audit(admin, "confirm-tests", small=True)
+        action(admin, "result-run")
+        expect(admin.locator("#dialog")).to_contain_text("1 of 1 passed")
+        audit(admin, "test-report", small=True)
+        click(admin, "result-back")
+        admin.wait_for_selector('[data-do="result-last"]')
+        audit(admin, "reopen-report", small=True)
         for p in (queued, active, admin, wall):
             p.close()
     report = {

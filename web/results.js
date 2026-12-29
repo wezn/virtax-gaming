@@ -1,4 +1,5 @@
 import { cmd, dialogHTML, escapeHTML as e, i } from './views.js'
+import { checkDialog, checkOption, checkReport } from './checks.js'
 
 const n = (count, noun) => count + ' ' + noun + (count === 1 ? '' : 's')
 const attrs = (r) => `data-id="${e(r.id)}"`
@@ -64,6 +65,7 @@ function list(data, state, query) {
     'Playtest results',
     `<div class="resultList">
     <div id="resultLive">${liveResults(state)}</div>
+    ${state.check_run && !state.busy ? cmd('result-last', 'View last test run', 'pulse', 'sub wide', false, attrs(state.check_run)) : ''}
     <div class="line"><strong>Saved playtests</strong><span class="small push">${data.sets.length} / ${data.limit}</span></div>
     ${data.unreadable.length ? `<p role="alert" class="capacity">Check files on this host · ${data.unreadable.map(e).join(', ')}</p>` : ''}
     ${data.sets.length ? `<input id="resultSearch" type="search" aria-label="Find playtests" value="${e(query)}" placeholder="Find by game, challenge, build or ID" autocomplete="off">` : ''}
@@ -72,7 +74,7 @@ function list(data, state, query) {
   )
 }
 
-function detail(r, justSaved, cleared) {
+function detail(r, justSaved, cleared, state) {
   const test = r.runnable ? 'Test' : 'Trace'
   const description = r.runnable
     ? 'The ZIP contains one JSON test per distinct case. Run it with ./ptm suite. For a kit game, add --game and the build directory.'
@@ -94,6 +96,7 @@ function detail(r, justSaved, cleared) {
       <strong>${e(r.title)}</strong><p class="small">${date(r)} · ${e(r.engine)}</p>
       <p class="resultPrompt">${e(r.prompt)}</p>
       ${counts(r.joined, r.runs, r.reports, r.tests, r.runnable)}
+      ${checkOption(r, state)}
       <div class="resultItems">${r.items.map(row).join('')}</div>
       <div class="line resultFile"><span class="small">Tick ${r.tick} · Build <span class="mono">${e(r.build.slice(0, 10))}</span></span>
         ${cmd('result-delete', 'Delete', 'trash', 'plain push', false, attrs(r))}</div>
@@ -112,8 +115,10 @@ function detail(r, justSaved, cleared) {
   )
 }
 
-export function resultsController({ getState, api, modal, dialog }) {
+export function resultsController({ getState, api, modal, dialog, render }) {
   let catalogue,
+    current,
+    launch,
     query = '',
     working = false
   async function show() {
@@ -121,10 +126,35 @@ export function resultsController({ getState, api, modal, dialog }) {
     modal(list(catalogue, getState(), query))
   }
   async function act(op, button) {
+    if (op === 'result-stop') return api('/api/action', { op: 'stop-tests', id: button.dataset.id })
     if (working) return
     const id = button.dataset.id
     working = true
     try {
+      if (op === 'result-check') {
+        if (current?.id !== id) throw Error('Open the playtest again.')
+        const next = checkDialog(current, getState())
+        launch = next.data
+        return modal(next.html)
+      }
+      if (op === 'result-last') {
+        const run = getState().check_run
+        if (run?.id !== id || getState().busy) throw Error('This report is no longer available.')
+        return modal(checkReport(run))
+      }
+      if (op === 'result-run') {
+        if (!launch) return
+        const body = { ...launch, strict_pixels: !!dialog.querySelector('#strictPixels')?.checked }
+        const choice = dialog.querySelector('#testBuild')
+        if (choice) body.candidate = choice.value
+        launch = null
+        dialog.close()
+        const result = await api('/api/action', body)
+        render(await api('/api/state'))
+        const run = getState().check_run
+        if (!dialog.open && run?.id === result.id) modal(checkReport(run))
+        return
+      }
       if (op === 'results' || op === 'result-back') {
         if (op === 'results') query = ''
         return await show()
@@ -163,11 +193,12 @@ export function resultsController({ getState, api, modal, dialog }) {
         await api('/api/action', { op, id, confirm: id })
         return await show()
       }
-      if (op === 'result-download') {
-        const blob = await api('/api/results/' + id + '/download')
+      if (op === 'result-download' || op === 'result-junit') {
+        const junit = op === 'result-junit'
+        const blob = await api(junit ? '/api/checks/' + id + '/junit' : '/api/results/' + id + '/download')
         const anchor = document.createElement('a')
         anchor.href = URL.createObjectURL(blob)
-        anchor.download = 'playtest-' + id + '.zip'
+        anchor.download = junit ? 'playtest-check-' + id + '.xml' : 'playtest-' + id + '.zip'
         anchor.click()
         setTimeout(() => URL.revokeObjectURL(anchor.href), 2000)
         return
@@ -184,7 +215,10 @@ export function resultsController({ getState, api, modal, dialog }) {
           ).id
         : id
       const record = await api('/api/results/' + key)
-      if (dialog.open) modal(detail(record, saved, cleared))
+      if (dialog.open) {
+        current = record
+        modal(detail(record, saved, cleared, getState()))
+      }
     } finally {
       working = false
     }

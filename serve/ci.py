@@ -87,7 +87,7 @@ def xml_text(value):
     return re.sub(r"[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]", "?", value)
 
 
-def junit(path, report):
+def junit_bytes(report):
     root = ET.Element(
         "testsuite",
         name="Play This Moment",
@@ -111,7 +111,26 @@ def junit(path, report):
         if "result" in item:
             ET.SubElement(node, "system-out").text = json.dumps(item["result"], sort_keys=True)
     ET.indent(root)
-    atomic_bytes(path, ET.tostring(root, encoding="utf-8", xml_declaration=True))
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def junit(path, report):
+    atomic_bytes(path, junit_bytes(report))
+
+
+async def evaluate(engine, case, *, strict_pixels=False, rule=None):
+    """The studio and CLI use identical fresh-process assertions."""
+    if engine.bundle:
+        result = await replay.run(engine, case, strict_pixels=strict_pixels)
+        failed = ", ".join(result["mismatches"])
+        return result, ("Mismatch in " + failed) if failed else ""
+    rule = rule or "compare"
+    result = await cases.check_case(engine, case, rule)
+    selected = "original" if rule == "original" else "patched"
+    trial = result[selected]
+    if not trial["passed"] or (selected == "patched" and trial["blocked"] != trial["tested"]):
+        return result, f"The {selected} rule did not block the dash as expected"
+    return result, ""
 
 
 async def one(path: Path | PackedCase, bundle, args):
@@ -121,17 +140,7 @@ async def one(path: Path | PackedCase, bundle, args):
     else:
         cases.validate(case)
     async with (Preview if args.preview else Virtax)(bundle=bundle) as engine:
-        if bundle:
-            result = await replay.run(engine, case, strict_pixels=args.strict_pixels)
-            failed = ", ".join(result["mismatches"])
-            return result, ("Mismatch in " + failed) if failed else ""
-        rule = args.rule or "compare"
-        result = await cases.check_case(engine, case, rule)
-        selected = "original" if rule == "original" else "patched"
-        trial = result[selected]
-        if not trial["passed"] or (selected == "patched" and trial["blocked"] != trial["tested"]):
-            return result, f"The {selected} rule did not block the dash as expected"
-        return result, ""
+        return await evaluate(engine, case, strict_pixels=args.strict_pixels, rule=args.rule)
 
 
 async def run(args):

@@ -57,6 +57,16 @@ The studio holds up to 256 immutable sets under `$PTM_STATE_DIR/results`. Each r
 
 Game-state checks are portable across renderers when the game is deterministic. Mesa software rendering and the GPU can produce different pixels for the same state. The runner reports `initial_frame_equal` and `frame_equal` for each kit case. Add `--strict-pixels` to require both exact full-resolution display hashes as well. This is useful for visual regression on a fixed renderer. Live snapshot restores always check the full display.
 
+## Run saved tests in the studio
+
+End the live room and close any saved review. Choose **Results**, open a saved playtest and select **Run tests**. You can test either included game or a compatible [build approved at launch](setup.md#switch-games-between-rounds). When there is a choice, check the build ID before confirming. The selected game must match the recorded title, buttons and replay contract. Trace-only results still require the original snapshots.
+
+Each distinct case runs in a fresh game with the same assertions as `./ptm suite`. Neon Quay replays the original move and checks all 19 power settings with the patch. For kit games, select **Require identical start and return pixels** to treat either changed image as a failure. Leave it clear to compare game state across renderers.
+
+The creator's game and undo point stay in place. OBS continues showing the current game. You can share again once testing finishes. **Stop after this test** lets the current game finish and skips any remaining cases. If the worker becomes unavailable, check **Studio health** before retrying.
+
+Open **Results → View last test run** to revisit the report, including after a browser reload. A completed run offers **Download JUnit**. Its test names match the files in **Download tests**. A stopped suite has no JUnit download. Save the report before another run, a game switch, deletion of that playtest or a studio restart. These operations clear the in-memory report. They do not modify other saved playtests.
+
 ## Change the assertion after a fix
 
 The [example fixture](../examples/startrail/tests/center.json) uses `moment.replay/v1`. The `observed` object records what happened during the original run. The `expect` object contains the assertions for the build under test. To check a new rule, edit only `expect` in a copy and keep one or more of `score`, `outcome` and `field`. The following checks score and phase while permitting a changed fingerprint.

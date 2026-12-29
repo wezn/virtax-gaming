@@ -109,9 +109,9 @@ class Virtax:
         finally:
             self.writing -= estimate
 
-    async def check_room(self, seats):
+    async def check_room(self, seats, *, captures=0):
         node = (await self.api())["node"]
-        budget = RoomBudget(seats, gib_setting("PTM_RESERVE_GIB", 4))
+        budget = RoomBudget(seats, gib_setting("PTM_RESERVE_GIB", 4), captures=captures)
         budget.check(node["available_kib"] * 1024, shutil.disk_usage(self.home).free - self.writing)
 
     async def connect(self):

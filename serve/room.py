@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import segno
 
-from . import bundle, cases, games, library, lobby, recovery, results, sources
+from . import bundle, cases, checks, games, library, lobby, recovery, results, sources
 from .admission import MAX_QUEUE as MAX_QUEUE
 from .admission import Admission, Limits, Refused, Window, new_key, secret_equal, until
 from .delivery import Receipts
@@ -701,6 +701,7 @@ class Studio:
     ):
         self.engine = engine
         self.games = catalogue
+        self.check_run = None
         self.bundle = engine.bundle
         self.lifetime = lifetime
         self.limits = limits or Limits()
@@ -1035,6 +1036,8 @@ class Studio:
                     data["selected"] = s.build
                     if not self.room:
                         data["games"] = self.games.choices()
+                if self.check_run and not self.room and not self.archived:
+                    data["check_run"] = self.check_run
                 data["source"] = s.public() | {
                     "name": s.name,
                     "renderer": s.state["renderer"],
@@ -1170,6 +1173,8 @@ class Studio:
             if self.busy:
                 raise Refused("The studio is busy.")
             return await self.saved_session.command(self.saved_session.secret, body)
+        if op == "stop-tests":
+            return checks.stop(self, body)
         if op == "lobby":
             return lobby.control(self, body)
         if op == "extend":
@@ -1239,6 +1244,8 @@ class Studio:
                     await asyncio.to_thread(library.manage, op, body)
                     if op == "forget-save" and self.room and body["id"] in self.room.reports:
                         self.room.reports[body["id"]].kept = 0
+            elif op == "run-tests":
+                return await checks.run(self, body)
             elif op == "switch-game":
                 await games.switch(self, body)
             elif op in ("use-view", "use-save", "undo-source"):
@@ -1258,6 +1265,8 @@ class Studio:
             elif op == "forget-results":
                 try:
                     await asyncio.to_thread(results.forget, body.get("id"), body.get("confirm"))
+                    if self.check_run and self.check_run["result_id"] == body.get("id"):
+                        self.check_run = None
                 except (ValueError, OSError) as exc:
                     raise Refused("This result set is missing or damaged.", 409) from exc
             elif op == "share":

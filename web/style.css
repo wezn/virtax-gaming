@@ -1224,6 +1224,7 @@ dialog h2 {
 }
 #savedSearch,
 #resultSearch,
+#testBuild,
 .savedDetail input,
 .savedDetail select {
   display: block;
@@ -2321,6 +2322,30 @@ input#invite {
 .currentResults .wide {
   margin-top: 14px;
 }
+.checkConfirm p + p,
+.checkConfirm dl {
+  margin: 14px 0;
+}
+.checkConfirm strong,
+.resultDetail strong {
+  overflow-wrap: anywhere;
+}
+.checkConfirm .strictCheck {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 0 6px;
+  cursor: pointer;
+}
+#testBuild {
+  margin-bottom: 16px;
+}
+.strictCheck input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--accent);
+}
 .resultList,
 .resultDetail {
   overflow-wrap: anywhere;
@@ -2373,7 +2398,7 @@ input#invite {
   flex-wrap: wrap;
   font-size: 13px;
 }
-.resultRow strong {
+.resultRow strong:not(.positive, .attention) {
   color: var(--ink);
 }
 .resultNote {

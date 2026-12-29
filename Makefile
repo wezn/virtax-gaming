@@ -6,6 +6,7 @@ LIBS := -l:libEGL.so.1 -l:libOpenGL.so.0 -l:libgbm.so.1 -ldl
 PYTHON ?= .venv/bin/python
 G := .build/game
 S := .build/startrail
+STARTRAIL_GAME ?= examples/startrail/game.c
 
 .PHONY: all game setup test browser lint clean package package-offline test-release
 all: game
@@ -15,8 +16,8 @@ setup:
 	$(MAKE) game
 $(G) $(S):
 	mkdir -p $@
-$(S)/game: sdk/runner.c sdk/moment.h game/platform.c game/platform.h examples/startrail/game.c Makefile | $(S)
-	$(CC) $(CFLAGS) $(WARN) -Igame -Isdk sdk/runner.c game/platform.c examples/startrail/game.c $(LIBS) -o $@
+$(S)/game: sdk/runner.c sdk/moment.h game/platform.c game/platform.h $(STARTRAIL_GAME) Makefile | $(S)
+	$(CC) $(CFLAGS) $(WARN) -Igame -Isdk sdk/runner.c game/platform.c $(STARTRAIL_GAME) $(LIBS) -o $@
 $(S)/%: examples/startrail/% | $(S)
 	cp $< $@
 $(G)/quay: game/main.c game/platform.c game/platform.h Makefile | $(G)

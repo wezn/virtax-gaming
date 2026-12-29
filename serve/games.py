@@ -118,6 +118,7 @@ async def switch(studio, body):
     studio.source = candidate
     studio.begin = initial
     studio.previous = None
+    studio.check_run = None
     studio.source_version += 1
     candidate.changed = studio.notify
     studio.notify()

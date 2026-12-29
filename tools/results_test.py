@@ -8,14 +8,35 @@ import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 from playwright.sync_api import expect, sync_playwright
 
-from serve.game import ROOT
+from serve.bundle import Bundle
+from serve.game import ROOT, build_id
+from tools.games_test import pixels
 from tools.prove import ensure, save
 from tools.walkthrough import CLI, action, click, studio
 
 GAME = ROOT / ".build/startrail"
+
+
+def scoring_regression(state):
+    """Build a separate candidate that awards two points for the first star."""
+    folder = state / "wrong-score"
+    folder.mkdir()
+    for filename in ("moment.json", "board.frag"):
+        shutil.copyfile(GAME / filename, folder / filename)
+    code = (ROOT / "examples/startrail/game.c").read_text()
+    ensure(code.count("score++;") == 1, "Update the Startrail scoring test")
+    source = folder / "candidate.c"
+    source.write_text(code.replace("score++;", "score += 2;"))
+    subprocess.run(
+        ["make", "-s", f"S={folder}", f"STARTRAIL_GAME={source}", folder / "game"],
+        cwd=ROOT,
+        check=True,
+    )
+    return folder
 
 
 def check(browser, out, state, hardware, kit):
@@ -104,8 +125,29 @@ def check(browser, out, state, hardware, kit):
         for p in [*players, admin, wall]:
             p.close()
 
-    with studio(out / "after.log", True, fast=True, state_dir=state) as (cli, _):
+    # Keep a different source on the stream while the tests run. Change the
+    # Startrail manifest bytes without changing its variant or observations.
+    options = ()
+    if kit:
+        candidate = state / "candidate"
+        shutil.copytree(GAME, candidate)
+        manifest = candidate / "moment.json"
+        manifest.write_text(manifest.read_text() + "\n")
+        wrong = scoring_regression(state)
+        options = ("--also-game", str(candidate), "--also-game", str(wrong))
+    with studio(
+        out / "after.log",
+        not hardware,
+        fast=True,
+        state_dir=state,
+        game=None if kit else GAME,
+        options=options,
+    ) as (cli, _):
         admin = page(cli("link"))
+        admin.wait_for_selector('[data-do="share"]:enabled')
+        wall = page(cli("wall"))
+        initial = pixels(wall)
+        ensure(initial == pixels(admin), "Different initial studio and wall frames")
         click(admin, "results")
         expect(admin.locator(".savedRow")).to_have_count(1)
         admin.fill("#resultSearch", "unrelated game")
@@ -131,13 +173,69 @@ def check(browser, out, state, hardware, kit):
                         r["author"].encode() not in raw and r["note"].encode() not in raw,
                         "Private data in exported tests",
                     )
+        click(admin, "result-check")
+        if kit:
+            target = build_id(Bundle.read(candidate))
+            admin.select_option("#testBuild", value=target)
+            admin.check("#strictPixels")
+        fit(admin, "check-confirm")
+        action(admin, "result-run")
+        expect(admin.locator("#dialog")).to_contain_text("2 of 2 passed", timeout=15000)
+        expect(admin.locator(".resultRow")).to_have_count(2)
+        expect(admin.locator(".resultRow .small").filter(has_text="Both images matched")).to_have_count(2)
+        ensure(initial == pixels(wall) == pixels(admin), "Testing replaced the stream source")
+        expect(wall.locator("body")).not_to_contain_text("A different result")
+        fit(admin, "checked")
+        click(admin, "close")
+        admin.reload()
+        click(admin, "results")
+        click(admin, "result-last")
+        with admin.expect_download() as download:
+            click(admin, "result-junit")
+        report = out / "studio.xml"
+        download.value.save_as(report)
+        xml = ET.parse(report).getroot()
+        ensure(xml.get("tests") == "2" and xml.get("failures") == xml.get("errors") == "0", "Bad report")
+        ensure("A different result." not in report.read_text(), "Found a note in the JUnit export")
+        for summary in xml.findall("testcase/system-out"):
+            data = json.loads(summary.text)
+            ensure(data["same_build"] != kit, "Wrong build selected")
+            if kit:
+                ensure(data["strict_pixels"] and data["frame_equal"], "Expected a strict Startrail replay")
+            else:
+                ensure(data["patched"]["blocked"] == 19, "Gate verification incomplete")
+        print("Both studio tests passed with a different game on OBS.", flush=True)
+        click(admin, "result-back")
+        click(admin, "result-open")
+        if kit:
+            # The two routes go above and below the first column. Exactly one
+            # hits a star regardless of the randomly selected board.
+            click(admin, "result-check")
+            admin.select_option("#testBuild", value=build_id(Bundle.read(wrong)))
+            action(admin, "result-run")
+            expect(admin.locator("#dialog")).to_contain_text("1 of 2 passed", timeout=15000)
+            expect(admin.locator("#dialog")).to_contain_text("Expected score 1, got 2")
+            fit(admin, "regression")
+            with admin.expect_download() as download:
+                click(admin, "result-junit")
+            failed = out / "regression.xml"
+            download.value.save_as(failed)
+            xml = ET.parse(failed).getroot()
+            ensure(xml.get("failures") == "1" and xml.get("errors") == "0", "Wrong failure count")
+            ensure("score" in xml.find("testcase/failure").text, "Missing score regression")
+            ensure(pixels(admin) == initial == pixels(wall), "Regression changed the source")
+            print("Detected the scoring regression in one route. The other passed.", flush=True)
+            click(admin, "result-back")
+            click(admin, "result-open")
         click(admin, "result-delete")
         click(admin, "result-open")
         expect(admin.locator(".resultRow")).to_have_count(3)
         click(admin, "result-delete")
         action(admin, "forget-results")
         expect(admin.locator("#resultRows")).to_contain_text("No playtests saved")
+        expect(admin.locator('[data-do="result-last"]')).to_have_count(0)
         admin.close()
+        wall.close()
     ensure(
         not list((state / "results").glob("*.json")) and not errors,
         "Unexpected saved file or browser exception",

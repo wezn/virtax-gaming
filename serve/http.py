@@ -11,7 +11,7 @@ import time
 from aiohttp import WSMsgType, web
 from prometheus_client import CONTENT_TYPE_LATEST
 
-from . import cases, library, lobby, replay, results, sources, viewer
+from . import cases, checks, library, lobby, replay, results, sources, viewer
 from .admission import Window
 from .delivery import request_key
 from .game import ROOT
@@ -124,6 +124,7 @@ class Gateway:
                     web.get("/api/results", self.results),
                     web.get("/api/results/{key}", self.results),
                     web.get("/api/results/{key}/download", self.download_results),
+                    web.get("/api/checks/{key}/junit", self.download_junit),
                     web.get("/api/ops", self.summary),
                     web.get("/metrics", self.metrics),
                     web.post("/api/stop", self.halt),
@@ -374,7 +375,21 @@ class Gateway:
 
     async def results(self, req):
         data = await self.saved_results(req)
-        return web.json_response(results.view(data, detail=True) if "key" in req.match_info else data)
+        if "key" not in req.match_info:
+            return web.json_response(data)
+        return web.json_response(
+            results.view(data, detail=True) | {"builds": checks.choices(self.studio, data)}
+        )
+
+    async def download_junit(self, req):
+        if self.auth(bearer(req)) is not None or self.studio.archived:
+            raise Refused("Local creator access required.", 403)
+        key = req.match_info["key"]
+        return web.Response(
+            body=checks.junit(self.studio, key),
+            content_type="application/xml",
+            headers={"Content-Disposition": f'attachment; filename="playtest-check-{key}.xml"'},
+        )
 
     async def download_results(self, req):
         data = await self.saved_results(req)

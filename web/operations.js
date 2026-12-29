@@ -18,6 +18,8 @@ const eventNames = {
   'use-save': 'Saved game copied to source',
   'undo-source': 'Previous source restored',
   'switch-game': 'New game opened',
+  'run-tests': 'Test run finished',
+  'stop-tests': 'Stopping after this test',
   'save-results': 'Playtest results saved',
   'collect-results': 'Results saved and returns cleared',
   'forget-results': 'Saved results deleted',

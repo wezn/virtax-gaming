@@ -188,6 +188,7 @@ def exercise(caddy, *, hardware=False, constrained=False):
                                 "/api/library",
                                 "/api/results",
                                 "/api/results/test/download",
+                                "/api/checks/test/junit",
                                 "/api/wall",
                                 "/api/case/test",
                                 "/api/replay/test",
