@@ -39,6 +39,7 @@ browser: game
 	$(PYTHON) -m tools.recovery_test
 	$(PYTHON) -m tools.capacity
 	$(PYTHON) -m tools.access_test
+	$(PYTHON) -m tools.lobby_test
 	$(PYTHON) -m tools.load_test
 lint:
 	.venv/bin/ruff check serve tools tests game deploy

@@ -10,6 +10,8 @@ A creator makes a move, presses **S** and pastes one link in chat. Three people 
 
 For a small closed playtest, choose **Start privately**. Each pass admits one person. **Room controls** lets you pause arrivals, revoke passes, reset a leaked link or remove someone from the queue. Players can reconnect with their original ticket after a link change. [Configure the audience and turn length](docs/setup.md#controlling-admission).
 
+For a whole stream, choose **Lobby → Create lobby link**. Pin it in chat once. After sharing a moment, select **List this round** to show its starting frame and open seats. A viewer can wait between rounds without occupying a game. [How the stream lobby works](docs/setup.md#pin-one-link-for-the-stream).
+
 ## Try the whole loop
 
 On Linux with Python 3.12 or 3.13, uv, a compiler, OpenGL and Mesa, use the software path first. [Ubuntu packages and installation](docs/setup.md#1-build-the-games).
@@ -82,6 +84,7 @@ make browser                              # Both games, software path
 .venv/bin/python -m tools.recovery_test --hardware
 .venv/bin/python -m tools.capacity --hardware
 .venv/bin/python -m tools.access_test --hardware
+.venv/bin/python -m tools.lobby_test --hardware
 .venv/bin/python -m tools.load_test --hardware
 .venv/bin/python -m tools.restart_test
 .venv/bin/python -m tools.release_test --systemd --hardware

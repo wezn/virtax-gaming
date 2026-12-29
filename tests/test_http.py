@@ -219,3 +219,131 @@ async def test_private_standalone_review_has_no_broadcast(studio):
         response = await private.get("/api/state", headers=auth(studio.secret))
         assert response.status == 200
         assert "wall_key" not in await response.json()
+
+
+async def test_lobby_is_opt_in_and_authority_is_separate(studio, room):
+    async with client(studio) as audience, client(studio, private=True) as local:
+        creator = auth(studio.secret)
+
+        async def control(action, **extra):
+            request = {"op": "lobby", "action": action, **extra}
+            result = await local.post("/api/action", headers=creator, json=request)
+            return result.status
+
+        async def state():
+            return await (await local.get("/api/state", headers=creator)).json()
+
+        assert (await audience.get("/lobby")).status == 200
+        assert await control("open") == 200
+        owner = (await state())["lobby"]
+        key = owner["key"]
+        params = {"lobby": owner["id"], "room": room.access.id}
+        page = auth(key)
+        for token in (room.invite, studio.secret, studio.wall_key, new_key()):
+            assert (await audience.get("/api/lobby", headers=auth(token))).status == 410
+        assert (await audience.get("/api/state", headers=page)).status == 401
+        assert (await audience.post("/api/join", headers=page, json={})).status == 410
+        assert (await (await audience.get("/api/lobby", headers=page)).json())["room"] is None
+        assert await control("list", **params, invite="invalid") == 409
+        assert await control("list", **params, invite=room.invite) == 200
+        listing = (await (await audience.get("/api/lobby", headers=page)).json())["room"]
+        assert listing["title"] == "Neon Quay" and listing["prompt"] == room.prompt
+        assert listing["free"] == 3 and not room.players
+        for private in (
+            key,
+            room.invite,
+            room.point.name,
+            studio.secret,
+            studio.wall_key,
+            room.access.listing.token,
+        ):
+            assert private not in json.dumps(listing)
+        poster = "/api/lobby/poster/" + listing["id"]
+        assert (await audience.get(poster, headers=creator)).status == 410
+        assert await (await audience.get(poster, headers=page)).read() == room.point.first.jpeg
+        select = {"id": listing["id"]}
+        enter = "/api/lobby/enter"
+        assert (await audience.post(enter, headers=page, json={})).status == 409
+        entry = (await (await audience.post(enter, headers=page, json=select)).json())["entry"]
+        assert entry not in (key, room.invite)
+        assert not room.players
+        guest = await join(audience, entry)
+        private_state = await audience.get("/api/state", headers=auth(guest["ticket"]))
+        assert key not in await private_state.text()
+        assert (
+            await audience.post(
+                "/api/action",
+                headers=auth(guest["ticket"]),
+                json={"op": "lobby", "action": "close", **params},
+            )
+        ).status != 200
+        assert await control("hide", **params) == 200
+        assert (await audience.get(poster, headers=page)).status == 409
+        assert (await audience.post(enter, headers=page, json=select)).status == 409
+        assert (await audience.post("/api/join", headers=auth(entry), json={})).status == 410
+        assert await join(audience, entry, resume=guest["ticket"]) == guest
+        assert await join(audience, room.invite)
+        assert await control("list", **params, invite=room.invite) == 200
+        assert (await audience.post(enter, headers=page, json=select)).status == 409
+        newer = room.access.listing.token
+        assert newer != entry
+        assert await control("close", **params) == 200
+        assert (await audience.get("/api/lobby", headers=page)).status == 410
+        assert (await audience.post("/api/join", headers=auth(newer), json={})).status == 410
+        assert await control("open") == 200
+        assert (await state())["lobby"]["key"] != key
+        assert await control("close", **params) == 409
+
+
+async def test_lobby_rechecks_access_and_never_follows_a_new_round(studio, room):
+    await studio.command(studio.secret, {"op": "lobby", "action": "open"})
+    link = studio.lobby
+    async with client(studio) as audience:
+        page = auth(link.token)
+
+        async def show():
+            await studio.command(
+                studio.secret,
+                {
+                    "op": "lobby",
+                    "action": "list",
+                    "lobby": link.id,
+                    "room": room.access.id,
+                    "invite": room.invite,
+                },
+            )
+
+        async def listing():
+            return (await (await audience.get("/api/lobby", headers=page)).json())["room"]
+
+        async def change(action):
+            await studio.command(studio.secret, {"op": "access", "action": action, "room": room.access.id})
+
+        await show()
+        old = room.access.listing
+        await change("pause")
+        assert (await listing())["paused"]
+        assert (await audience.post("/api/lobby/enter", headers=page, json={"id": old.id})).status == 409
+        assert (await audience.post("/api/join", headers=auth(old.token), json={})).status == 409
+        await change("resume")
+        assert not (await listing())["paused"]
+        await change("rotate")
+        assert not await listing()
+        assert (await audience.post("/api/join", headers=auth(old.token), json={})).status == 410
+        await show()
+        await change("private")
+        assert not await listing()
+        from serve.admission import Refused
+
+        with pytest.raises(Refused):
+            await show()
+        await change("public")
+        assert not await listing()
+        await show()
+        await studio.command(studio.secret, {"op": "end"})
+        assert not await listing()
+        await studio.command(studio.secret, {"op": "share", "private": True})
+        assert not await listing()
+        with pytest.raises(Refused):
+            await show()
+        assert studio.lobby == link

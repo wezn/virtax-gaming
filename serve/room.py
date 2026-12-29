@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 import segno
 
-from . import bundle, cases, library, recovery
+from . import bundle, cases, library, lobby, recovery
 from .admission import MAX_QUEUE as MAX_QUEUE
 from .admission import Admission, Limits, Refused, Window, new_key, secret_equal, until
 from .delivery import Receipts
@@ -554,6 +554,7 @@ class Studio:
         self.secret = new_key()
         self.receipts = Receipts()
         self.wall_key = new_key()
+        self.lobby = None
         self.room: Room | None = None
         self.source: Game | None = None
         self.begin: Point | None = None
@@ -969,6 +970,8 @@ class Studio:
             if self.busy:
                 raise Refused("The studio is busy.")
             return await self.saved_session.command(self.saved_session.secret, body)
+        if op == "lobby":
+            return lobby.control(self, body)
         if op == "card":
             if (
                 not self.room

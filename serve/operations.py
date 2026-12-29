@@ -15,7 +15,7 @@ PROBE_INTERVAL = 8
 STALE_SECONDS = 30
 ACTION_NAMES = frozenset(
     "dash pulse retry report move jump share end reset take back present control test dismiss keep "
-    "access card release recover remove-waiter leave open-save close-save verify-save classify forget-save".split()
+    "access card release recover remove-waiter leave lobby open-save close-save verify-save classify forget-save".split()
 )
 
 
@@ -68,6 +68,8 @@ class Operations:
             "points": "Restore points owned by this studio.",
             "sockets": "Authenticated browser sockets.",
             "room_active": "One while a room is live.",
+            "lobby_open": "One when a stream lobby link is active.",
+            "room_listed": "One when the room is visible through the stream lobby.",
             "joins_paused": "One while admission is paused.",
             "seats": "Configured player seats.",
             "playing": "Occupied seats.",
@@ -115,6 +117,7 @@ class Operations:
         self.actions.labels(role, key, status).observe(elapsed)
         if status == "ok" and key in {
             "share",
+            "lobby",
             "end",
             "keep",
             "dismiss",
@@ -147,6 +150,8 @@ class Operations:
             "points": sum(len(v.points) for v in engines),
             "sockets": len(s.events),
             "room_active": bool(r),
+            "lobby_open": bool(s.lobby),
+            "room_listed": bool(r and r.access.listing),
             "joins_paused": bool(r and r.access.paused),
             "seats": s.limits.seats,
             "playing": sum(seat.player is not None for seat in r.seats) if r else 0,

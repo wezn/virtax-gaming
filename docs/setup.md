@@ -125,6 +125,24 @@ To check the proxy on loopback without DNS, use `.venv/bin/python -m tools.proxy
 
 Add `--constrained` to exercise a viewer reconnecting after the test drops the connection with a report open. The [network rehearsal](evidence/README.md#a-viewer-reconnecting-over-https) runs entirely on loopback. Omit `--hardware` for a software rehearsal.
 
+## Pin one link for the stream
+
+Choose **Lobby** in the studio toolbar, then **Create lobby link**. Give this link to chat or attach it to your existing `!play` command. Use an HTTPS viewer origin for remote players. Link previews and spectators on the lobby page occupy no game slots. The page checks for updates every few seconds while visible. It displays a waiting message until you list a round.
+
+1. Share a playable moment. In **Link options → Stream lobby** or the toolbar’s **Lobby** menu, choose **List this round**. Every new room starts hidden. Pass-only rooms cannot be listed.
+2. Visitors see the game title, challenge, original starting image, available seats, queue count and time left. They choose **Play this moment** or **Join the queue**. Admission limits still apply. Their game can appear on stream.
+3. **Pause joins** keeps the listing in place and blocks entry. **Hide round** retires the lobby’s entry to this round. It preserves direct play links, single-use passes and current tickets. **Reset links** or changing the room’s privacy also hides the round. A hidden listing may remain visible until the next refresh. The server checks the selected round again at entry.
+4. End the round. **Back to lobby** takes viewers back to the waiting page in browsers with tab storage. List the next round when you are ready. **Close lobby** retires the pinned link permanently. A restart also closes it, even when recovering a protected room.
+
+The local commands below can be used from an operator console. Only the first one prints a shareable link. Never publish a creator URL or the output of `ptm status`.
+
+```sh
+./ptm lobby          # Create or retrieve this studio's lobby
+./ptm list-room      # After sharing an open room
+./ptm hide-room
+./ptm close-lobby
+```
+
 ## Controlling admission
 
 **Share with chat** allows everyone holding the link to try to join. **Start privately** prepares the same copies and creates one pass. With no room open, `./ptm pass` does the same thing. With a room open, the command creates a pass without changing the admission policy. Copy each pass when it appears and give it to one person. Passes expire after ten minutes or when the room ends. A full queue or paused room leaves a pass unused. Whoever claims it first gets one seat or queue position.
@@ -132,6 +150,8 @@ Add `--constrained` to exercise a viewer reconnecting after the test drops the c
 In **Room controls**, use **Pause joins** (`./ptm pause`) to temporarily stop arrivals, including passes. Existing turns and promotions continue. Select **Resume joins** (`./ptm resume`) to admit people again. **Passes only** revokes the chat link. **Open to chat** makes a fresh one. **Reset links** (`./ptm rotate`) replaces the chat link and revokes every unused pass. Run `./ptm share` to read the new public invitation.
 
 To remove someone, release their seat or remove their queue entry. If they still hold a public link, reset links first. A pass grants a turn to its bearer. It does not prove someone's identity. Reconnecting in the same tab within 45 seconds uses the original ticket and keeps the place in line. Waiting users see the shared start. Writing a report keeps a draft in that tab until submission, leaving or switching invitations.
+
+If a browser prevents tab storage, the active page holds its ticket and draft in memory. Keep that page open and use **Retry connection** if prompted. Reloading or closing it loses those values. Once the turn expires, a new invitation may be necessary.
 
 For a dedicated Caddy origin serving viewers directly, `--max-per-ip 2` allows two simultaneous seats or queue entries per client address. Caddy must **replace** `X-PTM-Client-IP` with the actual connecting address. A missing or malformed header blocks admission when the limit is enabled. The server uses a room-specific value to compare addresses. It never sends addresses to the studio or other users. Leave the limit off behind a shared upstream proxy or for a classroom where everyone shares an address.
 

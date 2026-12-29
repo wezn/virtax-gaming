@@ -2044,3 +2044,204 @@ input#invite {
     align-items: center;
   }
 }
+
+/* A single studio link can stay in chat while individual rounds come and go. */
+#lobby {
+  color: var(--ink);
+}
+#lobby.listed {
+  background: #19342e;
+  color: var(--accent);
+}
+.lobbyChoice {
+  margin: 20px 0 10px;
+  padding: 16px;
+  border: 1px solid var(--line2);
+  border-radius: 13px;
+  background: #1d1f28;
+}
+.lobbyChoice .hint {
+  margin-top: 6px;
+}
+.lobbyChoice .btn {
+  margin-top: 13px;
+}
+.lobbyLinks {
+  flex-wrap: wrap;
+}
+.lobbyLinks .textButton {
+  color: var(--lav);
+}
+.lobbyWait,
+.lobbyRound {
+  margin: clamp(28px, 14vh, 175px) auto 0;
+  text-align: center;
+}
+.lobbyWait {
+  max-width: 520px;
+  padding: 0 12px;
+}
+.lobbyArt {
+  display: grid;
+  place-items: center;
+  height: 174px;
+  background:
+    radial-gradient(#414654 1.2px, transparent 1.5px) 50% center / 15px 15px,
+    radial-gradient(ellipse closest-side, #172a2c, transparent);
+  mask-image: radial-gradient(ellipse, black 22%, transparent 71%);
+}
+.lobbyOrbit {
+  width: 85px;
+  aspect-ratio: 1;
+  border-radius: 24px;
+  background: #15312b;
+  border: 1px solid #365f53;
+  color: var(--accent);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0 0 10px var(--bg);
+}
+.lobbyWait .eyebrow,
+.lobbyContent .eyebrow {
+  color: var(--accent);
+}
+.lobbyWait h1,
+.lobbyContent h1 {
+  margin: 12px 0;
+  font-size: clamp(27px, 3.1vw, 39px);
+  letter-spacing: -1.2px;
+  overflow-wrap: anywhere;
+}
+.lobbyWait p {
+  color: var(--muted);
+  font-size: 16px;
+  max-width: 382px;
+  margin: auto;
+}
+.lobbyPolling {
+  width: fit-content;
+  margin: 32px auto 0;
+  font: 500 12px var(--mono);
+  color: var(--muted);
+}
+.lobbyPolling i {
+  border-radius: 50%;
+  width: 7px;
+  height: 7px;
+  background: var(--accent);
+  box-shadow: 0 0 0 5px #83f5cd1c;
+}
+.lobbyRound {
+  text-align: left;
+  display: grid;
+  grid-template-columns: minmax(0, 1.58fr) minmax(315px, 1fr);
+  max-width: 1090px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  overflow: hidden;
+}
+.lobbyPoster {
+  position: relative;
+  align-self: center;
+  background: #101117;
+  aspect-ratio: 16/9;
+  margin: 20px 0 20px 20px;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.lobbyPoster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.lobbyTick {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  background: #100f19e6;
+  color: var(--ink);
+  font: 500 11px var(--mono);
+  padding: 6px 9px;
+  border-radius: 6px;
+}
+.lobbyContent {
+  min-width: 0;
+  padding: clamp(22px, 3vw, 38px);
+  font-size: 15px;
+}
+.lobbyContent .timer {
+  font: 500 13px var(--mono);
+}
+.lobbyContent > .line:first-child {
+  font-size: 12px;
+  color: var(--muted);
+}
+.lobbyCounts {
+  font-weight: 650;
+  margin: 26px 0 12px;
+  font-size: 13px;
+  color: var(--lav);
+}
+#enterRound {
+  width: 100%;
+  white-space: normal;
+  min-height: 48px;
+  font-size: 15px;
+}
+.lobbyFine {
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+@media (max-width: 950px) {
+  #lobby span {
+    display: none;
+  }
+  #lobby {
+    width: 33px;
+    padding: 0;
+  }
+  .nav {
+    gap: 10px;
+  }
+}
+@media (max-width: 840px) {
+  .lobbyRound {
+    grid-template-columns: 100%;
+    max-width: 570px;
+    margin-top: 5vh;
+  }
+  .lobbyPoster {
+    margin: 0;
+    border-radius: 0;
+  }
+  .lobbyContent {
+    padding: 22px;
+  }
+  .lobbyContent h1 {
+    font-size: 29px;
+  }
+  .lobbyWait {
+    margin-top: 6vh;
+  }
+}
+@media (max-width: 490px) {
+  .nav:has(#lobby:not([hidden])) #hardware .engine span {
+    display: none;
+  }
+  .nav:has(#lobby:not([hidden])) #hardware .engine .ico {
+    display: block;
+  }
+  .nav {
+    gap: 5px;
+  }
+}
+@media (max-width: 365px) {
+  .nav:has(#lobby:not([hidden])) #shortcuts {
+    display: none;
+  }
+  .lobbyContent {
+    padding: 17px;
+  }
+}

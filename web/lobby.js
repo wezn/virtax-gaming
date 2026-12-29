@@ -1,0 +1,199 @@
+import { blank, cmd, dialogHTML, escapeHTML as e, i } from './views.js'
+import { tab } from './tab.js'
+
+export function lobbyControls(s, maskedLink) {
+  const { lobby, room } = s
+  if (!lobby)
+    return dialogHTML(
+      'Stream lobby',
+      `<div data-lobby><p>Pin one link in chat for the whole stream. Viewers can wait here between rounds without using a seat.</p>
+      <p class="hint">You choose which open rooms appear. Private rounds stay hidden. The lobby closes when you stop the studio.</p></div>`,
+      cmd('close', 'Cancel', '', 'plain') + cmd('lobby-open', 'Create lobby link', 'link', 'primary'),
+    )
+  const url = `${s.viewer_url || location.origin}/lobby#${lobby.key}`
+  const canList = room?.active && !room.access.private && !room.access.paused && !s.warning
+  const hint = lobby.listed
+    ? 'Visitors can see the shared start and challenge. Hiding this round leaves direct play links and current turns alone.'
+    : !room?.active
+      ? 'Share a moment, then list the room here when you’re ready.'
+      : room.access.private
+        ? 'Pass-only rounds stay private. Open the room to chat before listing it.'
+        : canList
+          ? 'Listing shows the starting image and challenge to anyone with the lobby link.'
+          : 'Wait until the room is accepting new arrivals to list it.'
+  return dialogHTML(
+    'Stream lobby',
+    `<div data-lobby>
+    <p>Pin this link for multiple rounds. Each new room starts hidden.</p>
+    ${maskedLink('Lobby link', url)}
+    ${s.viewer_url.startsWith('https://') ? '' : '<p class="hint">This link works on this computer. Configure an HTTPS viewer origin before inviting chat.</p>'}
+    <div class="lobbyChoice">
+      <strong class="line">${i(lobby.listed ? 'group' : 'lock', 17)}${lobby.listed ? 'Listed in the lobby' : 'No round listed'}</strong>
+      <p class="hint">${hint}</p>
+      ${lobby.listed ? cmd('lobby-hide', 'Hide round', 'lock', 'sub') : canList ? cmd('lobby-list', 'List this round', 'share', 'sub') : ''}
+    </div>
+    <div class="line lobbyLinks"><a href="${e(url)}" class="textButton" target="_blank" rel="noopener noreferrer">${i('external', 16)}Open lobby</a>
+    ${cmd('lobby-confirm', 'Close lobby', '', 'plain push')}</div></div>`,
+    cmd('copy-lobby', 'Copy lobby link', 'copy', 'primary'),
+  )
+}
+
+export function confirmLobby() {
+  return dialogHTML(
+    'Close the lobby?',
+    '<p data-lobby>This stops new arrivals from this lobby and retires its link. Players keep their turns, queue places and direct play links.</p>',
+    cmd('lobby', 'Cancel', '', 'plain') + cmd('lobby-close', 'Close lobby', 'exit', 'danger'),
+  )
+}
+
+function waiting() {
+  return `<section class="lobbyWait" role="status">
+    <div class="lobbyArt" aria-hidden="true"><div class="lobbyOrbit">${i('group', 42)}</div></div>
+    <div class="eyebrow">Stream lobby</div>
+    <h1>Waiting for the next round</h1>
+    <p>Keep this tab open. When the creator shares a playtest here, you can choose to join.</p>
+    <div class="lobbyPolling line"><i></i> Checking for a new round</div>
+  </section>`
+}
+
+function round(room) {
+  return `<section class="lobbyRound">
+    <div class="lobbyPoster">
+      <img alt="Starting position for ${e(room.title)}" hidden>
+      <span class="lobbyTick">START / TICK ${room.tick}</span>
+    </div>
+    <div class="lobbyContent">
+      <div class="line"><span class="eyebrow">Stream playtest</span><span class="push line">${i('clock', 15)}<span class="timer" data-until="${room.expires}"></span></span></div>
+      <h1>${e(room.title)}</h1>
+      <p>${e(room.prompt)}</p>
+      <div class="lobbyCounts line" role="status"></div>
+      <button type="button" class="btn primary" id="enterRound" disabled></button>
+      <p class="lobbyFine">Your game can appear on stream. Your controls affect only your copy. No download required.</p>
+    </div>
+  </section>`
+}
+
+export function watchLobby(main, key, api, syncClock) {
+  document.title = 'Stream lobby · Play This Moment'
+  if (!key) {
+    main.innerHTML = blank('Stream lobby', 'Open the full lobby link from the creator.')
+    return
+  }
+  const headers = { Authorization: 'Bearer ' + key }
+  let timer,
+    picture,
+    selected,
+    loading = false,
+    entering = false,
+    closed = false
+
+  function clearPoster() {
+    if (picture) URL.revokeObjectURL(picture)
+    picture = null
+  }
+
+  function show(room) {
+    const id = room?.id ?? null
+    if (selected !== id) {
+      clearPoster()
+      selected = id
+      main.innerHTML = room ? round(room) : waiting()
+      document.title = (room ? room.title + ' · ' : '') + 'Stream lobby'
+      main.querySelector('#enterRound')?.addEventListener('click', join)
+    }
+    if (!room) return
+    const full = !room.free && room.waiting >= room.limit
+    const btn = main.querySelector('#enterRound')
+    const status = main.querySelector('.lobbyCounts')
+    const seats =
+      room.seats === 1
+        ? room.free
+          ? '1 seat free'
+          : 'Seat taken'
+        : `${room.free} of ${room.seats} seats free`
+    const counts = `${seats} · ${room.limit ? room.waiting + ' in line' : 'No queue'}`
+    if (status.textContent !== counts) status.textContent = counts
+    btn.disabled = entering || room.paused || full
+    if (!entering)
+      btn.innerHTML = room.paused
+        ? 'New arrivals paused'
+        : full
+          ? 'Round full · Checking for space'
+          : room.free
+            ? i('play', 17) + 'Play this moment'
+            : i('group', 17) + 'Join the queue'
+  }
+
+  async function join() {
+    if (!selected || entering || closed) return
+    const id = selected
+    entering = true
+    const btn = main.querySelector('#enterRound')
+    btn.disabled = true
+    btn.textContent = 'Opening your game…'
+    try {
+      const { entry } = await api('/api/lobby/enter', key, { id })
+      if (id !== selected || closed) throw Error('The creator changed rounds. Choose again.')
+      tab.setItem('ptm.from-lobby', entry)
+      location.assign('/play#' + entry)
+    } catch (error) {
+      entering = false
+      btn.textContent = error.message
+      schedule(1200)
+    }
+  }
+
+  function schedule(delay) {
+    clearTimeout(timer)
+    if (!closed && !document.hidden) timer = setTimeout(refresh, delay)
+  }
+
+  async function read(path) {
+    const response = await fetch(path, { headers, redirect: 'error', signal: AbortSignal.timeout(8000) })
+    if (response.status === 410) {
+      closed = true
+      clearPoster()
+      tab.removeItem('ptm.lobby')
+      main.innerHTML = blank('Lobby closed', 'The creator can share a fresh lobby link for another stream.')
+    }
+    if (!response.ok) throw Error()
+    return response
+  }
+
+  async function refresh() {
+    if (closed || entering || loading || document.hidden) return
+    loading = true
+    try {
+      const { room, server_time } = await (await read('/api/lobby')).json()
+      if (entering) return
+      show(room)
+      syncClock(server_time)
+      if (room && !picture) {
+        const response = await read('/api/lobby/poster/' + room.id)
+        const image = main.querySelector('.lobbyPoster img')
+        picture = URL.createObjectURL(await response.blob())
+        image.src = picture
+        image.hidden = false
+      }
+    } catch {
+      if (!closed) {
+        clearPoster()
+        selected = undefined
+        main.innerHTML = blank('Checking the lobby', 'Waiting for the studio to reconnect.', true)
+      }
+    } finally {
+      loading = false
+      schedule(3000 + Math.random() * 1500)
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => schedule(0))
+  window.addEventListener('online', () => schedule(0))
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) {
+      entering = false
+      schedule(0)
+    }
+  })
+  refresh()
+}

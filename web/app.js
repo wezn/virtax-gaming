@@ -14,6 +14,7 @@ import { confirmAccess, roomControls } from './access.js'
 import { libraryList, libraryRows, savedDetail, forgetConfirm } from './library.js'
 import { healthPanel } from './operations.js'
 import { tab } from './tab.js'
+import { lobbyControls, confirmLobby, watchLobby } from './lobby.js'
 
 const $ = (selector) => document.querySelector(selector)
 const main = $('#main'),
@@ -23,7 +24,8 @@ const main = $('#main'),
 const playing = location.pathname === '/play'
 const studio = location.pathname === '/studio'
 const broadcast = location.pathname === '/wall'
-const key = playing ? 'ptm.invite' : broadcast ? 'ptm.wall' : 'ptm.creator'
+const inLobby = location.pathname === '/lobby'
+const key = inLobby ? 'ptm.lobby' : playing ? 'ptm.invite' : broadcast ? 'ptm.wall' : 'ptm.creator'
 let defaultPrompt = 'I fixed the gate. Can you still dash through it?'
 let promptKey = 'ptm.prompt'
 let prompt = tab.getItem(promptKey) || defaultPrompt
@@ -47,11 +49,14 @@ const headers = (token) => ({ Authorization: 'Bearer ' + token, 'Content-Type': 
 
 $('#shortcuts').innerHTML = i('key', 20)
 $('#library').innerHTML = i('layers', 17) + '<span>Saved runs</span>'
-$('#place').textContent = playing ? 'Playtest' : 'Studio'
+$('#lobby').innerHTML = i('group', 17) + '<span>Lobby</span>'
+$('#place').textContent = inLobby ? 'Stream lobby' : playing ? 'Playtest' : 'Studio'
+if (inLobby) $('#shortcuts').hidden = true
 if (broadcast) document.body.classList.add('broadcast')
 if (location.hash) {
   history.replaceState(null, '', location.pathname)
   if (playing && tab.getItem(key) !== credential) clearSeat()
+  if (playing && tab.getItem('ptm.from-lobby') !== credential) tab.removeItem('ptm.from-lobby')
   tab.setItem(key, credential)
 }
 window.addEventListener('hashchange', () => {
@@ -113,6 +118,17 @@ function render(s) {
     prompt = tab.getItem(promptKey) || defaultPrompt
   }
   if (before?.room && !s.room && popup.open) popup.close()
+  if (
+    studio &&
+    popup.open &&
+    $('#modal [data-lobby]') &&
+    (before?.lobby?.id !== s.lobby?.id ||
+      before?.lobby?.listed !== s.lobby?.listed ||
+      before?.room?.access?.paused !== s.room?.access?.paused ||
+      before?.room?.invite !== s.room?.invite ||
+      before?.warning !== s.warning)
+  )
+    popup.close()
   if (studio && s.room && popup.open) {
     if (before?.room?.access?.id !== s.room.access.id) popup.close()
     else if ($('#modal .roomControls')) {
@@ -177,6 +193,10 @@ function render(s) {
   fingerprint = next
   $('#library').hidden = !(studio && s.hardware && !s.archived && s.stage === 'ready')
   $('#library').disabled = !!s.busy
+  $('#lobby').hidden = !(studio && !s.archived && s.stage === 'ready')
+  $('#lobby').disabled = !!s.busy
+  $('#lobby').classList.toggle('listed', !!s.lobby?.listed)
+  $('#lobby').title = s.lobby?.listed ? 'Listed in stream lobby' : 'Stream lobby'
   if (!before || before.hardware !== s.hardware || before.warning !== s.warning) {
     const kind = studio ? 'button' : 'span'
     $('#hardware').innerHTML =
@@ -244,6 +264,7 @@ function end() {
   main.inert = false
   connection.hidden = true
   $('#library').hidden = true
+  $('#lobby').hidden = true
   $('#hardware').replaceChildren()
   tab.removeItem(key)
   popup.close()
@@ -264,9 +285,20 @@ function end() {
             'Studio disconnected',
             'Run ./ptm link in the project directory to get the current studio URL.',
           )
+  offerLobby()
   for (const url of channels.values()) URL.revokeObjectURL(url)
   channels.clear()
   socket?.close()
+}
+
+function offerLobby() {
+  if (playing && tab.getItem('ptm.lobby') && tab.getItem('ptm.from-lobby') === credential)
+    main
+      .querySelector('.blank')
+      ?.insertAdjacentHTML(
+        'beforeend',
+        '<a href="/lobby" class="btn sub">' + i('back', 17) + 'Back to lobby</a>',
+      )
 }
 
 function connectionStatus() {
@@ -422,6 +454,8 @@ function link() {
       `<p data-link>${state.capacity} private ${state.capacity === 1 ? 'copy starts' : 'copies start'} at tick ${state.room.tick}. Anyone with the link can play. ${state.room.queue_limit ? 'Extra viewers join a queue.' : 'There is no waiting list.'}</p>
      ${maskedLink('Player link', url)}
      <p class="hint">${local ? 'This link works on this computer. To invite remote viewers, configure the viewer port and HTTPS origin.' : 'Share this link in chat. Ending the room revokes it for everyone.'}</p>
+     <div class="cardPrompt">${cmd('lobby', state.lobby?.listed ? 'Listed in lobby' : 'Stream lobby', 'group', 'sub')}
+     <p class="hint">Use one pinned link for multiple rounds.</p></div>
      ${
        state.viewer_url.startsWith('https://') && !state.room.card_until
          ? `<div class="cardPrompt">
@@ -433,6 +467,27 @@ function link() {
         cmd('copy', 'Copy play link', 'copy', 'primary'),
     ),
   )
+}
+
+async function manageLobby(op) {
+  if (pending || retry || !studio) return
+  if (op === 'lobby') return modal(lobbyControls(state, maskedLink))
+  if (op === 'lobby-confirm') return modal(confirmLobby())
+  const action = op.slice('lobby-'.length)
+  const data = { op: 'lobby', action, lobby: state.lobby?.id }
+  if (action === 'list' || action === 'hide') data.room = state.room?.access.id
+  if (action === 'list') data.invite = state.room?.invite
+  pending = op
+  try {
+    await api('/api/action', ticket, data)
+    render(await api('/api/state', ticket))
+    if (action === 'close') {
+      popup.close()
+      toast('Lobby link revoked')
+    } else modal(lobbyControls(state, maskedLink))
+  } finally {
+    pending = null
+  }
 }
 
 async function manage(action, button) {
@@ -584,6 +639,7 @@ async function act(op, button) {
   if (op === 'reload') return begin()
   if (retry) return
   if (!state || finished) return
+  if (op === 'lobby' || op.startsWith('lobby-')) return manageLobby(op)
   if (op === 'health' && studio) return modal(healthPanel(await api('/api/ops', ticket)))
   if (
     [
@@ -674,11 +730,17 @@ async function act(op, button) {
     if (input.type === 'text') input.select()
     return
   }
-  if (op === 'copy' || op === 'copy-pass') {
+  if (op === 'copy' || op === 'copy-pass' || op === 'copy-lobby') {
     try {
-      await navigator.clipboard.writeText(op === 'copy-pass' ? $('#invite').value : invitation())
+      await navigator.clipboard.writeText(op === 'copy' ? invitation() : $('#invite').value)
       popup.close()
-      toast(op === 'copy-pass' ? 'Single-use pass copied' : 'Play link copied')
+      toast(
+        op === 'copy-pass'
+          ? 'Single-use pass copied'
+          : op === 'copy-lobby'
+            ? 'Lobby link copied'
+            : 'Play link copied',
+      )
     } catch {
       if (op === 'copy') link()
       const hint = $('#modal .hint')
@@ -893,6 +955,11 @@ async function start() {
   connect()
 }
 function begin() {
+  if (inLobby)
+    return watchLobby(main, credential, api, (t) => {
+      clockOffset = t - performance.now()
+      clocks()
+    })
   main.innerHTML = blank('Connecting', 'Checking your link…', true)
   return start().catch((err) => {
     const stale = playing && err.status === 410 && tab.getItem('ptm.seat')
@@ -907,6 +974,7 @@ function begin() {
           ? ''
           : cmd('reload', 'Try again', 'reset', 'sub'),
     )
+    offerLobby()
   })
 }
 begin()

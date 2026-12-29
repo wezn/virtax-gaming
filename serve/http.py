@@ -10,7 +10,7 @@ import time
 from aiohttp import WSMsgType, web
 from prometheus_client import CONTENT_TYPE_LATEST
 
-from . import cases, library
+from . import cases, library, lobby
 from .admission import Window
 from .delivery import request_key
 from .game import ROOT
@@ -77,6 +77,8 @@ class Gateway:
         self.handshake_limit = max(20, population)
         self.socket_limit = max(48, population * 3 + 8)
         self.arrivals = Window(max(50, population * 2), 10)
+        self.lobby_views = Window(500, 2)
+        self.lobby_frames = Window(100, 2)
         self.app = web.Application(
             middlewares=[self.guard],
             client_max_size=4096,
@@ -99,6 +101,15 @@ class Gateway:
             web.get("/api/state", self.state),
             web.get("/api/live", self.live),
         ]
+        if not self.studio.archived:
+            routes.extend(
+                [
+                    web.get("/lobby", self.index),
+                    web.get("/api/lobby", self.lobby),
+                    web.get("/api/lobby/poster/{id}", self.poster),
+                    web.post("/api/lobby/enter", self.enter),
+                ]
+            )
         if not viewer_only:
             routes.extend(
                 [
@@ -203,6 +214,23 @@ class Gateway:
             player.claimed = True
         return player
 
+    async def lobby(self, req):
+        room = lobby.current(self.studio, bearer(req))
+        self.lobby_views.check()
+        return web.json_response(lobby.view(room) | {"server_time": round(time.time() * 1000)})
+
+    async def poster(self, req):
+        room = lobby.current(self.studio, bearer(req))
+        room = lobby.listing(room, req.match_info["id"])
+        self.lobby_frames.check()
+        return web.Response(body=room.point.first.jpeg, content_type="image/jpeg")
+
+    async def enter(self, req):
+        data = await payload(req)
+        room = lobby.current(self.studio, bearer(req))
+        self.lobby_views.check()
+        return web.json_response(lobby.enter(room, data.get("id")))
+
     async def join(self, req):
         try:
             return await self.admit(req)
@@ -258,6 +286,7 @@ class Gateway:
             data["viewer_url"] = self.viewer_url
             if not self.studio.archived:
                 data["wall_key"] = self.studio.wall_key
+                data["lobby"] = lobby.creator(self.studio)
         return data, frames
 
     async def state(self, req):

@@ -42,7 +42,7 @@ export function confirmAccess(action, name) {
   return dialogHTML(
     rotate ? 'Reset all play links?' : `Remove ${e(name)} from the queue?`,
     rotate
-      ? '<p>This revokes the chat link and all unused passes. Players already seated or waiting can still reconnect.</p>'
+      ? '<p>This revokes the chat link and all unused passes. It also hides the current round from the stream lobby. Players already seated or waiting can still reconnect.</p>'
       : '<p>Their place will be given up. They can join at the back of the queue with a valid link.</p>',
     cmd('access', 'Cancel', '', 'plain') +
       (rotate

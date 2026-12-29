@@ -14,6 +14,10 @@ import tomllib
 from pathlib import Path
 
 PORT_MODES = {
+    "lobby",
+    "list-room",
+    "hide-room",
+    "close-lobby",
     "link",
     "wall",
     "share",

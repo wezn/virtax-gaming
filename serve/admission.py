@@ -78,6 +78,12 @@ class Pass:
     token: str = field(default_factory=new_key, repr=False)
 
 
+@dataclass(frozen=True)
+class Link:
+    id: str = field(default_factory=lambda: secrets.token_hex(8))
+    token: str = field(default_factory=new_key, repr=False)
+
+
 class Admission:
     def __init__(self, *, private=False):
         self.id = secrets.token_hex(8)
@@ -85,6 +91,7 @@ class Admission:
         self.private = private
         self.paused = False
         self.passes: dict[str, Pass] = {}
+        self.listing: Link | None = None
         self._salt = secrets.token_bytes(32)
 
     def identity(self, address):
@@ -105,9 +112,10 @@ class Admission:
 
     def validate(self, token):
         self.expire()
-        if (self.private or not secret_equal(token, self.invite)) and (
-            not isinstance(token, str) or token not in self.passes
-        ):
+        public = not self.private and (
+            secret_equal(token, self.invite) or (self.listing and secret_equal(token, self.listing.token))
+        )
+        if not public and (not isinstance(token, str) or token not in self.passes):
             raise Refused("This link has expired or was already used. Ask the creator for a new one.", 410)
         if self.paused:
             raise Refused("The creator paused new arrivals. Try this link when the room reopens.", 409)
@@ -120,6 +128,7 @@ class Admission:
         if action in ("pause", "resume"):
             self.paused = action == "pause"
         elif action in ("public", "private", "rotate"):
+            self.listing = None
             if action == "rotate":
                 self.passes.clear()
             else:

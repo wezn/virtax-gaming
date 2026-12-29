@@ -293,6 +293,33 @@ async def remote(args):
             if "wall_key" not in state:
                 raise RuntimeError("Private saved reviews cannot be broadcast.")
             print(base + "/wall#" + state["wall_key"])
+        elif args.mode in ("lobby", "list-room", "hide-room", "close-lobby"):
+            current = state.get("lobby")
+            room = state["room"]
+            if args.mode == "lobby":
+                if not current:
+                    async with client.post(
+                        base + "/api/action", json={"op": "lobby", "action": "open"}, allow_redirects=False
+                    ):
+                        pass
+                    async with client.get(base + "/api/state", allow_redirects=False) as r:
+                        current = (await r.json()).get("lobby")
+                if not current:
+                    raise RuntimeError("The lobby is unavailable.")
+                print((state["viewer_url"] or base) + "/lobby#" + current["key"])
+            else:
+                if not current:
+                    raise RuntimeError("Open the stream lobby with ./ptm lobby first.")
+                action = {"list-room": "list", "hide-room": "hide", "close-lobby": "close"}[args.mode]
+                payload = {"op": "lobby", "action": action, "lobby": current["id"]}
+                if action != "close":
+                    if not room or not room["active"]:
+                        raise RuntimeError("Open a live room first.")
+                    payload["room"] = room["access"]["id"]
+                    if action == "list":
+                        payload["invite"] = room["invite"]
+                async with client.post(base + "/api/action", json=payload, allow_redirects=False):
+                    pass
         elif args.mode in ("share", "pass"):
             if state["stage"] != "ready":
                 raise RuntimeError("The game is still starting")
@@ -321,6 +348,8 @@ async def remote(args):
                 pass
         else:
             state.pop("wall_key", None)
+            if state.get("lobby"):
+                state["lobby"].pop("key", None)
             if state["room"]:
                 state["room"].pop("invite", None)
             print(json.dumps(state, indent=2))
@@ -397,6 +426,10 @@ def main():
         ("wall", "Print the local read-only URL for OBS"),
         ("share", "Prepare seats and print the player invitation"),
         ("pass", "Create a one-use link. Starts a pass-only room if none is open"),
+        ("lobby", "Open the optional stream lobby and print its link"),
+        ("list-room", "Show this open room in the stream lobby"),
+        ("hide-room", "Remove the current listing while preserving direct play links"),
+        ("close-lobby", "Revoke the stream lobby link"),
         ("pause", "Pause new arrivals. Existing viewers can still play"),
         ("resume", "Allow new arrivals again"),
         ("rotate", "Revoke all unclaimed links. Existing viewers keep their places"),
@@ -421,6 +454,10 @@ def main():
             "wall",
             "share",
             "pass",
+            "lobby",
+            "list-room",
+            "hide-room",
+            "close-lobby",
             "pause",
             "resume",
             "rotate",
