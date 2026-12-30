@@ -1,11 +1,44 @@
 """The simulation reply may arrive one page ahead of the host's virtual monitor."""
 
 import hashlib
+import io
 import zlib
 
 import pytest
+from PIL import Image
 
 from serve import game
+
+
+@pytest.mark.parametrize("detail", ["sparse", "red", "green", "blue", "dense"])
+def test_native_patch_preserves_single_pixels_even_inside_a_large_region(detail):
+    base = Image.new("RGB", (1280, 720), (65, 129, 189))
+    page = base.copy()
+    # A crop spanning the monitor with widely separated changes exercises
+    # both transparent holes and exact 2x packing.
+    page.paste((16, 16, 16), (0, 0, 2, 2))
+    page.paste((253, 239, 249), (1278, 718, 1280, 720))
+    if detail == "dense":
+        page.paste((5, 6, 7), (0, 0, 1280, 720))
+    elif detail != "sparse":
+        # Opaque pixels with different RGB values must not collapse to a
+        # single texel just because their alpha bytes are identical.
+        pixel = [16, 16, 16]
+        pixel[("red", "green", "blue").index(detail)] += 1
+        page.putpixel((0, 1), tuple(pixel))
+    raw = game.PPM_HEADER + page.tobytes()
+    frame, _ = game.encode(raw, hashlib.sha256(raw).hexdigest(), ("base", base))
+    area = frame.region
+    assert area.scale == (2 if detail in ("sparse", "dense") else 1)
+    decoded = base.copy()
+    with Image.open(io.BytesIO(frame.lossless)) as patch:
+        assert patch.mode == ("RGB" if detail == "dense" else "RGBA")
+        full = patch.resize(page.size, Image.Resampling.NEAREST)
+        decoded.paste(full, (area.x, area.y), full if full.mode == "RGBA" else None)
+    assert decoded.tobytes() == page.tobytes()
+    assert frame.complete.region is None
+    with Image.open(io.BytesIO(frame.complete.lossless)) as restored:
+        assert restored.tobytes() == page.tobytes()
 
 
 async def test_neon_waits_for_the_last_dash_frame(studio, monkeypatch):
@@ -14,6 +47,32 @@ async def test_neon_waits_for_the_last_dash_frame(studio, monkeypatch):
 
 async def test_sdk_waits_for_the_last_move_frame(kit, monkeypatch):
     await check_delayed_frame(kit, monkeypatch, "move", 3)
+
+
+async def test_only_a_matching_sample_from_this_move_can_avoid_an_extra_read(kit, monkeypatch):
+    source = kit.source
+    prior = await kit.engine.screen(source.name)
+    await source.act("move", 3, stream=False)
+    landed = await kit.engine.screen(source.name)
+    assert prior != landed
+    reads = 0
+
+    async def monitor(_):
+        nonlocal reads
+        reads += 1
+        return landed
+
+    monkeypatch.setattr(kit.engine, "screen", monitor)
+    assert await source.final_screen(source.state, landed) is landed
+    assert reads == 0
+    assert await source.final_screen(source.state, prior) == landed
+    assert reads == 1
+    assert await source.final_screen(source.state) == landed
+    assert reads == 2
+    assert await source.final_screen(source.state, b"?" + landed[1:]) == landed
+    assert reads == 3
+    with pytest.raises(RuntimeError, match="checksum"):
+        await source.final_screen({}, landed)
 
 
 async def check_delayed_frame(host, monkeypatch, op, value):
@@ -74,5 +133,5 @@ async def test_earlier_hardware_runners_require_two_equal_reads(studio, monkeypa
 
     monkeypatch.setattr(studio.engine, "hardware", True)
     monkeypatch.setattr(studio.engine, "screen", screen)
-    assert await source.final_screen({}) == last
+    assert await source.final_screen({}, first) == last
     assert next(pages, None) is None

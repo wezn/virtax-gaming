@@ -46,7 +46,9 @@ The executable implements four functions from [moment.h](moment.h). [runner.c](r
 
 A fingerprint helps verify state. Restoring it requires the underlying game data. For Startrail, the function reads and hashes 140 bytes of texture data, erases the temporary buffer and incorporates the position. The exact framebuffer and process checks are independent of that fingerprint.
 
-Supply OpenGL 3.3 core rendering code. Use the GL context created by the runtime. Render with the first readback row at the top. Each browser frame samples every other pixel in both directions. Use doubled texels for sharp 640 × 360 art. The full-resolution monitor bytes are still checked. The game runs without an X server or Wayland compositor. Stop work between moves, finish writes before the final frame and leave the OpenGL pixel pack state at its defaults.
+Supply OpenGL 3.3 core rendering code. Use the GL context created by the runtime. Render with the first readback row at the top. The browser reconstructs all 1280 × 720 pixels for live play, then fits the picture to the available space. You can use single-pixel details or deliberately draw larger texels for pixel art. The game runs without an X server or Wayland compositor. Stop work between moves, finish writes before the final frame and leave the OpenGL pixel pack state at its defaults.
+
+The runner aims for eight intermediate poses at 60 Hz and one final draw per move. Slow renderers and replays may skip intermediate poses. Compute each pose from the supplied fraction and the two endpoints. Keep the simulation in `moment_action` so the final result is independent of the number of draws. Small changes are cheap to send because the browser can reuse the previous board. Full-screen effects need more bandwidth.
 
 ### Build layout
 
@@ -96,6 +98,6 @@ For a stream with several approved builds, supply one `--also-game DIRECTORY` pe
 - **Download inputs** writes a `moment.inputs/v1` trace containing the build hash, starting observation, ordered buttons with turns, returned observation and display hashes. It contains no VM memory. A trace alone cannot recreate an arbitrary random board.
 - **Download replay test** adds the variant, setup moves, title, controls and expected result for compatible games. [Replay it against a fresh build](../docs/replay.md) and write JUnit results.
 - **Keep run** on a GPU studio preserves both underlying snapshots. Use `./ptm saved` and `./ptm review ID` to replay after shutdown. [Neon Quay’s test driver](../serve/cases.py) demonstrates a game-specific assertion and a compatible patch.
-- The sample’s three draws per move and the move limits bound the demonstration’s graphics traffic. A custom game can exceed the renderer’s checkpoint budget sooner. Test the longest permitted path and a capture of an already restored copy.
+- The runner presents GPU buffers directly in the guest. A custom game can still exceed the renderer’s checkpoint budget. Test the longest permitted path and a capture of an already restored copy.
 
 Run `.venv/bin/python -m tools.kit_walkthrough --archive` after installing the Playwright browser for a complete hardware exercise with an isolated save, restart, verified replay and deletion of that test save.

@@ -59,11 +59,13 @@ async def exercise(cli, viewer, preview):
         await call(link.fragment, "join", {}, 429)
 
         async def open_view(ticket):
-            ws = await stack.enter_async_context(client.ws_connect(public + "/api/live", heartbeat=18))
+            ws = await stack.enter_async_context(
+                client.ws_connect(public + "/api/live?frames=png", heartbeat=18)
+            )
             await ws.send_str(ticket)
             data = await ws.receive_json(timeout=12)
             frame = await ws.receive_bytes(timeout=12)
-            ensure(frame[:3] == b"\0\xff\xd8", "Wrong channel or missing JPEG")
+            ensure(frame.startswith(b"\0\x89PNG\r\n\x1a\n"), "Wrong channel or missing PNG")
             return data["room"], frame, ws
 
         async def drain(ws):

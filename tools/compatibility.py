@@ -1,6 +1,7 @@
 """Run one complete playtest in each selected browser, optionally with local axe-core checks."""
 
 import argparse
+import re
 import tempfile
 from pathlib import Path
 
@@ -62,8 +63,8 @@ def exercise(browser, engine, out, axe=None):
     ):
         admin = page(cli("link"), 1280)
         admin.wait_for_selector('[data-do="share"]:enabled')
-        frame = admin.locator("img[data-frame='0']")
-        expect(frame).to_have_js_property("naturalWidth", 640)
+        frame = admin.locator("canvas[data-frame='0']")
+        expect(frame).to_have_attribute("data-painted", re.compile(r"\d+"))
         audit(admin, "studio", small=True)
         click(admin, "setup")
         expect(admin.locator(".setupSteps")).to_contain_text("This computer only")

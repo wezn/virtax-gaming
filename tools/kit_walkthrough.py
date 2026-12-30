@@ -189,8 +189,9 @@ def exercise(out, *, preview=False, pics_class=Pictures, archive=False):
 def check_library(admin, wall, key, status, report, out):
     """Read, tag, verify and open the save without changing the live source or the OBS audience."""
     before = status()["source"]
-    expect(wall.locator(".solo img")).to_have_count(1)
-    link = wall.locator(".solo img").get_attribute("src")
+    screen = wall.locator(".solo canvas[data-painted]")
+    expect(screen).to_have_count(1)
+    before_picture = screen.get_attribute("data-painted")
     click(admin, "library")
     admin.fill("#savedSearch", "Not a known local run")
     expect(admin.locator("#savedRows")).to_contain_text("No saved runs")
@@ -222,7 +223,7 @@ def check_library(admin, wall, key, status, report, out):
         reviewed["archived"] and reviewed["inspection"]["sha"] == report["handoff"]["sha"],
         "Saved game mismatch",
     )
-    ensure(wall.locator(".solo img").get_attribute("src") == link, "The saved game leaked to OBS")
+    ensure(screen.get_attribute("data-painted") == before_picture, "The saved game leaked to OBS")
     locked = subprocess.run([CLI, "forget", key], capture_output=True, timeout=15)
     ensure(locked.returncode == 2 and b"in use" in locked.stderr, "Unlocked review")
     action(admin, "close-save")

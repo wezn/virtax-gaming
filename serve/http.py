@@ -553,8 +553,9 @@ class Gateway:
         asyncio.get_running_loop().call_later(0.1, self.stop.set)
         return web.json_response({"ok": True})
 
-    async def push(self, ws, ticket, event, wall):
+    async def push(self, ws, ticket, event, wall, *, lossless=False):
         fingerprints = {}
+        bases = {}
         previous = ""
         while not ws.closed:
             await event.wait()
@@ -571,24 +572,55 @@ class Gateway:
                     await ws.send_json({"ended": True})
                 return
             content = json.dumps(data, separators=(",", ":"))
-            changes = {
-                n: frame for n, frame in frames.items() if frame and frame.sha != fingerprints.get(n)
-            }
+            keys = {n: (f.sha, lossless and bool(f.lossless)) for n, f in frames.items() if f}
+            changes = [n for n, key in keys.items() if key != fingerprints.get(n)]
             # One writer per browser. A slow client picks up the newest frame
             # after its write completes. It can never stall a VM or other clients.
             async with asyncio.timeout(12):
                 if content != previous or changes:
                     if data["role"] == "creator":
                         data["revision"] = next(self.revisions)
-                    await ws.send_json(
-                        data | {"server_time": round(time.time() * 1000), "updates": list(changes)}
-                    )
+                    regions = {}
+                    images = {}
+                    for n in changes:
+                        frame = frames[n]
+                        if not lossless or not frame.lossless:
+                            images[n] = frame.jpeg
+                            bases.pop(n, None)
+                            continue
+                        area = frame.region
+                        if area and (area.base == bases.get(n) or (area.base, True) == fingerprints.get(n)):
+                            # Promote the last packet only when the next crop
+                            # names it as the verified base. A landing sampled
+                            # before the guest reply never needs sending twice.
+                            regions[n] = {
+                                "x": area.x,
+                                "y": area.y,
+                                "scale": area.scale,
+                                "previous": area.base != bases.get(n),
+                            }
+                            images[n] = frame.lossless
+                            bases[n] = area.base
+                        else:
+                            # A reconnect or a scene cut can land halfway through
+                            # a move. Never apply a crop to an unrelated picture.
+                            images[n] = (
+                                await asyncio.to_thread(lambda frame=frame: frame.complete.lossless)
+                                if area
+                                else frame.lossless
+                            )
+                            bases[n] = frame.sha
+                    message = data | {"server_time": round(time.time() * 1000), "updates": changes}
+                    if regions:
+                        message["regions"] = regions
+                    await ws.send_json(message)
                     previous = content
-                for channel, frame in changes.items():
-                    await ws.send_bytes(bytes([channel]) + frame.jpeg)
-                    self.ops.frames.labels(data["role"]).inc()
-                    self.ops.sent.labels(data["role"]).inc(len(frame.jpeg))
-                fingerprints = {n: f.sha for n, f in frames.items() if f}
+                    for channel, image in images.items():
+                        await ws.send_bytes(bytes([channel]) + image)
+                        self.ops.frames.labels(data["role"]).inc()
+                        self.ops.sent.labels(data["role"]).inc(len(image))
+                fingerprints = keys
+                bases = {n: sha for n, sha in bases.items() if n in keys}
                 # A socket is useful only after the first complete picture.
                 # Rotation can interrupt a write. Never count a retired key.
                 if (
@@ -643,7 +675,12 @@ class Gateway:
                     # The socket is deliberately read-only after authentication.
                     break
 
-            tasks = [asyncio.create_task(self.push(ws, ticket, event, wall)), asyncio.create_task(reader())]
+            tasks = [
+                asyncio.create_task(
+                    self.push(ws, ticket, event, wall, lossless=req.query.get("frames") == "png")
+                ),
+                asyncio.create_task(reader()),
+            ]
             try:
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:

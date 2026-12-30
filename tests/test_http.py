@@ -1,13 +1,17 @@
 """Contract tests for our two listeners, run entirely on ephemeral loopback ports."""
 
 import asyncio
+import io
 import json
+import zlib
 from contextlib import asynccontextmanager
 
 import pytest
 from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image
 
+from serve.game import PPM_HEADER
 from serve.http import Gateway
 from serve.room import new_key
 
@@ -41,6 +45,87 @@ async def initial(ws, token):
             assert img[1:3] == b"\xff\xd8"
             frames[img[0]] = img[1:]
         return state, frames
+
+
+async def test_native_stream_keeps_a_verified_base_through_skips_reconnects_and_landing(kit, monkeypatch):
+    source = kit.source
+    original = await kit.engine.screen(source.name)
+    page = original
+
+    async def read(_):
+        return page
+
+    monkeypatch.setattr(kit.engine, "screen", read)
+
+    async def picture(ws, *, base=None, previous=False):
+        async with asyncio.timeout(3):
+            update = await ws.receive_json()
+            assert update["updates"] == [0]
+            packet = await ws.receive_bytes()
+        assert packet[0] == 0 and packet[1:9] == b"\x89PNG\r\n\x1a\n"
+        with Image.open(io.BytesIO(packet[1:])) as img:
+            if base is None:
+                assert "regions" not in update and img.size == (1280, 720)
+                decoded = img.copy()
+            else:
+                assert img.size == (1, 1)
+                decoded = base.copy()
+                region = update["regions"]["0"]
+                assert region["scale"] == 1 and region["previous"] is previous
+                decoded.paste(img, (region["x"], region["y"]))
+        assert PPM_HEADER + decoded.tobytes() == page
+        return decoded
+
+    async with (
+        client(kit, private=True) as site,
+        site.ws_connect("/api/live?frames=png") as live,
+        site.ws_connect("/api/live") as legacy,
+    ):
+        for ws in (live, legacy):
+            await ws.send_str(kit.secret)
+        base = await picture(live)
+        assert (await legacy.receive_json())["updates"] == [0]
+        assert await legacy.receive_bytes() == b"\0" + source.frame.jpeg
+
+        # Two different single-pixel changes. Dropping an intermediate update
+        # must not leave it visible or lose pixels outside the legacy 2x grid.
+        for offset in (len(PPM_HEADER), len(original) - 1):
+            page = original[:offset] + bytes([original[offset] ^ 1]) + original[offset + 1 :]
+            await source.refresh()
+            await picture(live, base=base)
+            assert "regions" not in await legacy.receive_json()
+            assert await legacy.receive_bytes() == b"\0" + source.frame.jpeg
+
+        async with site.ws_connect("/api/live?frames=png") as reconnect:
+            await reconnect.send_str(kit.secret)
+            landed = await picture(reconnect)
+            count = source.frames
+            await source.refresh(final={"display_crc32": zlib.crc32(page[len(PPM_HEADER) :])})
+            assert source.frames == count
+            # Both clients now have the same reference, even though only one
+            # saw the preceding poses. No second download of the landing.
+            resting = page
+            page = page[:-5] + bytes([page[-5] ^ 1]) + page[-4:]
+            await source.refresh()
+            await picture(live, base=landed, previous=True)
+            await picture(reconnect, base=landed)
+
+            # A blocked hop lands back on its starting pixels.
+            page = resting
+            await source.refresh(final={"display_crc32": zlib.crc32(page[len(PPM_HEADER) :])})
+            await picture(live, base=landed)
+            await picture(reconnect, base=landed)
+
+            # A busy writer can miss an entire turn, including the landing.
+            # The next region depends on pixels neither client has received.
+            with monkeypatch.context() as delay:
+                delay.setattr(source, "changed", lambda: None)
+                page = page[:-8] + bytes([page[-8] ^ 1]) + page[-7:]
+                await source.refresh(final={"display_crc32": zlib.crc32(page[len(PPM_HEADER) :])})
+            page = page[:-2] + bytes([page[-2] ^ 1]) + page[-1:]
+            await source.refresh()
+            await picture(live)
+            await picture(reconnect)
 
 
 async def test_separate_listener_access(studio, room):

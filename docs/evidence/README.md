@@ -4,6 +4,16 @@
 
 These are individual runs from 29–30 December 2026. The host was ARM64 Linux 6.17.0-1031-nvidia with an NVIDIA GB10 and driver 580.173.02. The GPU guest renderer reported `virgl (NVIDIA GB10/PCIe)`. The player, studio and stream view ran in separate browser contexts on the same host. Timings include local scheduling and recording overhead. Network distance, desktop composition, the OBS encoder and physical display latency are outside this measurement.
 
+## Startrail motion on Virtax
+
+The [motion measurements](discovery/motion.json) pair six inputs on the same Startrail board. The original build sent three 640 × 360 JPEGs per move. The updated build produced eight or nine lossless updates per move at 1280 × 720. The combined image payload fell from 1,542,827 to 323,971 bytes, a 79% reduction. This excludes the opening image, state messages and network overhead. Each landing matched the original monitor hash, tick, field, score and outcome.
+
+On the host, the first changed picture was ready after 34.8 ms on average in the original build and 26.5 ms in the updated build. Average command completion rose from 152.5 to 159 ms. These timings cover the game and monitor capture. The browser renders afterwards.
+
+In two separate browser trials, Chromium, Firefox and WebKit displayed 5–9 distinct canvas images per move over 36 inputs. On separate moves, all 177 sampled animation images matched the corresponding guest pixels. A delayed studio caught up after missing several moves. Run `.venv/bin/python -m tools.motion_test --hardware --engines chromium firefox webkit` to repeat the [browser checks](../../tools/motion_test.py) with a desktop and emulated phone layout.
+
+A separate Chromium test used the local HTTPS proxy with 40 ms added in each direction and a 10 Mbps limit per direction per connection. The first canvas change took 130–143 ms. Both players recovered their exact screens 1,065 ms after their connections were cut. A longer GPU test verified captures and restores at turns 12, 28 and 40. The last capture used 1,732,620 bytes of the 512 MiB graphics journal.
+
 ## Startrail in 0.6.1
 
 The [22-second local playtest](../quick-start.mp4) follows three automated Chromium players from one [opening board](discovery/board.png). They can tap a tile in the [phone layout](discovery/phone.png), choose different routes and change their minds. The [stream view](discovery/stream.png) shows the original alongside the three copies. The creator continues an unfinished return. The clip ends on a different, untouched board and includes English captions.

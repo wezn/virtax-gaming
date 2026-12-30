@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import socket
 import subprocess
 import time
@@ -108,9 +109,9 @@ class Pictures:
     def still(self, page, name):
         page.evaluate("document.fonts.ready")
         expect(page.locator("#dialog[open],#toast:not([hidden])")).to_have_count(0, timeout=10000)
-        for image in page.locator("img[data-frame]").all():
-            expect(image).to_have_attribute("width", "640")
-            expect(image).to_have_js_property("naturalWidth", 640)
+        for image in page.locator("canvas[data-frame]").all():
+            expect(image).to_have_attribute("width", "1280")
+            expect(image).to_have_attribute("data-painted", re.compile(r"\d+"))
         page.mouse.move(2, 2)
         page.screenshot(path=self.out / f"{name}.png", animations="disabled")
 
@@ -136,7 +137,7 @@ def check_stream(wall, mode, message, note):
     """The OBS browser must follow the requested view without exposing the operator's UI."""
     expect(wall.locator(".comparison")).to_have_attribute("data-mode", mode)
     expect(wall.locator(".matchResult")).to_contain_text(message)
-    expect(wall.locator(".comparison img[data-frame]")).to_have_count(2)
+    expect(wall.locator(".comparison canvas[data-frame]")).to_have_count(2)
     expect(wall.locator("button:visible,textarea:visible,a:visible,input:visible")).to_have_count(0)
     body = wall.locator("body").inner_text()
     ensure(all(v not in body for v in (note, "undefined", "null", "/play#", "/studio#")), "Bad stream text")
@@ -153,11 +154,10 @@ def observe(page):
     # Measure navigation to the first decoded, drawable game frame with active controls.
     return page.evaluate("""async () => {
       const raf = () => new Promise(requestAnimationFrame)
-      while(!document.querySelector('#power:enabled') || !document.querySelector('[data-frame="0"][src]')) {
+      while(!document.querySelector('#power:enabled') || !document.querySelector('[data-frame="0"][data-painted]')) {
         if(performance.now()>30000) throw Error('No controllable start')
         await raf()
       }
-      await document.querySelector('[data-frame="0"]').decode()
       await raf(); await raf()
       return Math.round(performance.now())
     }""")
@@ -169,10 +169,10 @@ def measure_input(page):
       document.addEventListener('click', function sample(event){
         if(!event.target.closest('[data-do="dash"]')) return
         document.removeEventListener('click', sample, true)
-        const start = performance.now(), prior = document.querySelector('[data-frame="0"]').src
+        const start = performance.now(), prior = document.querySelector('[data-frame="0"]').dataset.painted
         function poll() {
           const image = document.querySelector('[data-frame="0"]')
-          if (image && image.src && image.src!==prior && image.complete && image.naturalWidth===640) {
+          if (image?.dataset.painted && image.dataset.painted !== prior && image.width === 1280) {
             window.latency = Math.round(performance.now()-start)
             document.body.dataset.measured = "yes"
           } else if(performance.now()-start<20000) requestAnimationFrame(poll)
@@ -200,7 +200,7 @@ def run_browser(browser, cli, viewer, pics, report):
     admin = page(cli("link"))
     admin.wait_for_selector("#power:enabled")
     wall = page(cli("wall"), 1440, 810)
-    wall.wait_for_selector(".solo img[src]")
+    wall.wait_for_selector(".solo canvas[data-painted]")
     pics.still(admin, "studio")
     with pics.clip(admin, "first-try"):
         action(admin, "dash")
@@ -386,7 +386,7 @@ def run_browser(browser, cli, viewer, pics, report):
     action(admin, "end")
     expect(first.locator(".blank")).to_contain_text("Session closed")
     expect(standby.locator(".blank")).to_contain_text("Session closed")
-    wall.wait_for_selector(".solo img[src]")
+    wall.wait_for_selector(".solo canvas[data-painted]")
     ensure(status()["room"] is None, "Room retained state")
     ensure(not issues, f"Browser errors: {issues}")
     report["console_errors"] = issues

@@ -59,13 +59,17 @@ export function loading(stage, hardware, name) {
   )
 }
 
+function display(channel, label, attributes = '') {
+  return `<canvas data-frame="${channel}" ${attributes} role="img" aria-label="${e(label)}" width="1280" height="720"></canvas>`
+}
+
 function monitor(channel, title, game, options = {}) {
   const { tone = '', mask = '', buttons = '', small = false } = options
   const pilot =
     game?.pilot && buttons && !small ? `data-pilot="${game.pilot.join(',')}" draggable="false"` : ''
   return `<section class="monitor ${tone}">
    <div class="screen">
-    <img data-frame="${channel}" ${pilot} alt="${e(title)} game monitor" width="640" height="360">
+    ${display(channel, title + ' game monitor', pilot)}
     <div class="hud"><span class="osd"><span class="signal"></span>${e(title)}</span>
     ${small || mask ? '' : tool('expand', 'Toggle fullscreen', 'expand')}</div>
     ${mask}
@@ -220,7 +224,7 @@ function seatRow(n, s, shared, busy) {
         offline: s?.retry_at ? 'Restoring soon' : 'Unavailable',
       }[s.op] || status
   return `<div class="seat ${active ? 'active' : ''}" data-seat="${n}">
-   ${s ? `<div class="mini"><img data-frame="${s.channel}" alt="Seat ${n}" width="640" height="360"></div>` : avatar(n, true)}
+   ${s ? `<div class="mini">${display(s.channel, 'Seat ' + n)}</div>` : avatar(n, true)}
    <div><strong>${e(active || 'Seat ' + digits(n))}</strong><span class="small ${game?.outcome === 'escaped' ? 'positive' : ''}">${status}</span></div>
    ${
      active
@@ -840,7 +844,7 @@ function onStream(s) {
             ? `Wind ${data.wind} · Tick ${data.tick}`
             : `${data.blocked} of ${data.tested} powers blocked`
     return `<section><div class="matchLabel"><strong>${name}</strong><span class="tag ${status === 'Bypass' ? 'warm' : waiting ? '' : 'on'}">${status}</span></div>
-      <div class="tile"><img data-frame="${data.channel}" alt="${name}" width="640" height="360"></div>
+      <div class="tile">${display(data.channel, name)}</div>
       <div class="matchCount">${caption}</div></section>`
   }
   const result = run
@@ -886,7 +890,7 @@ export function wall(s) {
        <div class="cardGame">
          <h1>${e(s.game?.title || 'Neon Quay')}</h1>
          <p>${e(prompt)}</p>
-         <img data-frame="0" width="640" height="360" alt="${c.waiting ? 'Current game' : 'Shared game'}">
+         ${display(0, c.waiting ? 'Current game' : 'Shared game')}
        </div>
        <div class="cardCode"><img src="${e(c.qr)}" alt="${c.lobby ? 'Scan the stream lobby link' : 'Scan the player invitation'}">
         <strong>${c.lobby ? 'Scan for the lobby' : 'Scan to play'}</strong><span>Join from your browser</span></div>
@@ -920,12 +924,12 @@ export function wall(s) {
                   ? 'Open seat'
                   : outcome
     return `<div class="tile ${waiting ? 'available' : ''}">
-    <img data-frame="${channel}" width="640" height="360" alt="Game monitor">
+    ${display(channel, 'Game monitor')}
     <div class="score"><strong>${n ? avatar(n) : i('screen', 21)}${e(name || 'Seat ' + digits(n))}</strong>
      <span class="push ${status === 'Bypass' ? 'gold' : ''}">${g.power && !waiting ? g.power + '% · ' : ''}${status}</span></div>
    </div>`
   }
-  if (!r) return `<div class="solo"><img data-frame="0" width="640" height="360" alt="Game monitor"></div>`
+  if (!r) return `<div class="solo">${display(0, 'Game monitor')}</div>`
   return `<div class="multiview">
    <header><div class="brand"><img src="/icon.svg" alt="">Play This Moment</div>
     <span class="mission">${e(r.prompt)}</span>

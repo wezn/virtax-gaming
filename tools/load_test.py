@@ -148,11 +148,13 @@ async def exercise(engine, out):
             selection = {"id": room.access.listing.id}
             entry = await call("lobby/enter", studio.lobby.token, selection)
             token = (await call("join", entry["entry"], {}))["ticket"]
-            ws = await stack.enter_async_context(client.ws_connect(public + "/api/live", heartbeat=18))
+            ws = await stack.enter_async_context(
+                client.ws_connect(public + "/api/live?frames=png", heartbeat=18)
+            )
             await ws.send_str(token)
             state = await ws.receive_json(timeout=10)
             image = await ws.receive_bytes(timeout=10)
-            ensure(image == b"\0" + room.point.first.jpeg, "Unexpected opening frame")
+            ensure(image == b"\0" + room.point.first.lossless, "Unexpected opening frame")
             joined.append(milliseconds(start))
             r = state["room"]
             (seats if r["seat"] else queue)[r["seat"] or r["position"]] = token
@@ -224,7 +226,7 @@ async def exercise(engine, out):
                 )
                 await expect(wall.locator(".tile.available")).to_have_count(0)
                 await wall.wait_for_function(
-                    "() => [...document.querySelectorAll('.tile img')].every(n => n.naturalWidth===640)"
+                    "() => [...document.querySelectorAll('.tile canvas')].every(n => n.dataset.painted && n.width===1280)"
                 )
                 await wall.screenshot(path=out / "wall.png")
                 await admin.screenshot(path=out / "studio.png")

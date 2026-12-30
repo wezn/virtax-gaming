@@ -176,13 +176,85 @@ function clocks() {
 setInterval(clocks, 1000)
 popup.addEventListener('close', clocks)
 
-function paint(channel, { url, image }) {
-  for (const img of main.querySelectorAll(`img[data-frame="${channel}"]`)) {
-    if (image && img !== image) {
-      image.alt = img.alt
-      image.dataset.frame = channel
-      img.replaceWith(image)
-    } else if (img.src !== url) img.src = url
+async function decodePicture(bytes) {
+  const type = bytes[0] === 0x89 ? 'image/png' : 'image/jpeg'
+  const url = URL.createObjectURL(new Blob([bytes], { type }))
+  const image = new Image()
+  try {
+    image.src = url
+    await image.decode()
+    return image
+  } finally {
+    URL.revokeObjectURL(url)
+  }
+}
+
+function composite(canvas, { image, patch, rect }, prior) {
+  const context = canvas.getContext('2d', { alpha: false })
+  if (prior?.image !== image) {
+    context.imageSmoothingEnabled = true
+    context.drawImage(image, 0, 0, canvas.width, canvas.height)
+  } else if (prior.rect) {
+    // Erase just the last visible pose, even if others were skipped.
+    context.drawImage(image, ...prior.rect, ...prior.rect)
+  }
+  if (patch) {
+    // A packed patch only uses 2x when every 2x2 block was identical.
+    // Expand it exactly here, then let CSS scale the complete monitor.
+    context.imageSmoothingEnabled = false
+    context.drawImage(patch, ...rect)
+  }
+}
+
+async function preparePicture(packet) {
+  // Bind each crop to the last verified picture at receipt time. A decoder
+  // may skip animation poses, including the entire preceding move.
+  if (packet.ready) return packet.ready
+  const { base, region, bytes } = packet
+  packet.ready = Promise.all([base && preparePicture(base), decodePicture(bytes)]).then(
+    ([prior, picture]) => {
+      if (!prior) return { image: picture }
+      const { x, y, scale } = region
+      const width = picture.naturalWidth * scale
+      const height = picture.naturalHeight * scale
+      if (
+        (scale !== 1 && scale !== 2) ||
+        !Number.isInteger(x) ||
+        !Number.isInteger(y) ||
+        x < 0 ||
+        y < 0 ||
+        x + width > 1280 ||
+        y + height > 720
+      )
+        throw new Error('Invalid monitor region')
+      if (prior.patch) {
+        // Flatten a verified landing once, when it becomes the reference
+        // for another move. Never read back from a scaled or stale canvas.
+        const image = document.createElement('canvas')
+        image.width = 1280
+        image.height = 720
+        composite(image, prior)
+        prior.image = image
+        prior.patch = prior.rect = null
+      }
+      return { image: prior.image, patch: picture, rect: [x, y, width, height] }
+    },
+  )
+  // The promise now owns the decode. Don't retain a chain of past turns.
+  delete packet.base
+  delete packet.bytes
+  return packet.ready
+}
+
+let paintId = 0
+const painted = new WeakMap()
+function paint(channel, frame) {
+  for (const canvas of main.querySelectorAll(`canvas[data-frame="${channel}"]`)) {
+    frame.id ??= String(++paintId)
+    if (canvas.dataset.painted === frame.id) continue
+    composite(canvas, frame, painted.get(canvas))
+    painted.set(canvas, frame)
+    canvas.dataset.painted = frame.id
   }
 }
 
@@ -473,9 +545,8 @@ function render(s) {
   if (awaitingMove !== null || moves.has(pending)) syncMoveControls()
   if (seatScroll && main.querySelector('.seats')) main.querySelector('.seats').scrollTop = seatScroll
   for (const [n, frame] of channels) {
-    // When OBS cuts to a new scene, don't flash a previous return while waiting for the new JPEG.
-    if (broadcast && !main.querySelector(`img[data-frame="${n}"]`)) {
-      URL.revokeObjectURL(frame.url)
+    // Don't flash a previous return when OBS cuts to a different scene.
+    if (broadcast && !main.querySelector(`[data-frame="${n}"]`)) {
       channels.delete(n)
     } else paint(n, frame)
   }
@@ -554,7 +625,6 @@ function end() {
                 'Run ./ptm link in the project directory to get the current studio URL.',
               )
   offerReturn()
-  for (const frame of channels.values()) URL.revokeObjectURL(frame.url)
   channels.clear()
   socket?.close()
   if (left && returnTo) {
@@ -624,7 +694,7 @@ function sameScene(a, b) {
 function connect() {
   if (finished) return
   socket = new WebSocket(
-    `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/${broadcast ? 'wall' : 'live'}`,
+    `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/${broadcast ? 'wall' : 'live'}?frames=png`,
   )
   const current = socket
   socket.binaryType = 'arraybuffer'
@@ -634,36 +704,34 @@ function connect() {
   let batch = null
   let decoding = false
   let queued = null
+  const references = new Map()
   async function draw({ data, frames }) {
-    // OBS switches scenes as a unit. Decode offscreen so the audience never
-    // sees an empty grid or a new player's name over an old return.
+    // Decode offscreen for every role. A turn and its controls should appear
+    // together, even on a slow device or during an OBS scene change.
     if (decoding) {
       if (!queued) queued = { frames: new Map() }
       queued.data = data
       // The socket sends changes only. Keep the newest picture per channel
       // while decoding, with at most one more batch waiting.
-      for (const [n, bytes] of frames) queued.frames.set(n, bytes)
+      for (const [n, picture] of frames) queued.frames.set(n, picture)
       return
     }
     const next = new Map()
-    for (const [n, bytes] of frames) {
-      const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }))
-      const image = broadcast ? new Image(640, 360) : null
-      if (image) image.src = url
-      next.set(n, { url, image })
-    }
-    if (broadcast && next.size) {
+    if (frames.size) {
       decoding = true
       try {
-        await Promise.all([...next.values()].map(({ image }) => image.decode()))
+        await Promise.all(
+          [...frames].map(async ([n, picture]) => {
+            next.set(n, await preparePicture(picture))
+          }),
+        )
       } catch {
         current.close()
-      }
-      decoding = false
-      if (finished || current !== socket || current.readyState !== WebSocket.OPEN) {
-        for (const frame of next.values()) URL.revokeObjectURL(frame.url)
         return
+      } finally {
+        decoding = false
       }
+      if (finished || current !== socket || current.readyState !== WebSocket.OPEN) return
     }
     clearTimeout(opening)
     if (retry) {
@@ -672,11 +740,7 @@ function connect() {
       notice.hidden = true
       main.inert = false
     }
-    for (const [n, frame] of next) {
-      const prior = channels.get(n)
-      channels.set(n, frame)
-      if (prior) URL.revokeObjectURL(prior.url)
-    }
+    for (const [n, frame] of next) channels.set(n, frame)
     if (!state && tab.temporary && !broadcast)
       toast('Tab storage is blocked. Keep this page open and avoid reloading.')
     const latestScene = batch?.data || queued?.data
@@ -707,12 +771,20 @@ function connect() {
         clockOffset = data.server_time - performance.now()
         delete data.server_time
       }
-      batch = { data, waiting: new Set(data.updates), frames: new Map() }
+      batch = { data, waiting: new Set(data.updates), regions: data.regions, frames: new Map() }
       delete data.updates
+      delete data.regions
     } else {
       const n = new Uint8Array(event.data)[0]
       if (!batch?.waiting.delete(n)) return socket.close()
-      batch.frames.set(n, event.data.slice(1))
+      const bytes = new Uint8Array(event.data, 1)
+      const region = batch.regions?.[n]
+      const saved = references.get(n)
+      const base = region && (region.previous ? saved?.last : saved?.base)
+      if (region && !base) return socket.close()
+      const packet = { bytes, region, base }
+      references.set(n, { base: base || packet, last: packet })
+      batch.frames.set(n, packet)
     }
     if (batch.waiting.size) return
     const complete = batch
@@ -721,6 +793,7 @@ function connect() {
   }
   socket.onclose = () => {
     clearTimeout(opening)
+    references.clear()
     if (finished || current !== socket) return
     if (broadcast && state?.card) {
       fingerprint = ''
@@ -1625,7 +1698,7 @@ function tapTile(ev) {
 
 document.addEventListener('click', (ev) => {
   if (notice.hasAttribute('data-board')) notice.hidden = true
-  if (ev.target.matches('img[data-pilot]') && state?.game?.explore && !popup.open) return tapTile(ev)
+  if (ev.target.matches('[data-pilot]') && state?.game?.explore && !popup.open) return tapTile(ev)
   const button = ev.target.closest('[data-do]')
   if (button && !button.disabled)
     act(button.dataset.do, button).catch((err) => {

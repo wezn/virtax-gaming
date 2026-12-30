@@ -2,12 +2,14 @@
 #define _GNU_SOURCE
 #include "moment.h"
 #include "platform.h"
+#include <errno.h>
 #include <inttypes.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/random.h>
+#include <time.h>
 #include <unistd.h>
 
 static volatile sig_atomic_t stopping;
@@ -29,6 +31,27 @@ static void frame(float fraction) {
     present(target);
     if (glGetError() != GL_NO_ERROR)
         fatal("OpenGL error in game");
+}
+
+// Use the same short move duration on fast and slow renderers. A missed
+// deadline skips a pose, never an input or the exact final draw.
+static void animate(void) {
+    enum { steps = 9 };
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    for (int i = 1; i < steps; i++) {
+        struct timespec due = start;
+        due.tv_nsec += i * 1000000000L / 60;
+        due.tv_sec += due.tv_nsec / 1000000000L;
+        due.tv_nsec %= 1000000000L;
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (now.tv_sec > due.tv_sec || (now.tv_sec == due.tv_sec && now.tv_nsec >= due.tv_nsec))
+            continue;
+        frame((float)i / steps);
+        while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &due, NULL) == EINTR && !stopping)
+            ;
+    }
 }
 
 static void respond(unsigned long long seq) {
@@ -113,13 +136,8 @@ int main(int argc, char **argv) {
         if (!strcmp(op, "move") && val >= 1 && val <= 6) {
             moment_action((unsigned)val);
             tick++;
-            // Bound the journal cost of animations. Only the final frame is a save point.
-            if (seq > skip) {
-                frame(0.34f);
-                usleep(55000);
-                frame(0.71f);
-                usleep(55000);
-            }
+            if (seq > skip)
+                animate();
             frame(1);
         } else if (strcmp(op, "status"))
             fatal("unsupported action");

@@ -1,0 +1,422 @@
+{
+  "date_utc": "2026-12-30",
+  "game": "Startrail",
+  "engine": "Virtax GPU",
+  "renderer": "virgl (NVIDIA GB10/PCIe)",
+  "paired_moves": {
+    "variant": "0x07197812",
+    "buttons": [
+      3,
+      3,
+      4,
+      3,
+      2,
+      3
+    ],
+    "before_640x360_jpeg": {
+      "game_sha256": "f95b5939f459082a5dd20182aff2ac1495f7804a15e0bdb5be6b883465275185",
+      "frames": [
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "image_bytes": [
+        258199,
+        258337,
+        258740,
+        257868,
+        254801,
+        254882
+      ],
+      "total_image_bytes": 1542827,
+      "first_update_ms": [
+        22,
+        18,
+        51,
+        50,
+        49,
+        19
+      ],
+      "completion_ms": [
+        151,
+        151,
+        155,
+        155,
+        150,
+        153
+      ]
+    },
+    "after_1280x720_lossless": {
+      "game_sha256": "aea0aea2d55bdfbe1f13e812b7b87df9588c8d9b58494a5c37abbb0d4211afea",
+      "frames": [
+        8,
+        9,
+        9,
+        9,
+        9,
+        9
+      ],
+      "image_bytes": [
+        56394,
+        64450,
+        45116,
+        47307,
+        49039,
+        61665
+      ],
+      "total_image_bytes": 323971,
+      "first_update_ms": [
+        40,
+        31,
+        16,
+        31,
+        14,
+        27
+      ],
+      "completion_ms": [
+        154,
+        165,
+        152,
+        166,
+        152,
+        165
+      ]
+    },
+    "matching_final_monitor_sha256": [
+      "27d47a0293143a622cc7adc7b269b3d6429e87c76aecec1e2a590a0e58bce585",
+      "ad9a32403dff419cc3f1a222205c8f6b5f954848d73bd0c9c810154d0c958025",
+      "90afbf44abc0474eff939b1805e0d20b891d0a96f03645e71d14f0bdc84f1f83",
+      "a289fba0045700be428ce8a5c0578c66b95b16328843b24604def9a21bb382af",
+      "2dfb10137817937c8b90b420468215461c22183c102217f9751c97a71f2e0353",
+      "0a8684070214b32972a11a9dfe2516d0755b83c39098bef0c0f668dede9b48d1"
+    ],
+    "matching_observations": [
+      "tick",
+      "field",
+      "score",
+      "outcome"
+    ]
+  },
+  "browser_trials": [
+    [
+      {
+        "browser": "chromium 161.0.8219.4",
+        "desktop": {
+          "visible_frames": [
+            9,
+            9,
+            8
+          ],
+          "first_canvas_change_ms": [
+            39,
+            43,
+            32
+          ],
+          "image_bytes": [
+            63387,
+            64545,
+            45481
+          ],
+          "verified_poses": 17,
+          "delayed_studio_matched": true
+        },
+        "emulated_phone": {
+          "visible_frames": [
+            8,
+            7,
+            8
+          ],
+          "first_canvas_change_ms": [
+            60,
+            48,
+            30
+          ],
+          "image_bytes": [
+            56689,
+            64545,
+            45481
+          ],
+          "verified_poses": 12,
+          "delayed_studio_matched": true
+        }
+      },
+      {
+        "browser": "firefox 162.0.1",
+        "desktop": {
+          "visible_frames": [
+            8,
+            9,
+            7
+          ],
+          "first_canvas_change_ms": [
+            61,
+            37,
+            46
+          ],
+          "image_bytes": [
+            56375,
+            64545,
+            45021
+          ],
+          "verified_poses": 14,
+          "delayed_studio_matched": true
+        },
+        "emulated_phone": {
+          "visible_frames": [
+            7,
+            9,
+            9
+          ],
+          "first_canvas_change_ms": [
+            53,
+            45,
+            44
+          ],
+          "image_bytes": [
+            56375,
+            64545,
+            45021
+          ],
+          "verified_poses": 16,
+          "delayed_studio_matched": true
+        }
+      },
+      {
+        "browser": "webkit 27.2",
+        "desktop": {
+          "visible_frames": [
+            8,
+            7,
+            9
+          ],
+          "first_canvas_change_ms": [
+            57,
+            31,
+            38
+          ],
+          "image_bytes": [
+            56425,
+            64554,
+            45108
+          ],
+          "verified_poses": 14,
+          "delayed_studio_matched": true
+        },
+        "emulated_phone": {
+          "visible_frames": [
+            5,
+            9,
+            7
+          ],
+          "first_canvas_change_ms": [
+            61,
+            44,
+            28
+          ],
+          "image_bytes": [
+            56425,
+            64554,
+            45108
+          ],
+          "verified_poses": 14,
+          "delayed_studio_matched": true
+        }
+      }
+    ],
+    [
+      {
+        "browser": "chromium 161.0.8219.4",
+        "desktop": {
+          "visible_frames": [
+            8,
+            9,
+            7
+          ],
+          "first_canvas_change_ms": [
+            51,
+            40,
+            39
+          ],
+          "image_bytes": [
+            55290,
+            64725,
+            45066
+          ],
+          "verified_poses": 17,
+          "delayed_studio_matched": true
+        },
+        "emulated_phone": {
+          "visible_frames": [
+            7,
+            7,
+            6
+          ],
+          "first_canvas_change_ms": [
+            63,
+            31,
+            47
+          ],
+          "image_bytes": [
+            56439,
+            64725,
+            45066
+          ],
+          "verified_poses": 15,
+          "delayed_studio_matched": true
+        }
+      },
+      {
+        "browser": "firefox 162.0.1",
+        "desktop": {
+          "visible_frames": [
+            7,
+            8,
+            7
+          ],
+          "first_canvas_change_ms": [
+            67,
+            41,
+            44
+          ],
+          "image_bytes": [
+            56580,
+            64580,
+            45030
+          ],
+          "verified_poses": 17,
+          "delayed_studio_matched": true
+        },
+        "emulated_phone": {
+          "visible_frames": [
+            8,
+            8,
+            8
+          ],
+          "first_canvas_change_ms": [
+            34,
+            44,
+            43
+          ],
+          "image_bytes": [
+            63253,
+            64580,
+            45030
+          ],
+          "verified_poses": 15,
+          "delayed_studio_matched": true
+        }
+      },
+      {
+        "browser": "webkit 27.2",
+        "desktop": {
+          "visible_frames": [
+            8,
+            7,
+            5
+          ],
+          "first_canvas_change_ms": [
+            75,
+            66,
+            47
+          ],
+          "image_bytes": [
+            56266,
+            56528,
+            39711
+          ],
+          "verified_poses": 13,
+          "delayed_studio_matched": true
+        },
+        "emulated_phone": {
+          "visible_frames": [
+            7,
+            7,
+            8
+          ],
+          "first_canvas_change_ms": [
+            62,
+            44,
+            41
+          ],
+          "image_bytes": [
+            56266,
+            64290,
+            45201
+          ],
+          "verified_poses": 13,
+          "delayed_studio_matched": true
+        }
+      }
+    ]
+  ],
+  "constrained_chromium": {
+    "one_way_delay_ms": 40,
+    "mbps_per_direction_per_connection": 10,
+    "browser": "161.0.8219.4",
+    "desktop": {
+      "visible_frames": [
+        8,
+        8,
+        6
+      ],
+      "first_canvas_change_ms": [
+        133,
+        135,
+        134
+      ],
+      "image_bytes": [
+        63248,
+        64741,
+        45155
+      ],
+      "verified_poses": 16,
+      "delayed_studio_matched": true
+    },
+    "emulated_phone": {
+      "visible_frames": [
+        8,
+        8,
+        9
+      ],
+      "first_canvas_change_ms": [
+        143,
+        130,
+        130
+      ],
+      "image_bytes": [
+        56595,
+        64741,
+        45155
+      ],
+      "verified_poses": 15,
+      "delayed_studio_matched": true
+    },
+    "both_resumed_ms": 1065
+  },
+  "verified_restores": [
+    {
+      "turn": 12,
+      "journal_bytes": 567008,
+      "limit_bytes": 536870912,
+      "capture_ms": 1132,
+      "restore_ms": 1772
+    },
+    {
+      "turn": 28,
+      "journal_bytes": 1232996,
+      "limit_bytes": 536870912,
+      "capture_ms": 1284,
+      "restore_ms": 2085
+    },
+    {
+      "turn": 40,
+      "journal_bytes": 1732620,
+      "limit_bytes": 536870912,
+      "capture_ms": 1154,
+      "restore_ms": 1720
+    }
+  ]
+}

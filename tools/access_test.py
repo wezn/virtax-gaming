@@ -54,7 +54,7 @@ async def check(engine, out):
                 })""")
             if drop_join:
                 await p.route("**/api/join", lose_reply, times=1)
-                # Hold the opening JPEG after the state has reached the page.
+                # Hold the opening picture after the state has reached the page.
                 # Controls must not become live until both have arrived.
                 held = asyncio.Event()
                 backlog = []
@@ -81,7 +81,7 @@ async def check(engine, out):
 
                     server.on_message(incoming)
 
-                await p.route_web_socket("**/api/live", route_live)
+                await p.route_web_socket("**/api/live*", route_live)
             p.set_default_timeout(45000)
             await p.goto(url)
             await p.wait_for_function("!location.hash")

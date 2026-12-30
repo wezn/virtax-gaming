@@ -134,10 +134,18 @@ void main(){
       }
     }
   }
-  vec2 loc=mix(vec2(pilot.xy),vec2(pilot.zw),travel);
-  vec2 a=p-center-floor(loc*pitch);
-  if(length((a-vec2(0.,9.))*vec2(1.,3.))<15.)c*=.42;
-  a.y+=4.+floor(11.*(1.-abs(travel*2.-1.)));
-  c=astronaut(c,a);
+  vec2 loc=mix(vec2(pilot.xy),vec2(pilot.zw),smoothstep(0.,1.,travel));
+  vec2 a=gl_FragCoord.xy*.5-center-loc*pitch;
+  if(length((floor(a)-vec2(0.,9.))*vec2(1.,3.))<15.)c*=.42;
+  a.y+=4.+44.*travel*(1.-travel);
+  if(abs(a.x)<16. && abs(a.y)<24.) {
+    // Integrate only the part of each suit texel covered by this monitor
+    // pixel. At rest each texel still fills exactly two by two pixels.
+    vec2 corner=a-.25, q=floor(corner);
+    vec2 f=max(fract(corner)*2.-1.,vec2(0.));
+    vec3 top=mix(astronaut(c,q),astronaut(c,q+vec2(1.,0.)),f.x);
+    vec3 bottom=mix(astronaut(c,q+vec2(0.,1.)),astronaut(c,q+vec2(1.)),f.x);
+    c=mix(top,bottom,f.y);
+  }
   frag=vec4(c,1.);
 }

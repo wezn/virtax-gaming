@@ -23,29 +23,22 @@ from tools.walkthrough import action, click, measure_input, observe, port_pair, 
 
 
 def pixels(page):
-    return page.locator('img[data-frame="0"]').evaluate("""async image => {
-        await image.decode()
-        const surface = document.createElement("canvas")
-        surface.width = image.naturalWidth
-        surface.height = image.naturalHeight
-        surface.getContext("2d").drawImage(image, 0, 0)
-        return surface.toDataURL()
-    }""")
+    return page.locator('canvas[data-frame="0"][data-painted]').evaluate("canvas => canvas.toDataURL()")
 
 
 def reconnect(page, interrupt, sockets, report):
     before = pixels(page)
     page.fill("#message", "The gate let me through at 85%.")
     page.evaluate("""() => {
-        window.beforeDrop = document.querySelector('img[data-frame="0"]').src
+        window.beforeDrop = document.querySelector('canvas[data-frame="0"]').dataset.painted
         window.dropAt = performance.now()
     }""")
     ensure(interrupt() > 0, "No test connections to interrupt")
     page.wait_for_function(
         """() => {
-        const img = document.querySelector('img[data-frame="0"]')
-        return !document.querySelector('main').inert && img && img.src !== beforeDrop &&
-            img.complete && img.naturalWidth === 640
+        const img = document.querySelector('canvas[data-frame="0"]')
+        return !document.querySelector('main').inert && img && img.dataset.painted !== beforeDrop &&
+            img.dataset.painted && img.width === 1280
     }""",
         timeout=15000,
     )

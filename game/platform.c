@@ -19,25 +19,47 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
-#include <sys/mman.h>
 #include <unistd.h>
 #include <zlib.h>
 
-// GBM's device is opaque. Only these stable entry points are used.
+// The kit only requires the libgbm.so.1 runtime. Use its stable C ABI even
+// on build hosts without the optional GBM development headers.
+#if __has_include(<gbm.h>)
+#include <gbm.h>
+#else
+enum { GBM_BO_USE_SCANOUT = 1, GBM_BO_USE_RENDERING = 4 };
 struct gbm_device;
 extern struct gbm_device *gbm_create_device(int);
 extern void gbm_device_destroy(struct gbm_device *);
+struct gbm_surface;
+struct gbm_bo;
+union gbm_bo_handle {
+    void *ptr;
+    int32_t s32;
+    uint32_t u32;
+    int64_t s64;
+    uint64_t u64;
+};
+extern struct gbm_surface *gbm_surface_create(struct gbm_device *, uint32_t, uint32_t, uint32_t,
+                                              uint32_t);
+extern void gbm_surface_destroy(struct gbm_surface *);
+extern struct gbm_bo *gbm_surface_lock_front_buffer(struct gbm_surface *);
+extern void gbm_surface_release_buffer(struct gbm_surface *, struct gbm_bo *);
+extern union gbm_bo_handle gbm_bo_get_handle(struct gbm_bo *);
+extern uint32_t gbm_bo_get_stride(struct gbm_bo *);
+#endif
 
+static struct gbm_surface *window;
+static struct gbm_bo *shown;
+static EGLSurface surface;
+static uint32_t shown_id;
+static GLuint presented;
 static EGLDisplay display;
 static EGLContext context;
 static struct gbm_device *gbm;
-static int gpu = -1, card = -1;
-static struct buffer {
-    uint32_t id, stride;
-    void *addr;
-    size_t size;
-} pages[2];
-static unsigned front;
+static int card = -1;
+static struct drm_mode_modeinfo mode;
+static uint32_t connector;
 static uint32_t crtc;
 static uint8_t rgb[H][W * 3];
 
@@ -76,10 +98,8 @@ static void kms(unsigned long request, void *arg) {
 }
 
 // The Virtax single-display profile has one CRTC and one connector.
-static void attach(void) {
-    card = device("/dev/dri/card0");
-    uint32_t port = 0;
-    struct drm_mode_card_res res = {.connector_id_ptr = (uintptr_t)&port,
+static void choose_mode(void) {
+    struct drm_mode_card_res res = {.connector_id_ptr = (uintptr_t)&connector,
                                     .count_connectors = 1,
                                     .crtc_id_ptr = (uintptr_t)&crtc,
                                     .count_crtcs = 1};
@@ -88,7 +108,7 @@ static void attach(void) {
         fatal("use a single Virtax monitor");
     struct drm_mode_modeinfo modes[128], *chosen = NULL;
     for (int n = 0; n < 50 && !chosen; n++) {
-        struct drm_mode_get_connector q = {.connector_id = port};
+        struct drm_mode_get_connector q = {.connector_id = connector};
         kms(DRM_IOCTL_MODE_GETCONNECTOR, &q);
         if (q.count_modes > 128)
             fatal("too many display modes");
@@ -108,30 +128,7 @@ static void attach(void) {
     }
     if (!chosen)
         fatal("no 1280x720 mode");
-    for (int i = 0; i < 2; i++) {
-        struct drm_mode_create_dumb d = {.width = W, .height = H, .bpp = 32};
-        kms(DRM_IOCTL_MODE_CREATE_DUMB, &d);
-        struct drm_mode_fb_cmd2 fb = {.width = W,
-                                      .height = H,
-                                      .handles = {d.handle},
-                                      .pitches = {d.pitch},
-                                      .pixel_format = DRM_FORMAT_XRGB8888};
-        kms(DRM_IOCTL_MODE_ADDFB2, &fb);
-        struct drm_mode_map_dumb map = {.handle = d.handle};
-        kms(DRM_IOCTL_MODE_MAP_DUMB, &map);
-        void *mem = mmap(NULL, d.size, PROT_READ | PROT_WRITE, MAP_SHARED, card, map.offset);
-        if (mem == MAP_FAILED || d.pitch < W * 4 || d.pitch % 4)
-            fatal("bad framebuffer");
-        memset(mem, 0, d.size);
-        pages[i] = (struct buffer){fb.fb_id, d.pitch, mem, d.size};
-    }
-    struct drm_mode_crtc route = {.crtc_id = crtc,
-                                  .fb_id = pages[0].id,
-                                  .mode_valid = 1,
-                                  .mode = *chosen,
-                                  .count_connectors = 1,
-                                  .set_connectors_ptr = (uintptr_t)&port};
-    kms(DRM_IOCTL_MODE_SETCRTC, &route);
+    mode = *chosen;
 }
 
 const char *open_graphics(bool headless) {
@@ -140,8 +137,9 @@ const char *open_graphics(bool headless) {
         setenv("__EGL_VENDOR_LIBRARY_FILENAMES", "/usr/share/glvnd/egl_vendor.d/50_mesa.json", 1);
         display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
     } else {
-        gpu = device("/dev/dri/renderD128");
-        gbm = gbm_create_device(gpu);
+        // GBM render targets and KMS framebuffer handles must share a DRM file.
+        card = device("/dev/dri/card0");
+        gbm = gbm_create_device(card);
         if (!gbm)
             fatal("cannot open guest GBM");
         display = eglGetPlatformDisplay(EGL_PLATFORM_GBM_KHR, gbm, NULL);
@@ -155,20 +153,56 @@ const char *open_graphics(bool headless) {
                           EGL_CONTEXT_OPENGL_PROFILE_MASK,
                           EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
                           EGL_NONE};
-    EGLConfig config;
+    EGLConfig config = NULL, configs[256];
     EGLint count;
     if (!display || !eglInitialize(display, NULL, NULL) || !eglBindAPI(EGL_OPENGL_API) ||
-        !eglChooseConfig(display, cfg, &config, 1, &count) || count != 1)
+        !eglChooseConfig(display, cfg, configs, 256, &count))
         fatal("cannot set up EGL/OpenGL");
+    for (int i = 0; i < count; i++) {
+        EGLint format = 0;
+        if (headless || (eglGetConfigAttrib(display, configs[i], EGL_NATIVE_VISUAL_ID, &format) &&
+                         format == DRM_FORMAT_XRGB8888)) {
+            config = configs[i];
+            break;
+        }
+    }
+    if (!config)
+        fatal("no XRGB8888 display configuration");
+    if (!headless) {
+        window = gbm_surface_create(gbm, W, H, DRM_FORMAT_XRGB8888,
+                                    GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
+        if (!window)
+            fatal("cannot create GBM scanout surface");
+        surface = eglCreatePlatformWindowSurface(display, config, window, NULL);
+        if (!surface)
+            fatal("cannot create EGL window");
+    }
     context = eglCreateContext(display, config, EGL_NO_CONTEXT, ctx);
-    if (!context || !eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context))
+    if (!context || !eglMakeCurrent(display, surface, surface, context))
         fatal("cannot make GL 3.3 context");
     const char *renderer = (const char *)glGetString(GL_RENDERER);
     if (!renderer || (!headless && strncmp(renderer, "virgl", 5)))
         fatal("hardware mode requires Mesa virgl");
     if (!headless)
-        attach();
+        choose_mode();
     return renderer;
+}
+
+// The previous surface must stay locked until its replacement is visible.
+static void flip(uint32_t id) {
+    struct drm_mode_crtc_page_flip next = {
+        .crtc_id = crtc, .fb_id = id, .flags = DRM_MODE_PAGE_FLIP_EVENT};
+    kms(DRM_IOCTL_MODE_PAGE_FLIP, &next);
+    for (int i = 0; i < 50; i++) {
+        struct pollfd event = {.fd = card, .events = POLLIN};
+        if (poll(&event, 1, 100) <= 0)
+            continue;
+        struct drm_event_vblank payload;
+        if (read(card, &payload, sizeof(payload)) >= (ssize_t)sizeof(struct drm_event) &&
+            payload.base.type == DRM_EVENT_FLIP_COMPLETE)
+            return;
+    }
+    fatal("display flip timed out");
 }
 
 void present(GLuint framebuffer) {
@@ -185,55 +219,73 @@ void present(GLuint framebuffer) {
             fatal("write frame");
         return;
     }
-    front ^= 1;
-    struct buffer *p = pages + front;
-    glPixelStorei(GL_PACK_ROW_LENGTH, p->stride / 4);
-    glReadPixels(0, 0, W, H, GL_BGRA, GL_UNSIGNED_BYTE, p->addr);
-    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-    struct drm_mode_crtc_page_flip next = {
-        .crtc_id = crtc, .fb_id = p->id, .flags = DRM_MODE_PAGE_FLIP_EVENT};
-    kms(DRM_IOCTL_MODE_PAGE_FLIP, &next);
-    // An input boundary is always after completion, even on a capture just after a dash.
-    for (int i = 0; i < 50; i++) {
-        struct pollfd event = {.fd = card, .events = POLLIN};
-        if (poll(&event, 1, 100) <= 0)
-            continue;
-        struct drm_event_vblank payload;
-        if (read(card, &payload, sizeof(payload)) >= (ssize_t)sizeof(struct drm_event) &&
-            payload.base.type == DRM_EVENT_FLIP_COMPLETE)
-            return;
+
+    // Flip a GPU-rendered buffer directly. Copying every page back through a
+    // CPU buffer would add 3.5 MiB per frame to the VirGL checkpoint journal.
+    // GL window coordinates run opposite to the game's top-first readback.
+    presented = framebuffer;
+    GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+    if (scissor)
+        glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glBlitFramebuffer(0, 0, W, H, 0, H, W, 0, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, framebuffer);
+    if (scissor)
+        glEnable(GL_SCISSOR_TEST);
+    if (!eglSwapBuffers(display, surface))
+        fatal("cannot swap scanout buffers");
+    struct gbm_bo *bo = gbm_surface_lock_front_buffer(window);
+    if (!bo)
+        fatal("cannot lock scanout buffer");
+    struct drm_mode_fb_cmd2 fb = {.width = W,
+                                  .height = H,
+                                  .handles = {gbm_bo_get_handle(bo).u32},
+                                  .pitches = {gbm_bo_get_stride(bo)},
+                                  .pixel_format = DRM_FORMAT_XRGB8888};
+    kms(DRM_IOCTL_MODE_ADDFB2, &fb);
+    if (!shown) {
+        struct drm_mode_crtc route = {.crtc_id = crtc,
+                                      .fb_id = fb.fb_id,
+                                      .set_connectors_ptr = (uintptr_t)&connector,
+                                      .count_connectors = 1,
+                                      .mode_valid = 1,
+                                      .mode = mode};
+        kms(DRM_IOCTL_MODE_SETCRTC, &route);
+    } else {
+        flip(fb.fb_id);
+        kms(DRM_IOCTL_MODE_RMFB, &shown_id);
+        gbm_surface_release_buffer(window, shown);
     }
-    fatal("display flip timed out");
+    shown = bo;
+    shown_id = fb.fb_id;
 }
 
-// The host monitor can still be showing a previous page after the guest flip event.
-// At a reply boundary, identify the final page in the monitor's packed RGB order.
+// Read the original render target only at an input boundary. The host checks
+// these bytes against the actual scanout before accepting a move or capture.
 uint32_t display_crc32(void) {
     if (card >= 0) {
-        const struct buffer *page = &pages[front];
-        for (int y = 0; y < H; y++) {
-            const uint8_t *src = (const uint8_t *)page->addr + y * page->stride;
-            for (int x = 0; x < W; x++, src += 4) {
-                rgb[y][3 * x] = src[2];
-                rgb[y][3 * x + 1] = src[1];
-                rgb[y][3 * x + 2] = src[0];
-            }
-        }
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, presented);
+        glReadPixels(0, 0, W, H, GL_RGB, GL_UNSIGNED_BYTE, rgb);
+        if (glGetError() != GL_NO_ERROR)
+            fatal("display readback failed");
     }
     return (uint32_t)crc32(0, (const Bytef *)rgb, sizeof(rgb));
 }
 
 void close_graphics(void) {
     eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    if (shown) {
+        kms(DRM_IOCTL_MODE_RMFB, &shown_id);
+        gbm_surface_release_buffer(window, shown);
+    }
+    if (surface)
+        eglDestroySurface(display, surface);
     eglDestroyContext(display, context);
     eglTerminate(display);
+    if (window)
+        gbm_surface_destroy(window);
     if (gbm)
         gbm_device_destroy(gbm);
-    if (gpu >= 0)
-        close(gpu);
-    if (card >= 0) {
-        for (int i = 0; i < 2; i++)
-            munmap(pages[i].addr, pages[i].size);
+    if (card >= 0)
         close(card);
-    }
 }

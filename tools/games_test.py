@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 import shutil
 import tempfile
 from datetime import UTC, datetime
@@ -15,16 +16,11 @@ from tools.walkthrough import action, click, studio
 
 
 def pixels(page):
-    image = page.locator('img[data-frame="0"]').first
-    expect(image).to_have_js_property("naturalWidth", 640, timeout=15000)
-    return image.evaluate("""async img => {
-        await img.decode()
-        const canvas = document.createElement('canvas')
-        canvas.width = 640
-        canvas.height = 360
+    image = page.locator('canvas[data-frame="0"]').first
+    expect(image).to_have_attribute("data-painted", re.compile(r"\d+"), timeout=15000)
+    return image.evaluate("""async canvas => {
         const ctx = canvas.getContext('2d')
-        ctx.drawImage(img, 0, 0)
-        const digest = await crypto.subtle.digest('SHA-256', ctx.getImageData(0,0,640,360).data)
+        const digest = await crypto.subtle.digest('SHA-256', ctx.getImageData(0,0,1280,720).data)
         return Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, '0')).join('')
     }""")
 

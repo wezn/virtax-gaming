@@ -18,6 +18,8 @@ from serve.virtax import Virtax
 from tools.prove import ensure, save
 from tools.walkthrough import studio
 
+PNG = b"\x89PNG\r\n\x1a\n"
+
 
 class Broadcast:
     """A continuous read-only browser source across grid, takeover and idle views."""
@@ -43,7 +45,7 @@ class Broadcast:
             packets = {}
             for channel in data["updates"]:
                 raw = await ws.receive_bytes(timeout=10)
-                ensure(raw[0] == channel and raw[1:3] == b"\xff\xd8", "Wrong monitor on stream")
+                ensure(raw[0] == channel and raw.startswith(PNG, 1), "Wrong monitor on stream")
                 packets[channel] = raw[1:]
                 self.frames += 1
             self.updates += 1
@@ -118,7 +120,9 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False, think_se
         result["engine"] = initial["engine"]
         if stream:
             readers = await stack.enter_async_context(asyncio.TaskGroup())
-            wall = await stack.enter_async_context(client.ws_connect(private + "wall", heartbeat=18))
+            wall = await stack.enter_async_context(
+                client.ws_connect(private + "wall?frames=png", heartbeat=18)
+            )
             await wall.send_str(initial["wall_key"])
             broadcast = Broadcast(initial)
             watch_wall = readers.create_task(broadcast.watch(wall))
@@ -143,7 +147,7 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False, think_se
                     count += 1
                 else:
                     ensure(
-                        msg.type == aiohttp.WSMsgType.BINARY and msg.data.startswith(b"\0\xff\xd8"),
+                        msg.type == aiohttp.WSMsgType.BINARY and msg.data.startswith(b"\0" + PNG),
                         "Unexpected viewer frame",
                     )
             raise RuntimeError("Viewer closed without revocation")
@@ -206,11 +210,13 @@ async def exercise(cli, viewer, out, rounds, hardware, *, stream=False, think_se
             async with contextlib.AsyncExitStack() as group, asyncio.TaskGroup() as readers:
                 tasks = []
                 for ticket in participants:
-                    ws = await group.enter_async_context(client.ws_connect(public + "live", heartbeat=18))
+                    ws = await group.enter_async_context(
+                        client.ws_connect(public + "live?frames=png", heartbeat=18)
+                    )
                     await ws.send_str(ticket)
                     state = (await ws.receive_json(timeout=8))["room"]
                     image = await ws.receive_bytes(timeout=8)
-                    ensure(image.startswith(b"\0\xff\xd8"), "Missing initial frame")
+                    ensure(image.startswith(b"\0" + PNG), "Missing initial frame")
                     (live if state["seat"] else queued).append(ticket)
                     tasks.append(readers.create_task(watch(ws)))
                 ensure(len(live) == len(queued) == 3, "Admission split changed")

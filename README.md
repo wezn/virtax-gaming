@@ -22,6 +22,8 @@ Open the **private studio link** in your terminal. Tap a neighboring tile to mov
 
 Each launch draws a fresh board. Between rooms, **New board** changes the layout. [More about local play](docs/setup.md#practice-in-one-tab).
 
+Live play uses the game's full 1280 × 720 monitor. The browser reuses the board during a jump and applies [lossless updates](docs/architecture.md#how-the-browser-displays-a-move) from the running game.
+
 The first launch installs the locked runtime packages in a local environment. The preview runs native games in separate Mesa processes and reconstructs their input history. The [Virtax GPU path](#run-on-virtax) captures the running VM with its graphics state. Stop the studio with Ctrl-C or `./ptm stop`.
 
 ## Invite players
@@ -132,6 +134,7 @@ make lint
 make test
 .venv/bin/python -m playwright install chromium --only-shell
 make browser                              # All three games, software path
+.venv/bin/python -m tools.motion_test --hardware  # Check moving pixels on Virtax
 .venv/bin/python -m tools.practice_test --hardware
 ./ptm prove                               # GB10 capture, fork, control and cleanup
 .venv/bin/python -m tools.walkthrough      # Real browsers on the GPU worker

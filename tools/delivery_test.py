@@ -112,7 +112,7 @@ def check(browser, out):
         admin.goto(cli("link"))
         admin.wait_for_selector('[data-do="share"]:enabled')
         wall.goto(cli("wall"))
-        wall.wait_for_selector(".solo img[src]")
+        wall.wait_for_selector(".solo canvas[data-painted]")
         wall.evaluate("""() => {
             const decode = HTMLImageElement.prototype.decode
             HTMLImageElement.prototype.decode = async function() {
@@ -132,13 +132,13 @@ def check(browser, out):
             window.blanks = 0
             new MutationObserver(() => {
                 if (document.querySelector('.comparison')) window.sawTakeover = true
-                for (const img of document.querySelectorAll('img[data-frame]'))
-                    if (!img.complete || img.naturalWidth !== 640) window.blanks++
+                for (const img of document.querySelectorAll('canvas[data-frame]'))
+                    if (!img.dataset.painted || img.width !== 1280 || img.height !== 720) window.blanks++
             }).observe(document.querySelector('#main'), {subtree:true,childList:true})
         }""")
         invitation = cli("share")
         expect(wall.locator("html")).to_have_attribute("data-picture", "pending")
-        expect(wall.locator(".solo img[src]")).to_be_visible()
+        expect(wall.locator(".solo canvas[data-painted]")).to_be_visible()
         click(admin, "access")
         admin.evaluate("window.faults.holdState = true")
         click(admin, "pause")
@@ -161,7 +161,7 @@ def check(browser, out):
         player.wait_for_selector('[data-do="move"]:enabled')
         wall.evaluate("window.releasePicture()")
         expect(wall.locator(".tiles .score").last).to_contain_text("Nova")
-        expect(wall.locator(".tiles img[data-frame][src]")).to_have_count(2)
+        expect(wall.locator(".tiles canvas[data-frame][data-painted]")).to_have_count(2)
         ensure(
             player.evaluate("window.faults.joins===2 && window.faults.timedOut"),
             "Join deadline not enforced",
@@ -223,7 +223,7 @@ def check(browser, out):
         expect(wall.locator("html")).to_have_attribute("data-picture", "pending")
         expect(wall.locator(".tiles .score").last).to_contain_text("Nova")
         wall.evaluate("window.releasePicture()")
-        expect(wall.locator(".comparison img[data-frame][src]")).to_have_count(2)
+        expect(wall.locator(".comparison canvas[data-frame][data-painted]")).to_have_count(2)
         action(admin, "present")
         expect(wall.locator(".tiles .score").last).to_contain_text("Nova")
         # Withdraw a second takeover while the browser is still decoding it.

@@ -8,10 +8,11 @@ import time
 import zlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 from .bundle import STATE, check_reply
 
@@ -22,6 +23,7 @@ ASSETS = ("quay", "tide.frag", "quay.frag", "quay.atlas")
 PPM_HEADER = b"P6\n1280 720\n255\n"
 PPM_SIZE = len(PPM_HEADER) + 1280 * 720 * 3
 DISPLAY_WAIT = 2.0
+SAMPLE_INTERVAL = 1 / 60
 POWERS = tuple(range(10, 101, 5))
 COMMANDS = ("status", "pulse", "dash", "jump", "patch", "reset-field")
 # No implementation-specific process IDs in a portable test. Hardware restore also checks those below.
@@ -49,25 +51,77 @@ def build_id(bundle=None):
     return digest.hexdigest()
 
 
-def encode(raw: bytes) -> bytes:
-    if len(raw) != PPM_SIZE or not raw.startswith(PPM_HEADER):
-        raise ValueError("Unexpected monitor frame")
-    # The game doubles each texel for the KMS monitor. Hash the full frame,
-    # then transmit one sample per texel to the browser.
-    pixels = memoryview(raw)[len(PPM_HEADER) :]
-    with (
-        Image.frombytes("RGB", (1280, 720), pixels) as source,
-        source.resize((640, 360), Image.Resampling.NEAREST) as img,
-        io.BytesIO() as buf,
-    ):
-        img.save(buf, format="JPEG", quality=90, subsampling=0)
+def png(image: Image.Image) -> bytes:
+    with io.BytesIO() as buf:
+        image.save(buf, format="PNG", compress_level=1)
         return buf.getvalue()
+
+
+@dataclass(frozen=True)
+class Region:
+    """A crop relative to the last verified turn, never a transient animation pose."""
+
+    base: str
+    x: int
+    y: int
+    scale: int
+    full: Image.Image
 
 
 @dataclass(frozen=True)
 class Frame:
     sha: str
     jpeg: bytes = field(repr=False)
+    # Saved games and older clients only need the compact JPEG. Live browsers
+    # receive every native pixel, including during an animation.
+    lossless: bytes = field(default=b"", repr=False, compare=False)
+    region: Region | None = field(default=None, repr=False, compare=False)
+
+    @cached_property
+    def complete(self):
+        """Flatten a crop once for late viewers, saved starts and independent restores."""
+        if self.region:
+            return Frame(self.sha, self.jpeg, png(self.region.full))
+        return self
+
+
+def patch(image: Image.Image, difference: Image.Image) -> tuple[bytes, int]:
+    """Omit unchanged scenery and repeated texels only when reconstruction is exact."""
+    w, h = image.size
+    # A few distant changes (e.g. spray and sparks) can cover most of a
+    # monitor. Clear the unchanged space inside sufficiently large regions.
+    if w * h > 1280 * 720 // 8:
+        r, g, b = difference.split()
+        mask = ImageChops.lighter(r, ImageChops.lighter(g, b)).point([0] + [255] * 255)
+        if mask.histogram()[0] > w * h // 4:
+            layer = Image.new("RGBA", image.size)
+            layer.paste(image, mask=mask)
+            image = layer
+    if w % 2 == h % 2 == 0:
+        small = image.resize((w // 2, h // 2), Image.Resampling.NEAREST)
+        restored = small.resize(image.size, Image.Resampling.NEAREST)
+        if not ImageChops.difference(image, restored).getbbox(alpha_only=False):
+            return png(small), 2
+    return png(image), 1
+
+
+def encode(raw: bytes, sha: str, base: tuple[str, Image.Image] | None):
+    if len(raw) != PPM_SIZE or not raw.startswith(PPM_HEADER):
+        raise ValueError("Unexpected monitor frame")
+    image = Image.frombytes("RGB", (1280, 720), memoryview(raw)[len(PPM_HEADER) :])
+    with image.resize((640, 360), Image.Resampling.NEAREST) as small, io.BytesIO() as buf:
+        small.save(buf, format="JPEG", quality=90, subsampling=0)
+        jpeg = buf.getvalue()
+    if base:
+        with ImageChops.difference(image, base[1]) as difference:
+            # A blocked move may animate back to the starting pixels. A
+            # one-pixel crop restores the base without resending the board.
+            rect = difference.getbbox() or (0, 0, 1, 1)
+            with image.crop(rect) as changed, difference.crop(rect) as delta:
+                payload, scale = patch(changed, delta)
+            region = Region(base[0], rect[0], rect[1], scale, image)
+            return Frame(sha, jpeg, payload, region), image
+    return Frame(sha, jpeg, png(image)), image
 
 
 @dataclass(frozen=True)
@@ -99,6 +153,8 @@ class Game:
         self.lock = asyncio.Lock()
         self.state: dict = {}
         self.frame: Frame | None = None
+        self._still: tuple[str, Image.Image] | None = None
+        self._pixels: Image.Image | None = None
         self.frames = 0
         self.ready_ms = 0
         self.busy = False
@@ -109,7 +165,7 @@ class Game:
         self.broken = False
         self.timings: dict = {}
 
-    async def final_screen(self, result):
+    async def final_screen(self, result, sampled=None):
         """Wait for the guest's last page, even when the input reply beats the scanout."""
         deadline = time.monotonic() + DISPLAY_WAIT
         marked = "display_crc32" in result
@@ -117,6 +173,15 @@ class Game:
         if marked or "display_crc32" in self.state:
             if type(expected) is not int or not 0 <= expected <= 0xFFFFFFFF:
                 raise RuntimeError("Missing or invalid final display checksum")
+            # The sampler can see the landing before the reply. Reuse only
+            # the most recent page from this input, with the guest's marker.
+            if (
+                sampled is not None
+                and len(sampled) == PPM_SIZE
+                and sampled.startswith(PPM_HEADER)
+                and zlib.crc32(memoryview(sampled)[len(PPM_HEADER) :]) == expected
+            ):
+                return sampled
         previous = None
         while True:
             raw = await self.engine.screen(self.name)
@@ -134,13 +199,23 @@ class Game:
             previous = raw
             await asyncio.sleep(0.01 if marked else 0.04)
 
-    async def refresh(self, *, final=None):
-        raw = await self.engine.screen(self.name) if final is None else await self.final_screen(final)
+    async def refresh(self, *, final=None, sampled=None):
+        raw = (
+            await self.engine.screen(self.name)
+            if final is None
+            else await self.final_screen(final, sampled)
+        )
         sha = hashlib.sha256(raw).hexdigest()
-        if self.frame is None or sha != self.frame.sha:
-            self.frame = Frame(sha, await asyncio.to_thread(encode, raw))
+        changed = self.frame is None or sha != self.frame.sha
+        if changed:
+            self.frame, self._pixels = await asyncio.to_thread(encode, raw, sha, self._still)
             self.frames += 1
+        if final is not None:
+            # A transient pose must never become the next move's reference.
+            self._still = (sha, self._pixels)
+        if changed:
             self.changed()
+        return raw
 
     async def initialize(self, point: Point | None = None):
         self.build = (
@@ -182,16 +257,21 @@ class Game:
                 # A separate request carries the input. Sample the virtual monitor
                 # while the guest owns the clock. Backpressure drops pictures, never inputs.
                 job = asyncio.create_task(self.engine.input(self.name, self.sequence, op, power))
+                sampled = None
                 try:
                     if stream and op in ("dash", "jump", "pulse", "move"):
+                        due = start
                         while not job.done():
-                            then = time.monotonic()
-                            await self.refresh()
+                            sampled = await self.refresh()
                             if not first and self.frames > old_frames:
                                 first = milliseconds(start)
-                            await asyncio.wait(
-                                [job], timeout=max(0.001, 1 / 24 - (time.monotonic() - then))
-                            )
+                            # A read can narrowly miss the first flip. Check
+                            # again halfway through that interval, then keep
+                            # the sampling clock independent of encode time.
+                            now = time.monotonic()
+                            early = not first and now - start < 2 * SAMPLE_INTERVAL
+                            due = max(now, due + (SAMPLE_INTERVAL / 2 if early else SAMPLE_INTERVAL))
+                            await asyncio.wait([job], timeout=due - now)
                     result = await job
                 finally:
                     await asyncio.gather(job, return_exceptions=True)
@@ -201,7 +281,7 @@ class Game:
                     check_reply(self.bundle, result, len(self.commands) + int(op == "move"), self.state)
                 if op != "status":
                     self.commands.append((op, power))
-                await self.refresh(final=result)
+                await self.refresh(final=result, sampled=sampled if self.frames > old_frames else None)
                 self.state = result
                 if op in ("dash", "pulse", "jump", "move"):
                     self.timings = {
@@ -227,11 +307,16 @@ class Game:
             self.changed()
             try:
                 t = time.monotonic()
+                frame = (
+                    await asyncio.to_thread(lambda: self.frame.complete)
+                    if self.frame.region
+                    else self.frame
+                )
                 name, details = await self.engine.capture(self.name)
                 return Point(
                     name,
                     dict(self.state),
-                    self.frame,
+                    frame,
                     tuple(self.commands),
                     milliseconds(t),
                     self.build,

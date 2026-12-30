@@ -81,9 +81,11 @@ class Operations:
             registry=self.registry,
         )
         self.frames = Counter(
-            "ptm_frames", "JPEG frames sent to browsers.", ["role"], registry=self.registry
+            "ptm_frames", "Complete images and regions sent to browsers.", ["role"], registry=self.registry
         )
-        self.sent = Counter("ptm_frame_bytes", "Bytes of JPEG data sent.", ["role"], registry=self.registry)
+        self.sent = Counter(
+            "ptm_frame_bytes", "Image payload bytes sent.", ["role"], registry=self.registry
+        )
         self.repairs = Counter(
             "ptm_seat_repairs", "Unavailable seat repair attempts.", ["result"], registry=self.registry
         )

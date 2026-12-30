@@ -17,7 +17,7 @@ def explore(out, open_studio, check, finish):
     """Play the bundled puzzle without putting a winning route in the walkthrough."""
 
     def tap(p, col, row):
-        board = p.locator("img[data-pilot]")
+        board = p.locator("canvas[data-pilot]")
         box = board.bounding_box()
         scale = min(box["width"] / 640, box["height"] / 360)
         board.tap(
@@ -36,7 +36,7 @@ def explore(out, open_studio, check, finish):
             return json.loads(cli("status"))
 
         p = open_studio(cli("link"))
-        pilot = p.locator("img[data-pilot]")
+        pilot = p.locator("canvas[data-pilot]")
         undo = p.locator('[data-do="undo"]')
         expect(undo).to_be_disabled()
         check(p, "board")
@@ -187,7 +187,7 @@ def exercise(browser, out, hardware=False, axe=None):
     ):
         url = cli("link")
         p = open_studio(url)
-        expect(p.locator("img[data-frame='0']")).to_have_js_property("naturalWidth", 640)
+        expect(p.locator("canvas[data-frame='0'][data-painted]")).to_have_js_property("width", 1280)
         expect(p.locator(".roomPlan")).to_contain_text("3 seats")
         check(p, "start")
         click(p, "setup")

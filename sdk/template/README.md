@@ -23,7 +23,7 @@ With an installed studio, run `"$PTM" stage-game build` while it is up. Open **G
 ## Change the game
 
 - Edit `game.c` to set the rules. `moment_start` chooses a board, `moment_action` receives a button numbered from 1, `moment_inspect` reports state and `moment_draw` renders it. Only change game state at startup and on input. A final draw uses a fraction of 1.
-- Edit `board.frag` to change the picture. OpenGL 3.3 renders a 1280 × 720 framebuffer with the first row at the top. The browser receives 640 × 360 frames.
+- Edit `board.frag` to change the picture. OpenGL 3.3 renders a 1280 × 720 framebuffer with the first row at the top. The live browser reconstructs each picture at that resolution before fitting it to the screen.
 - Edit `moment.json` for the title, challenge, controls and asset list. Keep the control order and title consistent with the tests. If you add an asset, add it to the Makefile too. Build into the flat `build/` directory and keep credentials out of it.
 - For a fixed-length game, set `turn_limit` to the maximum total moves from startup. Report a win or game over by that move. Remove the field for an open-ended game.
 - Keep `variant-v1` only if the variant and move sequence reproduce the game. For other games, remove that field and replace the suite step with your own checks. You can still take over a return and download its inputs.
