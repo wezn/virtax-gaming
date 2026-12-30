@@ -21,7 +21,7 @@ from pathlib import Path
 
 import aiohttp
 
-from tools.stage import WINDOW_COMMON, WINDOW_RUNTIMES, verify_stage, verify_windows
+from tools.stage import WEB_RUNTIMES, WINDOW_COMMON, WINDOW_RUNTIMES, verify_stage, verify_windows
 
 from . import recovery
 from .bundle import variant_args
@@ -63,7 +63,9 @@ tar -xf game.tar --no-same-owner
 chmod 755 game
 rm game.tar
 touch start
-for i in $(seq 1 500); do test ! -s reply || exit 0; sleep 0.03; done
+# A large web export can spend up to 16 seconds opening its window, plus
+# the selected startup delay and the first monitor read.
+for i in $(seq 1 850); do test ! -s reply || exit 0; sleep 0.03; done
 echo 'no initial game state' >&2
 exit 1"""
 # All values arrive as positional arguments, never interpolated shell.
@@ -277,7 +279,7 @@ class Virtax:
         runtime = self.bundle.window if self.bundle else None
         # Only the operator's approved build can select a fixed runtime.
         # Verify the package layer before creating any VM resources.
-        layer = "web" if runtime == "web" else "windows"
+        layer = "web" if runtime in WEB_RUNTIMES else "windows"
         windows = await asyncio.to_thread(verify_windows, layer=layer) if runtime else None
         packages = (*WINDOW_COMMON, *WINDOW_RUNTIMES[runtime]) if runtime else ()
         vm = self.reserve("s")
@@ -290,7 +292,9 @@ class Virtax:
                     "network": self.prefix,
                     "network_serial": self.net_serial,
                     "cpus": 2,
-                    "memory_mib": 768,
+                    # The WebAssembly engine and the WebKit processes share
+                    # the same guest. Keep within the 1 GiB per-guest budget.
+                    "memory_mib": 1024 if runtime == "godot4-web" else 768,
                     "disk_mib": 1536,
                     "command": ["/bin/sh", "-ec", LAUNCH, "ptm", *extra],
                 },

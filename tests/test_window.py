@@ -15,7 +15,7 @@ from serve.bundle import Bundle, check_reply
 from serve.game import Frame, Point
 from serve.library import Archive, describe, point_from
 from serve.verification import route
-from tools.stage import LAYERS, WINDOW_RUNTIMES, verify_windows
+from tools.stage import LAYERS, WEB_RUNTIMES, WINDOW_RUNTIMES, verify_windows
 
 GAME = {"title": "Example", "challenge": "Explore", "controls": ["Left", "Right"]}
 
@@ -298,6 +298,38 @@ def test_godot4_export_uses_its_own_engine_and_overrides_are_respected(tmp_path,
     assert window.launch(root, "godot4", None)[0] == "godot4"
     (root / "project.godot").write_text("; Godot\nconfig_version = 5\n")
     with pytest.raises(ValueError, match="exported Linux ARM64"):
+        window.launch(root, None, None)
+
+
+@pytest.mark.parametrize("flags", [(), ("--webgl",), ("--runtime", "godot4-web")])
+def test_godot4_web_selects_webkit_and_waits_for_engine_start(tmp_path, monkeypatch, flags):
+    monkeypatch.setattr(window, "compile_adapter", stub_adapter)
+    args = options(tmp_path, *flags)
+    root = args.directory
+    (root / "main.py").unlink()
+    page = root / "Board.html"
+    page.write_text("const GODOT_THREADS_ENABLED = false;")
+    page.with_suffix(".pck").write_bytes(b"GDPC" + bytes(4) + (4).to_bytes(4, "little"))
+    assert window.launch(root, None, None)[0] == "web"
+    page.with_suffix(".wasm").write_bytes(b"\0asm")
+    game = window.build(args)
+    assert game.window == "godot4-web" and "web.py" in game.files
+    assert WEB_RUNTIMES[game.window] == WINDOW_RUNTIMES["web"]
+    assert set(WEB_RUNTIMES[game.window]).isdisjoint(LAYERS["windows"])
+    assert (game.root / "window.cfg").read_text().splitlines() == [
+        "4 45 500 2100",
+        *window.ARROWS,
+        "/usr/bin/python3",
+        "-I",
+        "../web.py",
+        "--entry",
+        "./Board.html",
+        "--godot4",
+        "--webgl",
+    ]
+    assert window.launch(root, "web", page.name)[0] == "web"
+    page.write_text("const GODOT_THREADS_ENABLED = true;")
+    with pytest.raises(ValueError, match="thread support disabled"):
         window.launch(root, None, None)
 
 

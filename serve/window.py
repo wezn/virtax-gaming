@@ -10,7 +10,7 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-from tools.stage import WINDOW_RUNTIMES
+from tools.stage import WEB_RUNTIMES, WINDOW_RUNTIMES
 
 from .bundle import ARROWS, MAX_BYTES, Bundle, window_key
 from .game import ROOT
@@ -33,7 +33,7 @@ def arguments(parser, user_path):
     parser.add_argument(
         "--webgl",
         action="store_true",
-        help="Enable WebGL for an offline HTML5 build. Canvas 2D is the default.",
+        help="Enable WebGL for an offline HTML5 build. Automatic for Godot 4 web exports.",
     )
     parser.add_argument(
         "--tap",
@@ -48,7 +48,9 @@ def arguments(parser, user_path):
         help="Repeat for up to six buttons. Defaults to four arrows unless --tap is used.",
     )
     parser.add_argument("--press-ms", type=int, default=45, help="Time to hold a key or mouse button")
-    parser.add_argument("--step-ms", type=int, help="Time per move (260 ms, 360 for WebGL or Godot 4)")
+    parser.add_argument(
+        "--step-ms", type=int, help="Time per move (260 ms, 360 for WebGL or Godot 4, 500 for Godot Web)"
+    )
     parser.add_argument(
         "--settle-ms",
         type=int,
@@ -132,7 +134,9 @@ def launch(root, runtime, entry):
         raise ValueError("Unknown game window runtime")
     filename = entry
     if filename is None:
-        filename = web_entry(root) if runtime == "web" else ENTRIES.get(runtime) or native_entry(root)
+        filename = (
+            web_entry(root) if runtime in WEB_RUNTIMES else ENTRIES.get(runtime) or native_entry(root)
+        )
     if not filename or len(filename.encode()) > 512 or not filename.isprintable():
         raise ValueError("Supply a relative --entry filename")
     path = Path(filename)
@@ -178,16 +182,30 @@ def launch(root, runtime, entry):
         return runtime, ["python3", "-s", relative]
     if runtime == "love":
         return runtime, ["love", "."]
-    if runtime == "web":
+    if runtime in WEB_RUNTIMES:
         if path.suffix.lower() not in HTML:
             raise ValueError("Select an HTML page with --entry")
         command = ["/usr/bin/python3", "-I", "../web.py"]
         if path.as_posix() != ENTRIES["web"]:
             command.extend(["--entry", relative])
+        page = root / path
+        if (
+            infer
+            and godot4_pack(page.with_suffix(".pck"))
+            and header(page.with_suffix(".wasm"), 4) == b"\0asm"
+        ):
+            runtime = "godot4-web"
+        if runtime == "godot4-web":
+            if re.search(rb"\bGODOT_THREADS_ENABLED\s*=\s*true\b", header(page, 65536)):
+                raise ValueError(
+                    "Export Godot Web with thread support disabled, or use a Linux ARM64 export."
+                )
+            command.append("--godot4")
         return runtime, command
     if re.search(rb"(?m)^\s*config_version\s*=\s*5\s*$", header(root / path, 8192)):
         raise ValueError(
-            "Godot 4 project. Wrap its exported Linux ARM64 folder. The project.godot runner is for Godot 3."
+            "Godot 4 project. Wrap its exported Linux ARM64 or single-threaded Web folder. "
+            "The project.godot runner is for Godot 3."
         )
     return runtime, ["godot3-runner", "--path", ".", "--audio-driver", "Dummy", "--video-driver", "GLES2"]
 
@@ -281,15 +299,17 @@ def build(args):
     if path.exists() or path.is_symlink() or not path.parent.is_dir():
         raise ValueError("Choose a new output directory under an existing parent")
     runtime, command = launch(root, args.runtime, args.entry)
-    graphics = args.webgl or runtime == "godot4"
-    step = args.step_ms if args.step_ms is not None else (360 if graphics else 260)
+    graphics = args.webgl or runtime in ("godot4", "godot4-web")
+    step = args.step_ms
+    if step is None:
+        step = 500 if runtime == "godot4-web" else (360 if graphics else 260)
     startup = args.startup_ms if args.startup_ms is not None else (2100 if graphics else 550)
     if not 1 <= args.press_ms < step <= 2000 or not 0 <= startup <= 5000:
         raise ValueError("Use 1 ≤ press < step ≤ 2000 and 0 ≤ startup ≤ 5000 milliseconds")
     if args.settle_ms and not 50 <= args.settle_ms <= step - args.press_ms:
         raise ValueError("Use at least 50 ms of stillness within the time left after release")
-    if args.webgl:
-        if runtime != "web":
+    if args.webgl or runtime == "godot4-web":
+        if runtime not in WEB_RUNTIMES:
             raise ValueError("--webgl requires an HTML5 build")
         command.append("--webgl")
     labels, keys = ([], []) if args.tap and not args.controls else controls(args.controls)
@@ -302,7 +322,7 @@ def build(args):
         "keys": keys,
         "assets": ["app.tar", "window.cfg"],
     }
-    if runtime == "web":
+    if runtime in WEB_RUNTIMES:
         manifest["assets"].append("web.py")
     if args.tap:
         manifest["tap"] = True
@@ -310,7 +330,7 @@ def build(args):
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".ptm-window-") as work:
         build = Path(work)
         payload(root, build / "app.tar")
-        if runtime == "web":
+        if runtime in WEB_RUNTIMES:
             shutil.copyfile(ROOT / "sdk/web.py", build / "web.py")
         (build / "moment.json").write_text(json.dumps(manifest, indent=2) + "\n")
         timing = f"{len(keys)} {args.press_ms} {step} {startup}"

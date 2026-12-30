@@ -401,12 +401,14 @@ void moment_start(uint32_t variant) {
         fatal("invalid game command");
     fclose(cfg);
     game = spawn(args, true, -1);
-    int64_t deadline = clock_us() + 6000000;
+    // A WebAssembly game may compile its engine before showing a playable
+    // window. The startup delay below still starts at the first visible frame.
+    int64_t deadline = clock_us() + 16000000;
     while (!(client = focus_window())) {
         if (join(game, WNOHANG) != -1)
             fatal("game exited without opening a window");
         if (clock_us() > deadline)
-            fatal("no Linux game window appeared within six seconds");
+            fatal("no Linux game window appeared within 16 seconds");
         usleep(10000);
     }
     wait_until(clock_us() + (int64_t)startup_ms * 1000);

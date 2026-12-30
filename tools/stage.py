@@ -14,6 +14,7 @@ STAGE = Path(os.getenv("VIRTAX_MESA", CHECKOUT / "worker/gpu/.build/mesa")).reso
 PIN = "4790010a339853b9d7a2ed148396d0b271344266"
 WINDOW_COMMON = ("xvfb", "libxtst6", "libgl1", "fonts-dejavu-core")
 WEB_RUNTIME = ("python3-gi", "gir1.2-webkit2-4.1")
+WEB_RUNTIMES = {"web": WEB_RUNTIME, "godot4-web": WEB_RUNTIME}
 NATIVE_RUNTIME = (
     "libsdl2-2.0-0",
     "libglfw3",
@@ -28,10 +29,13 @@ WINDOW_RUNTIMES = {
     "pygame": ("python3-pygame",),
     "love": ("love",),
     "godot3": ("godot3-runner",),
-    "web": WEB_RUNTIME,
+    **WEB_RUNTIMES,
 }
 WINDOW_REQUESTS = sorted(
-    {*WINDOW_COMMON, *(p for name, packages in WINDOW_RUNTIMES.items() if name != "web" for p in packages)}
+    {
+        *WINDOW_COMMON,
+        *(p for name, packages in WINDOW_RUNTIMES.items() if name not in WEB_RUNTIMES for p in packages),
+    }
 )
 # Keep the browser dependencies out of native and Python game uploads. Each
 # layer is a complete addition to the same small Mesa base.

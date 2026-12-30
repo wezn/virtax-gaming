@@ -141,6 +141,7 @@ const windowNames = {
   love: 'LÖVE',
   godot3: 'Godot 3',
   godot4: 'Godot 4',
+  'godot4-web': 'Godot 4 Web',
   native: 'Linux',
   web: 'HTML5',
 }

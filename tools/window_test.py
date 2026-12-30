@@ -24,6 +24,7 @@ LIBS = {"sdl2": ["-lSDL2"], "glfw": ["-lglfw", "-l:libOpenGL.so.0"]}
 FRAMEWORKS = (*window.ENTRIES, *LIBS, "webgl")
 PHASER = ("phaser", "phaser-webgl")
 THREE = ("three.module.js", "three.core.js")
+GODOT4 = {"godot4": "linux", "godot4-web": "web"}
 DELTAS = ((-1, 0), (0, -1), (1, 0), (0, 1))
 
 
@@ -35,7 +36,7 @@ def expected(x, y):
     return hashlib.sha256(PPM_HEADER + image.tobytes()).hexdigest()
 
 
-def prepare(name, work, phaser_js=None, three_build=None):
+def prepare(name, work, *, phaser_js=None, three_build=None, godot4_exports=None):
     root = SOURCES / name
     extra = []
     if name in LIBS:
@@ -58,6 +59,11 @@ def prepare(name, work, phaser_js=None, three_build=None):
         extra = ["--entry", "play"]
     if name == "godot3":
         extra = ["--startup-ms", "950"]
+    if name in GODOT4:
+        # Reuse the same exported game for both backends. The editor and
+        # third-party engine templates stay outside the release.
+        root = godot4_exports / GODOT4[name]
+        extra = ["--title", "Godot 4 probe"]
     if name == "webgl":
         extra = ["--webgl"]
     if name == "wasm":
@@ -99,12 +105,15 @@ def prepare(name, work, phaser_js=None, three_build=None):
             extra = ["--startup-ms", "950", "--step-ms", "300"]
     parser = argparse.ArgumentParser()
     window.arguments(parser, Path)
-    return window.build(parser.parse_args([str(root), str(work / "bundle"), *extra]))
+    game = window.build(parser.parse_args([str(root), str(work / "bundle"), *extra]))
+    if name in GODOT4:
+        ensure(game.window == name, f"Expected a {name} export in {root}")
+    return game
 
 
-async def check(name, engine, out, phaser_js=None, three_build=None):
+async def check(name, engine, out, **assets):
     with tempfile.TemporaryDirectory() as tmp:
-        bundle = await asyncio.to_thread(prepare, name, Path(tmp), phaser_js, three_build)
+        bundle = await asyncio.to_thread(prepare, name, Path(tmp), **assets)
         async with engine(bundle=bundle) as runtime:
             report, case = await certify(runtime, moves=(3, 4))
         ensure(case is None, "A window cannot promise a portable replay")
@@ -123,15 +132,23 @@ async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hardware", action="store_true")
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--frameworks", nargs="+", choices=(*FRAMEWORKS, *PHASER, "three", "wasm"))
+    parser.add_argument("--frameworks", nargs="+", choices=(*FRAMEWORKS, *PHASER, "three", "wasm", *GODOT4))
     parser.add_argument("--phaser-js", type=Path, help="Include a trusted local Phaser 3 browser build")
     parser.add_argument("--three-build", type=Path, help="Include a trusted local Three.js build directory")
+    parser.add_argument(
+        "--godot4-exports", type=Path, help="Folder containing the probe's linux and/or web exports"
+    )
     args = parser.parse_args()
     frameworks = args.frameworks or list(FRAMEWORKS)
     if args.phaser_js and not args.frameworks:
         frameworks.extend(PHASER)
     if args.three_build and not args.frameworks:
         frameworks.append("three")
+    if args.godot4_exports and not args.frameworks:
+        frameworks.extend(GODOT4)
+    for name, folder in GODOT4.items():
+        if name in frameworks and not (args.godot4_exports and (args.godot4_exports / folder).is_dir()):
+            parser.error(f"Pass --godot4-exports with the parent of the probe's {folder} folder")
     if set(PHASER).intersection(frameworks) and not (args.phaser_js and args.phaser_js.is_file()):
         parser.error("Pass --phaser-js with the path to your Phaser 3 dist/phaser.min.js")
     if "three" in frameworks and (
@@ -143,7 +160,14 @@ async def main():
     out = args.out or ROOT / (".build/windows-gpu" if args.hardware else ".build/windows-preview")
     out.mkdir(parents=True, exist_ok=True)
     for name in frameworks:
-        await check(name, Virtax if args.hardware else Preview, out, args.phaser_js, args.three_build)
+        await check(
+            name,
+            Virtax if args.hardware else Preview,
+            out,
+            phaser_js=args.phaser_js,
+            three_build=args.three_build,
+            godot4_exports=args.godot4_exports,
+        )
 
 
 if __name__ == "__main__":

@@ -43,7 +43,7 @@ Stop with Ctrl-C or `./ptm stop`. Use `--port N` consistently for non-default st
 
 To develop a game in a separate directory, [create an SDK project](../sdk/README.md#start-a-project) with `./ptm new-game ../my-game`. It includes a working puzzle and a replay test.
 
-For an existing Pygame, LÖVE, Godot 3, Godot 4 Linux export, HTML5 or native Linux project, see [Bring a Linux game window](windows.md).
+For an existing Pygame, LÖVE, Godot 3, Godot 4 Linux or Web export, HTML5 or native Linux project, see [Bring a Linux game window](windows.md).
 
 ## 2. Prepare the real worker
 
@@ -85,7 +85,7 @@ For Linux game windows, run `./ptm setup --windows` on the worker. This adds an 
 
 For an [offline HTML5 game](windows.md#bring-a-browser-game), run `./ptm setup --web`. The WebKitGTK layer is separate and about 92 MiB. To prepare or verify all profiles, include both `--web` and `--windows`.
 
-The app requests two vCPUs, 768 MiB RAM and a 1.5 GiB disk per VM. A complete test may temporarily run the source, three seats, a takeover and two test copies together. Allow additional space for the initial snapshot, the room capture, the returned runs and transient replacements. Start with several tens of GiB free. The UI estimates disk use before keeping a pair.
+The app requests two vCPUs and a 1.5 GiB disk per VM. Each VM uses 768 MiB of RAM except for the Godot 4 Web profile, which uses 1 GiB. A complete test may temporarily run the source, three seats, a takeover and two test copies together. Allow additional space for the initial snapshot, the room capture, the returned runs and transient replacements. Start with several tens of GiB free. The UI estimates disk use before keeping a pair.
 
 Use `./ptm doctor --seats 8` to check the worker without starting a game. Startup budgeting allows 1 GiB of available memory and 2 GiB of free disk for each guest, 1 GiB of memory for overhead and 3 GiB of disk for each capture. A new three-seat room budgets for four guests and two captures, or 5 GiB of available memory and 18 GiB of free disk with the default 4 GiB reserve. The eight-seat figures are 10 GiB and 28 GiB. A protected room reuses its two existing checkpoints. The installed preflight accounts for this when checking a recovery.
 

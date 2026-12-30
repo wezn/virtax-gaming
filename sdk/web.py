@@ -13,6 +13,24 @@ POLICY = (
     "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "
     "object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self'"
 )
+# The standard Godot 4 shell finishes loading the document before it compiles
+# the engine. Only expose a window to the adapter once the shell retires its
+# status overlay. The adapter also bounds the wait if the loader stalls.
+GODOT_READY = """
+return new Promise(resolve => {
+    const observer = new MutationObserver(check);
+    function check() {
+        const overlay = document.getElementById("status");
+        const error = document.getElementById("status-notice")?.textContent;
+        if (!overlay || error) {
+            observer.disconnect();
+            resolve(!error);
+        }
+    }
+    observer.observe(document.documentElement, {childList: true, subtree: true});
+    check();
+});
+"""
 
 
 def asset(root, url):
@@ -41,6 +59,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--entry", default="index.html")
     parser.add_argument("--webgl", action="store_true")
+    parser.add_argument("--godot4", action="store_true")
     args = parser.parse_args()
     webgl = args.webgl
     if webgl:
@@ -110,10 +129,28 @@ def main():
             return True
         return False
 
+    def show():
+        window.show_all()
+        view.grab_focus()
+
+    def godot_loaded(view, result, *_):
+        try:
+            ok = view.call_async_javascript_function_finish(result).to_boolean()
+        except GLib.Error:
+            ok = False
+        if ok:
+            show()
+        else:
+            print("Godot web startup failed", file=sys.stderr)
+            Gtk.main_quit()
+
     def loaded(_, event):
-        if event == WebKit2.LoadEvent.FINISHED:
-            window.show_all()
-            view.grab_focus()
+        if event != WebKit2.LoadEvent.FINISHED:
+            return
+        if args.godot4:
+            view.call_async_javascript_function(GODOT_READY, -1, None, "ptm", None, None, godot_loaded)
+        else:
+            show()
 
     def terminated(_, reason):
         print("HTML5 game process stopped", reason, file=sys.stderr)

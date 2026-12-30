@@ -14,6 +14,8 @@ The Python application uses aiohttp, Pillow, [Prometheus client](https://prometh
 
 The optional offline release includes the unmodified Python runtime wheels selected with [packaging](https://github.com/pypa/packaging) and uv. Find the exact versions in `wheelhouse/requirements.txt` and the corresponding package metadata and license files in each wheel's `.dist-info` directory. The source repository contains no vendored wheels.
 
+The optional Godot 4 checks use the [Godot 4.5.1 editor and export templates](https://godotengine.org/download/archive/4.5.1-stable/). The included probe contains the project source and export settings. Supply the editor and templates locally to build it.
+
 ## Bundled fonts
 
 The browser serves Latin WOFF2 files locally. Each is distributed under the SIL Open Font License 1.1, included beside the font.

@@ -15,6 +15,7 @@ Follow [setup](setup.md) and add the Ubuntu packages `libx11-dev` and `libxtst6`
 | `godot3` | `project.godot` at the root | Godot 3.5 runner with GLES2 |
 | `godot4` | Linux ARM64 export and matching `.pck` | Bundled engine, X11 and OpenGL Compatibility |
 | `web` | `index.html`, a single HTML page or `--entry path/to/game.html` | WebKitGTK 4.1 with Canvas 2D or opt-in WebGL |
+| `godot4-web` | Godot 4 single-threaded Web export | WebKitGTK with WebGL and 1 GiB guest memory |
 | `native` | One executable or `--entry my-game` | SDL2, SDL2_image, SDL2_ttf, SDL2_mixer and GLFW 3 |
 
 The builder infers the profile from the entry. Specify `--runtime` to disambiguate. Supply a clean folder containing only the game and its assets. Keep the entire bundle under 96 MiB. Nested asset paths are preserved. Links, special files and hidden files are refused. Version-control directories and Python bytecode caches are skipped. Keep credentials out of the folder. There is no shell command field or viewer upload.
@@ -69,11 +70,18 @@ The launcher uses an ephemeral profile and a private `ptm://game/` origin for th
 
 On Ubuntu, optional local preview also needs `python3-gi` and `gir1.2-webkit2-4.1` for the system Python. The [Canvas example](../tools/window_fixtures/web/index.html) loads a JavaScript module and a JSON file. All local previews run with the operator’s account permissions. Use trusted games only.
 
-**WebGL** is opt-in. Add `--webgl` when wrapping a build that needs a WebGL context. This uses the same `--web` installation. The [WebGL 2 example](../tools/window_fixtures/webgl/shader.js) compiles a vertex and fragment shader and changes a uniform after each key press. Larger 3D exports, optional extensions and long loading sequences need their own checks. Verify the opening image and a move before sharing.
+**WebGL** is opt-in for ordinary HTML games. Add `--webgl` when wrapping a build that needs a WebGL context. This uses the same `--web` installation. The [WebGL 2 example](../tools/window_fixtures/webgl/shader.js) compiles a vertex and fragment shader and changes a uniform after each key press. Larger 3D exports, optional extensions and long loading sequences need their own checks. Verify the opening image and a move before sharing.
 
 ```sh
 ./ptm wrap-game ../my-game/dist ../gl-build --webgl
 ./ptm certify ../gl-build
+```
+
+For **Godot 4 Web**, export with the Compatibility renderer and **Thread Support** off. Use the standard HTML shell and keep its uncompressed files together. The builder recognizes the matching HTML, Godot 4 pack and WebAssembly module and enables WebGL. The launcher waits for the Godot loading overlay to disappear before showing the window. The guest gets 1 GiB of memory. The opening delay defaults to 2100 ms after the overlay clears, with 500 ms per move. A threaded build or a custom loader may need a different export.
+
+```sh
+./ptm wrap-game ../exports/web ../web-game --title "My Game"
+./ptm certify ../web-game
 ```
 
 For **Phaser 3**, bundle the library locally and choose `type: Phaser.CANVAS` or `type: Phaser.WEBGL` with `--webgl`. The [Phaser 3.90 example](../tools/window_fixtures/phaser/game.js) uses the engine’s keyboard events, game objects and renderer. To check both renderers against your own copy, point this command at the browser distribution. The test copies it into a temporary game folder.
@@ -96,7 +104,7 @@ For **WebAssembly**, include the uncompressed `.wasm` file beside your JavaScrip
 .venv/bin/python -m tools.window_test --hardware --frameworks wasm
 ```
 
-Use a self-contained build. Check larger exports on the worker before sharing. These probes don't establish support for every Unity, Godot 4 or other engine export. Some require specific response headers, browser services, more memory or input devices that this profile doesn't provide.
+Use a self-contained build. Check larger exports on the worker before sharing. Test each project, especially larger games and builds with custom browser loaders. Some require specific response headers, browser services, more memory or input devices that this profile doesn't provide.
 
 ## What one turn means
 
@@ -147,7 +155,7 @@ For local play through the browser, use `./ptm preview --game .build/bankshot`. 
 
 ## Reproduce the framework checks
 
-The [framework test](../tools/window_test.py) renders one square with identical coordinates in Pygame, LÖVE, Godot 3, HTML5 Canvas, WebGL 2, SDL2 and GLFW. Optional profiles cover Phaser 3 in both Canvas and WebGL, Three.js and WebAssembly. Each program uses its own event loop. The test computes the expected RGB image independently, then checks all 921,600 pixels at the start, after each of four independent moves, at handback and after a move in the restored game. It also requires a successful replay and unchanged source.
+The [framework test](../tools/window_test.py) renders one square with identical coordinates in Pygame, LÖVE, Godot 3, HTML5 Canvas, WebGL 2, SDL2 and GLFW. Optional profiles cover Godot 4 Linux and Web exports, Phaser 3 in both Canvas and WebGL, Three.js and WebAssembly. Each program uses its own event loop. The test computes the expected RGB image independently, then checks all 921,600 pixels at the start, after each of four independent moves, at handback and after a move in the restored game. It also requires a successful replay and unchanged source.
 
 Install `libsdl2-dev` and `libglfw3-dev` to compile the two native probes. To try just one framework, append `--frameworks pygame`. The local command needs the corresponding host runtimes. On Ubuntu these include `python3-pygame`, `love` and `godot3-runner`.
 
@@ -155,6 +163,19 @@ Install `libsdl2-dev` and `libglfw3-dev` to compile the two native probes. To tr
 .venv/bin/python -m tools.window_test
 .venv/bin/python -m tools.window_test --hardware
 .venv/bin/python -m tools.window_browser --hardware
+```
+
+To include Godot 4, export the [probe project](../tools/window_fixtures/godot4/project.godot) once and use those same files on both backends. The test used the [Godot 4.5.1 editor and matching export templates](https://godotengine.org/download/archive/4.5.1-stable/). Run the editor on a temporary copy so the import cache stays out of the project.
+
+```sh
+work=$(mktemp -d)
+cp -R tools/window_fixtures/godot4 "$work/probe"
+mkdir "$work/linux" "$work/web"
+godot --headless --path "$work/probe" --import
+godot --headless --path "$work/probe" --export-release Linux "$work/linux/probe.arm64"
+godot --headless --path "$work/probe" --export-release Web "$work/web/index.html"
+.venv/bin/python -m tools.window_test --frameworks godot4 godot4-web --godot4-exports "$work"
+.venv/bin/python -m tools.window_test --hardware --frameworks godot4 godot4-web --godot4-exports "$work"
 ```
 
 The separate reports are in `.build/windows-preview` and `.build/windows-gpu`. The [recorded results](evidence/windows/frameworks.json) include the build hashes and reference pixels for all 11 checks on both backends. These are small compatibility probes. For a real project, run `certify` against the exact build you plan to share.
