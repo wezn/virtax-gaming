@@ -48,8 +48,8 @@ exit 1
 
 
 @contextlib.asynccontextmanager
-async def process(*args, env=None, stdin=asyncio.subprocess.PIPE):
-    proc = await asyncio.create_subprocess_exec(*args, env=env, stdin=stdin, stdout=asyncio.subprocess.PIPE)
+async def process(*args, env=None, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE):
+    proc = await asyncio.create_subprocess_exec(*args, env=env, stdin=stdin, stdout=stdout)
     try:
         yield proc
     finally:
@@ -61,13 +61,14 @@ async def process(*args, env=None, stdin=asyncio.subprocess.PIPE):
         await proc.communicate()
 
 
-def tunnel(engine, vm):
+def tunnel(engine, vm, *, stdout=asyncio.subprocess.PIPE):
     return process(
         engine.home / "bin/vx",
         "machine",
         "tunnel",
         vm,
         "4731",
+        stdout=stdout,
         env={**os.environ, "VIRTAX_LOCAL_SOCKET": str(engine.home / "control.sock")},
     )
 

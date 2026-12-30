@@ -43,7 +43,39 @@ KEYS.update(
 )
 
 
-class Controls:
+class Input:
+    """Validate browser input and remember held keys for both Windows transports."""
+
+    def event(self, data):
+        match data:
+            case ["point", int(x), int(y)] if 0 <= x < 1920 and 0 <= y < 1080:
+                self.motion(False, x, y)
+            case ["wheel", step] if step in (-1, 1):
+                code = 4 if step < 0 else 5
+                self.toggle("button", code, True)
+                self.toggle("button", code, False)
+            case ["move", int(dx), int(dy)] if max(abs(dx), abs(dy)) <= 4096:
+                self.motion(True, dx, dy)
+            case ["key", str(key), bool(down)] if key in self.keys:
+                self.toggle("key", self.keys[key], down)
+            case ["button", int(button), bool(down)] if 0 <= button <= 2:
+                self.toggle("button", button + 1, down)
+            case ["release"]:
+                for kind, code in self.held.copy():
+                    self.toggle(kind, code, False)
+            case _:
+                return
+        self.flush()
+
+    def toggle(self, kind, code, down):
+        item = kind, code
+        if (item in self.held) == down:
+            return
+        self.switch(kind, code, down)
+        (self.held.add if down else self.held.remove)(item)
+
+
+class Controls(Input):
     def __init__(self):
         self.x = ct.CDLL("libX11.so.6")
         self.test = ct.CDLL("libXtst.so.6")
@@ -57,34 +89,18 @@ class Controls:
         }
         self.held = set()
 
-    def event(self, data):
-        match data:
-            case ["point", int(x), int(y)] if 0 <= x < 1920 and 0 <= y < 1080:
-                self.test.XTestFakeMotionEvent(self.display, 0, x, y, 0)
-            case ["wheel", step] if step in (-1, 1):
-                code = 4 if step < 0 else 5
-                self.toggle("button", code, True)
-                self.toggle("button", code, False)
-            case ["move", int(dx), int(dy)] if max(abs(dx), abs(dy)) <= 4096:
-                self.test.XTestFakeRelativeMotionEvent(self.display, dx, dy, 0)
-            case ["key", str(key), bool(down)] if key in self.keys:
-                self.toggle("key", self.keys[key], down)
-            case ["button", int(button), bool(down)] if 0 <= button <= 2:
-                self.toggle("button", button + 1, down)
-            case ["release"]:
-                for kind, code in self.held.copy():
-                    self.toggle(kind, code, False)
-            case _:
-                return
+    def motion(self, relative, x, y):
+        if relative:
+            self.test.XTestFakeRelativeMotionEvent(self.display, x, y, 0)
+        else:
+            self.test.XTestFakeMotionEvent(self.display, 0, x, y, 0)
+
+    def flush(self):
         self.x.XFlush(self.display)
 
-    def toggle(self, kind, code, down):
-        item = kind, code
-        if (item in self.held) == down:
-            return
+    def switch(self, kind, code, down):
         fn = self.test.XTestFakeKeyEvent if kind == "key" else self.test.XTestFakeButtonEvent
         fn(self.display, code, down, 0)
-        (self.held.add if down else self.held.remove)(item)
 
     def close(self):
         self.event(["release"])
@@ -94,24 +110,35 @@ class Controls:
 async def video(ws, fps, pending):
     args = f"""ffmpeg -nostdin -loglevel error -f x11grab -draw_mouse 0
         -video_size 1920x1080 -framerate {fps} -probesize 32 -analyzeduration 0
-        -i {os.environ["DISPLAY"]} -fps_mode passthrough -pix_fmt bgr0 -c:v av1_nvenc -preset p2
+        -i {os.environ["DISPLAY"]}"""
+    async with process(*args.split(), *av1(fps, "bgr0")) as proc:
+        await send_ivf(ws, fps, pending, proc.stdout)
+
+
+def av1(fps, pixel_format):
+    return f"""-fps_mode passthrough -pix_fmt {pixel_format} -c:v av1_nvenc -preset p2
         -tune ull -zerolatency 1 -delay 0 -bf 0 -rc-lookahead 0 -g {fps * 2}
-        -b:v 18M -maxrate 22M -bufsize 600k -flush_packets 1 -f ivf pipe:1"""
-    async with process(*args.split()) as proc:
-        read = proc.stdout.readexactly
-        if (await read(32))[:4] != b"DKIF":
-            raise ValueError("Expected IVF")
-        sequence = 0
-        while True:
-            size, _ = struct.unpack("<IQ", await read(12))
-            frame = await read(size)
-            if len(pending) >= (fps // 2 if sequence < fps else fps // 6):
-                # Never skip an AV1 reference. Reconnect with a fresh keyframe.
-                await ws.close(code=1013, message=b"Playback stalled")
-                return
-            sequence += 1
-            pending.add(sequence)
-            await ws.send_bytes(struct.pack("<BI", 1, sequence) + frame)
+        -b:v 18M -maxrate 22M -bufsize 600k -flush_packets 1 -f ivf pipe:1""".split()
+
+
+async def send_ivf(ws, fps, pending, reader, credits=None):
+    read = reader.readexactly
+    if (await read(32))[:4] != b"DKIF":
+        raise ValueError("Expected IVF")
+    sequence = 0
+    while True:
+        size, _ = struct.unpack("<IQ", await read(12))
+        frame = await read(size)
+        if len(pending) >= (fps // 2 if sequence < fps else fps // 6):
+            # Never skip an AV1 reference. Reconnect with a fresh keyframe.
+            await ws.close(code=1013, message=b"Playback stalled")
+            return
+        if credits:
+            credits.write(b"f")
+            await credits.drain()
+        sequence += 1
+        pending.add(sequence)
+        await ws.send_bytes(struct.pack("<BI", 1, sequence) + frame)
 
 
 async def audio(ws):
@@ -124,8 +151,12 @@ async def audio(ws):
         "--format=s16le",
         "--latency-msec=10",
     ) as proc:
-        while True:
-            await ws.send_bytes(b"\x02\x00" + await proc.stdout.readexactly(1920))
+        await send_pcm(ws, proc.stdout)
+
+
+async def send_pcm(ws, reader):
+    while True:
+        await ws.send_bytes(b"\x02\x00" + await reader.readexactly(1920))
 
 
 async def receive(ws, controls, pending):
@@ -143,10 +174,11 @@ async def receive(ws, controls, pending):
 async def windows(ws, fps):
     controls = Controls()
     pending = set()
-    tasks = [
-        asyncio.create_task(coro)
-        for coro in (receive(ws, controls, pending), video(ws, fps, pending), audio(ws))
-    ]
+    await stream(controls, receive(ws, controls, pending), video(ws, fps, pending), audio(ws))
+
+
+async def stream(controls, *sources):
+    tasks = [asyncio.create_task(source) for source in sources]
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
