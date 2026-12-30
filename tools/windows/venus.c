@@ -5,10 +5,12 @@
 #include <X11/Xutil.h>
 #include <X11/extensions/XShm.h>
 #include <X11/extensions/XTest.h>
+#include <X11/extensions/Xdamage.h>
 #include <errno.h>
 #include <libyuv/convert_from_argb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -44,9 +46,13 @@ static bool send_frame(int fd) {
 }
 
 static int video(Display *d, int fd) {
+    uint8_t fps;
+    if (recv(fd, &fps, 1, 0) != 1 || (fps != 60 && fps != 120))
+        return 1;
     int screen = DefaultScreen(d);
+    int event, error;
     if (DisplayWidth(d, screen) != Width || DisplayHeight(d, screen) != Height ||
-        !XShmQueryExtension(d))
+        !XShmQueryExtension(d) || !XDamageQueryExtension(d, &event, &error))
         return 1;
     XShmSegmentInfo shared = {0};
     XImage *img = XShmCreateImage(d, DefaultVisual(d, screen), DefaultDepth(d, screen), ZPixmap, NULL,
@@ -63,6 +69,8 @@ static int video(Display *d, int fd) {
     if (img->data == (char *)-1 || !XShmAttach(d, &shared))
         return 1;
     Window root = RootWindow(d, screen);
+    Damage damage = XDamageCreate(d, root, XDamageReportNonEmpty);
+    struct pollfd display = {.fd = ConnectionNumber(d), .events = POLLIN};
     int64_t next = 0;
     char request;
     // A credit from the host permits one new frame. Never build a queue of
@@ -74,15 +82,26 @@ static int video(Display *d, int fd) {
             while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &until, NULL) == EINTR) {
             }
         }
-        if (now > next + 1000000000 / 60)
+        if (now > next + 1000000000 / fps)
             next = now;
-        next += 1000000000 / 60;
+        next += 1000000000 / fps;
+        // The game's present clock can drift relative to ours. Wait for a
+        // redraw after the deadline, with a refresh for a completely idle
+        // screen. Clear damage before the read so we can't miss the next one.
+        if (!XPending(d) && poll(&display, 1, 100) < 0 && errno != EINTR)
+            break;
+        while (XPending(d)) {
+            XEvent ev;
+            XNextEvent(d, &ev);
+        }
+        XDamageSubtract(d, damage, None, None);
         if (!XShmGetImage(d, root, img, 0, 0, AllPlanes) ||
             ARGBToNV12((uint8_t *)img->data, img->bytes_per_line, nv12, Width, nv12 + Pixels, Width,
                        Width, Height) != 0 ||
             !send_frame(fd))
             break;
     }
+    XDamageDestroy(d, damage);
     XShmDetach(d, &shared);
     XDestroyImage(img);
     shmdt(shared.shmaddr);

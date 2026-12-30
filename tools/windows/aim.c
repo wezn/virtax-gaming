@@ -90,6 +90,15 @@ static const char source[] =
     "c+=aqua*fx.w*.45*saturate(r/850);"
     "if(p.x<32&&p.y<32)c=fx.y;"
     "if(p.x>=32&&p.x<64&&p.y<32)c=pos.x>0?1:0;"
+#ifdef FRAME_MARKERS
+    // Eight 16-pixel blocks distinguish a fresh D3D draw from another
+    // encoding of the same X11 picture. Read the center of each block.
+    "if(p.x>=64&&p.x<192&&p.y<16)c=(uint(stats.y)>>((uint(p.x)-64)/16))&1;"
+    // Solid RGB references catch range and color matrix errors in streaming.
+    "if(p.x>=192&&p.x<320&&p.y<16){uint i=(uint(p.x)-192)/16;"
+    "c=i==0?float3(0,0,0):i==1?float3(1,1,1):i==2?float3(.5,.5,.5):"
+    "i==3?float3(1,0,0):i==4?float3(0,1,0):i==5?float3(0,0,1):i==6?hot:aqua;}"
+#endif
     "return float4(c,1);}";
 static ID3DBlob *compile(const char *entry, const char *profile) {
     ID3DBlob *out = NULL, *err = NULL;
@@ -173,6 +182,9 @@ void start(void) {
         if (next < t.QuadPart)
             next = t.QuadPart;
         state[4] = (t.QuadPart - start) / (float)freq.QuadPart;
+#ifdef FRAME_MARKERS
+        state[9] = (float)(((unsigned)state[9] + 1) & 255);
+#endif
         state[6] *= .85f;
         state[7] *= .94f;
         ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)buf, 0, NULL, state, 0, 0);

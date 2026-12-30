@@ -2,7 +2,10 @@ import asyncio
 import struct
 from unittest.mock import AsyncMock, Mock
 
+import pytest
+
 from tools import gamecast, venus
+from tools.gamecast_test import SWATCHES, color_stats, frame_stats
 
 
 def test_remote_controls_do_not_open_an_x_display(monkeypatch):
@@ -59,3 +62,25 @@ async def test_guest_credit_tracks_encoded_frames_and_stalls_close_the_stream():
     assert credits.write.call_count == 3
     credits.write.assert_called_with(b"f")
     ws.close.assert_awaited_once_with(code=1013, message=b"Playback stalled")
+
+
+def test_game_frame_counter_wraps_and_counts_repeated_canvas_draws():
+    assert frame_stats([254, 255, 0, 0, 2, 4], 0.1) == {
+        "fresh_canvas_fps": 40.0,
+        "repeated_frames": 1,
+        "skipped_game_frames": 2,
+    }
+
+
+@pytest.mark.parametrize("ids", [[], [0], [7, 7, 7], [64, 65, 64], [0, 128]])
+def test_frame_counter_rejects_missing_stale_and_inconsistent_markers(ids):
+    with pytest.raises(AssertionError, match="game frame markers"):
+        frame_stats(ids, 1)
+
+
+def test_color_patches_detect_a_channel_error():
+    assert color_stats(SWATCHES)["max_channel_error"] == 0
+    shifted = [*SWATCHES[:-1], [51, 255, 202]]
+    assert color_stats(shifted) == {"canvas_rgb": shifted, "max_channel_error": 15}
+    with pytest.raises(ValueError):
+        color_stats(shifted[:-1])

@@ -2,11 +2,46 @@
 
 import argparse
 import json
+from itertools import pairwise
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
 from tools.slipstream_test import distribution
+
+SWATCHES = [
+    [0, 0, 0],
+    [255, 255, 255],
+    [128, 128, 128],
+    [255, 0, 0],
+    [0, 255, 0],
+    [0, 0, 255],
+    [255, 89, 41],
+    [51, 255, 217],
+]
+
+
+def color_stats(patches):
+    """Compare the centers of eight solid test patches with the D3D11 colors."""
+    errors = [
+        abs(actual - expected)
+        for rgb, reference in zip(patches, SWATCHES, strict=True)
+        for actual, expected in zip(rgb, reference, strict=True)
+    ]
+    return {"canvas_rgb": patches, "max_channel_error": max(errors)}
+
+
+def frame_stats(ids, elapsed):
+    """Read an eight-bit shader counter across wraps, drops and duplicates."""
+    deltas = [(b - a) % 256 for a, b in pairwise(ids)]
+    fresh = sum(bool(delta) for delta in deltas)
+    if not fresh or max(deltas) > 127:
+        raise AssertionError("Missing or inconsistent game frame markers")
+    return {
+        "fresh_canvas_fps": round(fresh / elapsed, 2),
+        "repeated_frames": len(deltas) - fresh,
+        "skipped_game_frames": sum(deltas) - fresh,
+    }
 
 
 def main():
@@ -15,6 +50,7 @@ def main():
     parser.add_argument("--link", type=Path)
     parser.add_argument("--report", type=Path, help="save Windows canvas and input measurements as JSON")
     parser.add_argument("--rounds", type=int, default=12, help="Windows Space press and release pairs")
+    parser.add_argument("--frame-ids", action="store_true", help="check the Venus range draw counter")
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("choose at least one key pair")
@@ -42,6 +78,15 @@ def main():
           window.played = 0
           window.samples = []
           window.moves = []
+          window.ids = []
+          window.decodeDelays = []
+          window.sizes = []
+          const submitted = new Map()
+          const decode = VideoDecoder.prototype.decode
+          VideoDecoder.prototype.decode = function(chunk) {
+            submitted.set(chunk.timestamp, [performance.now(), chunk.byteLength])
+            return decode.call(this,chunk)
+          }
           document.addEventListener('mousemove', e=>{
             if(document.pointerLockElement) moves.push(e.movementX)
           },true)
@@ -50,6 +95,19 @@ def main():
             draw.apply(this,args)
             const now = performance.now()
             times.push(now)
+            const stamp = args[0].timestamp
+            const chunk = submitted.get(stamp)
+            if (window.checkIds && chunk) {
+              decodeDelays.push(now-chunk[0])
+              sizes.push(chunk[1])
+            }
+            submitted.delete(stamp)
+            if (window.checkIds) {
+              const row = this.getImageData(64,8,128,1).data
+              let id = 0
+              for(let i=0;i<8;i++) id |= (row[4*(16*i+8)] > 128) << i
+              ids.push(id)
+            }
             if (window.probe && (this.getImageData(probe.x,12,1,1).data[0]>150) === probe.white) {
               if (probe.x === 12) samples.push(now-probe.start)
               window.probe = null
@@ -107,15 +165,16 @@ def main():
         page.wait_for_function("ctx.getImageData(48,12,1,1).data[0] < 100")
         page.wait_for_function("ctx.getImageData(680,74,1,1).data[1] < 140")
         assert min(page.evaluate("peaks")) > 0.01, "Missing stereo hit sound"
-        page.evaluate("times.length=0")
-        for _ in range(args.rounds):
-            for event in (page.keyboard.down, page.keyboard.up):
-                event("Space")
-                page.wait_for_function("!window.probe")
-                page.wait_for_timeout(65)
+        page.evaluate("enabled => { times.length=0; window.checkIds=enabled }", args.frame_ids)
+        for i in range(args.rounds * 2):
+            event = page.keyboard.up if i % 2 else page.keyboard.down
+            event("Space")
+            page.wait_for_function("!window.probe")
+            # Vary the input phase so a fixed timer doesn't favor one frame rate.
+            page.wait_for_timeout(47 + (i * 17) % 37)
         samples = page.evaluate("samples")
         assert len(samples) == args.rounds * 2
-        frames = page.evaluate("times")
+        frames, ids, delays, sizes = page.evaluate("[times, ids, decodeDelays, sizes]")
         duration = (frames[-1] - frames[0]) / 1000
         report = {
             "chromium": browser.version,
@@ -133,6 +192,24 @@ def main():
             },
         }
         print("fps", report["steady"]["canvas_fps"], "ms", report["steady"]["key_to_canvas_ms"])
+        if args.frame_ids:
+            assert len(ids) == len(frames) == len(delays) == len(sizes)
+            counts = frame_stats(ids, duration)
+            counts["decode_to_canvas_ms"] = distribution(delays)
+            counts["draw_interval_ms"] = distribution([b - a for a, b in pairwise(frames)])
+            counts["video_mbps"] = round(sum(sizes[1:]) * 8e-6 / duration, 2)
+            colors = page.evaluate("""() => {
+              const row = ctx.getImageData(192, 8, 128, 1).data
+              return Array.from({length:8}, (_, i) => {
+                const start = (16*i + 8)*4
+                return Array.from(row.slice(start, start+3))
+              })
+            }""")
+            report["steady"].update(counts)
+            report["test_colors"] = color_stats(colors)
+            print(counts)
+            print("colors", report["test_colors"])
+            assert report["test_colors"]["max_channel_error"] <= 12, "Unexpected AV1 color shift"
         if args.report:
             args.report.write_text(json.dumps(report, indent=2) + "\n")
         browser.close()

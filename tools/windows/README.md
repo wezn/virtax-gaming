@@ -92,7 +92,8 @@ a game installation, a running display or a host prefix.
 The tested machine is a GB10 running Ubuntu 24.04 ARM64 with 4 KiB host pages.
 Use only trusted local programs. Start with the Windows build tools and
 private audio runtime from the host range instructions. You also need
-`libyuv0`, XTest, zstd, the project venv with Playwright Chromium, and a
+`libyuv0`, `libxdamage1`, XTest, zstd, FFmpeg with AV1 NVENC tile support,
+the project venv with Playwright Chromium, and a
 sibling checkout of [Virtax with Venus](https://github.com/wezn/virtax-arm64)
 including its experimental VMM, local GPU profile and guest test prerequisites.
 First verify the worker on its own, then run the browser check.
@@ -105,6 +106,7 @@ First verify the worker on its own, then run the browser check.
 )
 bash tools/windows/venus-build.sh
 .venv/bin/python -m tools.venus
+.venv/bin/python -m tools.venus --fps 120 --rounds 72
 ```
 
 The build script packages only the listed runtime binaries, the two test
@@ -117,9 +119,11 @@ launcher waits for the server and requires a successful second Windows
 client in that case. DXVK must select NVIDIA-backed Venus, and all 691,200
 pixels in the three staging reads must match before the range starts.
 
-The default test starts a single local browser, checks key transitions,
-pointer lock, raw motion, a score change, reset and both audio channels,
-then removes the VM and private link. To play manually use
+The default test starts a single local browser at 1080p60, checks key transitions,
+pointer lock, raw motion, a score change, reset and both audio channels, then
+removes the VM and private link. Each run writes its measurements to
+`.build/venus-gamecast/result.json`. The second command tests 1080p120 with
+144 measured key transitions after warmup. To play manually use
 `.venv/bin/python -m tools.venus --serve` and open the private URL in
 `.build/venus-gamecast/link` on the same machine. Port 7926 is loopback-only.
 Press Ctrl-C to remove the guest. While the lab is running with no player
@@ -127,16 +131,26 @@ connected, measure a longer session from a second terminal with
 
 ```bash
 .venv/bin/python -m tools.gamecast_test --link .build/venus-gamecast/link \
-  --rounds 60 --report .build/venus-gamecast/result.json
+  --rounds 60 --frame-ids --report .build/venus-gamecast/result.json
 ```
 
-The guest captures the X root window with MIT-SHM and converts BGRX to NV12.
+The guest waits for XDamage redraws, captures the root window with MIT-SHM
+and converts BGRX to NV12. An idle screen refreshes after 100 ms. AV1 uses
+four tiles and explicitly signals the limited-range BT.601 conversion.
 One Virtax tunnel carries video directly into FFmpeg, with two capture credits
 to bound queued frames. Another carries controls and returns stereo 48 kHz
 PCM. On disconnect the guest releases any keys and buttons still held. The
 browser uses the same Gamecast player and access checks as the host range.
 Latency is measured from a browser key event to a matching canvas marker.
 This excludes physical input, display scanout and a remote network.
+
+The VM build of the range draws a counter and eight reference colors in the
+top row. The browser reads them back from the decoded canvas. A repeated
+counter means two canvas draws showed the same game frame. The game targets
+120 draws per second, so the 60 Hz stream normally skips every other game
+frame. The color check compares solid patch centers with the shader values.
+It cannot measure texture quality or motion artifacts. Decode timing starts
+at WebCodecs submission. Video bitrate excludes audio and transport overhead.
 
 Vulkan guest snapshots and forks are unavailable. The VM experiment tests
 our own range. It has not established that Battle.net or Overwatch runs
