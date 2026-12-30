@@ -1,4 +1,4 @@
-"""Bankshot. Push the puck with the arrow keys and collect the three gold rings."""
+"""Bankshot. Swipe, tap or use the arrow keys to collect the three gold rings."""
 
 import time
 from functools import cache
@@ -14,7 +14,6 @@ class Game:
     def __init__(self):
         self.screen = pg.display.set_mode((W, H))
         pg.display.set_caption("Bankshot")
-        pg.mouse.set_visible(False)
         self.table = Table()
         self.piece = art.puck()
         self.target = art.target()
@@ -78,12 +77,36 @@ class Game:
             time.sleep(max(0, start + i / 60 - time.perf_counter()))
 
     def play(self):
+        pressed = None
         while True:
             event = pg.event.wait()
             if event.type == pg.QUIT:
                 return
-            if event.type == pg.KEYDOWN and event.key in BUTTONS:
+            if event.type == pg.KEYDOWN and event.key in BUTTONS and pressed is None:
                 self.shoot(BUTTONS[event.key])
+            elif event.type == pg.MOUSEBUTTONDOWN and event.button == 1:
+                pressed = event.pos
+                board = self.screen.copy()
+            elif event.type == pg.MOUSEMOTION and pressed is not None:
+                self.screen.blit(board, (0, 0))
+                pg.draw.line(self.screen, art.NAVY, pressed, event.pos, 6)
+                pg.draw.line(self.screen, art.PAPER, pressed, event.pos, 3)
+                pg.draw.circle(self.screen, art.PAPER, pressed, 6)
+                pg.draw.circle(self.screen, art.MINT, event.pos, 9, 3)
+                pg.display.flip()
+            elif event.type == pg.MOUSEBUTTONUP and event.button == 1 and pressed is not None:
+                if self.screen.get_rect().collidepoint(event.pos):
+                    self.shoot(self.table.aim(pressed, event.pos))
+                else:
+                    self.screen.blit(board, (0, 0))
+                    pg.display.flip()
+                pressed = None
+            elif pressed is not None and (
+                event.type == pg.WINDOWFOCUSLOST or (event.type == pg.KEYDOWN and event.key == pg.K_ESCAPE)
+            ):
+                pressed = None
+                self.screen.blit(board, (0, 0))
+                pg.display.flip()
 
 
 if __name__ == "__main__":

@@ -283,7 +283,7 @@ def banner(shots):
     a.box("#0c2134", 1, 1, 628, 162, 29)
     a.box(MINT, 1, 1, 628, 162, 29, 4)
     a.text("CLEAN SWEEP", 315, 53, 54, GOLD, italic=True)
-    a.text(f"{shots} shots   /   Any arrow starts a new table", 315, 115, 23, PAPER)
+    a.text(f"{shots} shots   /   Shoot again for a new table", 315, 115, 23, PAPER)
     return a.bake()
 
 

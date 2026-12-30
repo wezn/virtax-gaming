@@ -158,13 +158,14 @@ The test taps land on actual dials. The default probe at the center of the windo
 
 ```sh
 ./ptm wrap-game examples/bankshot .build/bankshot --title Bankshot \
-  --challenge "Hit all three gold rings in as few shots as you can. Each push carries momentum into the next shot." \
-  --step-ms 395 --startup-ms 800
-./ptm certify .build/bankshot
+  --challenge "Collect all three gold rings. Swipe to set shot power, tap to aim, or use the arrows." \
+  --drag --control Left=Left --control Up=Up --control Right=Right --control Down=Down \
+  --press-ms 100 --step-ms 620 --settle-ms 90 --startup-ms 880
+./ptm certify .build/bankshot --require-change
 ./ptm run --game .build/bankshot
 ```
 
-Use any arrow to push the white puck. The red bumpers kick it back. The marks behind the puck show where it came from. A new shot adds to its remaining speed. Touch all three gold rings to finish. Another arrow starts a fresh table. You can hand over an unfinished game at any time after your first shot.
+Swipe anywhere in the direction you want the puck to move. Shorter swipes give it a smaller push. You can also tap a target or use the arrows for a full push. The red bumpers kick it back. The marks behind the puck show where it came from. A new shot adds to its remaining speed. Touch all three gold rings to finish. The next shot starts a fresh table. You can hand over an unfinished game at any time after your first shot.
 
 For local play through the browser, use `./ptm preview --game .build/bankshot`. Run `.venv/bin/python -m tools.motion_test --game .build/bankshot --hardware` to check moving frames on Virtax in a desktop and phone-sized browser.
 

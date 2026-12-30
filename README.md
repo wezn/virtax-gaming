@@ -70,7 +70,7 @@ For a different challenge, launch `./ptm preview`. In **Neon Quay**, the develop
 
 **Try [Beacon Bay](docs/windows.md#play-beacon-bay).** Tap the dials to carry light from the star to three lighthouses. Play this standalone Canvas game in a browser or share a live turn from Virtax. [Watch four seconds of lossless 720p motion](docs/evidence/windows/beacon-bay.webp) or [inspect the measurements](docs/evidence/README.md#window-game-motion).
 
-**Try [Bankshot](docs/windows.md#play-bankshot).** Use the arrows to launch a puck across a table. Your last shot carries momentum into your next one. Collect three gold rings in as few shots as possible in this Pygame example.
+**Try [Bankshot](docs/windows.md#play-bankshot).** Swipe to set the angle and power of your shot, tap a target or use the arrows. Your last shot carries momentum into your next one. Collect three gold rings in as few shots as possible in this Pygame example.
 
 ```sh
 ./ptm setup --windows --web

@@ -15,6 +15,7 @@ RINGS = ((210, 249), (1070, 249), (640, 575))
 BUMPERS = ((640, 242), (357, 449), (923, 449))
 ALL = (1 << len(RINGS)) - 1
 FRAMES = 18
+FULL_PUSH = 240
 
 
 class Pose(NamedTuple):
@@ -32,6 +33,14 @@ class Table:
     vy: float = 0
     collected: int = 0
     shots: int = 0
+
+    def aim(self, start, end):
+        """Swipe anywhere to set power, or tap a target relative to the puck."""
+        if start == end:
+            start = CENTER if self.collected == ALL else (self.x, self.y)
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        scale = max(FULL_PUSH, hypot(dx, dy))
+        return dx / scale, dy / scale
 
     def reflect(self, nx, ny, bounce):
         approach = self.vx * nx + self.vy * ny
