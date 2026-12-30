@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import math
+from statistics import median
 from xml.etree import ElementTree as ET
 
 import pytest
@@ -32,6 +34,28 @@ def test_example_files_match_their_manifests():
         if base == DOCS:
             for folder in ("stream", "practice", "discovery", "windows"):
                 assert {p.relative_to(DOCS).as_posix() for p in (DATA / folder).iterdir()} <= recorded
+
+
+def test_venus_range_measurements():
+    report = read("windows/venus.json")
+    assert report["guest"]["d3d11_probe_pixels"] == 3 * 640 * 360
+    assert set(report["runs"]) == {"60", "120"}
+    for rate, run in report["runs"].items():
+        assert run["canvas"] == [1920, 1080] and run["raw_mouse_and_score_reset"]
+        assert min(run["stereo_hit_peaks"]) > 0.01
+        assert run["test_colors"]["max_channel_error"] <= 12
+        steady = run["steady"]
+        samples = sorted(steady["transitions_ms"])
+        assert len(samples) == 144 and min(samples) > 0
+        assert steady["key_to_canvas_ms"] == {
+            "median": round(median(samples), 2),
+            "p95": samples[math.ceil(0.95 * len(samples)) - 1],
+        }
+        intervals = steady["frames"] - 1
+        assert steady["canvas_fps"] == pytest.approx(intervals / steady["seconds"], abs=0.01)
+        fresh = (intervals - steady["repeated_frames"]) / steady["seconds"]
+        assert steady["fresh_canvas_fps"] == pytest.approx(fresh, abs=0.01)
+        assert fresh >= 0.98 * int(rate)
 
 
 def test_window_frameworks_match_the_same_independent_monitor_frames():

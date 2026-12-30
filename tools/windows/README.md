@@ -152,6 +152,13 @@ frame. The color check compares solid patch centers with the shader values.
 It cannot measure texture quality or motion artifacts. Decode timing starts
 at WebCodecs submission. Video bitrate excludes audio and transport overhead.
 
+The [recorded GB10 runs](../../docs/evidence/windows/venus.json) used two
+guest CPUs and 2 GiB RAM. At 1080p120, the browser displayed 119.49 distinct
+frames per second over 15.525 seconds. The 144 key transitions took 32.45 ms
+at the median and 38.6 ms at the 95th percentile. Reproduce each sample with
+`--rounds 72` and either `--fps 60` or `--fps 120`. These are measurements of
+this small shader workload on one machine.
+
 Vulkan guest snapshots and forks are unavailable. The VM experiment tests
 our own range. It has not established that Battle.net or Overwatch runs
 inside a Virtax VM.
