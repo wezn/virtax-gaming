@@ -32,7 +32,7 @@ fi
 trap 'touch "$lab/failed"; exec sleep infinity' EXIT
 mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR"
 mkdir -p /etc/fonts /usr/share/fonts/truetype
-mv DejaVuSans.ttf /usr/share/fonts/truetype/
+mv fonts/* /usr/share/fonts/truetype/
 echo '<fontconfig><dir>/usr/share/fonts</dir><cachedir>/var/cache/fontconfig</cachedir></fontconfig>' > /etc/fonts/fonts.conf
 export LD_LIBRARY_PATH=$lab/audio:$LD_LIBRARY_PATH PATH=$lab/audio:$PATH
 pulseaudio -n --daemonize=no --exit-idle-time=-1 --dl-search-path="$lab/audio" \
@@ -50,10 +50,28 @@ pactl info >/dev/null || { tail -12 pulse.log; exit 1; }
 touch display-ready
 until [[ -f initialized ]]; do sleep .1; done
 cd game
-export WINEDLLOVERRIDES="dxgi,d3d11=n;$WINEDLLOVERRIDES" DXVK_LOG_LEVEL=info
-box64 "$WINE" d3d11.exe >probe.log 2>&1 || { tail -30 probe.log; exit 1; }
+export DXVK_LOG_LEVEL=info
+native="dxgi,d3d11=n;$WINEDLLOVERRIDES"
+WINEDLLOVERRIDES="$native" box64 "$WINE" d3d11.exe >probe.log 2>&1 || { tail -30 probe.log; exit 1; }
 grep -F 'Found device: Virtio-GPU Venus (NVIDIA' probe.log
 grep -F 'three 640x360 frames verified and presented' probe.log
+if [[ -e "$lab/standalone" ]]; then
+    cd "$lab/launch"
+    shopt -s nullglob nocaseglob
+    executables=(*.exe)
+    [[ ${#executables[@]} == 1 ]]
+    if [[ -e "$lab/native" ]]; then
+        cp ../game/{d3d11,dxgi}.dll .
+        export WINEDLLOVERRIDES="$native"
+    fi
+    # Keep serving when an installer hands off to another Windows process.
+    # Its output stays inside the disposable guest.
+    box64 "$WINE" "./${executables[0]}" >program.log 2>&1 &
+    "$lab/relay" &
+    wait -n "$audio" "$!"
+    exit 1
+fi
+export WINEDLLOVERRIDES="$native"
 box64 "$WINE" aim.exe >aim.log 2>&1 &
 game=$!
 for _ in {1..500}; do

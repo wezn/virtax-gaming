@@ -84,3 +84,73 @@ def test_color_patches_detect_a_channel_error():
     assert color_stats(shifted) == {"canvas_rgb": shifted, "max_channel_error": 15}
     with pytest.raises(ValueError):
         color_stats(shifted[:-1])
+
+
+def test_default_guest_is_an_offline_range():
+    args = venus.arguments([])
+    assert not args.app and not args.serve and not args.internet_via and not args.dxvk
+    assert args.fps == 60 and args.rounds == 12
+    for invalid in [
+        ["--internet-via", "slirp"],
+        ["--dxvk"],
+        ["--serve", "--rounds", "1"],
+        ["--rounds", "0"],
+        ["--fps", "999"],
+        ["--app", "missing.exe", "--serve"],
+    ]:
+        with pytest.raises(SystemExit):
+            venus.arguments(invalid)
+
+
+def test_standalone_app_only_uploads_the_selected_file(tmp_path):
+    app = tmp_path / "Test Program.EXE"
+    app.write_bytes(b"MZ")
+    (tmp_path / "private.dat").write_text("private")
+    with pytest.raises(SystemExit):
+        venus.arguments(["--app", str(app)])
+    with pytest.raises(SystemExit):
+        venus.arguments(["--serve", "--app", str(tmp_path / "private.dat")])
+    args = venus.arguments(["--app", str(app), "--serve", "--dxvk", "--fps", "120"])
+    assert args.fps == 120 and not args.internet_via
+    worker = Mock()
+    venus.boot(worker, "test", args)
+    assert [call.args for call in worker.write.call_args_list] == [
+        ("test", venus.LAB / "runtime.tar.zst", "/opt/venus/runtime.tar.zst"),
+        ("test", app, "/opt/venus/launch/Test Program.EXE"),
+    ]
+    assert worker.script.call_args_list[1].args[1] == "touch /opt/venus/standalone /opt/venus/native"
+
+
+def test_online_installer_gets_only_enabled_public_roots(tmp_path, monkeypatch):
+    app, config = tmp_path / "Setup.exe", tmp_path / "ca.conf"
+    app.write_bytes(b"MZ")
+    config.write_text("mozilla/Public.crt\n!mozilla/Disabled.crt\nprivate/Local.crt\n")
+    (tmp_path / "Public.crt").write_text("public")
+    monkeypatch.setattr(venus, "LAB", tmp_path)
+    monkeypatch.setattr(venus, "CA_CONFIG", config)
+    monkeypatch.setattr(venus, "MOZILLA", tmp_path)
+    worker = Mock()
+    bundles = []
+
+    def upload(vm, path, dest):
+        if dest == "/etc/ssl/certs/ca-certificates.crt":
+            bundles.append(path.read_bytes())
+
+    worker.write.side_effect = upload
+    args = venus.arguments(["--serve", "--app", str(app), "--internet-via", "slirp"])
+    venus.boot(worker, "test", args)
+    assert bundles == [b"public\n"]
+    assert worker.script.call_args_list[-2].args[1] == "touch /opt/venus/standalone"
+    assert not list(tmp_path.rglob("ca-certificates.crt"))
+    config.write_text("!mozilla/Public.crt\n")
+    with pytest.raises(RuntimeError, match="no enabled"):
+        venus.install_roots(worker, "test")
+
+
+async def test_guest_failure_ends_the_private_server(monkeypatch):
+    worker = Mock()
+    worker.script.side_effect = RuntimeError("guest stopped")
+    monkeypatch.setattr(venus.asyncio, "sleep", AsyncMock())
+    with pytest.raises(RuntimeError, match="guest stopped"):
+        await venus.supervise(worker, "test")
+    worker.script.assert_called_once()

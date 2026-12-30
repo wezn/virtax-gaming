@@ -1,4 +1,4 @@
-"""Stream the D3D11 range from a private, offline Virtax Venus VM."""
+"""Stream the D3D11 range or a trusted Windows executable in a disposable Venus VM."""
 
 import argparse
 import asyncio
@@ -10,6 +10,7 @@ import signal
 import socket
 import struct
 import sys
+import tempfile
 from pathlib import Path
 
 from aiohttp import web
@@ -19,6 +20,8 @@ from tools import gamecast, slipstream
 
 ROOT = Path(__file__).resolve().parents[1]
 LAB = ROOT / ".build/venus-gamecast"
+CA_CONFIG = Path("/etc/ca-certificates.conf")
+MOZILLA = Path("/usr/share/ca-certificates/mozilla")
 LIBS = """Xcursor.so.1 Xrender.so.1 Xi.so.6 Xcomposite.so.1 Xrandr.so.2 Xinerama.so.1
 Xext.so.6 Xfixes.so.3 Xxf86vm.so.1 Xss.so.1 Xau.so.6 Xft.so.2 fontconfig.so.1
 X11-xcb.so.1 xcb-shm.so.0 freetype.so.6 png16.so.16 Xtst.so.6 xkbcommon.so.0
@@ -29,6 +32,7 @@ LD_LIBRARY_PATH=$PWD ./zstd -dc runtime.tar.zst | tar xf - --no-same-owner
 rm runtime.tar.zst
 test -x relay
 test -x app
+test -d launch || { echo 'Rebuild with tools/windows/venus-build.sh' >&2; exit 1; }
 touch start
 for i in $(seq 1 80); do
     if test -e failed; then tail -25 app.log >&2; exit 1; fi
@@ -50,11 +54,33 @@ tail -25 app.log >&2
 exit 1"""
 
 
-def boot(worker, vm):
+def install_roots(worker, vm):
+    """Use only the enabled Mozilla roots from the Ubuntu ca-certificates package."""
+    with tempfile.TemporaryDirectory(dir=LAB) as temp:
+        bundle = Path(temp) / "ca-certificates.crt"
+        with bundle.open("wb") as dest:
+            for name in CA_CONFIG.read_text().splitlines():
+                if Path(name).parent == Path("mozilla") and name.endswith(".crt"):
+                    dest.write((MOZILLA / Path(name).name).read_bytes() + b"\n")
+        if not bundle.stat().st_size:
+            raise RuntimeError("no enabled Mozilla certificates")
+        worker.script(vm, "mkdir -p /etc/ssl/certs", "certificate directory")
+        worker.write(vm, bundle, "/etc/ssl/certs/ca-certificates.crt")
+
+
+def boot(worker, vm, args):
     print("Staging clean Box64, Wine Staging and DXVK binaries", flush=True)
     worker.write(vm, LAB / "runtime.tar.zst", "/opt/venus/runtime.tar.zst")
+    if args.internet_via:
+        install_roots(worker, vm)
     print(worker.script(vm, START, "Wine initialization", timeout=120), flush=True)
-    print(worker.script(vm, PLAY, "Windows range", timeout=80), flush=True)
+    if args.app:
+        worker.write(vm, args.app, f"/opt/venus/launch/{args.app.name}")
+        flags = "touch /opt/venus/standalone"
+        if args.dxvk:
+            flags += " /opt/venus/native"
+        worker.script(vm, flags, "standalone mode")
+    print(worker.script(vm, PLAY, "Windows startup", timeout=80), flush=True)
 
 
 class GuestControls(gamecast.Input):
@@ -118,6 +144,18 @@ async def play(worker, vm, ws, fps):
         )
 
 
+async def supervise(worker, vm):
+    while True:
+        await asyncio.sleep(5)
+        await asyncio.to_thread(
+            worker.script,
+            vm,
+            "test ! -e /opt/venus/failed || { tail -10 /opt/venus/app.log >&2; exit 1; }",
+            "Windows session",
+            timeout=5,
+        )
+
+
 async def run(worker, vm, args, listener):
     secret = secrets.token_urlsafe(32)
     server = application(args.port, secret, "windows", lambda ws: play(worker, vm, ws, args.fps))
@@ -131,7 +169,7 @@ async def run(worker, vm, args, listener):
             print(f"http://localhost:{args.port}/#{secret}", file=out)
         if args.serve:
             print(f"Ready. Private player URL in {link}", flush=True)
-            await asyncio.Event().wait()
+            await supervise(worker, vm)
         else:
             result = LAB / "result.json"
             result.unlink(missing_ok=True)
@@ -161,23 +199,43 @@ async def run(worker, vm, args, listener):
         await runner.cleanup()
 
 
-def main():
+def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--virtax", type=Path, default=ROOT.parent / "virtax-gpu")
     parser.add_argument("--vmm", type=Path)
     parser.add_argument("--home", type=Path)
     parser.add_argument("--fps", type=int, choices=(60, 120), default=60)
     parser.add_argument("--port", type=int, default=7926)
+    parser.add_argument("--app", type=Path, help="copy one trusted Windows executable into the guest")
+    parser.add_argument("--dxvk", action="store_true", help="provide x64 D3D11 and DXGI to --app")
+    parser.add_argument(
+        "--internet-via",
+        type=Path,
+        metavar="SLIRP_DIR",
+        help="explicitly enable outbound IPv4 for --app with this Virtax slirp directory",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--serve", action="store_true", help="keep the VM open for a local player")
     mode.add_argument("--rounds", type=int, default=12, help="number of Space down/up pairs to test")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.app:
+        if not args.serve:
+            parser.error("--app requires --serve")
+        if not args.app.is_file() or args.app.suffix.lower() != ".exe" or args.app.name.startswith("."):
+            parser.error("choose a trusted .exe file")
+    elif args.internet_via or args.dxvk:
+        parser.error("--internet-via and --dxvk require --app")
     if not 1024 <= args.port <= 65535:
         parser.error("choose a port from 1024 to 65535")
     if args.rounds < 1:
         parser.error("choose at least one key pair")
+    return args
+
+
+def main():
+    args = arguments()
     if not (LAB / "runtime.tar.zst").is_file():
-        parser.error("run bash tools/windows/venus-build.sh first")
+        sys.exit("run bash tools/windows/venus-build.sh first")
     sys.path.insert(0, str(args.virtax.resolve() / "worker/gpu/tests"))
     import venus_vm as vx
 
@@ -188,15 +246,25 @@ def main():
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGHUP, interrupted)
     extra = [Path("/usr/bin/zstd"), *(vx.LIB / f"lib{name}" for name in LIBS)]
+    if args.app:
+        extra.append(Path("/usr/bin/xwininfo"))
+    if args.internet_via:
+        extra.extend(vx.LIB / f"lib{name}" for name in ("gnutls.so.30", "resolv.so.2", "nss_dns.so.2"))
     with (LAB / "lock").open("a") as lock, socket.socket() as listener:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(("127.0.0.1", args.port))
         listener.listen()
         with vx.guest(
-            args.home or vx.PROFILE, args.vmm or vx.VMM, cpus=2, memory=2048, extra=extra
+            args.home or vx.PROFILE,
+            args.vmm or vx.VMM,
+            cpus=2,
+            memory=4096 if args.app else 2048,
+            disk=8192 if args.app else 4096,
+            extra=extra,
+            internet_via=args.internet_via,
         ) as worker:
-            boot(worker, vx.VM)
+            boot(worker, vx.VM, args)
             asyncio.run(run(worker, vx.VM, args, listener))
 
 

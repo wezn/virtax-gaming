@@ -159,6 +159,35 @@ at the median and 38.6 ms at the 95th percentile. Reproduce each sample with
 `--rounds 72` and either `--fps 60` or `--fps 120`. These are measurements of
 this small shader workload on one machine.
 
-Vulkan guest snapshots and forks are unavailable. The VM experiment tests
-our own range. It has not established that Battle.net or Overwatch runs
-inside a Virtax VM.
+Vulkan guest snapshots and forks are unavailable.
+
+### Standalone Windows application inside a VM
+
+After building the lab, supply a trusted executable that can run on its
+own. This mode uploads one file and uses a fresh prefix, 4 GiB RAM and an
+8 GiB temporary disk. It does not search the executable's directory for
+other files. The x64 D3D11 probe still has to pass before the app launches.
+
+```bash
+.venv/bin/python -m tools.venus --serve --app '/path/to/standalone.exe' --dxvk
+```
+
+Use `--dxvk` for an x64 D3D11 app that needs DXGI and D3D11 next to it.
+Omit that flag for a 32-bit installer. To allow an installer to download
+files, explicitly select a trusted Virtax slirp directory. It must contain
+`slirp4netns` and `libslirp.so.0`. The example assumes the optional egress
+helper is already prepared in the local profile.
+
+```bash
+.venv/bin/python -m tools.venus --serve --app '/path/to/installer.exe' \
+  --internet-via "$HOME/infrastructure/virtax/slirp"
+```
+
+This gives the VM outbound IPv4 through its own network namespace. The
+launcher stages enabled public Mozilla roots from Ubuntu's
+`ca-certificates` package. The player continues listening on loopback.
+Only use trusted software. The experimental GPU proxy can load the host
+driver. The guest has no access to the host's Wine profile through the
+launcher. Windows apps and installers can start child processes, so the
+player stays open until Ctrl-C. Closing the lab removes the installation
+and all guest changes.
