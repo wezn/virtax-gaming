@@ -64,14 +64,18 @@ function display(channel, label, attributes = '') {
 }
 
 function monitor(channel, title, game, options = {}) {
-  const { tone = '', mask = '', buttons = '', small = false } = options
+  const { tone = '', mask = '', buttons = '', small = false, tap = false } = options
   const pilot =
     game?.pilot && buttons && !small ? `data-pilot="${game.pilot.join(',')}" draggable="false"` : ''
   return `<section class="monitor ${tone}">
    <div class="screen">
     ${display(channel, title + ' game monitor', pilot)}
-    <div class="hud"><span class="osd"><span class="signal"></span>${e(title)}</span>
-    ${small || mask ? '' : tool('expand', 'Toggle fullscreen', 'expand')}</div>
+    ${
+      tap && game?.window_size
+        ? `<button type="button" data-do="move" data-tap="${game.window_size.join(',')}" ${lock(tap.locked)}><span></span></button>`
+        : `<div class="hud"><span class="osd"><span class="signal"></span>${e(title)}</span>
+    ${small || mask ? '' : tool('expand', 'Toggle fullscreen', 'expand')}</div>`
+    }
     ${mask}
    </div>
    ${buttons}
@@ -151,7 +155,7 @@ export function keyLabel(pack, n) {
   return directions.get(key) || (key === ' ' ? 'Space' : key === 'enter' ? 'Enter' : key.toUpperCase())
 }
 
-function pads(pack, g, busy, limit) {
+function gameControls(pack, g, busy, limit) {
   const locked = g.broken || g.outcome !== 'ready' || g.tick >= limit
   const status = g.broken
     ? 'Restore the start'
@@ -174,10 +178,14 @@ function pads(pack, g, busy, limit) {
       ),
     )
     .join('')
-  return `<div class="controller gamepad">
-   <div class="padInfo"><strong>${status}</strong>${pack.explore ? starProgress(g.score) : `<div class="small">${pack.window ? windowNames[pack.window] : 'Score ' + g.score}</div>`}</div>
-   <div class="buttons">${keys}</div>
+  const tap = pack.tap && { locked: !!busy || locked }
+  const hint = tap ? ' · Tap the game' : ''
+  const buttons = `<div class="controller gamepad">
+   <div class="padInfo"><strong>${status}</strong>${pack.explore ? starProgress(g.score) : `<div class="small">${pack.window ? windowNames[pack.window] + hint : 'Score ' + g.score}</div>`}</div>
+   ${keys ? `<div class="buttons">${keys}</div>` : ''}
+   ${tap ? tool('expand', 'Toggle fullscreen', 'expand') : ''}
  </div>`
+  return { buttons, tap }
 }
 
 function dataStrip(g, hardware) {
@@ -434,7 +442,9 @@ export function creator(s, prompt, power, compare, mine = null) {
         r.access.paused ? 'warm' : 'on',
       )
     : label(r ? 'Starting' : invite.local ? 'This computer' : 'Private', r ? 'warm' : '')
-  const controls = s.game ? pads(s.game, g, b, s.game.source_limit) : controller(g, b, true, power)
+  const controls = s.game
+    ? gameControls(s.game, g, b, s.game.source_limit)
+    : { buttons: controller(g, b, true, power) }
   return (
     title(s.game?.title || 'Neon Quay', status, actions) +
     (s.lobby?.card_until
@@ -445,7 +455,7 @@ export function creator(s, prompt, power, compare, mine = null) {
     `<div class="workspace">
    <div class="primaryCol">
     ${s.game?.explore && !r ? `<p class="question boardGoal">${i('star', 17)}<span>${e(prompt)}</span></p>` : ''}
-    ${monitor(0, 'Source', g, { buttons: controls })}
+    ${monitor(0, 'Source', g, controls)}
     ${s.previous ? `<div class="sourceUndo line"><span>${b === 'undo-source' ? 'Restoring previous game…' : 'Previous source · Tick ' + s.previous.tick}</span>${cmd('source-choice', 'Undo switch', 'reset', 'plain', b, 'data-which="undo"')}</div>` : ''}
     <div class="tools${s.game?.explore ? ' boardTools' : ''}">
      ${s.game?.explore ? undoButton(b || !s.can_undo) : ''}
@@ -519,7 +529,7 @@ function reviewMoves(s, compare) {
         ? 'The replay matched every monitor pixel.'
         : 'Same score, game state and monitor pixels.'
       : 'Replaying the route…'
-  const buttons = pads(s.game, g, b, report.handoff.tick + s.game.review_limit)
+  const controls = gameControls(s.game, g, b, report.handoff.tick + s.game.review_limit)
   const side = replay
     ? `<section class="panel testView">
     <span class="eyebrow">Same starting snapshot · ${moveCount(report.route.length)}</span>
@@ -528,7 +538,7 @@ function reviewMoves(s, compare) {
       <div class="testcol"><h3>Replayed</h3>${monitor(5, 'Replayed', null, { small: true })}</div>
     </div>
     <div class="verdict ${res.original.passed ? 'pass' : ''}">${res.original.passed ? i('check') : res.diverged ? i('info') : dots()}${trial}</div></section>`
-    : monitor(4, 'Returned run', g, { buttons })
+    : monitor(4, 'Returned run', g, controls)
   return (
     reviewTitle(s, report) +
     `<div class="workspace">
@@ -555,7 +565,7 @@ function reviewMoves(s, compare) {
     </section>
     <section class="panel testbox">
      <h2>${i('compare')}Input trace</h2>
-     <p>${report.route.map((n) => e(s.game.controls[n - 1])).join(' · ')}</p>
+     <p>${report.route.map((n) => e(Array.isArray(n) ? 'Tap ' + n.join(', ') : s.game.controls[n - 1])).join(' · ')}</p>
      ${cmd('test', b === 'test' ? dots() + 'Replaying…' : 'Replay moves', 'play', 'primary wide', b)}
      ${s.game.replay ? cmd('export-replay', 'Download replay test', 'download', 'sub wide', b) : ''}
      ${cmd('export', 'Download inputs', 'download', 'plain wide', b)}
@@ -758,7 +768,7 @@ function playerView(s, power, returnTo) {
         : `${moved} ${moved === 1 ? 'move' : 'moves'} this run`
     return `<div class="watching">${head}
     <p class="question">${i('chat')}<span>“${e(r.prompt)}”</span></p>
-    ${monitor(0, 'Your run', g, { buttons: pads(s.game, g, r.op, limit) })}${capacity}
+    ${monitor(0, 'Your run', g, gameControls(s.game, g, r.op, limit))}${capacity}
     <div class="under${s.game.explore ? ' trailActions' : ''}"><div class="line actions">
      ${s.game.explore ? undoButton(!!r.op || !moved || g.broken || r.attempts >= r.limit) : ''}
      ${cmd('retry', 'Try again', 'reset', 'sub', !!r.op || (!moved && !g.broken) || r.attempts >= r.limit)}

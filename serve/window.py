@@ -27,11 +27,16 @@ def arguments(parser, user_path):
     parser.add_argument("--title", help="Default is the folder name")
     parser.add_argument("--challenge", default="Explore the game and send back your run.")
     parser.add_argument(
+        "--tap",
+        action="store_true",
+        help="Click or tap the game directly. Add --control for keyboard buttons.",
+    )
+    parser.add_argument(
         "--control",
         dest="controls",
         action="append",
         metavar="LABEL=KEY",
-        help="Repeat for up to six buttons. Defaults to the four arrows.",
+        help="Repeat for up to six buttons. Defaults to four arrows unless --tap is used.",
     )
     parser.add_argument("--press-ms", type=int, default=45, help="Time to hold a key")
     parser.add_argument("--step-ms", type=int, default=260, help="Total time to run after pressing a key")
@@ -125,7 +130,7 @@ def raise_error(error):
     raise error
 
 
-def compile_adapter(output):
+def compile_adapter(output, *, tap=False):
     command = [
         os.getenv("CC", "cc"),
         "-std=gnu11",
@@ -138,6 +143,7 @@ def compile_adapter(output):
         "-I",
         ROOT / "sdk",
         "-DMOMENT_ANIMATION_STEPS=1",
+        *(["-DMOMENT_TAPS"] if tap else []),
         ROOT / "sdk/runner.c",
         ROOT / "game/platform.c",
         ROOT / "sdk/window.c",
@@ -166,7 +172,7 @@ def build(args):
     if not 1 <= args.press_ms < args.step_ms <= 2000 or not 0 <= args.startup_ms <= 5000:
         raise ValueError("Use 1 ≤ press < step ≤ 2000 and 0 ≤ startup ≤ 5000 milliseconds")
     runtime, command = launch(root, args.runtime, args.entry)
-    labels, keys = controls(args.controls)
+    labels, keys = ([], []) if args.tap and not args.controls else controls(args.controls)
     manifest = {
         "format": "moment.game/v1",
         "title": args.title if args.title is not None else root.name,
@@ -178,6 +184,8 @@ def build(args):
     }
     if runtime == "web":
         manifest["assets"].append("web.py")
+    if args.tap:
+        manifest["tap"] = True
     Bundle.description(path, manifest)
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".ptm-window-") as work:
         build = Path(work)
@@ -190,7 +198,7 @@ def build(args):
             + "\n".join([*keys, *command])
             + "\n"
         )
-        compile_adapter(build / "game")
+        compile_adapter(build / "game", tap=args.tap)
         Bundle.read(build)
         path.mkdir(mode=0o700)
         try:

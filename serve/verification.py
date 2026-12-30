@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import re
 import time
 
 from . import cases, replay
@@ -12,12 +13,18 @@ from .game import build_id, match, milliseconds
 def route(value, bundle, *, setup=False):
     if value is None:
         return ()
-    buttons = value.split(",")
-    if not 1 <= len(buttons) <= (MAX_SOURCE if setup else MAX_PATH) or not all(
-        b in ("1", "2", "3", "4", "5", "6") and bundle.accepts(int(b)) for b in buttons
-    ):
-        raise ValueError("Use comma-separated button numbers within the game's move limits")
-    return tuple(map(int, buttons))
+    moves = []
+    for token in value.split(","):
+        if re.fullmatch("[1-6]", token):
+            move = int(token)
+        elif bundle.tap and re.fullmatch("[0-9]{1,4}x[0-9]{1,3}", token):
+            move = tuple(map(int, token.split("x")))
+        else:
+            raise ValueError("Use comma-separated buttons or window taps such as 120x80")
+        if not bundle.accepts(move) or len(moves) >= (MAX_SOURCE if setup else MAX_PATH):
+            raise ValueError("Choose valid game inputs within the move limit")
+        moves.append(move)
+    return tuple(moves)
 
 
 async def certify(engine, setup=(), moves=()):
@@ -48,6 +55,13 @@ async def certify(engine, setup=(), moves=()):
         source = await engine.start()
         scope.push_async_callback(source.close)
         report.update(boot_ms=source.ready_ms, renderer=source.state["renderer"])
+        probes = list(enumerate(bundle.controls, 1))
+        if bundle.tap:
+            w, h = report["window_size"] = source.state["window_size"]
+            if not all(bundle.accepts(m, (w, h)) for m in (*setup, *moves)):
+                raise ValueError(f"Choose taps inside the {w} by {h} game window")
+            tap = next((m for m in moves if isinstance(m, (list, tuple))), (w // 2, h // 2))
+            probes.append((tap, "Tap"))
         for button in setup:
             await replay.move(source, button)
         if source.state["outcome"] != "ready":
@@ -55,14 +69,14 @@ async def certify(engine, setup=(), moves=()):
         point = await source.capture()
         scope.push_async_callback(engine.discard, point)
         report.update(capture_ms=point.capture_ms, start=point.first.sha)
-        for i, label in enumerate(bundle.controls, 1):
+        for i, label in probes:
             # Every probe starts at the same turn, even if the previous button won the game.
             branch = await engine.restore(point)
             try:
                 await replay.move(branch, i)
                 report["buttons"].append(
                     {
-                        "button": i,
+                        **({"button": i} if type(i) is int else {"tap": i}),
                         "control": label,
                         "restore_ms": branch.ready_ms,
                         "input_ms": branch.timings["duration_ms"],
@@ -75,7 +89,7 @@ async def certify(engine, setup=(), moves=()):
                 await branch.close()
         player = await engine.restore(point)
         try:
-            for button in moves or range(1, len(bundle.controls) + 1):
+            for button in moves or [value for value, _ in probes]:
                 if not moves and player.state["outcome"] != "ready":
                     break
                 await replay.move(player, button)
@@ -93,7 +107,7 @@ async def certify(engine, setup=(), moves=()):
             report["takeover_ms"] = takeover.ready_ms
             report["continued"] = takeover.state["outcome"] == "ready"
             if report["continued"]:
-                await replay.move(takeover, 1)
+                await replay.move(takeover, probes[0][0])
                 if bundle.window:
                     report["continued_sha"] = takeover.frame.sha
         finally:
@@ -105,6 +119,10 @@ async def certify(engine, setup=(), moves=()):
         if source.frame.sha != point.first.sha:
             raise RuntimeError("Player inputs changed the source display")
         report["source_unchanged"] = True
+        if bundle.window and not any(b["frame_changed"] for b in report["buttons"]):
+            report["warning"] = (
+                "No individual input changed the opening picture. Check the window, controls and startup timing."
+            )
         if bundle.replay:
             case = replay.export(bundle, point, handback)
     if case:

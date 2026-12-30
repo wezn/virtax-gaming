@@ -199,7 +199,10 @@ def trace(start: Point, attempt: Point):
         "game_sha256": start.build,
         "start": {key: start.state[key] for key in STATE},
         "steps": [
-            {"at": start.state["tick"] + index, "button": button}
+            {
+                "at": start.state["tick"] + index,
+                **({"button": button} if type(button) is int else {"tap": list(button)}),
+            }
             for index, (_, button) in enumerate(attempt.commands[len(start.commands) :])
         ],
         "observed": {key: attempt.state[key] for key in STATE},
@@ -218,7 +221,7 @@ async def follow(engine, start: Point, attempt: Point, update):
                 raise RuntimeError("Cannot issue the next input on the same tick")
             update("original", copy, None)
             copy.changed = lambda: update("original", copy, None)
-            await copy.act("move", step["button"])
+            await copy.act("move", engine.bundle.read_move(step))
         match(attempt.state, copy.state, STATE)
         if copy.frame.sha != attempt.first.sha:
             raise RuntimeError("The trace ended on a different display")

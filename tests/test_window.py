@@ -10,9 +10,11 @@ from pathlib import Path
 import pytest
 
 from sdk.web import ORIGIN, asset
-from serve import window
-from serve.bundle import Bundle
-from serve.library import Archive
+from serve import cases, results, sources, window
+from serve.bundle import Bundle, check_reply
+from serve.game import Frame, Point
+from serve.library import Archive, describe, point_from
+from serve.verification import route
 from tools.stage import LAYERS, WINDOW_RUNTIMES, verify_windows
 
 GAME = {"title": "Example", "challenge": "Explore", "controls": ["Left", "Right"]}
@@ -27,9 +29,80 @@ def options(tmp_path, *args):
     return parser.parse_args([str(root), str(tmp_path / "bundle"), *args])
 
 
-def stub_adapter(filename):
+def stub_adapter(filename, *, tap=False):
     filename.write_bytes(b"adapter")
     filename.chmod(0o700)
+
+
+def test_tap_only_or_mixed_control_wrappers(tmp_path, monkeypatch):
+    monkeypatch.setattr(window, "compile_adapter", stub_adapter)
+    game = window.build(options(tmp_path, "--tap"))
+    assert game.tap and not game.controls and not game.keys
+    assert game.public()["tap"] is True and not game.accepts(1)
+    assert (game.root / "window.cfg").read_text().startswith("0 45 260 550\npython3\n")
+    assert Archive(tmp_path, {"game": game.public()}).bundle().tap
+    args = options(tmp_path, "--tap", "--control", "Move=a")
+    args.output = tmp_path / "mixed"
+    mixed = window.build(args)
+    assert mixed.tap and mixed.controls == ("Move",) and mixed.keys == ("a",)
+    assert mixed.read_move({"button": 1}) == 1
+    assert mixed.read_move({"tap": [479, 359]}, (480, 360)) == (479, 359)
+    assert mixed.read_move({"tap": [0, 0]}, (480, 360)) == (0, 0)
+    assert mixed.read_move({"tap": [479, 359], "button": 1}) is None
+    for invalid in ([], 1, None, True, [1], [1, 2, 3], [-1, 0], [480, 0], [0, 360], [True, 0], [1, 2.0]):
+        assert mixed.read_move({"tap": invalid}, (480, 360)) is None
+    assert mixed.read_move({"button": [1, 1]}) is None
+    assert route("0x0,1,1279x719", mixed) == ((0, 0), 1, (1279, 719))
+    for invalid in ("-1x0", "1280x0", "0x720", "1.2x4", "1x0,2", "1x2,1,", "6", "X"):
+        with pytest.raises(ValueError):
+            route(invalid, mixed)
+    ordinary = Bundle.description(tmp_path, GAME | {"window": "native"})
+    assert ordinary.read_move({"tap": [25, 12]}) is None
+    with pytest.raises(ValueError):
+        route("15x15", ordinary)
+    for invalid in ({"tap": True}, {"window": "native", "tap": 1}, {"window": "web", "controls": []}):
+        with pytest.raises(ValueError):
+            Bundle.description(tmp_path, GAME | invalid)
+
+
+def test_window_tap_size_cannot_drift(tmp_path):
+    game = Bundle.description(tmp_path, GAME | {"window": "web", "tap": True})
+    state = {"tick": 1, "field": "0" * 16, "score": 0, "outcome": "ready", "window_size": [480, 360]}
+    check_reply(game, state, 1, {})
+    for size in (None, 1, [], [640, 360], [1281, 359], [100, 1], [480.0, 360], [480, 360, 1]):
+        with pytest.raises(RuntimeError, match="window size"):
+            check_reply(game, state | {"window_size": size}, 1, state)
+
+
+def test_window_taps_survive_saves_traces_and_feedback(tmp_path):
+    game = Bundle.description(tmp_path, GAME | {"window": "pygame", "tap": True})
+
+    def point(*moves):
+        state = {
+            "tick": len(moves),
+            "field": "a" * 16,
+            "score": 0,
+            "outcome": "ready",
+            "window_size": [480, 360],
+        }
+        frame = Frame("a" * 64, b"poster")
+        return Point("saved", state, frame, tuple(("move", m) for m in moves), 0, "b" * 64)
+
+    start = point((0, 1))
+    attempt = point((0, 1), 2, (479, 359))
+    item = json.loads(json.dumps(describe(attempt)))
+    assert sources.playable(game, item["state"], item["commands"])
+    assert not sources.playable(game, item["state"], [*item["commands"][:2], ["move", [480, 1]]])
+    assert point_from(item, "saved") == attempt
+    trace = cases.trace(start, point_from(item, "saved"))
+    assert trace["steps"] == [{"at": 1, "button": 2}, {"at": 2, "tap": [479, 359]}]
+    results.check_trace(trace, game)
+    data = {"controls": list(game.controls), "reports": [{"fixture": trace}]}
+    assert results.move_labels(data, trace) == ["Right", "Tap 479, 359"]
+    for bad in ({"tap": [1, -1]}, {"tap": 1}, {"button": 2, "tap": [0, 0]}, {"button": [1, 2]}):
+        broken = trace | {"steps": [trace["steps"][0], {"at": 2, **bad}]}
+        with pytest.raises(ValueError, match="Invalid input trace"):
+            results.check_trace(broken, game)
 
 
 def test_html5_launcher_serves_only_the_trusted_game(tmp_path, monkeypatch):

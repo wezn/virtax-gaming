@@ -4,7 +4,7 @@ import asyncio
 
 from . import library
 from .admission import Refused
-from .bundle import MAX_SOURCE
+from .bundle import MAX_SOURCE, MONITOR
 
 
 def playable(pack, state, commands):
@@ -13,7 +13,7 @@ def playable(pack, state, commands):
     if not pack:
         return len(commands) <= 6 and all(tuple(item) == ("pulse", 0) for item in commands)
     return state.get("tick") == len(commands) <= MAX_SOURCE and all(
-        op == "move" and pack.accepts(button) for op, button in commands
+        op == "move" and pack.accepts(button, state.get("window_size", MONITOR)) for op, button in commands
     )
 
 

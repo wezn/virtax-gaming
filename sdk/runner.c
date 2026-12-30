@@ -68,12 +68,18 @@ static void respond(unsigned long long seq) {
             "{\"seq\":%llu,\"error\":\"\",\"nonce\":\"%016" PRIx64 "\",\"pid\":%d,"
             "\"renderer\":\"%s\",\"variant\":%" PRIu32
             ",\"tick\":%u,\"score\":%d,\"field\":\"%016" PRIx64 "\",\"outcome\":\"%s\","
-            "\"display_crc32\":%" PRIu32 "}\n",
+            "\"display_crc32\":%" PRIu32,
             seq, nonce, getpid(), renderer, variant, tick, s.score, s.fingerprint,
             s.phase == MOMENT_PLAYING ? "ready"
             : s.phase == MOMENT_WON   ? "won"
                                       : "over",
             display_crc32());
+#ifdef MOMENT_TAPS
+    int w, h;
+    moment_window_size(&w, &h);
+    fprintf(file, ",\"window_size\":[%d,%d]", w, h);
+#endif
+    fputs("}\n", file);
     if (fclose(file) || rename("reply.next", "reply"))
         fatal("status publish");
 }
@@ -138,12 +144,19 @@ int main(int argc, char **argv) {
         last = seq;
         if (!strcmp(op, "move") && val >= 1 && val <= 6) {
             moment_action((unsigned)val);
-            tick++;
-            if (seq > skip)
-                animate();
-            frame(1);
-        } else if (strcmp(op, "status"))
+#ifdef MOMENT_TAPS
+        } else if (!strcmp(op, "tap") && val >= 0 && val < W * H) {
+            moment_tap((unsigned)val % W, (unsigned)val / W);
+#endif
+        } else if (!strcmp(op, "status")) {
+            respond(seq);
+            continue;
+        } else
             fatal("unsupported action");
+        tick++;
+        if (seq > skip)
+            animate();
+        frame(1);
         respond(seq);
     }
     close_graphics();

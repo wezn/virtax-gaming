@@ -23,6 +23,7 @@
 
 // The extension's stable ABI only requires the runtime library.
 extern int XTestFakeKeyEvent(Display *, unsigned int, Bool, unsigned long);
+extern int XTestFakeButtonEvent(Display *, unsigned int, Bool, unsigned long);
 
 static Display *display;
 static Window client;
@@ -316,9 +317,13 @@ void moment_start(uint32_t variant) {
         fatal("cannot register cleanup");
     start_display();
     FILE *cfg = fopen("window.cfg", "r");
-    if (!cfg || fscanf(cfg, "%u %u %u %u", &count, &press_ms, &step_ms, &startup_ms) != 4 || !count ||
+    if (!cfg || fscanf(cfg, "%u %u %u %u", &count, &press_ms, &step_ms, &startup_ms) != 4 ||
         count > 6 || !press_ms || press_ms >= step_ms || step_ms > 2000 || startup_ms > 5000)
         fatal("invalid game window timing");
+#ifndef MOMENT_TAPS
+    if (!count)
+        fatal("expected at least one game key");
+#endif
     for (unsigned i = 0; i < count; i++) {
         char name[32];
         if (fscanf(cfg, "%31s", name) != 1 ||
@@ -364,13 +369,16 @@ void moment_start(uint32_t variant) {
     observe();
 }
 
-void moment_action(unsigned button) {
-    if (!button || button > count)
-        fatal("unmapped button");
-    KeyCode code = controls[button - 1];
-    if (!XTestFakeKeyEvent(display, code, True, 0))
-        fatal("cannot press game key");
+static void send_input(KeyCode code, Bool pressed) {
+    int ok = code ? XTestFakeKeyEvent(display, code, pressed, 0)
+                  : XTestFakeButtonEvent(display, 1, pressed, 0);
+    if (!ok)
+        fatal("cannot deliver game input");
     XSync(display, False);
+}
+
+static void play_turn(KeyCode code) {
+    send_input(code, True);
     if (kill(-game, SIGCONT))
         fatal("game unavailable");
     int64_t start = clock_us(), release = start + press_ms * 1000, end = start + step_ms * 1000;
@@ -380,9 +388,7 @@ void moment_action(unsigned button) {
         wait_until(due < end ? due : end);
         int64_t now = clock_us();
         if (held && now >= release) {
-            if (!XTestFakeKeyEvent(display, code, False, 0))
-                fatal("cannot release game key");
-            XSync(display, False);
+            send_input(code, False);
             held = false;
         }
         if (now >= end)
@@ -401,5 +407,25 @@ void moment_action(unsigned button) {
     update_texture();
     observe();
 }
+
+void moment_action(unsigned button) {
+    if (!button || button > count)
+        fatal("unmapped button");
+    play_turn(controls[button - 1]);
+}
+
+#ifdef MOMENT_TAPS
+void moment_window_size(int *w, int *h) {
+    *w = width;
+    *h = height;
+}
+
+void moment_tap(unsigned x, unsigned y) {
+    if (x >= (unsigned)width || y >= (unsigned)height)
+        fatal("tap outside game window");
+    XWarpPointer(display, None, client, 0, 0, 0, 0, (int)x, (int)y);
+    play_turn(0);
+}
+#endif
 
 MomentState moment_inspect(void) { return (MomentState){fingerprint, 0, MOMENT_PLAYING}; }

@@ -14,7 +14,7 @@ from typing import Any
 
 from PIL import Image, ImageChops, features
 
-from .bundle import STATE, check_reply
+from .bundle import MONITOR, STATE, Move, check_reply
 
 log = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[1]
@@ -156,7 +156,7 @@ class Point:
     name: str
     state: dict
     first: Frame
-    commands: tuple[tuple[str, int], ...]
+    commands: tuple[tuple[str, Move], ...]
     capture_ms: int
     build: str
     gpu_bytes: int = 0
@@ -265,6 +265,8 @@ class Game:
         await self.act("status", stream=False)
         if point:
             match(point.state, self.state, STATE if self.bundle else SAME)
+            if self.bundle and self.bundle.tap:
+                match(point.state, self.state, ("window_size",))
             if self.bundle and self.bundle.replay:
                 match(point.state, self.state, ("variant",))
             if self.engine.hardware:
@@ -273,10 +275,18 @@ class Game:
                 raise RuntimeError("The restored display differs from the capture")
         return self
 
-    async def act(self, op: str, power: int = 0, *, stream=True):
+    async def act(self, op: str, power: Move = 0, *, stream=True):
+        wire_op, value = op, power
         if self.bundle:
-            if not ((op == "move" and self.bundle.accepts(power)) or (op == "status" and power == 0)):
-                raise ValueError("Invalid game button")
+            if op == "move" and self.bundle.accepts(power, self.state.get("window_size", MONITOR)):
+                if isinstance(power, (tuple, list)):
+                    # The runner's private request file has one integer slot.
+                    # Keep the original window coordinates in the recorded route.
+                    x, y = power
+                    power = (x, y)
+                    wire_op, value = "tap", y * MONITOR[0] + x
+            elif op != "status" or power != 0:
+                raise ValueError("Invalid game input")
         elif op not in COMMANDS or (op == "dash" and not power_ok(power)) or (op != "dash" and power != 0):
             raise ValueError("Invalid game input")
         async with self.lock:
@@ -291,7 +301,7 @@ class Game:
             try:
                 # A separate request carries the input. Sample the virtual monitor
                 # while the guest owns the clock. Backpressure drops pictures, never inputs.
-                job = asyncio.create_task(self.engine.input(self.name, self.sequence, op, power))
+                job = asyncio.create_task(self.engine.input(self.name, self.sequence, wire_op, value))
                 sampled = None
                 try:
                     if stream and op in ("dash", "jump", "pulse", "move"):
@@ -377,6 +387,8 @@ class Game:
 
     def public(self):
         observable = STATE if self.bundle else (*WORLD, "rule")
+        if self.bundle and self.bundle.tap:
+            observable = (*observable, "window_size")
         return {k: self.state[k] for k in observable if k in self.state} | {
             "busy": self.busy,
             "broken": self.broken,

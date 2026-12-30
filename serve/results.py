@@ -9,6 +9,8 @@ import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
+from tools.stage import WINDOW_RUNTIMES
+
 from . import cases, replay
 from .admission import Refused
 from .bundle import MAX_PATH, REPLAY, STATE, Bundle, observation
@@ -104,6 +106,7 @@ def batch(game, start, reports, *, engine, prompt, joined, runs):
         "title": game.title if game else "Neon Quay",
         "controls": list(game.controls) if game else [],
         **({"window": game.window} if game and game.window else {}),
+        **({"tap": True} if game and game.tap else {}),
         "prompt": prompt,
         "engine": engine,
         "joined": joined,
@@ -131,7 +134,12 @@ def check_trace(data, pack):
     ):
         raise ValueError("Invalid input trace")
     for offset, step in enumerate(steps):
-        if set(step) != {"at", "button"} or step["at"] != tick + offset or not pack.accepts(step["button"]):
+        if (
+            set(step) not in ({"at", "button"}, {"at", "tap"})
+            or type(step["at"]) is not int
+            or step["at"] != tick + offset
+            or pack.read_move(step) is None
+        ):
             raise ValueError("Invalid input trace")
 
 
@@ -159,7 +167,19 @@ def validate(meta, key):
             raise ValueError("Invalid playtest")
         example = rows[0]["fixture"]
         kind = example["format"]
-        game = Bundle(Path("."), data["title"], data["prompt"], tuple(data["controls"]), (), REPLAY)
+        tap = data.get("tap", False)
+        if type(tap) is not bool or (tap and (kind != TRACE or data.get("window") not in WINDOW_RUNTIMES)):
+            raise ValueError("Invalid playtest controls")
+        game = Bundle(
+            Path("."),
+            data["title"],
+            data["prompt"],
+            tuple(data["controls"]),
+            (),
+            replay=REPLAY if kind == replay.FORMAT else None,
+            window=data.get("window"),
+            tap=tap,
+        )
         for row in rows:
             item = row["fixture"]
             if (
@@ -313,6 +333,13 @@ def one_fixture(meta, number):
     return tests[number - 1]
 
 
+def move_labels(data, case):
+    return [
+        f"Tap {step['tap'][0]}, {step['tap'][1]}" if "tap" in step else data["controls"][step["button"] - 1]
+        for step in case.get("steps", [])
+    ]
+
+
 def feedback(meta, number):
     """Map the one-based ZIP and JUnit test number back to its private submissions."""
     selected = one_fixture(meta, number)
@@ -321,7 +348,7 @@ def feedback(meta, number):
     return {
         "test": number,
         "power": case["observed"].get("power"),
-        "moves": [data["controls"][step["button"] - 1] for step in case.get("steps", [])],
+        "moves": move_labels(data, case),
         "reports": [
             {
                 "author": row["author"],
@@ -373,7 +400,7 @@ def view(meta, *, detail=False):
                 outcome=observed["outcome"],
                 power=observed.get("power"),
                 score=None if data.get("window") else observed.get("score"),
-                moves=[data["controls"][step["button"] - 1] for step in case.get("steps", [])],
+                moves=move_labels(data, case),
             )
             result["items"].append(item)
     return result

@@ -535,6 +535,32 @@ aside {
 canvas[data-frame]:not([data-painted]) {
   opacity: 0;
 }
+.screen [data-tap] {
+  position: absolute;
+  overflow: hidden;
+  cursor: crosshair;
+  outline-offset: -3px;
+}
+.screen [data-tap]:not(:disabled):active {
+  transform: none;
+}
+.screen [data-tap] span {
+  display: none;
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border: 2px solid white;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #101119;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.screen [data-tap]:focus-visible span {
+  display: block;
+}
+.gamepad:has(> .square) {
+  gap: 12px;
+}
 .monitor:has(.gamepad [data-do='move']:enabled) [data-pilot] {
   cursor: pointer;
   touch-action: manipulation;
@@ -2540,6 +2566,18 @@ input#invite {
     display: flex;
     justify-content: space-between;
     align-items: center;
+  }
+  .gamepad:has(> .square) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .gamepad:has(> .square) .buttons {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .gamepad:has(> .square) .padInfo {
+    flex-wrap: wrap;
+    gap: 4px;
   }
 }
 @media (max-width: 380px) {

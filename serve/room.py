@@ -136,7 +136,7 @@ class Report:
     note: str
     point: Point
     when: int
-    route: tuple[int, ...] = ()
+    route: tuple[bundle.Move, ...] = ()
     kept: int = 0
     results: dict = field(default_factory=dict)
     screens: dict[str, Frame] = field(default_factory=dict)
@@ -500,8 +500,9 @@ class Room:
             moved = game.state["tick"] - self.point.state["tick"]
             limit = bundle.MAX_PLAY if pack else MAX_ATTEMPTS
             if pack and op == "move":
-                if not pack.accepts(request.get("button")):
-                    raise Refused("Choose a game button.", 400)
+                move = pack.read_move(request, game.state.get("window_size", bundle.MONITOR))
+                if move is None:
+                    raise Refused("Choose a valid game input.", 400)
                 if not ready or moved >= bundle.MAX_PATH or p.attempts >= limit:
                     raise Refused("This route has finished.")
             if pack and op in ("report", "retry", "undo") and not moved and not game.broken:
@@ -516,7 +517,7 @@ class Room:
                 if op in ("dash", "move"):
                     p.turn_version += 1
                     p.attempts += 1
-                    await game.act(op, request["button" if pack else "power"])
+                    await game.act(op, move if pack else request["power"])
                     if not moved:
                         self.runs += 1
                 elif op in ("retry", "undo"):
@@ -1488,12 +1489,13 @@ class Studio:
                     if self.inspection
                     else bundle.MAX_SOURCE
                 )
-                if not self.bundle.accepts(body.get("button")):
-                    raise Refused("Choose a game button.", 400)
+                move = self.bundle.read_move(body, game.state.get("window_size", bundle.MONITOR))
+                if move is None:
+                    raise Refused("Choose a valid game input.", 400)
                 if game.state["tick"] >= limit or game.state["outcome"] != "ready":
                     raise Refused("This route has finished.")
                 self.source_version += 1
-                await game.act("move", body["button"])
+                await game.act("move", move)
             elif op == "end":
                 saved = await collection.before_end(self, body)
                 await self.end()

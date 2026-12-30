@@ -27,6 +27,7 @@ import { chooseGame, gameDetails } from './games.js'
 import { checkProgress } from './checks.js'
 import { confirmEnd, discardHeld, liveResults, resultsController } from './results.js'
 import { tab } from './tab.js'
+import { aimKey, bindTap, tapPosition } from './tap.js'
 import { sourceChoice } from './sources.js'
 import { lobbyControls, confirmLobby, keepLobby, lobbyURL, watchLobby } from './lobby.js'
 
@@ -550,6 +551,7 @@ function render(s) {
     }
   } else main.replaceChildren(content.content)
   if (playing) sizePlayer(expanded)
+  bindTap(main)
   if (awaitingMove !== null || moves.has(pending)) syncMoveControls()
   if (seatScroll && main.querySelector('.seats')) main.querySelector('.seats').scrollTop = seatScroll
   for (const [n, frame] of channels) {
@@ -1140,6 +1142,7 @@ function help() {
       dialogHTML(
         'Playing ' + e(state.game.title),
         `<p>${e(state.game.challenge)}</p><dl>
+    ${pack.tap ? '<div><dt>Click or tap the game</dt><dd>Tab to the screen, aim with arrows, then press Enter. Hold Shift for single pixels.</dd></div>' : ''}
     ${buttons.join('')}
     ${state.game.explore ? '<div><dt>Undo move</dt><dd><kbd>Z</kbd></dd></div>' : ''}
     ${(playing || !state.focus) && !shortcuts.includes('r') ? `<div><dt>${playing ? 'Try again' : 'Restart'}</dt><dd><kbd>R</kbd></dd></div>` : ''}
@@ -1204,7 +1207,7 @@ function editor(creator, version = state.room?.turn_version) {
   }
 }
 
-async function act(op, button) {
+async function act(op, button, tap) {
   if (op === 'reconnect') return retryNow()
   if (op === 'help') return help()
   if (op === 'sharing' && playing) return modal(sharingDetails())
@@ -1616,7 +1619,10 @@ async function act(op, button) {
   if (playing && ['move', 'dash', 'retry', 'undo', 'report'].includes(data.op))
     data.version = op === 'report' ? Number(button.dataset.version) : state.room.turn_version
   if (op === 'dash') data.power = power
-  if (op === 'move') data.button = Number(button.dataset.button)
+  if (op === 'move') {
+    if (tap) data.tap = tap
+    else data.button = Number(button.dataset.button)
+  }
   if (op === 'report') data.note = $('#message').value
   if (op === 'take') {
     data.id = button.dataset.id
@@ -1715,8 +1721,10 @@ document.addEventListener('click', (ev) => {
   if (notice.hasAttribute('data-board')) notice.hidden = true
   if (ev.target.matches('[data-pilot]') && state?.game?.explore && !popup.open) return tapTile(ev)
   const button = ev.target.closest('[data-do]')
+  const tap = button?.hasAttribute('data-tap') && tapPosition(ev)
+  if (button?.hasAttribute('data-tap') && (!tap || popup.open)) return
   if (button && !button.disabled)
-    act(button.dataset.do, button).catch((err) => {
+    act(button.dataset.do, button, tap).catch((err) => {
       if (popup.open) {
         const error = popup.querySelector('[role=alert]') || document.createElement('p')
         error.setAttribute('role', 'alert')
@@ -1739,6 +1747,7 @@ document.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape' && expanded && !document.fullscreenElement && !popup.open)
     return sizePlayer(false)
   if (broadcast || popup.open || ev.ctrlKey || ev.metaKey || ev.altKey || retry) return
+  if (aimKey(ev)) return
   const input = $('#power')
   if (input && !input.disabled && ['ArrowLeft', 'ArrowRight'].includes(ev.key)) {
     if (ev.target === input) return

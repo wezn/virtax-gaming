@@ -15,6 +15,8 @@ MAX_PATH = 16
 MAX_PLAY = 32
 MAX_REVIEW = 12
 MAX_BYTES = 96 << 20
+Move = int | tuple[int, int]
+MONITOR = (1280, 720)
 ARROWS = ("Left", "Up", "Right", "Down")
 KEYS = {*ARROWS, "space", "Return", "Tab", "Escape", "BackSpace", "Shift_L", "Control_L"}
 RESERVED = {
@@ -47,9 +49,27 @@ class Bundle:
     turn_limit: int | None = None
     window: str | None = None
     keys: tuple[str, ...] = ()
+    tap: bool = False
 
-    def accepts(self, n):
-        return type(n) is int and 1 <= n <= len(self.controls)
+    def accepts(self, n, size=MONITOR):
+        if type(n) is int:
+            return 1 <= n <= len(self.controls)
+        return (
+            self.tap
+            and isinstance(n, (list, tuple))
+            and len(n) == 2
+            and all(type(c) is int and 0 <= c < limit for c, limit in zip(n, size, strict=True))
+        )
+
+    def read_move(self, data, size=MONITOR) -> Move | None:
+        """Allow one named input, with coordinates in the game's own window."""
+        if "tap" in data:
+            pos = data["tap"]
+            if "button" in data or not isinstance(pos, (tuple, list)) or not self.accepts(pos, size):
+                return None
+            return tuple(pos)
+        button = data.get("button")
+        return button if type(button) is int and self.accepts(button) else None
 
     def public(self):
         return {
@@ -60,6 +80,7 @@ class Bundle:
             "turn_limit": self.turn_limit,
             **({"window": self.window} if self.window else {}),
             **({"keys": self.keys} if self.keys else {}),
+            **({"tap": True} if self.tap else {}),
             "source_limit": MAX_SOURCE,
             "path_limit": MAX_PATH,
             "review_limit": MAX_REVIEW,
@@ -84,7 +105,10 @@ class Bundle:
         title = label(data.get("title"), 42)
         challenge = label(data.get("challenge"), 112)
         controls = data.get("controls")
-        if not isinstance(controls, list) or not 1 <= len(controls) <= 6:
+        tap = data.get("tap", False)
+        if type(tap) is not bool or (tap and not data.get("window")):
+            raise ValueError("Tap input requires a game window")
+        if not isinstance(controls, list) or not (0 if tap else 1) <= len(controls) <= 6:
             raise ValueError("Define one to six controls")
         controls = tuple(label(key, 16) for key in controls)
         if data.get("replay") not in (None, REPLAY):
@@ -109,7 +133,9 @@ class Bundle:
             or len(set(keys)) != len(keys)
         ):
             raise ValueError("Use a distinct window key for each control")
-        return cls(root, title, challenge, controls, (), data.get("replay"), turns, window, tuple(keys))
+        return cls(
+            root, title, challenge, controls, (), data.get("replay"), turns, window, tuple(keys), tap
+        )
 
     @classmethod
     def read(cls, folder):
@@ -175,6 +201,15 @@ def observation(data, tick):
 def check_reply(bundle, state, tick, previous):
     if not observation(state, tick):
         raise RuntimeError("Game returned an invalid move count, score, phase or fingerprint.")
+    if bundle.tap:
+        size = state.get("window_size")
+        if (
+            not isinstance(size, list)
+            or len(size) != 2
+            or not all(type(n) is int and 32 <= n <= cap for n, cap in zip(size, MONITOR, strict=True))
+            or (previous and size != previous.get("window_size"))
+        ):
+            raise RuntimeError("Missing or changed game window size.")
     if bundle.turn_limit is not None and (
         tick > bundle.turn_limit or (tick == bundle.turn_limit and state["outcome"] == "ready")
     ):

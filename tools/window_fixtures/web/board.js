@@ -17,4 +17,9 @@ document.addEventListener('keydown', (event) => {
   event.preventDefault()
   requestAnimationFrame(draw)
 })
+context.canvas.addEventListener('click', (event) => {
+  x = event.offsetX - 24
+  y = event.offsetY - 24
+  requestAnimationFrame(draw)
+})
 draw()

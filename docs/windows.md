@@ -1,6 +1,6 @@
 # Bring a Linux game window
 
-A Virtax snapshot preserves the running machine, including the game process, memory, disk and display. A game still needs to start in that machine. The studio also needs a way to press buttons, stop at a playable moment and get a picture. For many keyboard games the window adapter can do this without source changes or a custom save format.
+A Virtax snapshot preserves the running machine, including the game process, memory, disk and display. A game still needs to start in that machine. The studio also needs a way to send input, stop at a playable moment and get a picture. For many keyboard and point-and-click games the window adapter can do this without source changes or a custom save format.
 
 Use a **trusted, offline, single-window game** that you have permission to run and share. The worker runs Linux ARM64. A native build must match its CPU and installed libraries. The adapter starts a private X11 display and looks for a visible, fixed-size window from 32 × 32 through 1280 × 720. Smaller windows keep their aspect ratio. A game that exits on a win, changes windows, depends on another server, or needs continuous mouse or analog input is a poor fit.
 
@@ -28,11 +28,25 @@ Choose a new output folder for each build. By default the four buttons send Left
 
 The browser shows the usable shortcut on each button. Arrow keys, letters, Space and Enter can control the game directly. A mapped letter takes priority over the studio shortcut while the buttons are visible. The number row always selects buttons 1–6 in order. Use the buttons or their numbers for guest navigation keys and modifiers so Tab and Escape keep working in the browser. Press `?` to check the layout.
 
+## Click or tap the game
+
+Use `--tap` for games where you pick a card, select a unit or click a tile. A mouse click or phone tap sends one left-button press and release to the private game window. The game sees the same position on desktop, mobile and in fullscreen. The black bars around the picture are inactive. Each click counts as one move. Continuous aiming, hovering, dragging and multi-touch gestures are outside this mode.
+
+```sh
+./ptm wrap-game ../my-game ../click-build --tap
+./ptm certify ../click-build --moves 120x80,240x160
+./ptm run --game ../click-build
+```
+
+With `--tap` alone there are no keyboard buttons. Add `--control Undo=u --control Restart=r` to offer both kinds of input. You can also Tab to the game, aim with the arrow keys and press Enter to click. Hold Shift with an arrow to move by one pixel.
+
+For a scripted test, `120x80` means 120 pixels from the left and 80 pixels from the top of the **game window**, starting at zero. Window size appears in the certification report. You can mix taps and button numbers in `--setup` and `--moves`. The independent tap check uses the first player tap you specify, or the center by default. A handoff keeps the coordinates in its input trace so the studio can replay them on the original snapshot.
+
 ## Bring a browser game
 
 Use the static output directory from your build, with `index.html` at the top. Keep the JavaScript, fonts and assets local. The game runs in a 1280 × 720 WebKitGTK window inside the guest. The viewer receives the virtual monitor and sends button presses. Game scripts stay in the box.
 
-The launcher uses an ephemeral profile and a private `ptm://game/` origin for the build. It supports inline scripts, ES modules and relative asset requests. There is no development server. Use Canvas 2D and keyboard events. The profile disables WebGL and media capture, mutes the window and blocks navigation outside the game. Remote scripts, logins, server APIs, controller input and browser storage shared with the player are outside this profile.
+The launcher uses an ephemeral profile and a private `ptm://game/` origin for the build. It supports inline scripts, ES modules and relative asset requests. There is no development server. Use Canvas 2D with keyboard or click events. The profile disables WebGL and media capture, mutes the window and blocks navigation outside the game. Remote scripts, logins, server APIs, controller input and browser storage shared with the player are outside this profile.
 
 ```sh
 ./ptm setup --web
@@ -52,7 +66,7 @@ For **Phaser 3**, bundle the library locally and choose `type: Phaser.CANVAS`. T
 
 ## What one turn means
 
-After the window appears, the game runs for `--startup-ms` (550 by default). Increase this for a splash screen. Each input presses a key for `--press-ms` (45 by default) and runs the game for `--step-ms` (260 including the press). The adapter samples frames while the game runs and stops the process group between inputs. Choose a step long enough to finish a move and accept the next key. The game can still see elapsed wall time on resume.
+After the window appears, the game runs for `--startup-ms` (550 by default). Increase this for a splash screen. Each input holds a key or mouse button for `--press-ms` (45 by default) and runs the game for `--step-ms` (260 including the press). The adapter samples frames while the game runs and stops the process group between inputs. Choose a step long enough to finish a move and accept the next input. The game can still see elapsed wall time on resume.
 
 In this mode, Xvfb and the game draw in software inside the guest. The adapter presents the captured pixels through the Virtax VirGL monitor. Use the [native OpenGL kit](../sdk/README.md) for GPU game rendering, explicit scores, wins, reproducible starting variants or portable input replays.
 
@@ -91,3 +105,5 @@ Install `libsdl2-dev` and `libglfw3-dev` to compile the two native probes. To tr
 The separate reports are in `.build/windows-preview` and `.build/windows-gpu`. These are small compatibility probes. For a real project, run `certify` against the exact build you plan to share.
 
 The browser check uses a six-button Pygame build and a one-seat studio. It verifies custom letter keys, number shortcuts, Space, Enter, note entry, the returned picture and the stream verdict. Run it with `--engine chromium`, `--engine firefox` or `--engine webkit` after installing Playwright browsers.
+
+From a source checkout, run `.venv/bin/python -m tools.tap_test --hardware` for a 4:3 Pygame window or add `--web` for a tap-only Canvas game. Both check the actual monitor after keyboard aiming, mouse clicks, phone touches, expansion, handoff and takeover. Omit `--hardware` for local preview.

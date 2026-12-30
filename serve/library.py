@@ -61,7 +61,7 @@ def point_from(item, name):
         name,
         item["state"],
         frame,
-        tuple(map(tuple, item["commands"])),
+        tuple((op, tuple(v) if isinstance(v, list) else v) for op, v in item["commands"]),
         item["capture_ms"],
         item["build"],
         item["gpu_bytes"],

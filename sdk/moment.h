@@ -20,6 +20,12 @@ void moment_action(unsigned button); // One-based index in moment.json.
 void moment_draw(float fraction);    // Render into the bound 1280x720 FBO. No simulation updates.
 MomentState moment_inspect(void);    // Observe the current position without advancing it.
 
+#ifdef MOMENT_TAPS
+// Private to the optional X11 window adapter. Positions use the game's pixels.
+void moment_window_size(int *w, int *h);
+void moment_tap(unsigned x, unsigned y);
+#endif
+
 #ifdef __cplusplus
 }
 #endif
