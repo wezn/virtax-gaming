@@ -61,7 +61,7 @@ browser: game
 lint:
 	.venv/bin/ruff check serve tools tests game deploy
 	.venv/bin/ruff format --check serve tools tests game deploy
-	.venv/bin/clang-format --dry-run --Werror game/*.[ch] examples/*/game.c sdk/*.[ch]
+	.venv/bin/clang-format --dry-run --Werror game/*.[ch] examples/*/game.c sdk/*.[ch] tools/window_fixtures/*.c
 	sh -n ptm
 clean:
 	rm -rf $(G) $(S)

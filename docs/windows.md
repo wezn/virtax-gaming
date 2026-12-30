@@ -34,3 +34,16 @@ In this mode, Xvfb and the game draw in software inside the guest. The adapter p
 `certify` tries each button on a separate fork, captures a return, destroys the player, continues the return, checks replay from the shared snapshot and verifies the untouched original. Check that the intended buttons changed the picture. Window verification compares visible pixels. Matching pictures cannot guarantee that every hidden variable matches. Games with random timers, loading screens or continuous animation may fail exact replay even when a fork restores correctly.
 
 For an optional local check install `xvfb`, `xkb-data` and the selected runtime on your Linux machine, then use `./ptm certify ../my-build --preview`. Preview runs the game as your user and reconstructs a position by replaying inputs. The private display provides no security sandbox. Use Virtax to test real machine forks.
+
+## Reproduce the framework checks
+
+The [test programs](../tools/window_fixtures) render one square with identical coordinates in Pygame, LÖVE, Godot 3, SDL2 and GLFW. They use their own event loops. The test computes the expected RGB image independently, then checks all 921,600 pixels at the start, after each of four independent moves and at handback. It also requires a successful takeover, replay and unchanged source.
+
+Install `libsdl2-dev` and `libglfw3-dev` to compile the two native probes. To try just one framework, append `--frameworks pygame`. The local command needs the corresponding host runtimes. On Ubuntu these include `python3-pygame`, `love` and `godot3-runner`.
+
+```sh
+.venv/bin/python -m tools.window_test
+.venv/bin/python -m tools.window_test --hardware
+```
+
+The separate reports are in `.build/windows-preview` and `.build/windows-gpu`. These are small compatibility probes. For a real project, run `certify` against the exact build you plan to share.

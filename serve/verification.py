@@ -41,6 +41,8 @@ async def certify(engine, setup=(), moves=()):
         "buttons": [],
         "setup": list(setup),
     }
+    if bundle.window:
+        report.update(window=bundle.window, observation="window-pixels")
     case = None
     async with contextlib.AsyncExitStack() as scope:
         source = await engine.start()
@@ -66,6 +68,7 @@ async def certify(engine, setup=(), moves=()):
                         "input_ms": branch.timings["duration_ms"],
                         "outcome": branch.state["outcome"],
                         "frame_changed": branch.frame.sha != point.first.sha,
+                        **({"sha": branch.frame.sha} if bundle.window else {}),
                     }
                 )
             finally:
