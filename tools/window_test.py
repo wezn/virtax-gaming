@@ -21,7 +21,8 @@ from tools.prove import ensure, save
 
 SOURCES = ROOT / "tools/window_fixtures"
 LIBS = {"sdl2": ["-lSDL2"], "glfw": ["-lglfw", "-l:libOpenGL.so.0"]}
-FRAMEWORKS = (*window.ENTRIES, *LIBS)
+FRAMEWORKS = (*window.ENTRIES, *LIBS, "webgl")
+PHASER = ("phaser", "phaser-webgl")
 DELTAS = ((-1, 0), (0, -1), (1, 0), (0, 1))
 
 
@@ -56,12 +57,21 @@ def prepare(name, work, phaser_js=None):
         extra = ["--entry", "play"]
     if name == "godot3":
         extra = ["--startup-ms", "950"]
-    if name == "phaser":
+    if name == "webgl":
+        extra = ["--webgl"]
+    if name in PHASER:
         # Use a local copy of the operator's library. Nothing is downloaded or
         # written into the installed fixtures when running a compatibility test.
-        root = shutil.copytree(root, work / name)
+        root = shutil.copytree(SOURCES / "phaser", work / name)
         shutil.copyfile(phaser_js, root / "phaser.min.js")
-        extra = ["--startup-ms", "950", "--step-ms", "300"]
+        if name == "phaser-webgl":
+            index = root / "index.html"
+            html = index.read_text()
+            ensure('data-renderer="canvas"' in html, "Missing Phaser renderer selector")
+            index.write_text(html.replace('data-renderer="canvas"', 'data-renderer="webgl"'))
+            extra = ["--webgl"]
+        else:
+            extra = ["--startup-ms", "950", "--step-ms", "300"]
     parser = argparse.ArgumentParser()
     window.arguments(parser, Path)
     return window.build(parser.parse_args([str(root), str(work / "bundle"), *extra]))
@@ -88,13 +98,13 @@ async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hardware", action="store_true")
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--frameworks", nargs="+", choices=(*FRAMEWORKS, "phaser"))
+    parser.add_argument("--frameworks", nargs="+", choices=(*FRAMEWORKS, *PHASER))
     parser.add_argument("--phaser-js", type=Path, help="Include a trusted local Phaser 3 browser build")
     args = parser.parse_args()
     frameworks = args.frameworks or list(FRAMEWORKS)
-    if args.phaser_js and "phaser" not in frameworks:
-        frameworks.append("phaser")
-    if "phaser" in frameworks and not (args.phaser_js and args.phaser_js.is_file()):
+    if args.phaser_js and not args.frameworks:
+        frameworks.extend(PHASER)
+    if set(PHASER).intersection(frameworks) and not (args.phaser_js and args.phaser_js.is_file()):
         parser.error("Pass --phaser-js with the path to your Phaser 3 dist/phaser.min.js")
     out = args.out or ROOT / (".build/windows-gpu" if args.hardware else ".build/windows-preview")
     out.mkdir(parents=True, exist_ok=True)

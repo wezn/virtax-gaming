@@ -1,6 +1,7 @@
 """Run a trusted offline HTML5 build on the game's private Linux display."""
 
 import mimetypes
+import os
 import sys
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -30,6 +31,13 @@ def asset(root, url):
 
 
 def main():
+    webgl = sys.argv[1:] == ["--webgl"]
+    if webgl:
+        # WebKit needs its own driver choice. Keep software preview on the CPU
+        # and leave Xvfb and the adapter's presentation context untouched.
+        os.environ.pop("GALLIUM_DRIVER", None)
+        if os.environ.get("PTM_VIRGL") == "1":
+            os.environ.pop("LIBGL_ALWAYS_SOFTWARE", None)
     import gi
 
     gi.require_version("WebKit2", "4.1")
@@ -64,8 +72,9 @@ def main():
     view = WebKit2.WebView.new_with_context(context)
     view.set_is_muted(True)
     settings = view.get_settings()
-    settings.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.NEVER)
-    settings.set_enable_webgl(False)
+    policy = WebKit2.HardwareAccelerationPolicy
+    settings.set_hardware_acceleration_policy(policy.ON_DEMAND if webgl else policy.NEVER)
+    settings.set_enable_webgl(webgl)
     settings.set_enable_media_stream(False)
     settings.set_allow_file_access_from_file_urls(False)
     settings.set_allow_universal_access_from_file_urls(False)

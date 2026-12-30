@@ -167,8 +167,10 @@ static void start_display(void) {
     setenv("PYGAME_HIDE_SUPPORT_PROMPT", "1", 1);
     setenv("SDL_FRAMEBUFFER_ACCELERATION", "0", 1);
     setenv("ALSOFT_DRIVERS", "null", 1);
-    // Xvfb and its clients render in software. The parent already has its
-    // separate GBM context for hardware presentation on Virtax.
+    // Default to software on the private display. Only an opted-in WebKit
+    // child on a VirGL monitor may let Mesa pick a hardware device.
+    const char *renderer = (const char *)glGetString(GL_RENDERER);
+    setenv("PTM_VIRGL", renderer && !strncmp(renderer, "virgl", 5) ? "1" : "0", 1);
     setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
     // LLVM's host-vector JIT can emit illegal instructions for an ARM
     // virtual CPU. Softpipe runs the window's shaders without that JIT.

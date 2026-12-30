@@ -13,7 +13,7 @@ Follow [setup](setup.md) and add the Ubuntu packages `libx11-dev` and `libxtst6`
 | `pygame` | `main.py` or `--entry path/to/game.py` | System Python 3 and Pygame |
 | `love` | `main.lua` at the root | LÖVE 11.5 |
 | `godot3` | `project.godot` at the root | Godot 3.5 runner with GLES2 |
-| `web` | `index.html` at the root | WebKitGTK 4.1 with Canvas 2D |
+| `web` | `index.html` at the root | WebKitGTK 4.1 with Canvas 2D or opt-in WebGL |
 | `native` | `--entry my-game` | SDL2, SDL2_image, SDL2_ttf, SDL2_mixer and GLFW 3 |
 
 The builder infers the profile from the entry. Specify `--runtime` to disambiguate. Supply a clean folder containing only the game and its assets. Keep the entire bundle under 96 MiB. Nested asset paths are preserved. Links, special files and hidden files are refused. Version-control directories and Python bytecode caches are skipped. Keep credentials out of the folder. There is no shell command field or viewer upload.
@@ -46,7 +46,7 @@ For a scripted test, `120x80` means 120 pixels from the left and 80 pixels from 
 
 Use the static output directory from your build, with `index.html` at the top. Keep the JavaScript, fonts and assets local. The game runs in a 1280 × 720 WebKitGTK window inside the guest. The viewer receives the virtual monitor and sends button presses. Game scripts stay in the box.
 
-The launcher uses an ephemeral profile and a private `ptm://game/` origin for the build. It supports inline scripts, ES modules and relative asset requests. There is no development server. Use Canvas 2D with keyboard or click events. The profile disables WebGL and media capture, mutes the window and blocks navigation outside the game. Remote scripts, logins, server APIs, controller input and browser storage shared with the player are outside this profile.
+The launcher uses an ephemeral profile and a private `ptm://game/` origin for the build. It supports inline scripts, ES modules and relative asset requests. There is no development server. Use keyboard or click events. The profile disables media capture, mutes the window and blocks navigation outside the game. Remote scripts, logins, server APIs, controller input and browser storage shared with the player are outside this profile.
 
 ```sh
 ./ptm setup --web
@@ -57,18 +57,25 @@ The launcher uses an ephemeral profile and a private `ptm://game/` origin for th
 
 On Ubuntu, optional local preview also needs `python3-gi` and `gir1.2-webkit2-4.1` for the system Python. The [Canvas example](../tools/window_fixtures/web/index.html) loads a JavaScript module and a JSON file. All local previews run with the operator’s account permissions. Use trusted games only.
 
-For **Phaser 3**, bundle the library locally and choose `type: Phaser.CANVAS`. The [Phaser 3.90 example](../tools/window_fixtures/phaser/game.js) uses the engine’s keyboard events, game objects and renderer. To repeat the test against your own copy, point this command at the browser distribution. The test copies it into a temporary game folder.
+**WebGL** is opt-in. Add `--webgl` when wrapping a build that needs a WebGL context. This uses the same `--web` installation. The [WebGL 2 example](../tools/window_fixtures/webgl/shader.js) compiles a vertex and fragment shader and changes a uniform after each key press. Larger 3D exports, optional extensions and long loading sequences need their own checks. Verify the opening image and a move before sharing.
 
 ```sh
-.venv/bin/python -m tools.window_test --hardware --frameworks phaser \
+./ptm wrap-game ../my-game/dist ../gl-build --webgl
+./ptm certify ../gl-build
+```
+
+For **Phaser 3**, bundle the library locally and choose `type: Phaser.CANVAS` or `type: Phaser.WEBGL` with `--webgl`. The [Phaser 3.90 example](../tools/window_fixtures/phaser/game.js) uses the engine’s keyboard events, game objects and renderer. To check both renderers against your own copy, point this command at the browser distribution. The test copies it into a temporary game folder.
+
+```sh
+.venv/bin/python -m tools.window_test --hardware --frameworks phaser phaser-webgl \
   --phaser-js ../my-game/node_modules/phaser/dist/phaser.min.js
 ```
 
 ## What one turn means
 
-After the window appears, the game runs for `--startup-ms` (550 by default). Increase this for a splash screen. Each input holds a key or mouse button for `--press-ms` (45 by default) and runs the game for `--step-ms` (260 including the press). The adapter samples frames while the game runs and stops the process group between inputs. Choose a step long enough to finish a move and accept the next input. The game can still see elapsed wall time on resume.
+After the window appears, the game runs for `--startup-ms` (550 by default). Increase this for a splash screen. Each input holds a key or mouse button for `--press-ms` (45 by default) and runs the game for `--step-ms` (260 including the press). WebGL defaults to 2100 ms at startup and 360 ms per move. The adapter samples frames while the game runs and stops the process group between inputs. Choose a step long enough to finish a move and accept the next input. The game can still see elapsed wall time on resume.
 
-In this mode, Xvfb and the game draw in software inside the guest. The adapter presents the captured pixels through the Virtax VirGL monitor. Use the [native OpenGL kit](../sdk/README.md) for GPU game rendering, explicit scores, wins, reproducible starting variants or portable input replays.
+The default window uses software rendering inside the guest. With `--webgl`, WebKit can choose its own graphics driver inside Virtax. This does not guarantee hardware acceleration for a particular game. The adapter presents the captured pixels through the Virtax VirGL monitor in both cases. Use the [native OpenGL kit](../sdk/README.md) for direct GPU rendering, explicit scores, wins, reproducible starting variants or portable input replays.
 
 `certify` tries each button on a separate fork, captures a return, destroys the player, continues the return, checks replay from the shared snapshot and verifies the untouched original. Check that the intended buttons changed the picture. Window verification compares visible pixels. Matching pictures cannot guarantee that every hidden variable matches. Games with random timers, loading screens or continuous animation may fail exact replay even when a fork restores correctly.
 
@@ -109,7 +116,7 @@ For local play through the browser, use `./ptm preview --game .build/bankshot`. 
 
 ## Reproduce the framework checks
 
-The [framework test](../tools/window_test.py) renders one square with identical coordinates in Pygame, LÖVE, Godot 3, HTML5 Canvas, SDL2 and GLFW. Add `--phaser-js` to include Phaser 3. Each program uses its own event loop. The test computes the expected RGB image independently, then checks all 921,600 pixels at the start, after each of four independent moves, at handback and after a move in the restored game. It also requires a successful replay and unchanged source.
+The [framework test](../tools/window_test.py) renders one square with identical coordinates in Pygame, LÖVE, Godot 3, HTML5 Canvas, WebGL 2, SDL2 and GLFW. Add `--phaser-js` to include Phaser 3 with both Canvas and WebGL. Each program uses its own event loop. The test computes the expected RGB image independently, then checks all 921,600 pixels at the start, after each of four independent moves, at handback and after a move in the restored game. It also requires a successful replay and unchanged source.
 
 Install `libsdl2-dev` and `libglfw3-dev` to compile the two native probes. To try just one framework, append `--frameworks pygame`. The local command needs the corresponding host runtimes. On Ubuntu these include `python3-pygame`, `love` and `godot3-runner`.
 

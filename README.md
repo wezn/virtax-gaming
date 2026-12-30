@@ -66,7 +66,7 @@ For a different challenge, launch `./ptm preview`. In **Neon Quay**, the develop
 
 ## Bring an existing game
 
-**Already have a game?** A Virtax fork captures the running box, including the game’s memory. For games controlled by keys or [clicks and taps](docs/windows.md#click-or-tap-the-game), [wrap the existing window](docs/windows.md) to supply the controls and monitor without adding a save system. We’ve tested Pygame, LÖVE 11.5, Godot 3.5, SDL2, GLFW 3 and [offline HTML5 Canvas, including Phaser 3.90](docs/windows.md#bring-a-browser-game), on the ARM64 worker.
+**Already have a game?** A Virtax fork captures the running box, including the game’s memory. For games controlled by keys or [clicks and taps](docs/windows.md#click-or-tap-the-game), [wrap the existing window](docs/windows.md) to supply the controls and monitor without adding a save system. We’ve tested Pygame, LÖVE 11.5, Godot 3.5, SDL2, GLFW 3 and [offline HTML5 Canvas and WebGL 2, including Phaser 3.90](docs/windows.md#bring-a-browser-game), on the ARM64 worker.
 
 **Try [Beacon Bay](docs/windows.md#play-beacon-bay).** Tap the brass dials to carry light from the star to three lighthouses. Play this standalone Canvas game in a browser or share a live turn from Virtax.
 
@@ -79,7 +79,7 @@ For a different challenge, launch `./ptm preview`. In **Neon Quay**, the develop
 ./ptm run --game ../my-build
 ```
 
-Use a trusted, offline game with a fixed X11 window up to 1280 × 720. Native builds need `--entry` and compatible Linux ARM64 libraries. The window runs in software inside the guest and VirGL presents its pixels. For direct GPU rendering and access to the game’s internal score and outcome, use the [OpenGL kit](sdk/README.md).
+Use a trusted, offline game with a fixed X11 window up to 1280 × 720. Native builds need `--entry` and compatible Linux ARM64 libraries. The window draws inside the guest and VirGL presents its pixels. Add `--webgl` to enable WebGL in WebKit. For direct GPU rendering and access to the game’s internal score and outcome, use the [OpenGL kit](sdk/README.md).
 
 ## Start your own game
 

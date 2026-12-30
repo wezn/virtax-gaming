@@ -136,6 +136,22 @@ def test_html5_launcher_serves_only_the_trusted_game(tmp_path, monkeypatch):
         assert asset(folder, uri) is None
 
 
+@pytest.mark.parametrize(
+    ("flags", "timing"),
+    [([], "360 2100"), (["--step-ms", "480", "--startup-ms", "0"], "480 0")],
+)
+def test_webgl_is_opt_in_and_preserves_explicit_timing(tmp_path, monkeypatch, flags, timing):
+    monkeypatch.setattr(window, "compile_adapter", stub_adapter)
+    args = options(tmp_path, "--tap", "--webgl", *flags)
+    (args.directory / "main.py").unlink()
+    (args.directory / "index.html").write_text("<canvas></canvas>")
+    game = window.build(args)
+    assert game.window == "web" and game.tap
+    assert (game.root / "window.cfg").read_text() == (
+        f"0 45 {timing}\n/usr/bin/python3\n-I\n../web.py\n--webgl\n"
+    )
+
+
 def test_wrap_keeps_relative_assets_and_builds_a_fixed_argv(tmp_path, monkeypatch):
     monkeypatch.setattr(window, "compile_adapter", stub_adapter)
     args = options(tmp_path, "--control", "Move=a", "--control", "Hop=space", "--entry", "art/a b.py")
@@ -193,6 +209,8 @@ def test_infer_launch_and_avoid_command_interpretation(tmp_path):
         ["--entry", "../game/main.py"],
         ["--entry", "__pycache__/entry.py"],
         ["--runtime", "native"],
+        ["--webgl"],
+        ["--step-ms", "0"],
         ["--press-ms", "0"],
         ["--press-ms", "260"],
         ["--step-ms", "2001"],

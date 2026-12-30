@@ -27,6 +27,11 @@ def arguments(parser, user_path):
     parser.add_argument("--title", help="Default is the folder name")
     parser.add_argument("--challenge", default="Explore the game and send back your run.")
     parser.add_argument(
+        "--webgl",
+        action="store_true",
+        help="Enable WebGL for an offline HTML5 build. Canvas 2D is the default.",
+    )
+    parser.add_argument(
         "--tap",
         action="store_true",
         help="Click or tap the game directly. Add --control for keyboard buttons.",
@@ -38,9 +43,9 @@ def arguments(parser, user_path):
         metavar="LABEL=KEY",
         help="Repeat for up to six buttons. Defaults to four arrows unless --tap is used.",
     )
-    parser.add_argument("--press-ms", type=int, default=45, help="Time to hold a key")
-    parser.add_argument("--step-ms", type=int, default=260, help="Total time to run after pressing a key")
-    parser.add_argument("--startup-ms", type=int, default=550, help="Time to run after the window appears")
+    parser.add_argument("--press-ms", type=int, default=45, help="Time to hold a key or mouse button")
+    parser.add_argument("--step-ms", type=int, help="Time per move (260 ms, 360 for WebGL)")
+    parser.add_argument("--startup-ms", type=int, help="Time after opening (550 ms, 2100 for WebGL)")
 
 
 def launch(root, runtime, entry):
@@ -169,9 +174,15 @@ def build(args):
         raise ValueError("Choose a game directory and an output folder outside it")
     if path.exists() or path.is_symlink() or not path.parent.is_dir():
         raise ValueError("Choose a new output directory under an existing parent")
-    if not 1 <= args.press_ms < args.step_ms <= 2000 or not 0 <= args.startup_ms <= 5000:
+    step = args.step_ms if args.step_ms is not None else (360 if args.webgl else 260)
+    startup = args.startup_ms if args.startup_ms is not None else (2100 if args.webgl else 550)
+    if not 1 <= args.press_ms < step <= 2000 or not 0 <= startup <= 5000:
         raise ValueError("Use 1 ≤ press < step ≤ 2000 and 0 ≤ startup ≤ 5000 milliseconds")
     runtime, command = launch(root, args.runtime, args.entry)
+    if args.webgl:
+        if runtime != "web":
+            raise ValueError("--webgl requires an HTML5 build with index.html")
+        command.append("--webgl")
     labels, keys = ([], []) if args.tap and not args.controls else controls(args.controls)
     manifest = {
         "format": "moment.game/v1",
@@ -194,9 +205,7 @@ def build(args):
             shutil.copyfile(ROOT / "sdk/web.py", build / "web.py")
         (build / "moment.json").write_text(json.dumps(manifest, indent=2) + "\n")
         (build / "window.cfg").write_text(
-            f"{len(keys)} {args.press_ms} {args.step_ms} {args.startup_ms}\n"
-            + "\n".join([*keys, *command])
-            + "\n"
+            f"{len(keys)} {args.press_ms} {step} {startup}\n" + "\n".join([*keys, *command]) + "\n"
         )
         compile_adapter(build / "game", tap=args.tap)
         Bundle.read(build)
