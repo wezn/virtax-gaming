@@ -12,10 +12,12 @@ from .game import ROOT
 EXAMPLES = {"signal-cove": "harbor.json", "startrail": "center.json"}
 RUNTIME = ("sdk/runner.c", "sdk/moment.h", "sdk/screen.h", "game/platform.c", "game/platform.h")
 TEMPLATE = ("Makefile", "README.md")
+NOTICES = ("LICENSE", "NOTICE")
 
 
 def sources():
     """The offline release must contain everything needed for every starter."""
+    yield from NOTICES
     yield from RUNTIME
     for name in TEMPLATE:
         yield "sdk/template/" + name
@@ -45,6 +47,8 @@ def create(path, example, title=None):
         folder = Path(work)
         (folder / "runtime").mkdir()
         (folder / "tests").mkdir()
+        for name in NOTICES:
+            (folder / name).write_bytes((ROOT / name).read_bytes())
         for name in RUNTIME:
             (folder / "runtime" / Path(name).name).write_bytes((ROOT / name).read_bytes())
         for name in TEMPLATE:

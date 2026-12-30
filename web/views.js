@@ -920,7 +920,7 @@ function onStream(s) {
               : 'The patch stopped the bypass'
             : 'The patch failed the gate check'
   return `<div class="multiview comparison" data-mode="${mode}">
-    <header><div class="brand"><img src="/icon.svg" alt="">Play This Moment</div>
+    <header><div class="brand"><img src="/icon.svg" alt="">Virtax Gaming</div>
       <span class="mission">${e(s.game?.title || 'Neon Quay')}</span>
       <span class="tag on"><i></i>${e(s.engine)}</span></header>
     <div class="matchTitle"><h1>${heading}</h1><div>${e(author)} · ${action} · Shared tick ${start}</div></div>
@@ -939,7 +939,7 @@ export function wall(s) {
       ? '<strong>Between rounds</strong><span>Waiting uses no seat</span>'
       : `<strong>Tick ${c.tick}</strong><span>${c.playing} of ${c.seats} playing</span><span>${c.queued} in queue</span>`
     return `<div class="multiview joinCard">
-     <header><div class="brand"><img src="/icon.svg" alt="">Play This Moment</div>
+     <header><div class="brand"><img src="/icon.svg" alt="">Virtax Gaming</div>
        <span class="tag on"><i></i> ${c.lobby ? 'Stream lobby' : 'Live playtest'}</span></header>
      <div class="cardScene">
        <div class="cardGame">
@@ -986,7 +986,7 @@ export function wall(s) {
   }
   if (!r) return `<div class="solo">${display(0, 'Game monitor')}</div>`
   return `<div class="multiview">
-   <header><div class="brand"><img src="/icon.svg" alt="">Play This Moment</div>
+   <header><div class="brand"><img src="/icon.svg" alt="">Virtax Gaming</div>
     <span class="mission">${e(r.prompt)}</span>
     <span class="tag on"><i></i>${e(s.engine)}</span></header>
    <div class="tiles ${r.seats.length > 3 ? 'many' : ''}">${tile(0, 'Source', s.source)}

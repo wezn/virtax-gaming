@@ -32,15 +32,17 @@ The target still needs system Python, uv, the graphics libraries and a prepared 
 
 ## First installation
 
+New release archives unpack to `virtax-gaming/`. Existing installations can keep their original installation directory, `PTM_*` settings and `play-this-moment.service` unit name. Use the same root for an upgrade so the launcher can still find previous releases and saved games.
+
 Run these commands in a private directory containing the chosen archive and its checksum. Set `ARTIFACT` to the exact filename printed by the build. Each extraction needs a fresh staging directory.
 
 ```sh
 umask 077
-APP="$HOME/.local/opt/play-this-moment"
+APP="$HOME/.local/opt/virtax-gaming"
 STAGE=$(mktemp -d)
 sha256sum -c "$ARTIFACT.sha256"
 tar -xzf "$ARTIFACT" -C "$STAGE"
-SRC="$STAGE/play-this-moment"
+SRC="$STAGE/virtax-gaming"
 cp "$SRC/deploy/studio.toml" "$STAGE/studio.toml"
 "${EDITOR:-vi}" "$STAGE/studio.toml"
 /usr/bin/python3 "$SRC/deploy/install.py" --root "$APP" --config "$STAGE/studio.toml"
@@ -120,7 +122,7 @@ Keep the previous offline archive and its trusted digest. On a matching developm
 
 The test uses the previous installer, stages a build, returns a game, backs up results, installs the current checkout, rolls back and upgrades again. It verifies that saved test data, exported ZIP and JUnit files, settings and monitoring credentials survive. On hardware it also checks a protected room in each direction, extracts feedback from the older record, verifies a saved VM pair and reopens a named start after reactivation. See `.build/upgrade-test/upgrade.json` for the result. Omit `--hardware` for software rehearsal without protected rooms or VM archives.
 
-For the 0.6.1 release, use the trusted 0.6.0 archive as the previous release. End any practice session before switching versions.
+For the first Virtax Gaming release, use a trusted 0.6.1 archive as the previous release. The upgrade check accepts both the old `play-this-moment/` archive root and the new `virtax-gaming/` root. End any practice session before switching versions.
 
 For older installations, 0.4.0 cannot use a 0.5.0 named start or test report. Leave those files in place and manage them after returning to the newer release. A previously saved ZIP or JUnit export stays readable separately. Complete any pending final save before switching releases.
 

@@ -1,5 +1,5 @@
 [Unit]
-Description=Play This Moment studio
+Description=Virtax Gaming studio
 After=virtax-gpu.service
 StartLimitIntervalSec=300
 StartLimitBurst=4

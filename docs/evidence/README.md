@@ -81,13 +81,13 @@ The [22-second local playtest](../quick-start.mp4) follows three automated Chrom
 
 This recording uses `./ptm play` and Mesa software rendering on 30 December. The [frame checks](discovery/recording.json) compare each player's game with the source, the return and the creator's copy. The creator received the exact returned frame and moved independently. The private note stayed off the stream. All 152 game images checked during stream layout updates were ready for display. The recording cuts directly from the takeover to the fresh board.
 
-The [browser checks](discovery/browsers.json) cover 19 practice screens and 51 general screens in each of Chromium, Firefox and WebKit. They include touch input, keyboard controls, fullscreen, undo after a reload, retry, one-tab handoff and axe-core checks. The phone sizes are emulated. To repeat the puzzle checks, run `.venv/bin/python -m tools.practice_test --engines chromium firefox webkit --axe /path/to/axe.min.js`. [Try the puzzle](../../README.md#which-way-would-you-go) without seeing a solution.
+The [browser checks](discovery/browsers.json) cover 19 practice screens and 51 general screens in each of Chromium, Firefox and WebKit. They include touch input, keyboard controls, fullscreen, undo after a reload, retry, one-tab handoff and axe-core checks. The phone sizes are emulated. To repeat the puzzle checks, run `.venv/bin/python -m tools.practice_test --engines chromium firefox webkit --axe /path/to/axe.min.js`. [Try the puzzle](../guide.md#which-way-would-you-go) without seeing a solution.
 
 The [delivery test](../../tools/delivery_test.py) delays decoding one monitor during the switch to a grid and again during a takeover. The stream keeps the current scene visible until the next scene is ready. If the creator cancels a takeover before it loads, it stays off the stream. Run `.venv/bin/python -m tools.delivery_test --browser chromium` or substitute `firefox` or `webkit`.
 
 ## One-tab practice in 0.6.0
 
-The archived [31-second gate reproduction](practice/quick-start.mp4) reveals the Neon Quay solution. It follows the local software preview in one browser tab and includes English captions. [Run the regression](../../README.md#reproduce-the-recorded-bug) or compare the GPU screenshots below.
+The archived [31-second gate reproduction](practice/quick-start.mp4) reveals the Neon Quay solution. It follows the local software preview in one browser tab and includes English captions. [Run the regression](../guide.md#reproduce-the-recorded-bug) or compare the GPU screenshots below.
 
 [Open the studio](practice/start.png) · [Adjust power](practice/player.png) · [Send a turn](practice/sent.png) · [Take over](practice/handback.png) · [Continue the run](practice/takeover.png) · [Check the fix](practice/patch.png)
 

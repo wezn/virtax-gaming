@@ -2,15 +2,37 @@
 set -eu
 export PTM_CALLER_DIR="$PWD"
 cd "$(dirname "$(realpath "$0")")"
+
+check_local() {
+    if [ "$(uname -s)" != Linux ]; then
+        echo "Run the studio on Linux. Players only need a browser." >&2
+        exit 2
+    fi
+    if ! command -v uv >/dev/null; then
+        echo "Missing uv. Install it from https://docs.astral.sh/uv/ or see docs/setup.md." >&2
+        exit 2
+    fi
+    if ! command -v make >/dev/null || ! make -s check-local; then
+        cat >&2 <<'BUILD'
+The local preview needs Make, a C compiler, zlib and Mesa OpenGL.
+On Ubuntu 24.04, install the packages below, then run ./ptm doctor --local again.
+  sudo apt-get install build-essential linux-libc-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev libegl-mesa0 libgl1-mesa-dri libgbm1 libopengl0
+See docs/setup.md for the complete setup.
+BUILD
+        exit 2
+    fi
+}
+
 case "${1-}" in
   ""|-h|--help)
     if [ "$#" -gt 0 ] && [ -x .venv/bin/python ]; then
         exec .venv/bin/python -m serve "$@"
     fi
     cat <<'GUIDE'
-Play This Moment
+Virtax Gaming
 
   ./ptm play       Explore a fresh Startrail board on this computer.
+  ./ptm doctor --local                Check the build tools and Mesa without installing anything.
   ./ptm preview    Open Neon Quay or preview your own game.
   ./ptm preview --example bankshot     Play the Pygame example with swipe controls.
   ./ptm run --window ../my-game        Open a game folder on a prepared Virtax worker.
@@ -24,18 +46,27 @@ See docs/setup.md for Linux dependencies and remote viewers.
 GUIDE
     exit 0 ;;
 esac
+if [ "$1" = doctor ] && [ "${2-}" = --local ]; then
+    if [ "$#" -ne 2 ]; then
+        echo 'Usage: ./ptm doctor --local' >&2
+        exit 2
+    fi
+    check_local
+    echo 'Local checks passed. Run ./ptm play to start Startrail.'
+    exit 0
+fi
 if [ "${1-}" = setup ]; then
     shift
     make setup
     exec .venv/bin/python -m tools.stage "$@"
 fi
 if { [ "$1" = play ] || [ "$1" = preview ]; } && [ ! -x .venv/bin/python ]; then
-    if ! command -v uv >/dev/null || ! command -v make >/dev/null; then
-        echo "Install uv, make, a C compiler and the graphics libraries listed in docs/setup.md, then run ./ptm $1 again." >&2
+    check_local
+    echo 'Setting up the local preview for the first time…' >&2
+    if ! uv sync --frozen --no-dev; then
+        echo "Could not prepare .venv. Check network access and Python 3.12 or 3.13, then retry ./ptm $1." >&2
         exit 2
     fi
-    echo 'Setting up the local preview for the first time…' >&2
-    uv sync --frozen --no-dev
 fi
 if [ ! -x .venv/bin/python ]; then
     echo 'Run ./ptm play (local) or ./ptm setup (Virtax) first.' >&2

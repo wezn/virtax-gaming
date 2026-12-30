@@ -108,7 +108,7 @@ function round(room) {
 }
 
 export function watchLobby(main, key, api, syncClock) {
-  document.title = 'Stream lobby · Play This Moment'
+  document.title = 'Stream lobby · Virtax Gaming'
   if (!key) {
     main.innerHTML = blank('Stream lobby', 'Open the full lobby link from the creator.')
     return

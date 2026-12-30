@@ -8,12 +8,21 @@ G := .build/game
 S := .build/startrail
 STARTRAIL_GAME ?= examples/startrail/game.c
 
-.PHONY: all game setup test browser lint clean package package-offline test-release
+.PHONY: all game check-local setup check test browser lint clean package package-offline test-release
 all: game
+check-local: .build/check-local
+	EGL_LOG_LEVEL=fatal $<
+.build/check-local: tools/check_local.c game/platform.c game/platform.h Makefile
+	mkdir -p .build
+	$(CC) $(CFLAGS) $(WARN) -Igame tools/check_local.c game/platform.c $(LIBS) -o $@
 game: $(G)/quay $(G)/quay.atlas $(G)/gate.so $(G)/quay.frag $(G)/tide.frag $(S)/game $(S)/board.frag $(S)/moment.json
 setup:
 	uv sync --frozen
 	$(MAKE) game
+check: setup
+	uv lock --check
+	$(MAKE) lint
+	$(MAKE) test
 $(G) $(S):
 	mkdir -p $@
 $(S)/game: sdk/runner.c sdk/moment.h game/platform.c game/platform.h $(STARTRAIL_GAME) Makefile | $(S)
@@ -61,7 +70,7 @@ browser: game
 lint:
 	.venv/bin/ruff check serve tools tests game deploy examples/bankshot sdk/web.py
 	.venv/bin/ruff format --check serve tools tests game deploy examples/bankshot sdk/web.py
-	.venv/bin/clang-format --dry-run --Werror game/*.[ch] examples/*/game.c sdk/*.[ch] tools/window_fixtures/*.c
+	.venv/bin/clang-format --dry-run --Werror game/*.[ch] examples/*/game.c sdk/*.[ch] tools/check_local.c tools/window_fixtures/*.c
 	sh -n ptm
 clean:
-	rm -rf $(G) $(S)
+	rm -rf $(G) $(S) .build/check-local

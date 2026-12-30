@@ -2,7 +2,7 @@
 
 ## Project work
 
-Play This Moment includes the application, games, art, controls and [native game kit](../sdk/README.md). In the source checkout, `game/art.py` draws Neon Quay’s atlas with Pillow. The game renders its harbor and tide with OpenGL. [Startrail](../examples/startrail/game.c) draws the board with [its own shader](../examples/startrail/board.frag). The [Signal Cove starter](../examples/signal-cove/game.c) uses a [procedural lighthouse scene](../examples/signal-cove/board.frag). All three games use zlib to check which frame has reached the virtual monitor.
+Virtax Gaming includes the application, games, art, controls and [native game kit](../sdk/README.md). In the source checkout, `game/art.py` draws Neon Quay’s atlas with Pillow. The game renders its harbor and tide with OpenGL. [Startrail](../examples/startrail/game.c) draws the board with [its own shader](../examples/startrail/board.frag). The [Signal Cove starter](../examples/signal-cove/game.c) uses a [procedural lighthouse scene](../examples/signal-cove/board.frag). All three games use zlib to check which frame has reached the virtual monitor.
 
 The silent walkthrough in the source checkout uses browser footage of Neon Quay and Startrail, captions and diagrams assembled by `tools/capture.py` and `tools/film.py`. The video and production tools stay in the checkout so the runtime package remains small.
 
@@ -26,4 +26,4 @@ The browser serves Latin WOFF2 files locally. Each is distributed under the SIL 
 | Manrope | 2018 The Manrope Project Authors | [@fontsource-variable/manrope 6.0.0](https://www.npmjs.com/package/@fontsource-variable/manrope/v/6.0.0) | [Text](../web/fonts/manrope-LICENSE.txt) |
 | IBM Plex Mono | 2017 IBM Corp., reserved font name Plex | [@fontsource/ibm-plex-mono 6.0.1](https://www.npmjs.com/package/@fontsource/ibm-plex-mono/v/6.0.1) | [Text](../web/fonts/ibm-plex-mono-LICENSE.txt) |
 
-Third-party terms apply to their respective components. This private checkout does not assign a distribution license to the application.
+The original Virtax Gaming project is licensed under the [Apache License 2.0](../LICENSE). See the [notice](../NOTICE). Third-party terms apply to their respective components, including the fonts above. The separate Virtax worker retains its [own licenses](https://github.com/wezn/virtax-arm64/blob/main/LICENSE).

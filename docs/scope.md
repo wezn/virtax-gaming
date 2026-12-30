@@ -1,4 +1,4 @@
-# Play This Moment
+# Virtax Gaming
 
 A game developer is livestreaming an unreleased build. Someone in chat says the dash can slip through a locked gate. The developer can offer the exact scene to a few people, pick up the game of the person who got through, and run a test before the next build.
 

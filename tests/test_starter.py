@@ -44,6 +44,8 @@ def test_standalone_project_with_real_replay_and_custom_title(tmp_path, example)
     (case,) = ET.parse(directory / "build/tests.xml").iter("testcase")
     assert case.find("failure") is None and case.find("error") is None
     assert (directory / "runtime/moment.h").read_bytes() == (ROOT / "sdk/moment.h").read_bytes()
+    for name in ("LICENSE", "NOTICE"):
+        assert (directory / name).read_bytes() == (ROOT / name).read_bytes()
 
 
 def test_refuse_existing_directory_links_and_bad_options(tmp_path):

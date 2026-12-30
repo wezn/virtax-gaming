@@ -17,6 +17,8 @@ from serve.starter import sources
 from tools import wheels
 from tools.stage import PIN
 
+ARCHIVE_ROOT = "virtax-gaming"
+
 
 def files(root):
     for name in (
@@ -107,14 +109,14 @@ def pack(out, *, with_wheels=False, cache=wheels.CACHE, download=True):
     if with_wheels:
         release += "-offline-py" + meta["wheel_python"].replace(".", "")
     out.mkdir(parents=True, exist_ok=True)
-    target = out / f"play-this-moment-{release}-linux-{platform.machine()}.tar.gz"
+    target = out / f"{ARCHIVE_ROOT}-{release}-linux-{platform.machine()}.tar.gz"
     with (
         target.open("wb") as dest,
         gzip.GzipFile(fileobj=dest, filename="", mode="wb", mtime=0) as compressed,
         tarfile.open(fileobj=compressed, mode="w|") as archive,
     ):
         for name, raw in sorted(source.items()):
-            info = tarfile.TarInfo("play-this-moment/" + name)
+            info = tarfile.TarInfo(f"{ARCHIVE_ROOT}/{name}")
             info.size = len(raw)
             info.mode = (
                 0o755

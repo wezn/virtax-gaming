@@ -27,7 +27,7 @@ Use a local Prometheus scrape target. The key file path must also be accessible 
 
 ```yaml
 scrape_configs:
-  - job_name: play-this-moment
+  - job_name: virtax-gaming
     scrape_interval: 15s
     authorization:
       credentials_file: /absolute/private/path/metrics.key

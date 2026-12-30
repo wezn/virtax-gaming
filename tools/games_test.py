@@ -78,7 +78,7 @@ def run(out, hardware):
         still(admin, "confirm")
         action(admin, "game-confirm")
         admin.wait_for_selector('[data-do="move"]:enabled')
-        expect(wall).to_have_title("Startrail Night · Play This Moment")
+        expect(wall).to_have_title("Startrail Night · Virtax Gaming")
         result["changed"] = pixels(admin)
         ensure(pixels(wall) == result["changed"] != result["opening"], "OBS did not follow the new game")
         ensure(
@@ -102,7 +102,7 @@ def run(out, hardware):
         admin.wait_for_selector('main [data-do="games"]:enabled')
         cli("switch-game", choices["selected"][:12])
         admin.wait_for_selector('[data-do="pulse"]:enabled')
-        expect(wall).to_have_title("Neon Quay · Play This Moment")
+        expect(wall).to_have_title("Neon Quay · Virtax Gaming")
         click(admin, "games")
         expect(admin.locator(".gameChoice")).to_have_count(3)
         cli("unstage-game", staged[:12])

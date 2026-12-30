@@ -18,7 +18,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 from serve.game import ROOT, milliseconds
 from serve.virtax import HOME
-from tools.package import pack
+from tools.package import ARCHIVE_ROOT, pack
 from tools.prove import ensure, save
 from tools.stage import STAGE
 from tools.walkthrough import port_pair
@@ -177,7 +177,9 @@ def release_test(out, systemd=False, hardware=False, with_wheels=False, cache=CA
             "Unexpected local state in release",
         )
         archive.extractall(path, filter="data")
-    source = path / "play-this-moment"
+    source = path / ARCHIVE_ROOT
+    for name in ("LICENSE", "NOTICE"):
+        ensure((source / name).read_bytes() == (ROOT / name).read_bytes(), f"Missing or altered {name}")
     ensure((source / "docs/stream.md").is_file(), "Stream checklist missing from release")
     local_links = 0
     for document in source.rglob("*.md"):

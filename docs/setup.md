@@ -1,23 +1,36 @@
 # From checkout to a playtest
 
-Play This Moment is a separate application. Its runtime depends on a specific ARM64 build of [the Virtax GPU worker](https://github.com/wezn/virtax-arm64/tree/2bc04c1145fc9ce7146a85f3152a1876c90c3cce). The software path also runs on Linux machines without KVM.
+Start with the software demo on Linux. You can play, send a run back and replay a test without KVM or a GPU. Only the [hardware path](#2-prepare-the-real-worker) needs a Virtax worker.
 
 ## 1. Build the games
 
-Use Linux with a C11 compiler, make, Python 3.12 or 3.13, [uv](https://docs.astral.sh/uv/), the EGL and OpenGL development headers, Linux DRM headers and Mesa. On Ubuntu 24.04 the game packages are available with the following command. The app never installs host packages.
+Use Linux with a C11 compiler, Make, Python 3.12 or 3.13, [uv](https://docs.astral.sh/uv/), the EGL and OpenGL development headers, Linux DRM headers and Mesa. On Ubuntu 24.04 you can install the prerequisites as follows. The app never installs host packages.
 
 ```sh
-sudo apt-get install build-essential linux-libc-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
+sudo apt-get update
+sudo apt-get install git pipx build-essential linux-libc-dev libdrm-dev libegl-dev libgl-dev zlib1g-dev \
   libegl-mesa0 libgl1-mesa-dri libgbm1 libopengl0
+# Skip these two lines if uv is already on your PATH.
+pipx install uv
+export PATH="$HOME/.local/bin:$PATH"
 ```
 
-From this repository run the following as your normal user.
+Use your normal user account. Skip the first two commands if you already have a checkout.
 
 ```sh
+git clone https://github.com/wezn/virtax-gaming.git
+cd virtax-gaming
 ./ptm play
 ```
 
-First launch uses `uv sync --frozen --no-dev` to set up the runtime and builds the games. Run `make setup` if you also want the development and test tools.
+First launch checks that Mesa can create a headless OpenGL 3.3 context, runs `uv sync --frozen --no-dev` and builds the games. Keep network access available for this step. Run `make setup` for development and test tools.
+
+### If the studio does not start
+
+- Run `./ptm doctor --local`. This compiles a small program and prints the actual software renderer without installing Python packages or starting a server. Plain `./ptm doctor` is for the GPU worker.
+- If `uv` is missing after using pipx, run `pipx ensurepath` and reopen the terminal. If the build fails, install the headers and runtime libraries above.
+- If the default port is busy, use `./ptm play --port 7851` and `./ptm link --port 7851`. Keep the terminal running while you play.
+- If you are connected by SSH, [forward the studio port](#3-stream-from-a-different-computer) before opening the link.
 
 ### Practice in one tab
 
@@ -54,7 +67,7 @@ The verified host ran Ubuntu 24.04 on an NVIDIA GB10, ARM64 Linux 6.17.0-1031-nv
 For a new compatible host, arrange the two checkouts as siblings and build the worker first.
 
 ```sh
-# Start in play-this-moment
+# Start in virtax-gaming
 git clone https://github.com/wezn/virtax-arm64.git ../virtax-gpu
 export VIRTAX_SRC="$(realpath ../virtax-gpu)"
 (
@@ -74,7 +87,7 @@ The [display update](https://github.com/wezn/virtax-arm64/pull/29) lets a monito
 ### Launch on Virtax
 
 ```sh
-# From play-this-moment
+# From virtax-gaming
 export VIRTAX_SRC="$(realpath ../virtax-gpu)"
 ./ptm setup
 ./ptm doctor
@@ -288,7 +301,7 @@ The button appears on active kit game takeovers up to move 12. Finished games an
 Before the first launch of a long-lived installation, choose a directory outside the code checkout. Run each operator command under the service account with the same setting. The launcher creates an absent directory with mode 0700. If the path already exists it must belong to that account and be private.
 
 ```sh
-export PTM_STATE_DIR="$HOME/.local/state/play-this-moment"
+export PTM_STATE_DIR="$HOME/.local/state/virtax-gaming"
 export PTM_LIBRARY_GIB=64
 export PTM_RESERVE_GIB=4
 ./ptm saved

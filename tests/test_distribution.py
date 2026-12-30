@@ -36,6 +36,7 @@ def test_first_run_guide_and_preview_install_only_runtime_dependencies(tmp_path,
     for argv in ([], ["--help"], ["-h"]):
         help_text = subprocess.check_output([script, *argv], text=True, cwd=tmp_path)
         assert f"./ptm {command}" in help_text and "Try as player" in help_text
+        assert "Virtax Gaming" in help_text and "./ptm doctor --local" in help_text
     assert not (project / ".venv").exists()
 
     # Record the shell dispatch without needing a package index or a display.
@@ -56,8 +57,38 @@ def test_first_run_guide_and_preview_install_only_runtime_dependencies(tmp_path,
             env={"PATH": f"{fake}:/usr/bin:/bin"},
         ).splitlines()
         if first:
+            assert lines.pop(0) == "make -s check-local"
             assert lines.pop(0) == "uv sync --frozen --no-dev"
         assert lines == ["make -s game", f"-m serve {command} --port 7890"]
+
+
+def test_local_doctor_checks_graphics_without_installing_or_starting_a_studio(tmp_path):
+    project = tmp_path / "fresh copy"
+    project.mkdir()
+    script = shutil.copy(ROOT / "ptm", project)
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    for name in ("dirname", "realpath", "uname", "cat"):
+        (fake / name).symlink_to(shutil.which(name))
+
+    def run(*args):
+        return subprocess.run(
+            [script, *args], cwd=tmp_path, env={"PATH": str(fake)}, text=True, capture_output=True
+        )
+
+    missing = run("doctor", "--local")
+    assert missing.returncode == 2 and "Missing uv" in missing.stderr
+    (fake / "uv").symlink_to("/bin/false")
+    make = fake / "make"
+    make.write_text("#!/bin/sh\nexit 1\n")
+    make.chmod(0o700)
+    failed = run("play")
+    assert failed.returncode == 2 and "libegl-dev" in failed.stderr
+    make.write_text('#!/bin/sh\n[ "$*" = "-s check-local" ]\n')
+    passed = run("doctor", "--local")
+    assert passed.returncode == 0 and "./ptm play" in passed.stdout
+    assert run("doctor", "--local", "--seats", "1").returncode == 2
+    assert not (project / ".venv").exists()
 
 
 def test_installed_commands_follow_the_configured_port(tmp_path, monkeypatch):
@@ -82,7 +113,14 @@ def test_installed_commands_follow_the_configured_port(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "name", ["other/installer", "play-this-moment/../escaped", "/absolute", "play-this-moment/link"]
+    "name",
+    [
+        "other/installer",
+        "play-this-moment/../escaped",
+        "/absolute",
+        "play-this-moment/link",
+        "virtax-gaming/second",
+    ],
 )
 def test_upgrade_drill_verifies_archive_before_extracting(tmp_path, name):
     path = tmp_path / "old.tar.gz"
@@ -100,6 +138,18 @@ def test_upgrade_drill_verifies_archive_before_extracting(tmp_path, name):
     with pytest.raises(ValueError, match="Unexpected file"):
         unpack(path, hashlib.sha256(path.read_bytes()).hexdigest(), target)
     assert not target.exists()
+
+
+@pytest.mark.parametrize("prefix", ["play-this-moment", "virtax-gaming"])
+def test_upgrade_accepts_old_and_new_release_names(tmp_path, prefix):
+    path = tmp_path / "bundle.tar.gz"
+    manifest = b'{"wheel_python": "3.12"}'
+    with tarfile.open(path, "w:gz") as archive:
+        info = tarfile.TarInfo(f"{prefix}/release.json")
+        info.size = len(manifest)
+        archive.addfile(info, io.BytesIO(manifest))
+    target = tmp_path / "stage"
+    assert unpack(path, hashlib.sha256(path.read_bytes()).hexdigest(), target) == target / prefix
 
 
 NATIVE = "example-1.0-cp312-cp312-linux_aarch64.whl"

@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, build_opener
 
 from serve.game import ROOT, milliseconds
-from tools.package import pack
+from tools.package import ARCHIVE_ROOT, pack
 from tools.prove import ensure, save
 from tools.release_test import post, prepare_profile, return_and_restore, run, saved_check, wait_ready
 from tools.wheels import CACHE
@@ -31,14 +31,21 @@ def unpack(package, trusted_sha256, dest):
         or hashlib.sha256(raw).hexdigest() != trusted_sha256
     ):
         raise ValueError("Offline archive does not match the trusted checksum")
-    prefix = "play-this-moment"
+    # Releases through 0.6.1 use the original name. Never mix roots in one archive.
+    prefix = None
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
         seen = set()
         for entry in archive:
             name = Path(entry.name)
-            if not entry.isfile() or not name.is_relative_to(prefix) or ".." in name.parts or name in seen:
+            if len(name.parts) < 2 or name.parts[0] not in (ARCHIVE_ROOT, "play-this-moment"):
+                raise ValueError("Unexpected file in offline release")
+            if prefix is None:
+                prefix = name.parts[0]
+            if not entry.isfile() or name.parts[0] != prefix or ".." in name.parts or name in seen:
                 raise ValueError("Unexpected file in offline release")
             seen.add(name)
+        if prefix is None:
+            raise ValueError("Empty offline release")
         archive.extractall(dest, filter="data")
     source = dest / prefix
     if "wheel_python" not in json.loads((source / "release.json").read_bytes()):

@@ -1,7 +1,9 @@
 [project]
-name = "play-this-moment"
-version = "0.6.1"
-description = "Fork a running Virtax game, play it in a browser and return a test."
+name = "virtax-gaming"
+version = "0.7.0"
+description = "Share a playable game state in a browser and turn a returned run into a regression test."
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "aiohttp>=3.12,<4",
@@ -9,6 +11,10 @@ dependencies = [
     "prometheus-client>=0.22,<1",
     "segno>=1.6,<2",
 ]
+
+[project.urls]
+Repository = "https://github.com/wezn/virtax-gaming"
+Documentation = "https://github.com/wezn/virtax-gaming/blob/main/docs/setup.md"
 
 [dependency-groups]
 dev = [

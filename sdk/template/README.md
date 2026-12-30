@@ -1,6 +1,8 @@
 # Your playable build
 
-This directory contains the game, the OpenGL runtime and a replay test. Keep it as a standalone project. Building needs Linux, Make, a C compiler, OpenGL and zlib development headers, EGL and GBM. Software testing also needs Mesa and the Play This Moment CLI.
+This directory contains the game, the OpenGL runtime and a replay test. Keep it as a standalone project. Building needs Linux, Make, a C compiler, OpenGL and zlib development headers, EGL and GBM. Software testing also needs Mesa and the Virtax Gaming CLI.
+
+The supplied example and runtime are part of Virtax Gaming. See the included `LICENSE` and `NOTICE` files.
 
 ## Build and test
 

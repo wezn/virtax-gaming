@@ -1,4 +1,4 @@
-"""Command-line entry point. One studio per port. All listeners bind loopback."""
+"""Virtax Gaming. One studio per port. All listeners bind loopback."""
 
 import argparse
 import asyncio
@@ -993,6 +993,8 @@ def main():
         if name == "auto-results":
             sub.add_argument("setting", choices=("on", "off"))
         if name == "doctor":
+            if not installed:
+                sub.epilog = "For a local preview, run ./ptm doctor --local from the source checkout."
             sub.add_argument(
                 "--seats", type=int, default=3, help="Check resources for this many seats (1-8)"
             )
@@ -1112,7 +1114,7 @@ def main():
             sub.add_argument(
                 "file" if name == "check" else "directory",
                 type=user_path,
-                help="JSON fixture" if name == "check" else "Folder or Play This Moment ZIP",
+                help="JSON fixture" if name == "check" else "Folder or Virtax Gaming ZIP",
             )
             sub.add_argument(
                 "--rule",

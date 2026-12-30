@@ -408,7 +408,7 @@ function render(s) {
     before.game?.title !== s.game?.title ||
     before.archived !== s.archived
   ) {
-    document.title = (s.game?.title || 'Neon Quay') + ' · Play This Moment'
+    document.title = (s.game?.title || 'Neon Quay') + ' · Virtax Gaming'
     defaultPrompt = s.game?.challenge || 'I fixed the gate. Can you still dash through it?'
     promptKey = s.game ? 'ptm.prompt.' + (s.selected || s.game.title) : 'ptm.prompt'
     prompt = tab.getItem(promptKey) || defaultPrompt
@@ -1495,7 +1495,7 @@ async function act(op, button, tap) {
     )
       return
     try {
-      await navigator.share({ title: 'Play This Moment', url })
+      await navigator.share({ title: 'Virtax Gaming', url })
       if (input === $('#invite')) popup.close()
     } catch (err) {
       if (err.name !== 'AbortError' && input === $('#invite') && popup.open)
@@ -1844,7 +1844,7 @@ async function start() {
       return
     }
     main.innerHTML = blank(
-      'Play This Moment',
+      'Virtax Gaming',
       playing
         ? 'Open a complete play link from the creator.'
         : 'Open the creator link printed by ./ptm link or use a play link from a live room.',

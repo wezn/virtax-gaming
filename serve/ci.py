@@ -33,7 +33,7 @@ class PackedCase:
 def packed_files(path):
     """Only the data-only ZIP format we emit. Never extract archive members."""
     if path.is_symlink() or not path.is_file():
-        raise ValueError("Choose an ordinary Play This Moment ZIP file")
+        raise ValueError("Choose an ordinary Virtax Gaming ZIP file")
     with path.open("rb") as f:
         raw = f.read(MAX_ZIP + 1)
     if len(raw) > MAX_ZIP:
@@ -90,7 +90,7 @@ def xml_text(value):
 def junit_bytes(report):
     root = ET.Element(
         "testsuite",
-        name="Play This Moment",
+        name="Virtax Gaming",
         tests=str(len(report["cases"])),
         failures=str(report["failed"]),
         errors=str(report["errors"]),
