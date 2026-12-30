@@ -6,12 +6,13 @@ import contextlib
 import logging
 import os
 import signal
+import socket
 import struct
 import time
 
 from aiohttp import web
 
-from serve.game import PPM_HEADER, ROOT
+from serve.game import PPM_HEADER, PPM_SIZE, ROOT
 from serve.virtax import INSTALL_RUNTIME, Virtax
 
 GAME = ROOT / ".build/slipstream"
@@ -47,14 +48,13 @@ exit 1
 
 
 @contextlib.asynccontextmanager
-async def process(*args, env=None):
-    proc = await asyncio.create_subprocess_exec(
-        *args, env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE
-    )
+async def process(*args, env=None, stdin=asyncio.subprocess.PIPE):
+    proc = await asyncio.create_subprocess_exec(*args, env=env, stdin=stdin, stdout=asyncio.subprocess.PIPE)
     try:
         yield proc
     finally:
-        proc.stdin.close()
+        if proc.stdin:
+            proc.stdin.close()
         if proc.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 proc.kill()
@@ -101,7 +101,7 @@ async def probe(engine, vm):
         print(await engine.renderer(vm, b"I"))
 
 
-def encoder():
+def encoder(reader):
     return process(
         "ffmpeg",
         "-loglevel",
@@ -137,99 +137,131 @@ def encoder():
         "-g",
         "120",
         "-b:v",
-        "12M",
+        "7M",
         "-maxrate",
-        "15M",
+        "8M",
         "-bufsize",
-        "500k",
+        "250k",
         "-flush_packets",
         "1",
         "-f",
         "ivf",
         "pipe:1",
+        stdin=reader,
     )
 
 
+async def read_monitor(path, buffer):
+    # Keep a single raw frame between the display socket and the encoder.
+    loop = asyncio.get_running_loop()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.setblocking(False)
+        async with asyncio.timeout(5):
+            await loop.sock_connect(sock, str(path))
+            await loop.sock_sendall(sock, b"P")
+            offset = 0
+            while offset < len(buffer):
+                n = await loop.sock_recv_into(sock, buffer[offset:])
+                if not n:
+                    raise RuntimeError("Short Virtax monitor frame")
+                offset += n
+            if buffer[: len(PPM_HEADER)] != PPM_HEADER:
+                raise RuntimeError("Unexpected monitor format")
+
+
 async def relay(engine, vm, ws):
-    async with tunnel(engine, vm) as link, encoder() as video:
-        changed = asyncio.Event()
-        history = {}
-        in_flight = asyncio.Queue(4)
-        outstanding = set()
-        credit = asyncio.Event()
-        credit.set()
+    reader, writer = socket.socketpair()
+    with reader, writer:
+        writer.setblocking(False)
+        async with tunnel(engine, vm) as link, encoder(reader) as video:
+            reader.close()
+            await pump(engine, vm, ws, writer, link, video)
 
-        async def telemetry():
-            while row := await link.stdout.readline():
-                data = list(map(int, row.split()))
-                history[data[0]] = data
-                if len(history) > 64:
-                    del history[next(iter(history))]
-                changed.set()
-            raise ConnectionError("Guest disconnected")
 
-        async def capture():
-            last = None
-            while True:
-                await credit.wait()
-                await changed.wait()
-                changed.clear()
-                before = time.monotonic()
-                raw = await engine.screen(vm)
-                frame = serial(raw)
-                if frame == last:
-                    continue
-                if frame not in history:
-                    # The scanout may lead the tunnel notification by one frame.
-                    await asyncio.sleep(0.001)
-                if frame not in history:
-                    continue
-                last = frame
-                outstanding.add(frame)
-                if len(outstanding) >= 4:
-                    credit.clear()
-                await in_flight.put((history[frame], before, time.monotonic()))
-                pixels = memoryview(raw)[len(PPM_HEADER) :]
-                video.stdin.write(pixels[48:96])
-                video.stdin.write(pixels[48:])
-                await video.stdin.drain()
+async def pump(engine, vm, ws, writer, link, video):
+    if vm not in engine.machines:
+        raise ValueError("Unknown VM")
+    raw = memoryview(bytearray(PPM_SIZE))
+    path = engine.home / "machines" / vm / "virgl.ctrl"
+    loop = asyncio.get_running_loop()
+    limit = 8
+    changed = asyncio.Event()
+    history = {}
+    in_flight = asyncio.Queue(limit)
+    outstanding = set()
+    credit = asyncio.Event()
+    credit.set()
 
-        async def stream():
-            read = video.stdout.readexactly
-            if (await read(32))[:4] != b"DKIF":
-                raise RuntimeError("Expected AV1 IVF")
-            while True:
-                size, _pts = struct.unpack("<IQ", await read(12))
-                payload = await read(size)
-                data, before, captured = await in_flight.get()
-                now = time.monotonic()
-                packet = struct.pack("<8i2f", *data, (captured - before) * 1000, (now - captured) * 1000)
-                await ws.send_bytes(packet + payload)
+    async def telemetry():
+        while row := await link.stdout.readline():
+            data = list(map(int, row.split()))
+            history[data[0]] = data
+            if len(history) > 64:
+                del history[next(iter(history))]
+            changed.set()
+        raise ConnectionError("Guest disconnected")
 
-        async def controls():
-            async for msg in ws:
-                if msg.type != web.WSMsgType.BINARY or len(msg.data) != 8:
-                    break
-                number, mask = struct.unpack("<II", msg.data)
-                if mask == 64:
-                    outstanding.discard(number)
-                    if len(outstanding) < 4:
-                        credit.set()
-                elif mask < 64:
-                    link.stdin.write(msg.data)
-                    await link.stdin.drain()
-                else:
-                    break
+    async def capture():
+        last = None
+        while True:
+            await credit.wait()
+            await changed.wait()
+            changed.clear()
+            before = time.monotonic()
+            await read_monitor(path, raw)
+            frame = serial(raw)
+            if frame == last:
+                continue
+            if frame not in history:
+                # The scanout may lead the tunnel notification by one frame.
+                await asyncio.sleep(0.001)
+            if frame not in history:
+                continue
+            last = frame
+            outstanding.add(frame)
+            if len(outstanding) >= limit:
+                credit.clear()
+            await in_flight.put((history[frame], before, time.monotonic()))
+            pixels = memoryview(raw)[len(PPM_HEADER) :]
+            pixels[:48] = pixels[48:96]
+            await loop.sock_sendall(writer, pixels)
 
-        tasks = [asyncio.create_task(fn()) for fn in (telemetry, capture, stream, controls)]
-        try:
-            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for task in done:
-                task.result()
-        finally:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+    async def stream():
+        read = video.stdout.readexactly
+        if (await read(32))[:4] != b"DKIF":
+            raise RuntimeError("Expected AV1 IVF")
+        while True:
+            size, _pts = struct.unpack("<IQ", await read(12))
+            payload = await read(size)
+            data, before, captured = await in_flight.get()
+            now = time.monotonic()
+            packet = struct.pack("<8i2f", *data, (captured - before) * 1000, (now - captured) * 1000)
+            await ws.send_bytes(packet + payload)
+
+    async def controls():
+        async for msg in ws:
+            if msg.type != web.WSMsgType.BINARY or len(msg.data) != 8:
+                break
+            number, mask = struct.unpack("<II", msg.data)
+            if mask == 64:
+                outstanding.discard(number)
+                if len(outstanding) < limit:
+                    credit.set()
+            elif mask < 64:
+                link.stdin.write(msg.data)
+                await link.stdin.drain()
+            else:
+                break
+
+    tasks = [asyncio.create_task(fn()) for fn in (telemetry, capture, stream, controls)]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def serve(engine, vm, port):
