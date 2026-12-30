@@ -31,6 +31,24 @@ def test_sparse_puck_motion_preserves_the_texture_between_sprites(monkeypatch, w
             assert decoded.tobytes() == page.tobytes()
 
 
+@pytest.mark.skipif(not game.WEBP, reason="Optional WebP encoder unavailable")
+def test_rotating_sprite_preserves_subtle_colour_with_a_partial_mask():
+    base = Image.new("RGB", (1280, 720), (33, 31, 37))
+    page = base.copy()
+    # A single-channel change over three quarters of a 160x160 sprite.
+    page.paste((33, 31, 38), (200, 50, 360, 210))
+    page.paste((33, 31, 37), (240, 90, 320, 170))
+    page.putpixel((245, 92), (33, 32, 37))
+    frame, _ = game.encode(game.PPM_HEADER + page.tobytes(), "pose", ("start", base))
+    assert frame.lossless[8:16] == b"WEBPVP8L"
+    for payload in (frame.lossless, frame.png_patch):
+        with Image.open(io.BytesIO(payload)) as crop:
+            assert crop.getpixel((80, 80))[3] == 0
+            restored = base.copy()
+            restored.paste(crop, (200, 50), crop)
+            assert restored.tobytes() == page.tobytes()
+
+
 @pytest.mark.parametrize("webp", [False, True])
 def test_motion_encoders_keep_every_colour_and_defer_legacy_work(monkeypatch, webp):
     if webp and not game.WEBP:
@@ -87,6 +105,31 @@ def test_native_patch_preserves_single_pixels_even_inside_a_large_region(detail)
     assert frame.complete.region is None
     with Image.open(io.BytesIO(frame.complete.lossless)) as restored:
         assert restored.tobytes() == page.tobytes()
+
+
+async def test_repeated_sample_can_be_promoted_without_hashing_twice(kit, monkeypatch):
+    board = kit.source
+    raw = await kit.engine.screen(board.name)
+    page = raw[:-1] + bytes([raw[-1] ^ 1])
+
+    async def read(_):
+        return page
+
+    monkeypatch.setattr(kit.engine, "screen", read)
+    sample = await board.refresh()
+    changed = board.frame
+    count = board.frames
+    assert board._still[0] != changed.sha
+    with monkeypatch.context() as local:
+        local.setattr(game.hashlib, "sha256", lambda _: pytest.fail("Duplicate hash"))
+        assert await board.refresh(sampled=sample) == page
+        await board.refresh(
+            final={"display_crc32": zlib.crc32(page[len(game.PPM_HEADER) :])}, sampled=sample
+        )
+    assert board._still[0] == changed.sha and board.frames == count
+    page = raw
+    await board.refresh(sampled=sample)
+    assert board.frames == count + 1 and board.frame.region.base == changed.sha
 
 
 async def test_neon_waits_for_the_last_dash_frame(studio, monkeypatch):

@@ -25,6 +25,7 @@ PPM_SIZE = len(PPM_HEADER) + 1280 * 720 * 3
 DISPLAY_WAIT = 2.0
 SAMPLE_INTERVAL = 1 / 60
 WEBP = features.check("webp")
+SPRITE_PIXELS = 32 * 1024
 POWERS = tuple(range(10, 101, 5))
 COMMANDS = ("status", "pulse", "dash", "jump", "patch", "reset-field")
 # No implementation-specific process IDs in a portable test. Hardware restore also checks those below.
@@ -59,11 +60,13 @@ def png(image: Image.Image) -> bytes:
 
 
 def crop_bytes(image: Image.Image) -> bytes:
-    # This preset also preserves the binary alpha mask for sparse motion.
-    # Large effects use the faster PNG path.
-    if WEBP and 512 <= image.width * image.height <= 96 * 1024:
+    # In lossless mode WebP quality controls compression effort. Spend more
+    # time on small sprites only. Big updates would miss a refresh this way.
+    area = image.width * image.height
+    if WEBP and 512 <= area <= 96 * 1024:
+        method, effort = (1, 30) if area <= SPRITE_PIXELS else (0, 80)
         with io.BytesIO() as buf:
-            image.save(buf, format="WEBP", lossless=True, method=0)
+            image.save(buf, format="WEBP", lossless=True, method=method, quality=effort)
             return buf.getvalue()
     return png(image)
 
@@ -117,13 +120,16 @@ class Frame:
 def patch(image: Image.Image, difference: Image.Image) -> tuple[bytes, int]:
     """Omit unchanged scenery and repeated texels only when reconstruction is exact."""
     w, h = image.size
-    # Even a single puck can cross a detailed background. Leave unchanged
-    # pixels transparent when most of a crop would repeat the reference.
+    # Even a single puck can cross a detailed background. The small WebP
+    # preset can also exploit the gaps between moving parts of a sprite.
     area = w * h
     if area >= 16 * 1024:
         r, g, b = difference.split()
         mask = ImageChops.lighter(r, ImageChops.lighter(g, b)).point([0] + [255] * 255)
-        if mask.histogram()[0] > area // (4 if area > 1280 * 720 // 8 else 2):
+        threshold = area // 4 if area > 1280 * 720 // 8 else area // 2
+        if WEBP and area <= SPRITE_PIXELS:
+            threshold = area // 8
+        if mask.histogram()[0] > threshold:
             layer = Image.new("RGBA", image.size)
             layer.paste(image, mask=mask)
             image = layer
@@ -236,6 +242,8 @@ class Game:
         def sample(previous, still):
             # One monitor read is 2.6 MiB. Keep both hashing and compression
             # off the event loop when several players move at once.
+            if sampled is not None and raw == sampled:
+                return None
             sha = hashlib.sha256(raw).hexdigest()
             if previous is None or sha != previous.sha:
                 return encode(raw, sha, still)
@@ -307,7 +315,7 @@ class Game:
                     if stream and op in ("dash", "jump", "pulse", "move"):
                         due = start
                         while not job.done():
-                            sampled = await self.refresh()
+                            sampled = await self.refresh(sampled=sampled)
                             if not first and self.frames > old_frames:
                                 first = milliseconds(start)
                             # A read can narrowly miss the first flip. Check
