@@ -75,6 +75,8 @@ For **Phaser 3**, bundle the library locally and choose `type: Phaser.CANVAS` or
 
 After the window appears, the game runs for `--startup-ms` (550 by default). Increase this for a splash screen. Each input holds a key or mouse button for `--press-ms` (45 by default) and runs the game for `--step-ms` (260 including the press). WebGL defaults to 2100 ms at startup and 360 ms per move. The adapter samples frames while the game runs and stops the process group between inputs. Choose a step long enough to finish a move and accept the next input. The game can still see elapsed wall time on resume.
 
+For a turn-based game that rests between moves, try `--step-ms 950 --settle-ms 84`. This gives a busy machine up to 950 ms to finish. Once the input is released and the game has visibly responded, the adapter can stop early after 84 ms of unchanged samples. A delayed first paint cannot end a turn early. No visible change, a blinking cursor or constant motion can use the full interval. Use fixed steps for games that depend on the clock or pause in the middle of a move. The optional quiet interval must be at least 50 ms and fit between release and the end of the step.
+
 The default window uses software rendering inside the guest. With `--webgl`, WebKit can choose its own graphics driver inside Virtax. This does not guarantee hardware acceleration for a particular game. The adapter presents the captured pixels through the Virtax VirGL monitor in both cases. Use the [native OpenGL kit](../sdk/README.md) for direct GPU rendering, explicit scores, wins, reproducible starting variants or portable input replays.
 
 `certify` tries each button on a separate fork, captures a return, destroys the player, continues the return, checks replay from the shared snapshot and verifies the untouched original. Check that the intended buttons changed the picture. Window verification compares visible pixels. Matching pictures cannot guarantee that every hidden variable matches. Games with random timers, loading screens or continuous animation may fail exact replay even when a fork restores correctly.
@@ -91,7 +93,7 @@ To run the same files inside a Virtax box, use these commands from a prepared ch
 ./ptm setup --web
 ./ptm wrap-game examples/beacon-bay .build/beacon-bay --title "Beacon Bay" \
   --challenge "Turn the dials to light all three lighthouses. Tap a dial to rotate it clockwise." \
-  --tap --press-ms 12 --step-ms 340 --startup-ms 950
+  --tap --press-ms 12 --step-ms 950 --settle-ms 84 --startup-ms 950
 ./ptm certify .build/beacon-bay --moves 335x220,535x400,735x580
 ./ptm run --game .build/beacon-bay
 ```

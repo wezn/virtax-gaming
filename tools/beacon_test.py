@@ -36,7 +36,9 @@ def build(path):
                 "--press-ms",
                 "12",
                 "--step-ms",
-                "340",
+                "950",
+                "--settle-ms",
+                "84",
                 "--startup-ms",
                 "950",
             ]

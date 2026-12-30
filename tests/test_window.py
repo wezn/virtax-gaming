@@ -39,7 +39,7 @@ def test_tap_only_or_mixed_control_wrappers(tmp_path, monkeypatch):
     game = window.build(options(tmp_path, "--tap"))
     assert game.tap and not game.controls and not game.keys
     assert game.public()["tap"] is True and not game.accepts(1)
-    assert (game.root / "window.cfg").read_text().startswith("0 45 260 550\npython3\n")
+    assert (game.root / "window.cfg").read_text().startswith("0 45 260 550 0\npython3\n")
     assert Archive(tmp_path, {"game": game.public()}).bundle().tap
     args = options(tmp_path, "--tap", "--control", "Move=a")
     args.output = tmp_path / "mixed"
@@ -148,13 +148,23 @@ def test_webgl_is_opt_in_and_preserves_explicit_timing(tmp_path, monkeypatch, fl
     game = window.build(args)
     assert game.window == "web" and game.tap
     assert (game.root / "window.cfg").read_text() == (
-        f"0 45 {timing}\n/usr/bin/python3\n-I\n../web.py\n--webgl\n"
+        f"0 45 {timing} 0\n/usr/bin/python3\n-I\n../web.py\n--webgl\n"
     )
 
 
 def test_wrap_keeps_relative_assets_and_builds_a_fixed_argv(tmp_path, monkeypatch):
     monkeypatch.setattr(window, "compile_adapter", stub_adapter)
-    args = options(tmp_path, "--control", "Move=a", "--control", "Hop=space", "--entry", "art/a b.py")
+    args = options(
+        tmp_path,
+        "--control",
+        "Move=a",
+        "--control",
+        "Hop=space",
+        "--entry",
+        "art/a b.py",
+        "--settle-ms",
+        "85",
+    )
     for folder in ["art", ".git", "__pycache__"]:
         (args.directory / folder).mkdir()
         (args.directory / folder / "a b.py").write_bytes(b"data")
@@ -167,7 +177,9 @@ def test_wrap_keeps_relative_assets_and_builds_a_fixed_argv(tmp_path, monkeypatc
     with tarfile.open(bundle.root / "app.tar") as tar:
         assert tar.getnames() == ["art", "main.py", "art/a b.py"]
         assert tar.extractfile("art/a b.py").read() == b"data"
-    assert (bundle.root / "window.cfg").read_text() == "2 45 260 550\na\nspace\npython3\n-s\n./art/a b.py\n"
+    assert (
+        bundle.root / "window.cfg"
+    ).read_text() == "2 45 260 550 85\na\nspace\npython3\n-s\n./art/a b.py\n"
     with pytest.raises(ValueError, match="new output"):
         window.build(args)
 
@@ -211,6 +223,9 @@ def test_infer_launch_and_avoid_command_interpretation(tmp_path):
         ["--runtime", "native"],
         ["--webgl"],
         ["--step-ms", "0"],
+        ["--settle-ms", "-1"],
+        ["--settle-ms", "49"],
+        ["--settle-ms", "216"],
         ["--press-ms", "0"],
         ["--press-ms", "260"],
         ["--step-ms", "2001"],

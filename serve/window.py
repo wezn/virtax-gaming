@@ -45,6 +45,12 @@ def arguments(parser, user_path):
     )
     parser.add_argument("--press-ms", type=int, default=45, help="Time to hold a key or mouse button")
     parser.add_argument("--step-ms", type=int, help="Time per move (260 ms, 360 for WebGL)")
+    parser.add_argument(
+        "--settle-ms",
+        type=int,
+        default=0,
+        help="End a move early after a visible response stays still this long (off by default)",
+    )
     parser.add_argument("--startup-ms", type=int, help="Time after opening (550 ms, 2100 for WebGL)")
 
 
@@ -178,6 +184,8 @@ def build(args):
     startup = args.startup_ms if args.startup_ms is not None else (2100 if args.webgl else 550)
     if not 1 <= args.press_ms < step <= 2000 or not 0 <= startup <= 5000:
         raise ValueError("Use 1 ≤ press < step ≤ 2000 and 0 ≤ startup ≤ 5000 milliseconds")
+    if args.settle_ms and not 50 <= args.settle_ms <= step - args.press_ms:
+        raise ValueError("Use at least 50 ms of stillness within the time left after release")
     runtime, command = launch(root, args.runtime, args.entry)
     if args.webgl:
         if runtime != "web":
@@ -205,7 +213,9 @@ def build(args):
             shutil.copyfile(ROOT / "sdk/web.py", build / "web.py")
         (build / "moment.json").write_text(json.dumps(manifest, indent=2) + "\n")
         (build / "window.cfg").write_text(
-            f"{len(keys)} {args.press_ms} {step} {startup}\n" + "\n".join([*keys, *command]) + "\n"
+            f"{len(keys)} {args.press_ms} {step} {startup} {args.settle_ms}\n"
+            + "\n".join([*keys, *command])
+            + "\n"
         )
         compile_adapter(build / "game", tap=args.tap)
         Bundle.read(build)

@@ -28,7 +28,7 @@ extern int XTestFakeButtonEvent(Display *, unsigned int, Bool, unsigned long);
 static Display *display;
 static Window client;
 static pid_t server, game;
-static unsigned count, press_ms, step_ms, startup_ms;
+static unsigned count, press_ms, step_ms, startup_ms, settle_ms;
 static KeyCode controls[6];
 static int width, height;
 static GLuint target, source, texture;
@@ -345,8 +345,10 @@ void moment_start(uint32_t variant) {
         fatal("cannot register cleanup");
     start_display();
     FILE *cfg = fopen("window.cfg", "r");
-    if (!cfg || fscanf(cfg, "%u %u %u %u", &count, &press_ms, &step_ms, &startup_ms) != 4 ||
-        count > 6 || !press_ms || press_ms >= step_ms || step_ms > 2000 || startup_ms > 5000)
+    if (!cfg ||
+        fscanf(cfg, "%u %u %u %u %u", &count, &press_ms, &step_ms, &startup_ms, &settle_ms) != 5 ||
+        count > 6 || !press_ms || press_ms >= step_ms || step_ms > 2000 || startup_ms > 5000 ||
+        (settle_ms && (settle_ms < 50 || settle_ms > step_ms - press_ms)))
         fatal("invalid game window timing");
 #ifndef MOMENT_TAPS
     if (!count)
@@ -410,7 +412,8 @@ static void play_turn(KeyCode code) {
     if (kill(-game, SIGCONT))
         fatal("game unavailable");
     int64_t start = clock_us(), release = start + press_ms * 1000, end = start + step_ms * 1000;
-    bool held = true;
+    int64_t quiet_since = 0, previous_sample = start;
+    bool held = true, responded = false;
     for (int64_t next = start + 8000;;) {
         int64_t due = held && release < next ? release : next;
         wait_until(due < end ? due : end);
@@ -422,9 +425,21 @@ static void play_turn(KeyCode code) {
         if (now >= end)
             break;
         if (now >= next) {
-            if (update_texture()) {
+            bool changed = update_texture();
+            if (changed) {
+                responded = true;
                 moment_draw(1);
                 present(target);
+            }
+            if (settle_ms && responded && !held) {
+                // A slow first paint or a scheduling gap is not evidence of
+                // stillness. Count only consecutive samples after a response.
+                int64_t sampled = clock_us();
+                if (changed || !quiet_since || sampled - previous_sample > 50000)
+                    quiet_since = sampled;
+                if (sampled - quiet_since >= settle_ms * 1000)
+                    break;
+                previous_sample = sampled;
             }
             do {
                 next += 16667;
