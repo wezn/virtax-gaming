@@ -16,6 +16,12 @@ Three further Godot Web preview runs with software rendering and the WebKit DMA-
 
 A separate [packaged LÖVE test](windows/love-archive.json) used a single `Board Game.love` ZIP containing the probe’s two Lua files. The same build matched all seven reference images in preview and on worker `2bc04c114`, continued after handback and left the source unchanged. Run the framework test with `--frameworks love-archive` to repeat it.
 
+## Prepared game runtimes
+
+The [prepared runtime run](windows/prepared.json) repeated all 13 configurations on worker `2bc04c114` with six empty guest archives. Every launch logged a prepared restore. All 91 reference frames on each backend matched, with identical game builds across the two backends. The six general web samples shared one WebKit archive. Godot 4 Linux, GLFW and SDL2 shared the native archive. Godot 4 Web used a separate 1 GiB guest.
+
+Launches took 7.1 to 19.0 seconds from the start of guest setup through the first monitor read, including archive verification, import and game upload. These are individual timings on a shared test host. They exclude the initial [runtime preparation](../windows.md#prepare-a-runtime-for-repeated-launches), building the game and opening a browser. The report includes disk sizes and the resolved guest image for each profile.
+
 ## Dragging and aiming
 
 The [drag checks](windows/drag.json) paired the same two builds in local preview and on the Virtax monitor. We decoded 44 full 1280 × 720 PNGs and checked their RGB pixels. Each saved hash covers the PPM header and uncompressed pixels. All 22 pairs matched, including the image after resuming a returned game and taking another move.

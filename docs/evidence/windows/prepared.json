@@ -1,0 +1,193 @@
+{
+  "worker": "2bc04c114",
+  "width": 1280,
+  "height": 720,
+  "preview_renderer": "llvmpipe (LLVM 20.1.2, 128 bits)",
+  "virtax_renderer": "virgl (NVIDIA GB10/PCIe)",
+  "frames": {
+    "start": "d5707e7eacec844c80d64a00e2d24509a099fa2b469ca849c654750b12603743",
+    "left": "ed8506d864e812c4b5abce537eaa9cab29e236c0be16555d502be5a51a7b4ddb",
+    "up": "53e25bdec264296a93df8ca0efbeeecd8acffb03ebab3b97ba8a89cc80d06298",
+    "right": "0ea2f42ab183ef7ac5d586b03d53a57d809f2d68e88dd983fec47c886eb26ad7",
+    "down": "a1440457902d17a1a76c4c0be035ba2e5a1e025c54a7750045adcce9e3bd80cf",
+    "returned": "23d19eeab19665dd217b9a391f8731dd30e5e981ac3b1b9deb36042430065ecd",
+    "continued": "a1440457902d17a1a76c4c0be035ba2e5a1e025c54a7750045adcce9e3bd80cf"
+  },
+  "checks": {
+    "glfw": {
+      "window": "native",
+      "game_sha256": "12a2db46d6598df2657549b9d09673880944d1c16ca85953916f2abbf31d8674",
+      "preview_exact_frames": 7,
+      "virtax_exact_frames": 7,
+      "snapshot_replay": true,
+      "continued": true,
+      "source_unchanged": true,
+      "virtax_boot_ms": 7145,
+      "virtax_takeover_ms": 1705
+    },
+    "godot3": {
+      "window": "godot3",
+      "game_sha256": "0a65d3088524325c30fb3bec1babb463ed889b09faa1376a3f4725a29bb9dc96",
+      "preview_exact_frames": 7,
+      "virtax_exact_frames": 7,
+      "snapshot_replay": true,
+      "continued": true,
+      "source_unchanged": true,
+      "virtax_boot_ms": 9966,
+      "virtax_takeover_ms": 1845
+    },
+    "godot4": {
+      "window": "godot4",
+      "game_sha256": "2ed4f91394bec4ea90335c724f1fcf06c1c3da1ba42cd4b0afa3339c18fafc98",
+      "preview_exact_frames": 7,
+      "virtax_exact_frames": 7,
+      "snapshot_replay": true,
+      "continued": true,
+      "source_unchanged": true,
+      "virtax_boot_ms": 9555,
+      "virtax_takeover_ms": 2079
+    },
+    "godot4-web": {
+      "window": "godot4-web",
+      "game_sha256": "5d2f310c865bc4d8fc7ba1d2ca58399cec7c8cfdd42e3ca01ea22c28e197dc33",
+      "preview_exact_frames": 7,
+      "virtax_exact_frames": 7,
+      "snapshot_replay": true,
+      "continued": true,
+      "source_unchanged": true,
+      "virtax_boot_ms": 19002,
+      "virtax_takeover_ms": 2887
+    },
+    "love": {
+      "window": "love",
+      "game_sha256": "4efb25fb0b1da59f7d989f0b4b000a4e547e6d3ee274d99e0d373ffb938901fe",
+      "preview_exact_frames": 7,
+      "virtax_exact_frames": 7,
+      "snapshot_replay": true,
+      "continued": true,
+      "source_unchanged": true,
+      "virtax_boot_ms": 7331,
+      "virtax_takeover_ms": 1594
+    },
+    "phaser": {
+      "window": "web",
+      "game_sha256": "b3de0b50e26e864674a451c1c1a08c2282bcd284ca504d30143238cac04921e5",
+      "preview_exact_frames": 7,
+      "virtax_exact_frames": 7,
+      "snapshot_replay": true,
+      "continued": true,
+      "source_unchanged": true,
+      "virtax_boot_ms": 10814,
+      "virtax_takeover_ms": 2198
+    },
+    "phaser-webgl": {
+      "window": "web",
+      "game_sha256": "c3f555ed7d9ddc8dfe3de4148b30193ad5ba1cbcbc712ca8c0b2664bc751b62e",
+      "preview_exact_frames": 7,
+      "virtax_exact_frames": 7,
+      "snapshot_replay": true,
+      "continued": true,
+      "source_unchanged": true,
+      "virtax_boot_ms": 15583,
+      "virtax_takeover_ms": 2572
+    },
+    "pygame": {
+      "window": "pygame",
+      "game_sha256": "2cdda938a6fdf91e49e381e11473dfb5882cf9b9bb4aed38fbc8ea379350d16c",
+      "preview_exact_frames": 7,
+      "virtax_exact_frames": 7,
+      "snapshot_replay": true,
+      "continued": true,
+      "source_unchanged": true,
+      "virtax_boot_ms": 7527,
+      "virtax_takeover_ms": 2036
+    },
+    "sdl2": {
+      "window": "native",
+      "game_sha256": "332d9f25dfc72d9d589eb17f1f3397ee76b53f7c5f52009986a3bbe234028dbb",
+      "preview_exact_frames": 7,
+      "virtax_exact_frames": 7,
+      "snapshot_replay": true,
+      "continued": true,
+      "source_unchanged": true,
+      "virtax_boot_ms": 9151,
+      "virtax_takeover_ms": 1544
+    },
+    "three": {
+      "window": "web",
+      "game_sha256": "487721a360b91dff7876a34250987002b2df4c8475b7179bd82ac01991236d70",
+      "preview_exact_frames": 7,
+      "virtax_exact_frames": 7,
+      "snapshot_replay": true,
+      "continued": true,
+      "source_unchanged": true,
+      "virtax_boot_ms": 11626,
+      "virtax_takeover_ms": 2297
+    },
+    "wasm": {
+      "window": "web",
+      "game_sha256": "9361fd37434c28eb10b82ad73ac8aab40fc2e42f0f7827825748b521d45fdb26",
+      "preview_exact_frames": 7,
+      "virtax_exact_frames": 7,
+      "snapshot_replay": true,
+      "continued": true,
+      "source_unchanged": true,
+      "virtax_boot_ms": 9765,
+      "virtax_takeover_ms": 2217
+    },
+    "web": {
+      "window": "web",
+      "game_sha256": "0b09d23dfd2932d3a5aaeddc56d6c4eed0ee4ae87af2092cc73ed9ca088c831a",
+      "preview_exact_frames": 7,
+      "virtax_exact_frames": 7,
+      "snapshot_replay": true,
+      "continued": true,
+      "source_unchanged": true,
+      "virtax_boot_ms": 9906,
+      "virtax_takeover_ms": 2102
+    },
+    "webgl": {
+      "window": "web",
+      "game_sha256": "fc6bf9f10a6d135a4566029e8fc3019a6df82b2b25f8f2a004c335ed42469107",
+      "preview_exact_frames": 7,
+      "virtax_exact_frames": 7,
+      "snapshot_replay": true,
+      "continued": true,
+      "source_unchanged": true,
+      "virtax_boot_ms": 12232,
+      "virtax_takeover_ms": 2285
+    }
+  },
+  "prepared_runtimes": [
+    {
+      "runtime": "godot3",
+      "bytes": 1677304855,
+      "image": "sha256:90aa95dc2dc1c90f4757324b71c82f19bcafc69e46b22ac44fa3aeef7541a563"
+    },
+    {
+      "runtime": "godot4-web",
+      "bytes": 2286135180,
+      "image": "sha256:90aa95dc2dc1c90f4757324b71c82f19bcafc69e46b22ac44fa3aeef7541a563"
+    },
+    {
+      "runtime": "love",
+      "bytes": 1657082424,
+      "image": "sha256:90aa95dc2dc1c90f4757324b71c82f19bcafc69e46b22ac44fa3aeef7541a563"
+    },
+    {
+      "runtime": "native",
+      "bytes": 1665708183,
+      "image": "sha256:90aa95dc2dc1c90f4757324b71c82f19bcafc69e46b22ac44fa3aeef7541a563"
+    },
+    {
+      "runtime": "pygame",
+      "bytes": 1757815384,
+      "image": "sha256:90aa95dc2dc1c90f4757324b71c82f19bcafc69e46b22ac44fa3aeef7541a563"
+    },
+    {
+      "runtime": "web",
+      "bytes": 2025034443,
+      "image": "sha256:90aa95dc2dc1c90f4757324b71c82f19bcafc69e46b22ac44fa3aeef7541a563"
+    }
+  ]
+}
