@@ -5,6 +5,7 @@ import asyncio
 import ctypes as ct
 import fcntl
 import os
+import re
 import secrets
 import signal
 import socket
@@ -68,19 +69,47 @@ def install_roots(worker, vm):
         worker.write(vm, bundle, "/etc/ssl/certs/ca-certificates.crt")
 
 
+def check_probe(result, args):
+    """Do not accept a cached runtime which skipped a requested check."""
+    if args.dxvk and "32-bit launcher started the x64 DXVK probe" not in result:
+        raise RuntimeError("DXVK launcher check missing, rebuild with tools/windows/venus-build.sh")
+    if (
+        args.check_textures
+        and "D3D11 textures verified: 18 x 4096x4096, 1152 MiB, 301989888 pixels" not in result
+    ):
+        raise RuntimeError("texture check missing, rebuild with tools/windows/venus-build.sh")
+    if args.dxgi_memory_mib is not None:
+        report = re.search(r"^DXGI adapter MiB: dedicated (\d+) shared (\d+)\r?$", result, re.MULTILINE)
+        if not report:
+            raise RuntimeError("DXGI report missing, rebuild with tools/windows/venus-build.sh")
+        if max(map(int, report.groups())) > args.dxgi_memory_mib:
+            raise RuntimeError("DXGI adapter reports more memory than requested")
+
+
 def boot(worker, vm, args):
     print("Staging clean Box64, Wine Staging and DXVK binaries", flush=True)
     worker.write(vm, LAB / "runtime.tar.zst", "/opt/venus/runtime.tar.zst")
     if args.internet_via:
         install_roots(worker, vm)
     print(worker.script(vm, START, "Wine initialization", timeout=120), flush=True)
+    if args.dxgi_memory_mib is not None:
+        worker.script(
+            vm,
+            """printf '%s\\n' "$1" > /opt/venus/dxgi-memory-mib""",
+            "DXGI adapter size",
+            args.dxgi_memory_mib,
+        )
+    if args.check_textures:
+        worker.script(vm, "touch /opt/venus/check-textures", "texture check")
     if args.app:
         worker.write(vm, args.app, f"/opt/venus/launch/{args.app.name}")
         flags = "touch /opt/venus/standalone"
         if args.dxvk:
             flags += " /opt/venus/native"
         worker.script(vm, flags, "standalone mode")
-    print(worker.script(vm, PLAY, "Windows startup", timeout=80), flush=True)
+    result = worker.script(vm, PLAY, "Windows startup", timeout=80)
+    print(result, flush=True)
+    check_probe(result, args)
 
 
 class GuestControls(gamecast.Input):
@@ -220,6 +249,16 @@ def arguments(argv=None):
     parser.add_argument("--app", type=Path, help="copy one trusted Windows executable into the guest")
     parser.add_argument("--dxvk", action="store_true", help="enable x64 DXVK for the app and its children")
     parser.add_argument(
+        "--dxgi-memory-mib",
+        type=int,
+        help="set an upper bound on the DXGI adapter description only, in MiB",
+    )
+    parser.add_argument(
+        "--check-textures",
+        action="store_true",
+        help="verify 1152 MiB of textures before starting the range or app",
+    )
+    parser.add_argument(
         "--internet-via",
         type=Path,
         metavar="SLIRP_DIR",
@@ -236,6 +275,11 @@ def arguments(argv=None):
             parser.error("choose a trusted .exe file")
     elif args.internet_via or args.dxvk:
         parser.error("--internet-via and --dxvk require --app")
+    if args.dxgi_memory_mib is not None:
+        if args.app and not args.dxvk:
+            parser.error("--dxgi-memory-mib requires --dxvk for a standalone app")
+        if not 1 <= args.dxgi_memory_mib <= 2**31 - 1:
+            parser.error("choose a positive 32-bit DXGI adapter size in MiB")
     if args.memory_mib is None:
         args.memory_mib = 4096 if args.app else 2048
     if not 2048 <= args.memory_mib <= 16384:

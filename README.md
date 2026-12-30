@@ -6,6 +6,8 @@ Give everyone in chat a playable copy of the moment on your stream. When someone
 
 **Continuous play experiment** · [Fly Slipstream](examples/slipstream/README.md) through 24 canyon gates on a Virtax GPU guest with held keyboard controls and a live 720p AV1 stream. [Watch the flight](docs/evidence/slipstream/flight.mp4).
 
+**Windows on Virtax** · [Run Vector Range in a Vulkan VM](tools/windows/README.md#vector-range-inside-a-virtax-vulkan-vm) on the ARM64 GB10 and test 1080p AV1, mouse aiming and stereo audio in Chromium. This experimental path uses a disposable VM. Vulkan snapshots and forks are unavailable.
+
 ## Which way would you go?
 
 In **Startrail**, collect three stars and reach the portal. Every tile disappears when you leave it.

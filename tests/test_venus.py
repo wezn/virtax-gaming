@@ -89,6 +89,7 @@ def test_color_patches_detect_a_channel_error():
 def test_default_guest_is_an_offline_range():
     args = venus.arguments([])
     assert not args.app and not args.serve and not args.internet_via and not args.dxvk
+    assert not args.check_textures and args.dxgi_memory_mib is None
     assert args.fps == 60 and args.rounds == 12
     assert (args.cpus, args.memory_mib, args.disk_mib) == (2, 2048, 4096)
     for invalid in [
@@ -104,6 +105,8 @@ def test_default_guest_is_an_offline_range():
         ["--memory-mib", "16385"],
         ["--disk-mib", "4095"],
         ["--disk-mib", "65537"],
+        ["--dxgi-memory-mib", "0"],
+        ["--dxgi-memory-mib", "2147483648"],
         ["--app", "missing.exe", "--serve"],
     ]:
         with pytest.raises(SystemExit):
@@ -118,16 +121,42 @@ def test_standalone_app_only_uploads_the_selected_file(tmp_path):
         venus.arguments(["--app", str(app)])
     with pytest.raises(SystemExit):
         venus.arguments(["--serve", "--app", str(tmp_path / "private.dat")])
+    with pytest.raises(SystemExit):
+        venus.arguments(["--serve", "--app", str(app), "--dxgi-memory-mib", "4096"])
     args = venus.arguments(["--app", str(app), "--serve", "--dxvk", "--fps", "120"])
     assert args.fps == 120 and not args.internet_via
     assert (args.cpus, args.memory_mib, args.disk_mib) == (2, 4096, 8192)
     worker = Mock()
+    worker.script.return_value = "32-bit launcher started the x64 DXVK probe\nGuest relay ready\n"
     venus.boot(worker, "test", args)
     assert [call.args for call in worker.write.call_args_list] == [
         ("test", venus.LAB / "runtime.tar.zst", "/opt/venus/runtime.tar.zst"),
         ("test", app, "/opt/venus/launch/Test Program.EXE"),
     ]
     assert worker.script.call_args_list[1].args[1] == "touch /opt/venus/standalone /opt/venus/native"
+    with pytest.raises(RuntimeError, match="launcher check missing"):
+        venus.check_probe("Guest relay ready", args)
+
+
+def test_texture_check_and_adapter_description_are_verified_before_serving():
+    args = venus.arguments(["--check-textures", "--dxgi-memory-mib", "4096"])
+    assert not args.internet_via and not args.app
+    size = "DXGI adapter MiB: dedicated 4096 shared 2048\r\nDXGI local budget MiB: 93409\r\n"
+    check = "D3D11 textures verified: 18 x 4096x4096, 1152 MiB, 301989888 pixels\r\n"
+    worker = Mock()
+    worker.script.return_value = size + check
+    venus.boot(worker, "test", args)
+    calls = worker.script.call_args_list
+    assert calls[1].args[-1] == 4096 and "$1" in calls[1].args[1]
+    assert calls[2].args[1] == "touch /opt/venus/check-textures"
+    assert calls[3].args[1] == venus.PLAY
+    with pytest.raises(RuntimeError, match="texture check missing"):
+        venus.check_probe(size + check.replace("301989888", "301989887"), args)
+    with pytest.raises(RuntimeError, match="DXGI report missing"):
+        venus.check_probe(check, args)
+    for invalid in (size.replace("4096", "93409"), size.replace("2048", "8192")):
+        with pytest.raises(RuntimeError, match="more memory"):
+            venus.check_probe(invalid + check, args)
 
 
 def test_online_installer_gets_only_enabled_public_roots(tmp_path, monkeypatch):

@@ -119,6 +119,25 @@ launcher waits for the server and requires a successful second Windows
 client in that case. DXVK must select NVIDIA-backed Venus, and all 691,200
 pixels in the three staging reads must match before the range starts.
 
+For a larger check, run the following command. It uploads 18 different
+4096 × 4096 RGBA8 images and keeps all 1152 MiB of textures live. It uses
+one 64 MiB staging image, reads back in reverse order and compares all
+301,989,888 pixels before starting the usual browser test. Allow additional
+host GPU memory for this option.
+
+```bash
+.venv/bin/python -m tools.venus --check-textures --memory-mib 4096 --dxgi-memory-mib 4096
+```
+
+On the GB10, the guest's DXGI adapter description reported 93409 MiB each
+for dedicated and shared memory. These refer to shared hardware and cannot
+be added together. `--dxgi-memory-mib 4096` sets both DXVK adapter size
+options and checks that the probe reports at most 4096 MiB for each. This
+is a hint for applications that size their resources from the adapter
+description. The separate DXGI local budget query still returned 93409 MiB.
+This option cannot enforce a physical allocation limit. Standalone apps
+need `--dxvk` to use it. The default leaves DXVK's memory settings unchanged.
+
 The default test starts a single local browser at 1080p60, checks key transitions,
 pointer lock, raw motion, a score change, reset and both audio channels, then
 removes the VM and private link. Each run writes its measurements to
@@ -207,3 +226,23 @@ driver. The guest has no access to the host's Wine profile through the
 launcher. Windows apps and installers can start child processes, so the
 player stays open until Ctrl-C. Closing the lab removes the installation
 and all guest changes.
+
+### Battle.net in the guest
+
+With the official standalone installer already downloaded on the host,
+the following configuration reached the empty sign-in form on the GB10.
+Supply the path to your installer and the local slirp directory.
+
+```bash
+.venv/bin/python -m tools.venus --serve --app '/path/to/Battle.net-Setup.exe' \
+  --dxvk --cpus 4 --memory-mib 10240 --disk-mib 65536 \
+  --internet-via "$HOME/infrastructure/virtax/slirp"
+```
+
+In the earlier 4 GiB guest the kernel killed browser processes before
+the form loaded. In the 10 GiB guest, the 32-bit launcher installed, its
+sign-in form survived a reconnect and all 132,000 pixels in a covered
+300 × 440 region returned after uncovering it. This test stopped before
+sign-in. It does not establish Overwatch installation, game compatibility
+or performance. A second login might affect an existing session. No host
+Wine prefix, account data or game installation is needed for the test.

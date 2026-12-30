@@ -52,6 +52,14 @@ until [[ -f initialized ]]; do sleep .1; done
 cd game
 export DXVK_LOG_LEVEL=info
 native="dxgi,d3d11=n;$WINEDLLOVERRIDES"
+if [[ -e "$lab/dxgi-memory-mib" ]]; then
+    read -r size < "$lab/dxgi-memory-mib"
+    [[ "$size" =~ ^[1-9][0-9]*$ ]]
+    export DXVK_CONFIG="dxgi.maxDeviceMemory = $size; dxgi.maxSharedMemory = $size"
+fi
+if [[ -e "$lab/check-textures" ]]; then
+    export VIRTAX_CHECK_TEXTURES=1
+fi
 if [[ -e "$lab/native" ]]; then
     # A launcher may install its game in another directory. Provide only
     # the x64 DLLs in this disposable prefix and leave SysWOW64 intact.
@@ -72,8 +80,14 @@ if [[ -e "$lab/native" ]]; then
 else
     WINEDLLOVERRIDES="$native" box64 "$WINE" d3d11.exe >probe.log 2>&1 || { tail -30 probe.log; exit 1; }
 fi
+unset VIRTAX_CHECK_TEXTURES
 grep -F 'Found device: Virtio-GPU Venus (NVIDIA' probe.log
+grep -F 'DXGI adapter MiB:' probe.log
+grep -F 'DXGI local budget MiB:' probe.log || true
 grep -F 'three 640x360 frames verified and presented' probe.log
+if [[ -e "$lab/check-textures" ]]; then
+    grep -F 'D3D11 textures verified:' probe.log
+fi
 if [[ -e "$lab/standalone" ]]; then
     cd "$lab/launch"
     shopt -s nullglob nocaseglob
