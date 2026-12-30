@@ -26,6 +26,7 @@ PHASER = ("phaser", "phaser-webgl")
 THREE = ("three.module.js", "three.core.js")
 GODOT4 = {"godot4": "linux", "godot4-web": "web"}
 DELTAS = ((-1, 0), (0, -1), (1, 0), (0, 1))
+ALL_FRAMEWORKS = (*FRAMEWORKS, *PHASER, "three", "wasm", *GODOT4)
 
 
 def expected(x, y):
@@ -34,6 +35,29 @@ def expected(x, y):
     left, top = 616 + x * 64, 336 + y * 64
     image.paste((240, 192, 64), (left, top, left + 48, top + 48))
     return hashlib.sha256(PPM_HEADER + image.tobytes()).hexdigest()
+
+
+def references():
+    labels = ("start", "left", "up", "right", "down", "returned", "continued")
+    positions = ((0, 0), *DELTAS, (1, 1), (0, 1))
+    return {key: expected(x, y) for key, (x, y) in zip(labels, positions, strict=True)}
+
+
+def validate(name, report, frames):
+    probes = report["buttons"]
+    ensure([p["button"] for p in probes] == [1, 2, 3, 4], f"{name} missing button probes")
+    ensure([p["control"] for p in probes] == list(window.ARROWS), f"{name} unexpected button order")
+    ensure(report["moves"] == [3, 4] and not report["setup"], f"{name} unexpected route")
+    for key in ("passed", "continued", "snapshot_replay", "source_unchanged"):
+        ensure(report[key] is True, f"{name} failed {key}")
+    observed = {
+        "start": report["start"],
+        **{p["control"].lower(): p["sha"] for p in probes},
+        "returned": report["returned"],
+        "continued": report["continued_sha"],
+    }
+    for key, sha in frames.items():
+        ensure(observed.get(key) == sha, f"{name} incorrect pixels at {key}")
 
 
 def prepare(name, work, *, phaser_js=None, three_build=None, godot4_exports=None):
@@ -117,13 +141,9 @@ async def check(name, engine, out, **assets):
         async with engine(bundle=bundle) as runtime:
             report, case = await certify(runtime, moves=(3, 4))
         ensure(case is None, "A window cannot promise a portable replay")
-        ensure(report["start"] == expected(0, 0), f"{name} opening pixels differ")
-        for probe, (dx, dy) in zip(report["buttons"], DELTAS, strict=True):
-            ensure(probe["sha"] == expected(dx, dy), f"{name} incorrect pixels on {probe['control']}")
-        ensure(report["returned"] == expected(1, 1), f"{name} handback pixels differ")
-        ensure(report["continued"] and report["snapshot_replay"] and report["source_unchanged"], name)
-        ensure(report["continued_sha"] == expected(0, 1), f"{name} takeover ignored the next input")
-        report.update(framework=name, exact_frames=7)
+        frames = references()
+        validate(name, report, frames)
+        report.update(framework=name, exact_frames=len(frames))
         save(out / f"{name}.json", report)
         print(f"{name} passed all seven pixel checks, handback, continuation and replay", flush=True)
 
@@ -132,7 +152,7 @@ async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hardware", action="store_true")
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--frameworks", nargs="+", choices=(*FRAMEWORKS, *PHASER, "three", "wasm", *GODOT4))
+    parser.add_argument("--frameworks", nargs="+", choices=ALL_FRAMEWORKS)
     parser.add_argument("--phaser-js", type=Path, help="Include a trusted local Phaser 3 browser build")
     parser.add_argument("--three-build", type=Path, help="Include a trusted local Three.js build directory")
     parser.add_argument(

@@ -31,6 +31,7 @@ def files(root):
         "tools/stage.py",
         "tools/window_stage.py",
         "tools/window_test.py",
+        "tools/window_report.py",
         "sdk/window.c",
         "sdk/web.py",
         "examples/bankshot/main.py",
