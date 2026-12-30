@@ -43,7 +43,7 @@ Key-to-canvas time starts at the browser key handler and ends when the matching 
 
 The two local runs on [worker d58db7187](https://github.com/wezn/virtax-arm64/commit/d58db7187) drew 59.33 and 59.74 frames per second. Both measured 29.9 ms median key-to-canvas latency. The corresponding 95th percentiles were 47.7 and 34.5 ms. We observed 99 of 100 input sequences individually. On the simulated link all 50 were observed, with 55.58 fps and 150.2 ms median latency.
 
-Worker `2bc04c114` waits 15 ms after a capture. The experimental branch counts readback toward the 15 ms interval and reserves at least 4 ms for the guest after a long readback. With the same relay, local median monitor request time was 16.18–16.28 ms on the original worker and 2.23–2.43 ms on the branch. The end-to-end median improved less because a request can spend part of its wait before the next image exists. These are short single-player runs on a shared host. They do not establish performance across the internet or capacity per GPU.
+The earlier worker `2bc04c114` waited 15 ms after a capture. The [change now in the pinned worker](https://github.com/wezn/virtax-arm64/commit/d58db7187) counts readback toward the 15 ms interval and reserves at least 4 ms for the guest after a long readback. With the same relay, local median monitor request time was 16.18–16.28 ms on the original worker and 2.23–2.43 ms on the branch. The end-to-end median improved less because a request can spend part of its wait before the next image exists. These are short single-player runs on a shared host. They do not establish performance across the internet or capacity per GPU.
 
 ## Opt-in Gamecast player
 

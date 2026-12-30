@@ -103,7 +103,7 @@ Can chat light all three towers in five moves? Each switch flips its own tower a
 
 [Watch the 2m 41s GPU demo (reveals the gate solution)](demo.mp4) · [Read the transcript](transcript.md) · [How the GPU fork works](architecture.md) · [Measured runs](evidence/README.md)
 
-Use the [pinned ARM64 GPU fork](https://github.com/wezn/virtax-arm64/tree/2bc04c1145fc9ce7146a85f3152a1876c90c3cce). The [host guide](setup.md#2-prepare-the-real-worker) walks through the required KVM, NVIDIA and VirGL setup. On a prepared worker, run the following in this checkout.
+Use the [pinned ARM64 GPU fork](https://github.com/wezn/virtax-arm64/tree/9c1212eb09b1a76409687f2689739a075b7146e1). The [host guide](setup.md#2-prepare-the-real-worker) walks through the required KVM, NVIDIA and VirGL setup. On a prepared worker, run the following in this checkout.
 
 ```sh
 export VIRTAX_SRC="$(realpath ../virtax-gpu)"

@@ -4,6 +4,7 @@ import re
 from urllib.parse import unquote, urlsplit
 
 from serve.game import ROOT
+from tools.stage import PIN
 
 
 def test_local_documentation_links():
@@ -22,3 +23,12 @@ def test_local_documentation_links():
                 headings = re.findall(r"^#+ +(.+)$", target.read_text(), re.MULTILINE)
                 anchors = {re.sub(r"[^\w -]", "", title.lower()).replace(" ", "-") for title in headings}
                 assert unquote(url.fragment) in anchors, source
+
+
+def test_worker_installation_matches_release_pin():
+    assert re.fullmatch("[0-9a-f]{40}", PIN)
+    setup = (ROOT / "docs/setup.md").read_text()
+    assert f"git checkout --detach {PIN}" in setup
+    for guide in ("setup", "architecture", "credits", "guide"):
+        doc = (ROOT / f"docs/{guide}.md").read_text()
+        assert re.search(rf"github.com/wezn/virtax-arm64/(blob|tree)/{PIN}[/)]", doc), guide
