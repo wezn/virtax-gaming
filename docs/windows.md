@@ -74,6 +74,23 @@ In this mode, Xvfb and the game draw in software inside the guest. The adapter p
 
 For an optional local check install `xvfb`, `xkb-data` and the selected runtime on your Linux machine, then use `./ptm certify ../my-build --preview`. Preview runs the game as your user and reconstructs a position by replaying inputs. The private display provides no security sandbox. Use Virtax to test real machine forks.
 
+## Play Beacon Bay
+
+Open [Beacon Bay](../examples/beacon-bay/index.html) in a browser to play locally. Tap a dial to rotate it clockwise. Light flows from the star through matching channels. When all three lighthouses shine, choose **Next bay**. You can solve all three bays within one 16-move player turn. A click on **Undo** or **Next bay** also uses a move.
+
+To run the same files inside a Virtax box, use these commands from a prepared checkout.
+
+```sh
+./ptm setup --web
+./ptm wrap-game examples/beacon-bay .build/beacon-bay --title "Beacon Bay" \
+  --challenge "Turn the dials to light all three lighthouses. Tap a dial to rotate it clockwise." \
+  --tap --press-ms 12 --step-ms 340 --startup-ms 950
+./ptm certify .build/beacon-bay --moves 335x220,535x400,735x580
+./ptm run --game .build/beacon-bay
+```
+
+The test taps land on actual dials. The default probe at the center of the window would miss them. From a source checkout, run `.venv/bin/python -m tools.beacon_test --hardware` to play on a phone-sized screen, check the moving frames and finish a returned game in the studio. Omit `--hardware` for local preview.
+
 ## Play Bankshot
 
 [Bankshot](../examples/bankshot/main.py) is a standalone Pygame game. It has no studio imports, network connection or save hooks. Play it directly in a desktop session with `python3 examples/bankshot/main.py` after installing Pygame. To play it on Virtax, use these commands from a prepared checkout.

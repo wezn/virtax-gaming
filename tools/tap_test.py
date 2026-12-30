@@ -28,6 +28,26 @@ def expected(web, position):
     return hashlib.sha256(PPM_HEADER + image.tobytes()).hexdigest()
 
 
+def tap_at(p, fx, fy, *, size=(1280, 720), touch=False):
+    width, height = size
+    # Target the visible field using only the screen bounds and game aspect.
+    # Do not derive these coordinates from the overlay under test.
+    screen = p.locator(".monitor .screen").first
+    screen.scroll_into_view_if_needed()
+    box = screen.bounding_box()
+    scale = min(box["width"] / 1280, box["height"] / 720)
+    game_scale = min(1280 / width, 720 / height) * scale
+    x = box["x"] + box["width"] / 2 + (fx - 0.5) * width * game_scale
+    y = box["y"] + box["height"] / 2 + (fy - 0.5) * height * game_scale
+    with p.expect_response(lambda r: r.url.endswith("/api/action"), timeout=15000) as response:
+        (p.touchscreen.tap if touch else p.mouse.click)(round(x), round(y))
+    ensure(response.value.ok, "Game rejected a tap")
+    pos = response.value.request.post_data_json["tap"]
+    # Browsers round to a whole CSS pixel before hit testing on touch devices.
+    ensure(abs(pos[0] - fx * width) < 6 and abs(pos[1] - fy * height) < 6, f"Wrong target {pos}")
+    return pos
+
+
 def exercise(browser, cli, web):
     errors = []
     width, height = (1280, 720) if web else (480, 360)
@@ -54,21 +74,7 @@ def exercise(browser, cli, web):
         ensure(p.evaluate("document.body.scrollWidth <= innerWidth"), "Tap UI overflow")
 
     def send(p, fx, fy, *, touch=False):
-        # Target the visible field using only the screen bounds and game aspect.
-        # Do not derive these coordinates from the overlay under test.
-        screen = p.locator(".monitor .screen").first
-        screen.scroll_into_view_if_needed()
-        box = screen.bounding_box()
-        scale = min(box["width"] / 1280, box["height"] / 720)
-        x = box["x"] + box["width"] / 2 + (fx - 0.5) * (1280 if web else 960) * scale
-        y = box["y"] + box["height"] / 2 + (fy - 0.5) * 720 * scale
-        with p.expect_response(lambda r: r.url.endswith("/api/action"), timeout=15000) as response:
-            (p.touchscreen.tap if touch else p.mouse.click)(round(x), round(y))
-        ensure(response.value.ok, "Game rejected a tap")
-        pos = response.value.request.post_data_json["tap"]
-        # Browsers round to a whole CSS pixel before hit testing on touch devices.
-        ensure(abs(pos[0] - fx * width) < 6 and abs(pos[1] - fy * height) < 6, f"Wrong target {pos}")
-        return pos
+        return tap_at(p, fx, fy, size=(width, height), touch=touch)
 
     admin = page(cli("link"))
     check(admin, [width // 2, height // 2], 0)
