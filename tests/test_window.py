@@ -12,7 +12,7 @@ import pytest
 from serve import window
 from serve.bundle import Bundle
 from serve.library import Archive
-from tools.stage import WINDOW_REQUESTS, WINDOW_RUNTIMES, verify_windows
+from tools.stage import LAYERS, WINDOW_RUNTIMES, verify_windows
 
 GAME = {"title": "Example", "challenge": "Explore", "controls": ["Left", "Right"]}
 
@@ -145,23 +145,31 @@ def test_window_profile_is_optional_closed_and_survives_a_save(tmp_path):
             Bundle.description(tmp_path, GAME | fields)
 
 
-def test_optional_packages_require_the_same_index_dependencies_and_bytes(tmp_path):
+@pytest.mark.parametrize("layer", LAYERS)
+def test_optional_packages_require_the_same_index_dependencies_and_bytes(tmp_path, layer):
     base = tmp_path / "manifest.json"
     base.write_text(json.dumps({"guest_sha256": "base"}))
-    tar = tmp_path / "windows.tar"
+    tar = tmp_path / f"{layer}.tar"
     tar.write_bytes(b"optional")
-    manifest = tmp_path / "windows.json"
+    manifest = tmp_path / f"{layer}.json"
     config = {
         "base_sha256": "base",
-        "requested": WINDOW_REQUESTS,
+        "requested": LAYERS[layer],
         "sha256": hashlib.sha256(tar.read_bytes()).hexdigest(),
     }
-    for bad in (None, {}, config | {"requested": []}, config | {"base_sha256": "changed"}):
+    other = "web" if layer == "windows" else "windows"
+    for bad in (
+        None,
+        {},
+        config | {"requested": LAYERS[other]},
+        config | {"requested": []},
+        config | {"base_sha256": "changed"},
+    ):
         manifest.write_text(json.dumps(bad))
-        with pytest.raises(RuntimeError, match="setup --windows"):
-            verify_windows(tmp_path)
+        with pytest.raises(RuntimeError, match=f"setup --{layer}"):
+            verify_windows(tmp_path, layer=layer)
     manifest.write_text(json.dumps(config))
-    assert verify_windows(tmp_path) == tar
+    assert verify_windows(tmp_path, layer=layer) == tar
     tar.write_bytes(b"modified")
-    with pytest.raises(RuntimeError, match="setup --windows"):
-        verify_windows(tmp_path)
+    with pytest.raises(RuntimeError, match=f"setup --{layer}"):
+        verify_windows(tmp_path, layer=layer)

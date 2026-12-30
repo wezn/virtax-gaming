@@ -26,6 +26,10 @@ WINDOW_RUNTIMES = {
     "godot3": ("godot3-runner",),
 }
 WINDOW_REQUESTS = sorted({*WINDOW_COMMON, *(p for group in WINDOW_RUNTIMES.values() for p in group)})
+WEB_RUNTIME = ("python3-gi", "gir1.2-webkit2-4.1")
+# Keep the browser dependencies out of native and Python game uploads. Each
+# layer is a complete addition to the same small Mesa base.
+LAYERS = {"windows": WINDOW_REQUESTS, "web": sorted({*WINDOW_COMMON, *WEB_RUNTIME})}
 
 
 def verify_stage(path=STAGE):
@@ -42,25 +46,27 @@ def verify_stage(path=STAGE):
         ) from exc
 
 
-def verify_windows(path=STAGE):
+def verify_windows(path=STAGE, *, layer="windows"):
     """The optional debs must match the signed package index in this exact base stage."""
+    requested = LAYERS[layer]
     try:
-        config = json.loads((path / "windows.json").read_text())
+        config = json.loads((path / f"{layer}.json").read_text())
         base = json.loads((path / "manifest.json").read_text())
-        tar = path / "windows.tar"
-        if config["base_sha256"] == base["guest_sha256"] and config["requested"] == WINDOW_REQUESTS:
+        tar = path / f"{layer}.tar"
+        if config["base_sha256"] == base["guest_sha256"] and config["requested"] == requested:
             with tar.open("rb") as f:
                 if hashlib.file_digest(f, "sha256").hexdigest() == config["sha256"]:
                     return tar
     except (FileNotFoundError, ValueError, KeyError, TypeError):
         pass
-    raise RuntimeError("Missing or outdated window packages. Run ./ptm setup --windows on the worker.")
+    raise RuntimeError(f"Missing or outdated {layer} packages. Run ./ptm setup --{layer} on the worker.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify", action="store_true")
     parser.add_argument("--windows", action="store_true", help="Include the optional Linux game runtimes")
+    parser.add_argument("--web", action="store_true", help="Include the optional offline HTML5 runtime")
     opts = parser.parse_args()
     if not opts.verify:
         script = CHECKOUT / "worker/gpu/tests/mesa_stage.py"
@@ -68,12 +74,14 @@ def main():
             raise SystemExit(f"Set VIRTAX_SRC to your wezn/virtax-arm64 checkout ({PIN})")
         subprocess.run([sys.executable, "-B", script, "--output", STAGE], check=True)
     print(verify_stage())
-    if opts.windows:
+    for layer in LAYERS:
+        if not getattr(opts, layer):
+            continue
         if not opts.verify:
             from tools.window_stage import prepare
 
-            prepare(STAGE)
-        print(verify_windows())
+            prepare(STAGE, layer=layer)
+        print(verify_windows(layer=layer))
 
 
 if __name__ == "__main__":

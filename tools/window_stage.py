@@ -10,12 +10,13 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from tools.stage import CHECKOUT, WINDOW_REQUESTS, verify_stage, verify_windows
+from tools.stage import CHECKOUT, LAYERS, verify_stage, verify_windows
 
 
-def prepare(path: Path, *, cache: Path | None = None):
+def prepare(path: Path, *, cache: Path | None = None, layer="windows"):
+    requested = LAYERS[layer]
     try:
-        return verify_windows(path)
+        return verify_windows(path, layer=layer)
     except RuntimeError:
         pass
     original = verify_stage(path)
@@ -46,7 +47,7 @@ def prepare(path: Path, *, cache: Path | None = None):
             "--yes",
             "--print-uris",
             *mesa.RUNTIME,
-            *WINDOW_REQUESTS,
+            *requested,
         )
         packages = [(p, sha) for p, sha in required.items() if not (archive / p).exists()]
         if not packages:
@@ -65,20 +66,20 @@ def prepare(path: Path, *, cache: Path | None = None):
             if mesa.digest(extra / name, "sha512") != expected:
                 raise RuntimeError(f"{name.name} does not match Ubuntu's signed index")
 
-        print(f"Checking {len(packages)} game window packages from {stamp}", flush=True)
+        print(f"Checking {len(packages)} {layer} packages from {stamp}", flush=True)
         with ThreadPoolExecutor(max_workers=6) as pool:
             list(pool.map(get, packages))
-        tar = out / "windows.tar"
+        tar = out / f"{layer}.tar"
         mesa.pack(extra.parent, tar)
         with tar.open("rb") as f:
             checksum = hashlib.file_digest(f, "sha256").hexdigest()
         manifest = {
             "base_sha256": base["guest_sha256"],
-            "requested": WINDOW_REQUESTS,
+            "requested": requested,
             "sha256": checksum,
             "packages": sorted(p.name for p, _ in packages),
         }
-        (out / "windows.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        for name in ("windows.tar", "windows.json"):
+        (out / f"{layer}.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        for name in (f"{layer}.tar", f"{layer}.json"):
             (out / name).replace(path / name)
-    return verify_windows(path)
+    return verify_windows(path, layer=layer)
