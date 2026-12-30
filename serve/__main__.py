@@ -828,7 +828,7 @@ def main():
         ("play", "Open a local studio with a fresh Startrail board"),
         ("run", "Start a Virtax GPU studio"),
         ("preview", "Start a software replay studio"),
-        ("wrap-game", "Package a trusted, keyboard-driven Linux game window"),
+        ("wrap-game", "Package a trusted Linux or offline HTML5 game"),
         ("new-game", "Create a standalone SDK game with source, build instructions and a replay test"),
         ("review", "Reopen a saved start and playable return on this worker"),
         ("saved", "List private saves on disk"),
@@ -883,7 +883,7 @@ def main():
         ("clean", "Remove orphaned resources from crashed sessions"),
         ("check", "Run an exported JSON regression"),
         ("suite", "Run a directory or ZIP of JSON tests with an optional JUnit report"),
-        ("certify", "Test a trusted SDK game through capture, handback and replay"),
+        ("certify", "Test a trusted game through capture, handback and replay"),
         ("prove", "Exercise live GPU capture, branching and regression"),
     ]:
         if installed and name in ("run", "play", "preview"):

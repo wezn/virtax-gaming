@@ -43,6 +43,13 @@ The launcher uses an ephemeral profile and a private `ptm://game/` origin for th
 
 On Ubuntu, optional local preview also needs `python3-gi` and `gir1.2-webkit2-4.1` for the system Python. The [Canvas example](../tools/window_fixtures/web/index.html) loads a JavaScript module and a JSON file. All local previews run with the operator’s account permissions. Use trusted games only.
 
+For **Phaser 3**, bundle the library locally and choose `type: Phaser.CANVAS`. The [Phaser 3.90 example](../tools/window_fixtures/phaser/game.js) uses the engine’s keyboard events, game objects and renderer. To repeat the test against your own copy, point this command at the browser distribution. The test copies it into a temporary game folder.
+
+```sh
+.venv/bin/python -m tools.window_test --hardware --frameworks phaser \
+  --phaser-js ../my-game/node_modules/phaser/dist/phaser.min.js
+```
+
 ## What one turn means
 
 After the window appears, the game runs for `--startup-ms` (550 by default). Increase this for a splash screen. Each input presses a key for `--press-ms` (45 by default) and runs the game for `--step-ms` (260 including the press). The adapter samples frames while the game runs and stops the process group between inputs. Choose a step long enough to finish a move and accept the next key. The game can still see elapsed wall time on resume.
@@ -71,7 +78,7 @@ For local play through the browser, use `./ptm preview --game .build/bankshot`. 
 
 ## Reproduce the framework checks
 
-The [framework test](../tools/window_test.py) renders one square with identical coordinates in Pygame, LÖVE, Godot 3, HTML5 Canvas, SDL2 and GLFW. Each program uses its own event loop. The test computes the expected RGB image independently, then checks all 921,600 pixels at the start, after each of four independent moves and at handback. It also requires a successful takeover, replay and unchanged source.
+The [framework test](../tools/window_test.py) renders one square with identical coordinates in Pygame, LÖVE, Godot 3, HTML5 Canvas, SDL2 and GLFW. Add `--phaser-js` to include Phaser 3. Each program uses its own event loop. The test computes the expected RGB image independently, then checks all 921,600 pixels at the start, after each of four independent moves, at handback and after a move in the restored game. It also requires a successful replay and unchanged source.
 
 Install `libsdl2-dev` and `libglfw3-dev` to compile the two native probes. To try just one framework, append `--frameworks pygame`. The local command needs the corresponding host runtimes. On Ubuntu these include `python3-pygame`, `love` and `godot3-runner`.
 

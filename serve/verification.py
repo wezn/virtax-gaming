@@ -94,6 +94,8 @@ async def certify(engine, setup=(), moves=()):
             report["continued"] = takeover.state["outcome"] == "ready"
             if report["continued"]:
                 await replay.move(takeover, 1)
+                if bundle.window:
+                    report["continued_sha"] = takeover.frame.sha
         finally:
             await takeover.close()
         await cases.follow(engine, point, handback, lambda *_: None)

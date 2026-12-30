@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import logging
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -25,14 +26,14 @@ DELTAS = ((-1, 0), (0, -1), (1, 0), (0, 1))
 
 
 def expected(x, y):
-    # Independent of any game code. The 640x360 window scales exactly 2x.
+    # The 640x360 windows scale exactly 2x. The HTML5 probes draw at native size.
     image = Image.new("RGB", (1280, 720), (16, 32, 48))
     left, top = 616 + x * 64, 336 + y * 64
     image.paste((240, 192, 64), (left, top, left + 48, top + 48))
     return hashlib.sha256(PPM_HEADER + image.tobytes()).hexdigest()
 
 
-def prepare(name, work):
+def prepare(name, work, phaser_js=None):
     root = SOURCES / name
     extra = []
     if name in LIBS:
@@ -55,14 +56,20 @@ def prepare(name, work):
         extra = ["--entry", "play"]
     if name == "godot3":
         extra = ["--startup-ms", "950"]
+    if name == "phaser":
+        # Use a local copy of the operator's library. Nothing is downloaded or
+        # written into the installed fixtures when running a compatibility test.
+        root = shutil.copytree(root, work / name)
+        shutil.copyfile(phaser_js, root / "phaser.min.js")
+        extra = ["--startup-ms", "950", "--step-ms", "300"]
     parser = argparse.ArgumentParser()
     window.arguments(parser, Path)
     return window.build(parser.parse_args([str(root), str(work / "bundle"), *extra]))
 
 
-async def check(name, engine, out):
+async def check(name, engine, out, phaser_js=None):
     with tempfile.TemporaryDirectory() as tmp:
-        bundle = await asyncio.to_thread(prepare, name, Path(tmp))
+        bundle = await asyncio.to_thread(prepare, name, Path(tmp), phaser_js)
         async with engine(bundle=bundle) as runtime:
             report, case = await certify(runtime, moves=(3, 4))
         ensure(case is None, "A window cannot promise a portable replay")
@@ -71,21 +78,28 @@ async def check(name, engine, out):
             ensure(probe["sha"] == expected(dx, dy), f"{name} incorrect pixels on {probe['control']}")
         ensure(report["returned"] == expected(1, 1), f"{name} handback pixels differ")
         ensure(report["continued"] and report["snapshot_replay"] and report["source_unchanged"], name)
-        report.update(framework=name, exact_frames=6)
+        ensure(report["continued_sha"] == expected(0, 1), f"{name} takeover ignored the next input")
+        report.update(framework=name, exact_frames=7)
         save(out / f"{name}.json", report)
-        print(f"{name} passed all six pixel checks, handback, continuation and replay", flush=True)
+        print(f"{name} passed all seven pixel checks, handback, continuation and replay", flush=True)
 
 
 async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hardware", action="store_true")
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--frameworks", nargs="+", choices=FRAMEWORKS, default=FRAMEWORKS)
+    parser.add_argument("--frameworks", nargs="+", choices=(*FRAMEWORKS, "phaser"))
+    parser.add_argument("--phaser-js", type=Path, help="Include a trusted local Phaser 3 browser build")
     args = parser.parse_args()
+    frameworks = args.frameworks or list(FRAMEWORKS)
+    if args.phaser_js and "phaser" not in frameworks:
+        frameworks.append("phaser")
+    if "phaser" in frameworks and not (args.phaser_js and args.phaser_js.is_file()):
+        parser.error("Pass --phaser-js with the path to your Phaser 3 dist/phaser.min.js")
     out = args.out or ROOT / (".build/windows-gpu" if args.hardware else ".build/windows-preview")
     out.mkdir(parents=True, exist_ok=True)
-    for name in args.frameworks:
-        await check(name, Virtax if args.hardware else Preview, out)
+    for name in frameworks:
+        await check(name, Virtax if args.hardware else Preview, out, args.phaser_js)
 
 
 if __name__ == "__main__":
