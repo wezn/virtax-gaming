@@ -59,8 +59,8 @@ browser: game
 	$(PYTHON) -m tools.load_test
 	$(PYTHON) -m tools.soak --rounds 3 --stream
 lint:
-	.venv/bin/ruff check serve tools tests game deploy
-	.venv/bin/ruff format --check serve tools tests game deploy
+	.venv/bin/ruff check serve tools tests game deploy examples/bankshot
+	.venv/bin/ruff format --check serve tools tests game deploy examples/bankshot
 	.venv/bin/clang-format --dry-run --Werror game/*.[ch] examples/*/game.c sdk/*.[ch] tools/window_fixtures/*.c
 	sh -n ptm
 clean:

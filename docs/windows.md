@@ -37,6 +37,22 @@ In this mode, Xvfb and the game draw in software inside the guest. The adapter p
 
 For an optional local check install `xvfb`, `xkb-data` and the selected runtime on your Linux machine, then use `./ptm certify ../my-build --preview`. Preview runs the game as your user and reconstructs a position by replaying inputs. The private display provides no security sandbox. Use Virtax to test real machine forks.
 
+## Play Bankshot
+
+[Bankshot](../examples/bankshot/main.py) is a standalone Pygame game. It has no studio imports, network connection or save hooks. Play it directly in a desktop session with `python3 examples/bankshot/main.py` after installing Pygame. To play it on Virtax, use these commands from a prepared checkout.
+
+```sh
+./ptm wrap-game examples/bankshot .build/bankshot --title Bankshot \
+  --challenge "Hit all three gold rings in as few shots as you can. Each push carries momentum into the next shot." \
+  --step-ms 395 --startup-ms 800
+./ptm certify .build/bankshot
+./ptm run --game .build/bankshot
+```
+
+Use any arrow to push the white puck. The red bumpers kick it back. The marks behind the puck show where it came from. A new shot adds to its remaining speed. Touch all three gold rings to finish. Another arrow starts a fresh table. You can hand over an unfinished game at any time after your first shot.
+
+For local play through the browser, use `./ptm preview --game .build/bankshot`. Run `.venv/bin/python -m tools.motion_test --game .build/bankshot --hardware` to check moving frames on Virtax in a desktop and phone-sized browser.
+
 ## Reproduce the framework checks
 
 The [test programs](../tools/window_fixtures) render one square with identical coordinates in Pygame, LÖVE, Godot 3, SDL2 and GLFW. They use their own event loops. The test computes the expected RGB image independently, then checks all 921,600 pixels at the start, after each of four independent moves and at handback. It also requires a successful takeover, replay and unchanged source.

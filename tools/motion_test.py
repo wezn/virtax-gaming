@@ -1,4 +1,4 @@
-"""Verify the browser presents native Startrail frames in an isolated playtest."""
+"""Verify the browser presents exact frames in an isolated four-arrow playtest."""
 
 import argparse
 import json
@@ -188,14 +188,14 @@ def exercise(browser, link, cli, studio_page, index, mobile, out):
     return report
 
 
-def run(out, hardware, engine):
+def run(out, hardware, engine, game=ROOT / ".build/startrail"):
     out.mkdir(parents=True, exist_ok=True)
     with (
         tempfile.TemporaryDirectory(dir=out) as private,
         studio(
             out / "studio.log",
             not hardware,
-            game=ROOT / ".build/startrail",
+            game=game,
             state_dir=Path(private),
             options=("--seats", "2"),
         ) as (cli, _),
@@ -210,6 +210,7 @@ def run(out, hardware, engine):
         data = json.loads(cli("status"))
         creator.wait_for_selector('.mini canvas[data-frame="2"][data-painted]')
         report = {
+            "title": data["game"]["title"],
             "engine": data["engine"],
             "renderer": data["source"]["renderer"],
             "browser": f"{engine} {browser.version}",
@@ -225,9 +226,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hardware", action="store_true")
     parser.add_argument(
+        "--game", type=Path, default=ROOT / ".build/startrail", help="Startrail or Bankshot"
+    )
+    parser.add_argument(
         "--engines", nargs="+", choices=("chromium", "firefox", "webkit"), default=["chromium"]
     )
     parser.add_argument("--out", type=Path, default=ROOT / ".build/motion")
     args = parser.parse_args()
     for name in args.engines:
-        run(args.out / name, args.hardware, name)
+        run(args.out / name, args.hardware, name, args.game.resolve())
