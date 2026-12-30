@@ -11,6 +11,27 @@ from serve import game
 
 
 @pytest.mark.parametrize("webp", [False, True])
+def test_sparse_puck_motion_preserves_the_texture_between_sprites(monkeypatch, webp):
+    if webp and not game.WEBP:
+        pytest.skip("Optional WebP encoder unavailable")
+    monkeypatch.setattr(game, "WEBP", webp)
+    base = Image.linear_gradient("L").resize((1280, 720)).convert("RGB")
+    page = base.copy()
+    page.paste((23, 41, 90), (35, 105, 86, 156))
+    page.paste((242, 235, 166), (301, 135, 352, 186))
+    page.putpixel((153, 133), (47, 48, 47))
+    raw = game.PPM_HEADER + page.tobytes()
+    frame, _ = game.encode(raw, hashlib.sha256(raw).hexdigest(), ("start", base))
+    assert frame.lossless.startswith(b"RIFF") == webp
+    for payload in (frame.lossless, frame.png_patch):
+        with Image.open(io.BytesIO(payload)) as patch:
+            assert patch.mode == "RGBA" and patch.getpixel((100, 15))[3] == 0
+            decoded = base.copy()
+            decoded.paste(patch, (frame.region.x, frame.region.y), patch)
+            assert decoded.tobytes() == page.tobytes()
+
+
+@pytest.mark.parametrize("webp", [False, True])
 def test_motion_encoders_keep_every_colour_and_defer_legacy_work(monkeypatch, webp):
     if webp and not game.WEBP:
         pytest.skip("Optional WebP encoder unavailable")

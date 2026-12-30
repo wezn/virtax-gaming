@@ -59,9 +59,9 @@ def png(image: Image.Image) -> bytes:
 
 
 def crop_bytes(image: Image.Image) -> bytes:
-    # The speed preset keeps a small sprite update well below one refresh.
-    # Large effects and transparent masks use the faster PNG path.
-    if WEBP and image.mode == "RGB" and 512 <= image.width * image.height <= 96 * 1024:
+    # This preset also preserves the binary alpha mask for sparse motion.
+    # Large effects use the faster PNG path.
+    if WEBP and 512 <= image.width * image.height <= 96 * 1024:
         with io.BytesIO() as buf:
             image.save(buf, format="WEBP", lossless=True, method=0)
             return buf.getvalue()
@@ -117,12 +117,13 @@ class Frame:
 def patch(image: Image.Image, difference: Image.Image) -> tuple[bytes, int]:
     """Omit unchanged scenery and repeated texels only when reconstruction is exact."""
     w, h = image.size
-    # A few distant changes (e.g. spray and sparks) can cover most of a
-    # monitor. Clear the unchanged space inside sufficiently large regions.
-    if w * h > 1280 * 720 // 8:
+    # Even a single puck can cross a detailed background. Leave unchanged
+    # pixels transparent when most of a crop would repeat the reference.
+    area = w * h
+    if area >= 16 * 1024:
         r, g, b = difference.split()
         mask = ImageChops.lighter(r, ImageChops.lighter(g, b)).point([0] + [255] * 255)
-        if mask.histogram()[0] > w * h // 4:
+        if mask.histogram()[0] > area // (4 if area > 1280 * 720 // 8 else 2):
             layer = Image.new("RGBA", image.size)
             layer.paste(image, mask=mask)
             image = layer
