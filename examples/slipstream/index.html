@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slipstream · Virtax Flight Lab</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#090e14;color:#eef6f6;font:14px system-ui;display:grid;place-items:center;min-height:100svh}
+main{width:min(96vw,145vh,1440px)}header,footer,.group,.readout{display:flex;align-items:center;gap:16px}
+header,footer{justify-content:space-between;padding:16px 0}
+.brand{font-size:18px;letter-spacing:.08em;font-style:italic;font-weight:950}
+.brand i{display:inline-block;width:29px;height:14px;background:repeating-linear-gradient(90deg,#62f5d0 0 6px,transparent 6px 10px);transform:skewX(-30deg);margin-right:10px}
+small,button,.stat{font:600 12px ui-monospace,monospace;letter-spacing:.07em;text-transform:uppercase}
+small{color:#99aaba}.mint{color:#62f5d0}
+button,kbd{background:#17232e;border:1px solid #30404e;border-radius:5px;color:#e6eff6;padding:8px 12px;cursor:pointer}button:hover{border-color:#62f5d0}
+kbd{padding:4px 7px;font:12px monospace;cursor:default}
+#stage{position:relative;overflow:hidden;aspect-ratio:16/9;background:#111d28;container-type:inline-size}
+#stage:fullscreen{margin:auto;width:min(100vw,177.778vh);height:min(100vh,56.25vw)}
+canvas{width:100%;height:100%;display:block}
+#hud{position:absolute;inset:0;pointer-events:none;background:linear-gradient(#080b2080,transparent 20%,transparent 85%,#080b2066);text-shadow:0 2px 6px #0008}
+.readout{position:absolute;left:3%;right:3%;top:5%;justify-content:space-between;align-items:start}
+.readout div{min-width:14%}.readout div:last-child{text-align:right}
+.readout strong{font:bold italic 3cqw system-ui;line-height:1}.readout small,#result{font-size:1.1cqw;color:white}
+#course{display:flex;gap:.35cqw;transform:skew(-18deg)}
+#course i{height:.75cqw;width:1.3cqw;background:#fff5}
+#prompt{position:absolute;bottom:9%;left:50%;transform:translateX(-50%);width:max-content;text-align:center}
+#fly{background:#70ffda;color:#0b1a20;padding:1.1cqw 2.6cqw;font:bold 1.25cqw monospace;letter-spacing:.08em;border:none;box-shadow:0 5px 28px #0b0f2060}
+#result{margin:0 auto 1cqw;background:#09131de0;padding:.6cqw 1cqw;width:fit-content}
+#notice{position:absolute;text-align:center;top:30%;width:100%;font:italic 900 2cqw system-ui}
+#metrics{color:#b7c6cf;font-size:11px}
+@media(max-width:850px){.group{gap:7px}footer{flex-wrap:wrap}header small,.hide{display:none}main{width:100%}header,footer{padding:10px}}
+</style>
+<main>
+<header><div class="group"><span class="brand"><i></i>SLIPSTREAM</span><small>01 / Copper Strait</small></div>
+<div class="group"><small class="mint" id="status">Connecting</small><button id="expand">Full screen ↗</button></div></header>
+<div id="stage">
+<canvas width="1280" height="720"></canvas>
+<div id="hud">
+<div class="readout"><div><strong id="speed">000</strong> <small>km/h</small></div>
+<div id="course"></div><div><strong id="score">00</strong> <small>/ 24 gates</small></div></div>
+<div id="notice"></div></div>
+<div id="prompt"><div id="result">Fly through the turquoise rings</div><button id="fly" disabled>Preparing flight…</button></div>
+</div>
+<footer><div class="group"><kbd>W A S D</kbd> or <kbd>← ↑ ↓ →</kbd> Steer <kbd>Space</kbd> Boost <kbd>R</kbd> Restart</div>
+<span class="stat" id="metrics">VIRTAX / 720P / AV1</span></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id), ctx=document.querySelector('canvas').getContext('2d',{alpha:false});
+const gates=Array.from({length:24},()=>$('course').appendChild(document.createElement('i')));
+const keys={ArrowLeft:1,KeyA:1,ArrowRight:2,KeyD:2,ArrowUp:4,KeyW:4,ArrowDown:8,KeyS:8,Space:16,KeyR:32};
+const held=new Set(), events=new Map(), metadata=new Map();
+let ws,seq=0,frameCount=0,started=0,previous=0,lastHits=0,fps=0,lag=0,received=0,finished=false;
+window.samples=[];
+function send(n,mask){if(ws?.readyState===1)ws.send(new Uint32Array([n,mask]))}
+function change(){
+ let mask=0;for(const key of held)mask|=keys[key];
+ events.set(++seq,performance.now());send(seq,mask);
+}
+function reset(){held.clear();held.add('KeyR');change();held.clear()}
+window.onkeydown=e=>{if(!keys[e.code])return;e.preventDefault();if(!e.repeat){held.add(e.code);change()}};
+window.onkeyup=e=>{if(keys[e.code]){e.preventDefault();held.delete(e.code);change()}};
+window.onblur=()=>{held.clear();change()};
+$('fly').onclick=reset;
+$('expand').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('stage').requestFullscreen();
+function draw(frame){
+ const m=metadata.get(frame.timestamp);metadata.delete(frame.timestamp);
+ ctx.drawImage(frame,0,0);frame.close();
+ const now=performance.now(),[serial,ack,count,hits,speed,playing,mask,flash]=m.data;
+ send(serial,64);
+ let elapsed=null;
+ if(events.has(ack)){
+   lag=elapsed=now-events.get(ack);
+   for(const n of events.keys())if(n<=ack)events.delete(n);
+ }
+ if(!started)started=now;
+ frameCount++;
+ if(now-started>=1000){
+   fps=Math.round(frameCount*1000/(now-started));frameCount=0;started=now;
+   $('metrics').textContent='720P  /  '+fps+' FPS  /  '+(received*.000008).toFixed(1)+' Mbps  /  '+(lag?Math.round(lag)+' ms input':'AV1');
+   received=0;
+ }
+ samples.push({now,serial,ack,count,hits,speed,mask,elapsed,capture:m.capture,encode:m.encode,decode:now-m.arrival,bytes:m.bytes});
+ if(samples.length>6000)samples.shift();
+ $('status').textContent='● Virtax GPU  /  AV1';
+ $('speed').textContent=String(speed).padStart(3,'0');$('score').textContent=String(hits).padStart(2,'0');
+ if(count<previous)gates.forEach(g=>g.style.background='');
+ if(count>previous)gates[count-1].style.background=hits>lastHits?'#60ffdb':'#ff725b';
+ previous=count;lastHits=hits;
+ $('notice').textContent=flash>12?'GATE +1':flash< -12?'MISSED':'';
+ finished=count===24;
+ $('prompt').hidden=!!playing;
+ $('fly').disabled=false;$('fly').textContent=finished?'Fly again   [R]':'Start flight   [R]';
+ $('result').textContent=finished?hits+' of 24 gates  /  Finish':'Fly through the turquoise rings';
+}
+function error(text){
+ $('status').textContent='Offline';$('prompt').hidden=false;$('result').textContent=text;
+ $('fly').disabled=false;$('fly').textContent='Reconnect';$('fly').onclick=()=>location.reload();
+}
+async function connect(){
+ const config={codec:'av01.0.05M.08',codedWidth:1280,codedHeight:720,optimizeForLatency:true};
+ if(!window.VideoDecoder||!(await VideoDecoder.isConfigSupported(config)).supported)return error('Use Chromium with AV1 WebCodecs');
+ const decoder=new VideoDecoder({output:draw,error:e=>{console.error(e);ws.close()}});
+ decoder.configure(config);
+ let index=0;
+ ws=new WebSocket('ws://'+location.host+'/play');ws.binaryType='arraybuffer';
+ ws.onmessage=e=>{
+   const b=e.data, timestamp=Math.round(index*1e6/60);
+   received+=b.byteLength;
+   metadata.set(timestamp,{data:new Int32Array(b,0,8),capture:new Float32Array(b,32,1)[0],encode:new Float32Array(b,36,1)[0],arrival:performance.now(),bytes:b.byteLength});
+   decoder.decode(new EncodedVideoChunk({type:index++?'delta':'key',timestamp,data:new Uint8Array(b,40)}));
+ };
+ ws.onclose=()=>{if(decoder.state!=='closed')decoder.close();error('Flight disconnected or seat in use')};
+}
+connect().catch(e=>error(e.message));
+</script></html>

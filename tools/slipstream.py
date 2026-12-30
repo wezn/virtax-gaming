@@ -1,0 +1,292 @@
+"""Local continuous-play experiment for a trusted Virtax GPU worker."""
+
+import argparse
+import asyncio
+import contextlib
+import logging
+import os
+import signal
+import struct
+import time
+
+from aiohttp import web
+
+from serve.game import PPM_HEADER, ROOT
+from serve.virtax import INSTALL_RUNTIME, Virtax
+
+GAME = ROOT / ".build/slipstream"
+PAGE = ROOT / "examples/slipstream/index.html"
+log = logging.getLogger("slipstream")
+
+
+async def boot(engine):
+    vm = engine.reserve("s")
+    await engine.boot(vm, None, None, ())
+    for name in ("game", "flight.frag"):
+        await engine.send(vm, GAME / name, "/opt/quay/" + name)
+    renderer = await engine.script(
+        vm,
+        INSTALL_RUNTIME
+        + """
+cd /opt/quay
+chmod 755 game
+touch start
+for i in $(seq 1 300); do
+  if test -s reply; then cat reply; exit 0; fi
+  sleep 0.05
+done
+exit 1
+""",
+        timeout=120,
+    )
+    renderer = renderer.splitlines()[-1]
+    if not renderer.startswith("virgl"):
+        raise RuntimeError(renderer)
+    log.info("Guest renderer %s", renderer.strip())
+    return vm
+
+
+@contextlib.asynccontextmanager
+async def process(*args, env=None):
+    proc = await asyncio.create_subprocess_exec(
+        *args, env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE
+    )
+    try:
+        yield proc
+    finally:
+        proc.stdin.close()
+        if proc.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+        await proc.communicate()
+
+
+def tunnel(engine, vm):
+    return process(
+        engine.home / "bin/vx",
+        "machine",
+        "tunnel",
+        vm,
+        "4731",
+        env={**os.environ, "VIRTAX_LOCAL_SOCKET": str(engine.home / "control.sock")},
+    )
+
+
+def serial(raw):
+    start = len(PPM_HEADER)
+    return sum((raw[start + i * 3] > 127) << i for i in range(16))
+
+
+async def probe(engine, vm):
+    async with tunnel(engine, vm) as link:
+        for i in range(180):
+            if i % 30 == 0:
+                link.stdin.write(struct.pack("<II", i + 1, 1 if i % 60 else 2))
+                await link.stdin.drain()
+            row = await asyncio.wait_for(link.stdout.readline(), 5)
+            if not row:
+                raise RuntimeError("tunnel ended")
+            if i == 0:
+                start = time.monotonic()
+            before = time.monotonic()
+            raw = await engine.screen(vm)
+            if i % 30 == 0 or i == 179:
+                print(
+                    row.strip(),
+                    serial(raw),
+                    round(1000 * (time.monotonic() - before), 2),
+                    round(i / (time.monotonic() - start), 1),
+                    flush=True,
+                )
+        print(await engine.renderer(vm, b"I"))
+
+
+def encoder():
+    return process(
+        "ffmpeg",
+        "-loglevel",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-s",
+        "1280x720",
+        "-r",
+        "60",
+        "-i",
+        "pipe:0",
+        "-filter_threads",
+        "2",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:v",
+        "av1_nvenc",
+        "-preset",
+        "p2",
+        "-tune",
+        "ull",
+        "-zerolatency",
+        "1",
+        "-delay",
+        "0",
+        "-rc-lookahead",
+        "0",
+        "-bf",
+        "0",
+        "-g",
+        "120",
+        "-b:v",
+        "12M",
+        "-maxrate",
+        "15M",
+        "-bufsize",
+        "500k",
+        "-flush_packets",
+        "1",
+        "-f",
+        "ivf",
+        "pipe:1",
+    )
+
+
+async def relay(engine, vm, ws):
+    async with tunnel(engine, vm) as link, encoder() as video:
+        changed = asyncio.Event()
+        history = {}
+        in_flight = asyncio.Queue(4)
+        outstanding = set()
+        credit = asyncio.Event()
+        credit.set()
+
+        async def telemetry():
+            while row := await link.stdout.readline():
+                data = list(map(int, row.split()))
+                history[data[0]] = data
+                if len(history) > 64:
+                    del history[next(iter(history))]
+                changed.set()
+            raise ConnectionError("Guest disconnected")
+
+        async def capture():
+            last = None
+            while True:
+                await credit.wait()
+                await changed.wait()
+                changed.clear()
+                before = time.monotonic()
+                raw = await engine.screen(vm)
+                frame = serial(raw)
+                if frame == last:
+                    continue
+                if frame not in history:
+                    # The scanout may lead the tunnel notification by one frame.
+                    await asyncio.sleep(0.001)
+                if frame not in history:
+                    continue
+                last = frame
+                outstanding.add(frame)
+                if len(outstanding) >= 4:
+                    credit.clear()
+                await in_flight.put((history[frame], before, time.monotonic()))
+                pixels = memoryview(raw)[len(PPM_HEADER) :]
+                video.stdin.write(pixels[48:96])
+                video.stdin.write(pixels[48:])
+                await video.stdin.drain()
+
+        async def stream():
+            read = video.stdout.readexactly
+            if (await read(32))[:4] != b"DKIF":
+                raise RuntimeError("Expected AV1 IVF")
+            while True:
+                size, _pts = struct.unpack("<IQ", await read(12))
+                payload = await read(size)
+                data, before, captured = await in_flight.get()
+                now = time.monotonic()
+                packet = struct.pack("<8i2f", *data, (captured - before) * 1000, (now - captured) * 1000)
+                await ws.send_bytes(packet + payload)
+
+        async def controls():
+            async for msg in ws:
+                if msg.type != web.WSMsgType.BINARY or len(msg.data) != 8:
+                    break
+                number, mask = struct.unpack("<II", msg.data)
+                if mask == 64:
+                    outstanding.discard(number)
+                    if len(outstanding) < 4:
+                        credit.set()
+                elif mask < 64:
+                    link.stdin.write(msg.data)
+                    await link.stdin.drain()
+                else:
+                    break
+
+        tasks = [asyncio.create_task(fn()) for fn in (telemetry, capture, stream, controls)]
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def serve(engine, vm, port):
+    address = f"127.0.0.1:{port}"
+    lock = asyncio.Lock()
+
+    async def index(request):
+        if request.host != address:
+            raise web.HTTPForbidden()
+        return web.FileResponse(PAGE, headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"})
+
+    async def play(request):
+        if request.host != address or request.headers.get("Origin") != "http://" + address:
+            raise web.HTTPForbidden()
+        if lock.locked():
+            raise web.HTTPConflict()
+        async with lock:
+            ws = web.WebSocketResponse(max_msg_size=64, compress=False, heartbeat=10)
+            await ws.prepare(request)
+            try:
+                async with asyncio.timeout(900):
+                    await relay(engine, vm, ws)
+            except (TimeoutError, ConnectionResetError):
+                pass
+            finally:
+                await ws.close()
+            return ws
+
+    app = web.Application()
+    app.router.add_get("/", index)
+    app.router.add_get("/play", play)
+    runner = web.AppRunner(app, shutdown_timeout=2)
+    await runner.setup()
+    stop = asyncio.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        asyncio.get_running_loop().add_signal_handler(sig, stop.set)
+    try:
+        await web.TCPSite(runner, "127.0.0.1", port).start()
+        log.info("Fly at http://%s", address)
+        await stop.wait()
+    finally:
+        await runner.cleanup()
+
+
+async def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--probe", action="store_true")
+    parser.add_argument("--port", type=int, default=7910)
+    args = parser.parse_args()
+    async with Virtax() as engine:
+        vm = await boot(engine)
+        if args.probe:
+            await probe(engine, vm)
+        else:
+            await serve(engine, vm, args.port)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    asyncio.run(main())
