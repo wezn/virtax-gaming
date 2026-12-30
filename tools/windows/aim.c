@@ -103,6 +103,8 @@ static ID3DBlob *compile(const char *entry, const char *profile) {
     return out;
 }
 void start(void) {
+    // Open the Wine audio device with silent samples before the first hit.
+    PlaySoundA((const char *)&sound, NULL, SND_MEMORY | SND_SYNC | SND_NODEFAULT);
     for (int i = 0; i < 2400; i++) {
         int v = ((i * 17) % 1024 - 512) * (2400 - i) / 150;
         sound.samples[i * 2] = v;

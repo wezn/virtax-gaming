@@ -29,3 +29,37 @@ Check the DXVK logs for the selected device as well as the successful exit. The 
 On the GB10, the official Battle.net installer ran in a dedicated Wine 11.0 WoW64 prefix on an isolated X display. The embedded browser repeatedly exited before login under stock Wine. A separate copy of the prefix with Wine **11.0 Staging**, Box64 v0.4.4 and browser hardware acceleration off reached the Battle.net login form. The launcher language was English (UK). The Windows test above also passed with DXVK 3.2.1 in that Staging prefix.
 
 The test used the x64 DXVK libraries for the game and left the 32-bit launcher separate. No Blizzard software, Wine prefix, credentials or remote display links are included here. Reaching the login form is not proof that Overwatch can install, launch, join a match or run in a Virtax VM.
+
+## Vector Range streaming lab
+
+This standalone experiment runs a D3D11 target range through Box64, Wine and DXVK on the ARM64 host. It uses its own Xvfb display (`:94`), Wine prefix, PulseAudio server and loopback port. It does not connect to a running game, the login desktop or a Virtax guest. It shares host memory and the GPU.
+
+The launcher targets our Ubuntu 24.04 GB10 development host. It expects the local Box64, Wine Staging 11, DXVK 3.2.1 and MinGW/LLD trees referenced in [range.sh](range.sh) under `.build/overwatch`. It also needs Xvfb, Xauth, xdpyinfo, XTest, Clang, FFmpeg with av1_nvenc, the project venv and Playwright Chromium. To prepare the private audio binaries once, from the repository root run
+
+```bash
+mkdir -p -m 700 .build/stream-lab/pkg
+(
+  cd .build/stream-lab/pkg
+  apt download pulseaudio pulseaudio-utils libspeexdsp1 libwebrtc-audio-processing1
+  for pkg in *.deb; do dpkg-deb -x "$pkg" ../sys; done
+)
+```
+
+Start a temporary unit from the repository root. Use 60 or 120 for the frame rate. Keep the unit boundary so the display, audio server and Wine processes exit together.
+
+```bash
+systemd-run --user --unit=ptm-range --collect --working-directory="$PWD" \
+  --property=RuntimeMaxSec=15min --property=Nice=5 \
+  /bin/bash "$PWD/tools/windows/range.sh" --fps 60
+```
+
+Once ready, the launcher writes a private URL to `.build/stream-lab/link`. Keep it private. Use a localhost tunnel for port 7920 on a remote client. Click to capture the pointer, shoot with the left button, reset with R and release with Escape. Only one player can connect. Reload after a playback stall. For an automated run with no player connected, use
+
+```bash
+.venv/bin/python -m tools.gamecast_test
+systemctl --user stop ptm-range
+```
+
+The test checks for a stereo hit, positive raw mouse movement and 24 Space transitions. Timings start at a Chromium key event and end at the first canvas draw with the matching marker. FPS counts decoded draws. This excludes physical input, display scanout and the remote player's network. The range is a lightweight shader workload. These measurements cannot predict Overwatch frame rates.
+
+The relay captures 1920×1080 BGR0 through X11, hands it to NVENC at an 18 Mbps video target and sends AV1 plus 48 kHz stereo PCM over one WebSocket. PCM adds about 1.54 Mbps. Slow clients can stall the stream. The relay disconnects when too many frames await acknowledgement. Check the unit journal if NVENC cannot allocate a CUDA context.
