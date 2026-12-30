@@ -206,6 +206,70 @@ def test_infer_launch_and_avoid_command_interpretation(tmp_path):
     assert window.launch(tmp_path, "love", None) == ("love", ["love", "."])
 
 
+def executable(path, machine=183):
+    path.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + machine.to_bytes(2, "little"))
+    path.chmod(0o755)
+    return path
+
+
+def test_linux_auto_entry_ignores_libraries_and_never_guesses_between_games(tmp_path):
+    board = executable(tmp_path / "My Board")
+    executable(tmp_path / "libboard.so.1.2")
+    (tmp_path / "link").symlink_to(board)
+    assert window.launch(tmp_path, None, None) == ("native", ["./My Board"])
+    executable(tmp_path / "other")
+    with pytest.raises(ValueError, match="--entry"):
+        window.launch(tmp_path, None, None)
+    assert window.launch(tmp_path, None, board.name) == ("native", ["./My Board"])
+    (tmp_path / "nested").symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError, match="regular file"):
+        window.launch(tmp_path, None, "nested/other")
+
+
+def test_wrong_platform_at_wrap_time(tmp_path, monkeypatch):
+    monkeypatch.setattr(window.platform, "machine", lambda: "aarch64")
+    (tmp_path / "board.exe").write_bytes(b"MZ")
+    for entry in (None, "board.exe"):
+        with pytest.raises(ValueError, match="Windows executable"):
+            window.launch(tmp_path, None, entry)
+    executable(tmp_path / "board.x86_64", 62)
+    with pytest.raises(ValueError, match="Linux ARM64"):
+        window.launch(tmp_path, None, None)
+
+
+def test_godot4_export_uses_its_own_engine_and_overrides_are_respected(tmp_path, monkeypatch):
+    monkeypatch.setattr(window, "compile_adapter", stub_adapter)
+    args = options(tmp_path)
+    root = args.directory
+    (root / "main.py").unlink()
+    binary = executable(root / "My Board.arm64")
+    pack = binary.with_suffix(".pck")
+    pack.write_bytes(b"GDPC" + (3).to_bytes(4, "little") + (4).to_bytes(4, "little"))
+    game = window.build(args)
+    assert game.window == "godot4" and game.keys == window.ARROWS
+    assert (game.root / "window.cfg").read_text().splitlines() == [
+        "4 45 360 2100",
+        *window.ARROWS,
+        "./My Board.arm64",
+        "--display-driver",
+        "x11",
+        "--rendering-method",
+        "gl_compatibility",
+        "--audio-driver",
+        "Dummy",
+        "--windowed",
+    ]
+    assert window.launch(root, None, binary.name)[0] == "godot4"
+    assert window.launch(root, "native", None) == ("native", ["./My Board.arm64"])
+    pack.write_bytes(b"GDPC" + bytes(4) + (3).to_bytes(4, "little"))
+    assert window.launch(root, None, None)[0] == "native"
+    pack.unlink()
+    assert window.launch(root, "godot4", None)[0] == "godot4"
+    (root / "project.godot").write_text("; Godot\nconfig_version = 5\n")
+    with pytest.raises(ValueError, match="exported Linux ARM64"):
+        window.launch(root, None, None)
+
+
 @pytest.mark.parametrize(
     "bad",
     [

@@ -43,7 +43,7 @@ Stop with Ctrl-C or `./ptm stop`. Use `--port N` consistently for non-default st
 
 To develop a game in a separate directory, [create an SDK project](../sdk/README.md#start-a-project) with `./ptm new-game ../my-game`. It includes a working puzzle and a replay test.
 
-For an existing Pygame, LÖVE, Godot 3, HTML5 or native Linux project, see [Bring a Linux game window](windows.md).
+For an existing Pygame, LÖVE, Godot 3, Godot 4 Linux export, HTML5 or native Linux project, see [Bring a Linux game window](windows.md).
 
 ## 2. Prepare the real worker
 

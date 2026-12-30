@@ -13,8 +13,9 @@ Follow [setup](setup.md) and add the Ubuntu packages `libx11-dev` and `libxtst6`
 | `pygame` | `main.py` or `--entry path/to/game.py` | System Python 3 and Pygame |
 | `love` | `main.lua` at the root | LÖVE 11.5 |
 | `godot3` | `project.godot` at the root | Godot 3.5 runner with GLES2 |
+| `godot4` | Linux ARM64 export and matching `.pck` | Bundled engine, X11 and OpenGL Compatibility |
 | `web` | `index.html` at the root | WebKitGTK 4.1 with Canvas 2D or opt-in WebGL |
-| `native` | `--entry my-game` | SDL2, SDL2_image, SDL2_ttf, SDL2_mixer and GLFW 3 |
+| `native` | One executable or `--entry my-game` | SDL2, SDL2_image, SDL2_ttf, SDL2_mixer and GLFW 3 |
 
 The builder infers the profile from the entry. Specify `--runtime` to disambiguate. Supply a clean folder containing only the game and its assets. Keep the entire bundle under 96 MiB. Nested asset paths are preserved. Links, special files and hidden files are refused. Version-control directories and Python bytecode caches are skipped. Keep credentials out of the folder. There is no shell command field or viewer upload.
 
@@ -27,6 +28,17 @@ The builder infers the profile from the entry. Specify `--runtime` to disambigua
 Choose a new output folder for each build. By default the four buttons send Left, Up, Right and Down. To use your own, supply one to six distinct `--control LABEL=KEY` arguments. For example, `--control Left=a --control Right=d --control Jump=space`. Keys can be the four arrows, a lowercase letter, a digit, `space`, `Return`, `Tab`, `Escape`, `BackSpace`, `Shift_L` or `Control_L`.
 
 The browser shows the usable shortcut on each button. Arrow keys, letters, Space and Enter can control the game directly. A mapped letter takes priority over the studio shortcut while the buttons are visible. The number row always selects buttons 1–6 in order. Use the buttons or their numbers for guest navigation keys and modifiers so Tab and Escape keep working in the browser. Press `?` to check the layout.
+
+## Bring a Linux export
+
+For a Linux ARM64 build, keep the executable bit set on the game. The builder can pick a single top-level ELF executable. If the folder also includes another executable, use `--entry "My Game.arm64"` to choose one. The worker checks the CPU type while wrapping. Windows executables need a Linux or web export.
+
+For **Godot 4**, export a Linux ARM64 release using the Compatibility renderer. Copy the executable and its matching pack into the same clean directory. For example, `My Game.arm64` and `My Game.pck`. The builder checks the pack header and launches the included engine with X11, a window and dummy audio. For a pack embedded in the executable, specify `--runtime godot4`. An unexported `project.godot` uses the Godot 3 runner and a version 4 project will produce a hint to export first.
+
+```sh
+./ptm wrap-game ../exports/linux ../game-build --title "My Game"
+./ptm certify ../game-build
+```
 
 ## Click or tap the game
 
@@ -88,7 +100,7 @@ Use a self-contained build. Check larger exports on the worker before sharing. T
 
 ## What one turn means
 
-After the window appears, the game runs for `--startup-ms` (550 by default). Increase this for a splash screen. Each input holds a key or mouse button for `--press-ms` (45 by default) and runs the game for `--step-ms` (260 including the press). WebGL defaults to 2100 ms at startup and 360 ms per move. The adapter samples frames while the game runs and stops the process group between inputs. Choose a step long enough to finish a move and accept the next input. The game can still see elapsed wall time on resume.
+After the window appears, the game runs for `--startup-ms` (550 by default). Increase this for a splash screen. Each input holds a key or mouse button for `--press-ms` (45 by default) and runs the game for `--step-ms` (260 including the press). WebGL and Godot 4 Linux exports default to 2100 ms at startup and 360 ms per move. The adapter samples frames while the game runs and stops the process group between inputs. Choose a step long enough to finish a move and accept the next input. The game can still see elapsed wall time on resume.
 
 For a turn-based game that rests between moves, try `--step-ms 950 --settle-ms 84`. This gives a busy machine up to 950 ms to finish. Once the input is released and the game has visibly responded, the adapter can stop early after 84 ms of unchanged samples. A delayed first paint cannot end a turn early. No visible change, a blinking cursor or constant motion can use the full interval. Use fixed steps for games that depend on the clock or pause in the middle of a move. The optional quiet interval must be at least 50 ms and fit between release and the end of the step.
 

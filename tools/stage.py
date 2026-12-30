@@ -14,14 +14,17 @@ STAGE = Path(os.getenv("VIRTAX_MESA", CHECKOUT / "worker/gpu/.build/mesa")).reso
 PIN = "4790010a339853b9d7a2ed148396d0b271344266"
 WINDOW_COMMON = ("xvfb", "libxtst6", "libgl1", "fonts-dejavu-core")
 WEB_RUNTIME = ("python3-gi", "gir1.2-webkit2-4.1")
+NATIVE_RUNTIME = (
+    "libsdl2-2.0-0",
+    "libglfw3",
+    "libsdl2-image-2.0-0",
+    "libsdl2-ttf-2.0-0",
+    "libsdl2-mixer-2.0-0",
+)
 WINDOW_RUNTIMES = {
-    "native": (
-        "libsdl2-2.0-0",
-        "libglfw3",
-        "libsdl2-image-2.0-0",
-        "libsdl2-ttf-2.0-0",
-        "libsdl2-mixer-2.0-0",
-    ),
+    "native": NATIVE_RUNTIME,
+    # Linux exports include their own Godot engine and use the existing X11 libraries.
+    "godot4": NATIVE_RUNTIME,
     "pygame": ("python3-pygame",),
     "love": ("love",),
     "godot3": ("godot3-runner",),

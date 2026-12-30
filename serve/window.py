@@ -1,6 +1,8 @@
 """Package a trusted game directory for an isolated Linux game window."""
 
 import os
+import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -15,6 +17,7 @@ from .game import ROOT
 
 ENTRIES = {"pygame": "main.py", "love": "main.lua", "godot3": "project.godot", "web": "index.html"}
 SKIP = {"__pycache__", ".git", ".hg", ".svn"}
+WINDOWS_ERROR = "Windows executable. Export for Linux ARM64 or use an offline web build."
 
 
 def arguments(parser, user_path):
@@ -23,7 +26,9 @@ def arguments(parser, user_path):
     parser.add_argument(
         "--runtime", choices=tuple(WINDOW_RUNTIMES), help="Default is inferred from the entry"
     )
-    parser.add_argument("--entry", help="Relative executable or Python script inside the folder")
+    parser.add_argument(
+        "--entry", help="Relative executable or Python script, inferred for one Linux binary"
+    )
     parser.add_argument("--title", help="Default is the folder name")
     parser.add_argument("--challenge", default="Explore the game and send back your run.")
     parser.add_argument(
@@ -44,35 +49,77 @@ def arguments(parser, user_path):
         help="Repeat for up to six buttons. Defaults to four arrows unless --tap is used.",
     )
     parser.add_argument("--press-ms", type=int, default=45, help="Time to hold a key or mouse button")
-    parser.add_argument("--step-ms", type=int, help="Time per move (260 ms, 360 for WebGL)")
+    parser.add_argument("--step-ms", type=int, help="Time per move (260 ms, 360 for WebGL or Godot 4)")
     parser.add_argument(
         "--settle-ms",
         type=int,
         default=0,
         help="End a move early after a visible response stays still this long (off by default)",
     )
-    parser.add_argument("--startup-ms", type=int, help="Time after opening (550 ms, 2100 for WebGL)")
+    parser.add_argument(
+        "--startup-ms", type=int, help="Time after opening (550 ms, 2100 for WebGL or Godot 4)"
+    )
+
+
+def header(path, size):
+    if path.is_symlink() or not path.is_file():
+        return b""
+    with path.open("rb") as stream:
+        return stream.read(size)
+
+
+def native_entry(root):
+    """Only infer an executable in an otherwise unambiguous Linux build."""
+    choices = []
+    windows = False
+    for path in root.iterdir():
+        if path.name.startswith(".") or re.search(r"\.so(?:\.\d+)*$", path.name):
+            continue
+        if path.suffix.lower() == ".exe" and header(path, 2) == b"MZ":
+            windows = True
+        elif os.access(path, os.X_OK) and header(path, 4) == b"\x7fELF":
+            choices.append(path.name)
+    if len(choices) == 1:
+        return choices[0]
+    if choices:
+        raise ValueError("Multiple Linux executables found. Select one with --entry FILENAME")
+    if windows:
+        raise ValueError(WINDOWS_ERROR)
+    raise ValueError("Choose --runtime or specify the native executable with --entry")
+
+
+def godot4_pack(path):
+    # A Godot pack starts with GDPC, a format version and the engine major version.
+    data = header(path, 12)
+    return data[:4] == b"GDPC" and data[8:] == b"\x04\0\0\0"
+
+
+def profile(root, entry):
+    if entry is not None:
+        fallback = "pygame" if entry.endswith(".py") else "native"
+        return next((k for k, file in ENTRIES.items() if Path(entry) == Path(file)), fallback)
+    candidates = [name for name, filename in ENTRIES.items() if (root / filename).is_file()]
+    if len(candidates) > 1:
+        raise ValueError("Multiple game profiles found. Choose one with --runtime")
+    return candidates[0] if candidates else "native"
 
 
 def launch(root, runtime, entry):
-    if runtime is None:
-        if entry:
-            fallback = "pygame" if entry.endswith(".py") else "native"
-            runtime = next((k for k, file in ENTRIES.items() if Path(entry) == Path(file)), fallback)
-        else:
-            candidates = [name for name, filename in ENTRIES.items() if (root / filename).is_file()]
-            if len(candidates) != 1:
-                raise ValueError("Choose --runtime or specify the native executable with --entry")
-            runtime = candidates[0]
+    infer = runtime is None
+    if infer:
+        runtime = profile(root, entry)
     if runtime not in WINDOW_RUNTIMES:
         raise ValueError("Unknown game window runtime")
-    filename = ENTRIES.get(runtime) if entry is None else entry
+    filename = entry
+    if filename is None:
+        filename = ENTRIES.get(runtime) or native_entry(root)
     if not filename or len(filename.encode()) > 512 or not filename.isprintable():
         raise ValueError("Supply a relative --entry filename")
     path = Path(filename)
     if (
         path.is_absolute()
         or any(part.startswith(".") or part in SKIP for part in path.parts)
+        or any((root / p).is_symlink() for p in path.parents)
         or (root / path).is_symlink()
         or not (root / path).is_file()
     ):
@@ -80,9 +127,32 @@ def launch(root, runtime, entry):
     if runtime in ("love", "godot3", "web") and str(path) != ENTRIES[runtime]:
         raise ValueError(f"Use the folder containing {ENTRIES[runtime]}")
     relative = "./" + path.as_posix()
-    if runtime == "native":
-        if not os.access(root / path, os.X_OK):
+    if runtime in ("native", "godot4"):
+        binary = root / path
+        magic = header(binary, 20)
+        if magic[:2] == b"MZ":
+            raise ValueError(WINDOWS_ERROR)
+        if (
+            magic[:4] == b"\x7fELF"
+            and platform.machine() in ("aarch64", "arm64")
+            and (magic[4:6] != b"\x02\x01" or magic[18:20] != b"\xb7\x00")
+        ):
+            raise ValueError("Wrong CPU for this worker. Choose a Linux ARM64 executable or a web build.")
+        if not os.access(binary, os.X_OK):
             raise ValueError("The native entry must be executable")
+        if infer and godot4_pack(binary.with_suffix(".pck")):
+            runtime = "godot4"
+        if runtime == "godot4":
+            return runtime, [
+                relative,
+                "--display-driver",
+                "x11",
+                "--rendering-method",
+                "gl_compatibility",
+                "--audio-driver",
+                "Dummy",
+                "--windowed",
+            ]
         return runtime, [relative]
     if runtime == "pygame":
         return runtime, ["python3", "-s", relative]
@@ -90,6 +160,10 @@ def launch(root, runtime, entry):
         return runtime, ["love", "."]
     if runtime == "web":
         return runtime, ["/usr/bin/python3", "-I", "../web.py"]
+    if re.search(rb"(?m)^\s*config_version\s*=\s*5\s*$", header(root / path, 8192)):
+        raise ValueError(
+            "Godot 4 project. Wrap its exported Linux ARM64 folder. The project.godot runner is for Godot 3."
+        )
     return runtime, ["godot3-runner", "--path", ".", "--audio-driver", "Dummy", "--video-driver", "GLES2"]
 
 
@@ -181,13 +255,14 @@ def build(args):
         raise ValueError("Choose a game directory and an output folder outside it")
     if path.exists() or path.is_symlink() or not path.parent.is_dir():
         raise ValueError("Choose a new output directory under an existing parent")
-    step = args.step_ms if args.step_ms is not None else (360 if args.webgl else 260)
-    startup = args.startup_ms if args.startup_ms is not None else (2100 if args.webgl else 550)
+    runtime, command = launch(root, args.runtime, args.entry)
+    graphics = args.webgl or runtime == "godot4"
+    step = args.step_ms if args.step_ms is not None else (360 if graphics else 260)
+    startup = args.startup_ms if args.startup_ms is not None else (2100 if graphics else 550)
     if not 1 <= args.press_ms < step <= 2000 or not 0 <= startup <= 5000:
         raise ValueError("Use 1 ≤ press < step ≤ 2000 and 0 ≤ startup ≤ 5000 milliseconds")
     if args.settle_ms and not 50 <= args.settle_ms <= step - args.press_ms:
         raise ValueError("Use at least 50 ms of stillness within the time left after release")
-    runtime, command = launch(root, args.runtime, args.entry)
     if args.webgl:
         if runtime != "web":
             raise ValueError("--webgl requires an HTML5 build with index.html")
