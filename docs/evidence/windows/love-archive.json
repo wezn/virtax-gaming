@@ -1,0 +1,29 @@
+{
+  "worker": "2bc04c114",
+  "width": 1280,
+  "height": 720,
+  "preview_renderer": "llvmpipe (LLVM 20.1.2, 128 bits)",
+  "virtax_renderer": "virgl (NVIDIA GB10/PCIe)",
+  "frames": {
+    "start": "d5707e7eacec844c80d64a00e2d24509a099fa2b469ca849c654750b12603743",
+    "left": "ed8506d864e812c4b5abce537eaa9cab29e236c0be16555d502be5a51a7b4ddb",
+    "up": "53e25bdec264296a93df8ca0efbeeecd8acffb03ebab3b97ba8a89cc80d06298",
+    "right": "0ea2f42ab183ef7ac5d586b03d53a57d809f2d68e88dd983fec47c886eb26ad7",
+    "down": "a1440457902d17a1a76c4c0be035ba2e5a1e025c54a7750045adcce9e3bd80cf",
+    "returned": "23d19eeab19665dd217b9a391f8731dd30e5e981ac3b1b9deb36042430065ecd",
+    "continued": "a1440457902d17a1a76c4c0be035ba2e5a1e025c54a7750045adcce9e3bd80cf"
+  },
+  "checks": {
+    "love-archive": {
+      "window": "love",
+      "game_sha256": "1bd473d70325b762566efed0e05b33b1fa715d66d69da194d3d589ac51a513c0",
+      "preview_exact_frames": 7,
+      "virtax_exact_frames": 7,
+      "snapshot_replay": true,
+      "continued": true,
+      "source_unchanged": true,
+      "virtax_boot_ms": 36765,
+      "virtax_takeover_ms": 1733
+    }
+  }
+}

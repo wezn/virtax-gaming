@@ -12,6 +12,10 @@ The checks cover Pygame, LÖVE, Godot 3, Godot 4.5.1 Linux and single-threaded W
 
 The probes use the same window build inputs as `7ed080f`. The first twelve hardware configurations ran on worker `4790010a3`. The WebAssembly run reached the return on that worker, then ran out of GPU memory opening an unused CUDA context. We repeated the whole WebAssembly check on worker `2bc04c114` with deferred CUDA setup. The hardware figures are from the completed runs. A separate Godot Web preview under load missed inputs on replay, so the exact checks describe these runs only.
 
+Three further Godot Web preview runs with software rendering and the WebKit DMA-BUF renderer disabled passed all seven checks each, including handback. We could not reproduce the earlier missed input consistently.
+
+A separate [packaged LÖVE test](windows/love-archive.json) used a single `Board Game.love` ZIP containing the probe’s two Lua files. The same build matched all seven reference images in preview and on worker `2bc04c114`, continued after handback and left the source unchanged. Run the framework test with `--frameworks love-archive` to repeat it.
+
 ## Dragging and aiming
 
 The [drag checks](windows/drag.json) paired the same two builds in local preview and on the Virtax monitor. We decoded 44 full 1280 × 720 PNGs and checked their RGB pixels. Each saved hash covers the PPM header and uncompressed pixels. All 22 pairs matched, including the image after resuming a returned game and taking another move.
