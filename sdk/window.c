@@ -4,6 +4,7 @@
 #include "moment.h"
 #include "platform.h"
 #include <X11/Xlib.h>
+#include <X11/Xproto.h>
 #include <X11/Xutil.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -167,12 +168,31 @@ static void start_display(void) {
         display_error("cannot connect to private display");
 }
 
-static Window find_window(void) {
+static XErrorHandler original_handler;
+static bool focus_lost;
+
+static int window_error(Display *d, XErrorEvent *error) {
+    // Godot can close a temporary GL probe after XQueryTree but before
+    // XGetWindowAttributes. A disconnected client can do this even under
+    // XGrabServer. Ignore only this startup race on our private display.
+    if (d == display && error->error_code == BadWindow && error->request_code == X_GetWindowAttributes)
+        return 0;
+    if (d == display && (error->error_code == BadWindow || error->error_code == BadMatch) &&
+        (error->request_code == X_ConfigureWindow || error->request_code == X_SetInputFocus)) {
+        focus_lost = true;
+        return 0;
+    }
+    return original_handler(d, error);
+}
+
+static Window focus_window(void) {
     Window root, parent, *children = NULL, candidate = None;
     unsigned n = 0;
     int best = 0;
     if (!XQueryTree(display, DefaultRootWindow(display), &root, &parent, &children, &n))
         fatal("cannot enumerate game windows");
+    focus_lost = false;
+    original_handler = XSetErrorHandler(window_error);
     for (unsigned i = 0; i < n; i++) {
         XWindowAttributes a;
         if (XGetWindowAttributes(display, children[i], &a) && a.map_state == IsViewable &&
@@ -185,7 +205,13 @@ static Window find_window(void) {
     }
     if (children)
         XFree(children);
-    return candidate;
+    if (candidate) {
+        XMoveWindow(display, candidate, 0, 0);
+        XSetInputFocus(display, candidate, RevertToParent, CurrentTime);
+    }
+    XSync(display, False);
+    XSetErrorHandler(original_handler);
+    return focus_lost ? None : candidate;
 }
 
 static void pause_game(void) {
@@ -312,23 +338,18 @@ void moment_start(uint32_t variant) {
     fclose(cfg);
     game = spawn(args, true, -1);
     int64_t deadline = clock_us() + 6000000;
-    while (!(client = find_window())) {
+    while (!(client = focus_window())) {
         if (join(game, WNOHANG) != -1)
             fatal("game exited without opening a window");
         if (clock_us() > deadline)
             fatal("no Linux game window appeared within six seconds");
         usleep(10000);
     }
-    XMoveWindow(display, client, 0, 0);
-    XSetInputFocus(display, client, RevertToParent, CurrentTime);
-    XSync(display, False);
     wait_until(clock_us() + (int64_t)startup_ms * 1000);
     pause_game();
-    client = find_window();
+    client = focus_window();
     if (!client || width > W || height > H)
         fatal("choose a fixed-size game window up to 1280 by 720");
-    XMoveWindow(display, client, 0, 0);
-    XSetInputFocus(display, client, RevertToParent, CurrentTime);
     glGenTextures(1, &texture);
     update_texture();
     glGenFramebuffers(1, &source);
