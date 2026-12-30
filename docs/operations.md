@@ -153,6 +153,10 @@ To exercise the [camera and overlay probe](../tools/window_fixtures/scroll/map.j
   --out .build/scroll-report --engines chromium firefox webkit
 ```
 
+For a longer scroll, run `.venv/bin/python -m tools.camera_test --hardware` from a checkout with Caddy, OpenSSL, Chromium and the web profile. The test uses a temporary loopback HTTPS site, a 10 Mbps limit per direction per connection and 40 ms of delay each way. It closes the viewer socket after the first visible response of three moves. Each replacement socket must receive a single complete picture and subsequent scroll updates. The test compares moving pixels and the final position against the monitor. See `.build/camera.json` for timings. Omit `--hardware` for software replay.
+
+To check whether a fast-moving window can still be returned, run `.venv/bin/python -m tools.window_journal` on Virtax. This separate test inspects the renderer after each of 16 long pans, captures the last position, removes the player and verifies the creator's next move. The report is in `.build/window-journal.json`.
+
 For a full-size suite, run `.venv/bin/python -m tools.suite_test` in a development checkout with Chromium installed. It records a move on each of 64 native Startrail boards in software, stops a run, then reloads the browser during a complete run. It checks all 64 pairs of images, the first and last private notes, the unchanged OBS source and the ordering and privacy of the ZIP and JUnit downloads.
 
 `make browser` runs the Chromium workflows in software. The compatibility check covers the studio, health dialog, lobby, play and queue, report drafts across a reload, review, results, test history and room closure. It also checks narrow screens down to 320 CSS pixels. The separate delivery test simulates a stalled join, an older HTTP reply arriving after a newer socket update and a suspended tab waking after a lost move acknowledgement. It delays the picture and the acknowledgement independently and verifies that the next move stays disabled until both have arrived.

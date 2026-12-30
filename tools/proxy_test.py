@@ -8,6 +8,7 @@ import socket
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -254,16 +255,11 @@ def check_devices(driver, ctx, url, cli, all_browsers):
     return results
 
 
-def exercise(caddy, *, hardware=False, constrained=False, encoded_qr=False, all_browsers=False):
+@contextmanager
+def proxied_studio(caddy, *, hardware, constrained, game=None, options=()):
+    """Run the shipped TLS proxy and a private studio with an optional network limit."""
     if os.sep in caddy:
         caddy = str(Path(caddy).resolve(strict=True))
-    report = {
-        "timestamp": datetime.now(UTC).isoformat(),
-        "one_way_delay_ms": DELAY_MS if constrained else 0,
-        "mbps_per_direction_per_connection": MBPS if constrained else None,
-    }
-    if encoded_qr:
-        report["h264"] = {"encoder": "libx264", "crf": 28, "pixel_format": "yuv420p"}
     port, _ = port_pair()
     url = f"https://localhost:{port}"
     with tempfile.TemporaryDirectory(prefix="ptm-proxy-") as name:
@@ -303,7 +299,13 @@ def exercise(caddy, *, hardware=False, constrained=False, encoded_qr=False, all_
         )
         with (
             studio(
-                base / "game.log", not hardware, viewer_url=url, options=("--max-per-ip", "1"), ca_file=cert
+                base / "game.log",
+                not hardware,
+                game=game,
+                viewer_url=url,
+                options=options,
+                ca_file=cert,
+                state_dir=base / "state",
             ) as (
                 cli,
                 viewer,
@@ -334,123 +336,129 @@ def exercise(caddy, *, hardware=False, constrained=False, encoded_qr=False, all_
                                 break
                         except OSError:
                             time.sleep(0.08)
-                    with sync_playwright() as driver:
-                        browser = driver.chromium.launch()
-                        try:
-                            owner = browser.new_page()
-                            owner.set_default_timeout(90000)
-                            owner.goto(cli("link"))
-                            owner.wait_for_selector("#power:enabled")
-                            check = json.loads(
-                                cli("check-viewer", "--ca-file", str(cert), "--require-https")
-                            )
-                            ensure(
-                                check["ready"] and check["transport"] == "https" and check["websocket"],
-                                "Viewer check failed",
-                            )
-                            report["viewer_check"] = check
-                            wall = show_lobby(browser, cli, owner, url, report)
-                            invite = owner.locator("#invite").input_value()
-                            ensure(invite.startswith(url + "/play#"), "Wrong invitation origin")
-                            click(owner, "check-viewer")
-                            expect(owner.locator(".viewerCheck [role=status]")).to_contain_text(
-                                "passed from this host", timeout=38000
-                            )
-                            ensure(json.loads(cli("status"))["room"]["joined"] == 0, "Probe took a seat")
-                            report["studio_viewer_check"] = True
-                            invite = scan_card(wall, cli, owner, invite, report)
-                            # The cert here is generated for this loopback-only test.
-                            ctx = browser.new_context(
-                                ignore_https_errors=True, viewport={"width": 390, "height": 844}
-                            )
-                            report["device_checks"] = check_devices(driver, ctx, url, cli, all_browsers)
-                            for path in (
-                                "/studio",
-                                "/wall",
-                                "/metrics",
-                                "/api/ops",
-                                "/api/library",
-                                "/api/library/test/start/preview",
-                                "/api/history",
-                                "/api/history/test",
-                                "/api/history/test/junit",
-                                "/api/results",
-                                "/api/feedback",
-                                "/api/results/test/tests/1",
-                                "/api/results/test/download",
-                                "/api/results/test/reports/1",
-                                "/api/checks/test/junit",
-                                "/api/wall",
-                                "/api/case/test",
-                                "/api/replay/test",
-                            ):
-                                ensure(
-                                    ctx.request.get(url + path).status == 404, "Private route was reachable"
-                                )
-                            for path in ("/api/rekey", "/api/stop", "/api/suspend", "/api/check-viewer"):
-                                ensure(
-                                    ctx.request.post(url + path, data={}).status == 404,
-                                    "Private control was reachable",
-                                )
-                            page = ctx.new_page()
-                            sockets = []
-                            page.on("websocket", lambda ws: sockets.append(urlsplit(ws.url).scheme))
-                            page.goto(invite)
-                            elapsed = observe(page)
-                            report.update(browser=browser.version, join_ms=elapsed)
-                            ensure(sockets == ["wss"], "Missing secure WebSocket")
-                            limited = ctx.request.post(
-                                url + "/api/join",
-                                data={},
-                                headers={
-                                    "X-PTM-Client-IP": "192.0.2.2",
-                                    "Authorization": "Bearer " + urlsplit(invite).fragment,
-                                },
-                            )
-                            ensure(limited.status == 429, "Proxy address limit did not apply")
-                            report["address_limit"] = limited.status
-                            page.locator("#power").fill("85")
-                            measure_input(page)
-                            action(page, "dash")
-                            expect(page.locator(".result")).to_contain_text("Gate bypassed", timeout=15000)
-                            page.wait_for_selector("[data-measured=yes]")
-                            report["click_to_frame_ms"] = page.evaluate("window.latency")
-                            click(page, "report-note")
-                            if interrupt:
-                                reconnect(page, interrupt, sockets, report)
-                            action(page, "report")
-                            expect(owner.locator(".return")).to_contain_text("Nova", timeout=20000)
-                            expect(page.locator(".submitted")).to_contain_text("Run sent", timeout=15000)
-                            state = json.loads(cli("status"))
-                            room = state["room"]
-                            ensure(state["hardware"] == hardware, "Unexpected renderer")
-                            ensure(
-                                room["joined"] == room["runs"] == len(room["reports"]) == 1, "Duplicate run"
-                            )
-                            frame = room["seats"][0]["game"]["sha"]
-                            ensure(room["reports"][0]["handoff"]["sha"] == frame, "Wrong game returned")
-                            report.update(
-                                engine=state["engine"],
-                                renderer=state["source"]["renderer"],
-                                sockets=sockets,
-                                joined=room["joined"],
-                                runs=room["runs"],
-                                private_routes_absent=True,
-                                handoff=frame,
-                            )
-                            click(owner, "end-confirm")
-                            action(owner, "end")
-                            expect(page.locator(".blank")).to_contain_text("Thanks for playing")
-                            print(
-                                f"HTTPS join and WSS frame in {elapsed} ms. Private routes absent. Run returned."
-                            )
-                            return report
-                        finally:
-                            browser.close()
+                    else:
+                        raise RuntimeError("Viewer proxy did not start")
+                    yield cli, url, cert, interrupt
                 finally:
                     if proxy.poll() is None:
                         proxy.terminate()
                     proxy.wait(timeout=10)
+
+
+def exercise(caddy, *, hardware=False, constrained=False, encoded_qr=False, all_browsers=False):
+    report = {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "one_way_delay_ms": DELAY_MS if constrained else 0,
+        "mbps_per_direction_per_connection": MBPS if constrained else None,
+    }
+    if encoded_qr:
+        report["h264"] = {"encoder": "libx264", "crf": 28, "pixel_format": "yuv420p"}
+    with proxied_studio(
+        caddy, hardware=hardware, constrained=constrained, options=("--max-per-ip", "1")
+    ) as (cli, url, cert, interrupt):
+        with sync_playwright() as driver:
+            browser = driver.chromium.launch()
+            try:
+                owner = browser.new_page()
+                owner.set_default_timeout(90000)
+                owner.goto(cli("link"))
+                owner.wait_for_selector("#power:enabled")
+                check = json.loads(cli("check-viewer", "--ca-file", str(cert), "--require-https"))
+                ensure(
+                    check["ready"] and check["transport"] == "https" and check["websocket"],
+                    "Viewer check failed",
+                )
+                report["viewer_check"] = check
+                wall = show_lobby(browser, cli, owner, url, report)
+                invite = owner.locator("#invite").input_value()
+                ensure(invite.startswith(url + "/play#"), "Wrong invitation origin")
+                click(owner, "check-viewer")
+                expect(owner.locator(".viewerCheck [role=status]")).to_contain_text(
+                    "passed from this host", timeout=38000
+                )
+                ensure(json.loads(cli("status"))["room"]["joined"] == 0, "Probe took a seat")
+                report["studio_viewer_check"] = True
+                invite = scan_card(wall, cli, owner, invite, report)
+                # The cert here is generated for this loopback-only test.
+                ctx = browser.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844})
+                report["device_checks"] = check_devices(driver, ctx, url, cli, all_browsers)
+                for path in (
+                    "/studio",
+                    "/wall",
+                    "/metrics",
+                    "/api/ops",
+                    "/api/library",
+                    "/api/library/test/start/preview",
+                    "/api/history",
+                    "/api/history/test",
+                    "/api/history/test/junit",
+                    "/api/results",
+                    "/api/feedback",
+                    "/api/results/test/tests/1",
+                    "/api/results/test/download",
+                    "/api/results/test/reports/1",
+                    "/api/checks/test/junit",
+                    "/api/wall",
+                    "/api/case/test",
+                    "/api/replay/test",
+                ):
+                    ensure(ctx.request.get(url + path).status == 404, "Private route was reachable")
+                for path in ("/api/rekey", "/api/stop", "/api/suspend", "/api/check-viewer"):
+                    ensure(
+                        ctx.request.post(url + path, data={}).status == 404,
+                        "Private control was reachable",
+                    )
+                page = ctx.new_page()
+                sockets = []
+                page.on("websocket", lambda ws: sockets.append(urlsplit(ws.url).scheme))
+                page.goto(invite)
+                elapsed = observe(page)
+                report.update(browser=browser.version, join_ms=elapsed)
+                ensure(sockets == ["wss"], "Missing secure WebSocket")
+                limited = ctx.request.post(
+                    url + "/api/join",
+                    data={},
+                    headers={
+                        "X-PTM-Client-IP": "192.0.2.2",
+                        "Authorization": "Bearer " + urlsplit(invite).fragment,
+                    },
+                )
+                ensure(limited.status == 429, "Proxy address limit did not apply")
+                report["address_limit"] = limited.status
+                page.locator("#power").fill("85")
+                measure_input(page)
+                action(page, "dash")
+                expect(page.locator(".result")).to_contain_text("Gate bypassed", timeout=15000)
+                page.wait_for_selector("[data-measured=yes]")
+                report["click_to_frame_ms"] = page.evaluate("window.latency")
+                click(page, "report-note")
+                if interrupt:
+                    reconnect(page, interrupt, sockets, report)
+                action(page, "report")
+                expect(owner.locator(".return")).to_contain_text("Nova", timeout=20000)
+                expect(page.locator(".submitted")).to_contain_text("Run sent", timeout=15000)
+                state = json.loads(cli("status"))
+                room = state["room"]
+                ensure(state["hardware"] == hardware, "Unexpected renderer")
+                ensure(room["joined"] == room["runs"] == len(room["reports"]) == 1, "Duplicate run")
+                frame = room["seats"][0]["game"]["sha"]
+                ensure(room["reports"][0]["handoff"]["sha"] == frame, "Wrong game returned")
+                report.update(
+                    engine=state["engine"],
+                    renderer=state["source"]["renderer"],
+                    sockets=sockets,
+                    joined=room["joined"],
+                    runs=room["runs"],
+                    private_routes_absent=True,
+                    handoff=frame,
+                )
+                click(owner, "end-confirm")
+                action(owner, "end")
+                expect(page.locator(".blank")).to_contain_text("Thanks for playing")
+                print(f"HTTPS join and WSS frame in {elapsed} ms. Private routes absent. Run returned.")
+                return report
+            finally:
+                browser.close()
 
 
 if __name__ == "__main__":
