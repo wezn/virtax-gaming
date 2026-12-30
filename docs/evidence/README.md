@@ -6,9 +6,11 @@ These are individual runs from 29–30 December 2026. The host was ARM64 Linux 6
 
 ## Window game compatibility
 
-The [framework results](windows/frameworks.json) cover 11 small programs and rendering configurations. Each used the same build in software preview and on the Virtax GB10 worker. All 77 monitor checks per backend matched an independently drawn 1280 × 720 reference. Each run also replayed from the shared position, continued after handback and left the source unchanged.
+The [framework results](windows/frameworks.json) cover 13 small programs and rendering configurations. Each used the same build in software preview and on the Virtax GB10 worker. All 91 monitor checks per backend matched an independently drawn 1280 × 720 reference. Each run also replayed from the shared position, continued after handback and left the source unchanged.
 
-The checks cover Pygame, LÖVE, Godot 3, SDL2, GLFW, Canvas 2D, WebGL 2, Phaser with each renderer, Three.js and WebAssembly. The reported renderer identifies the monitor. A program inside the guest can use a software renderer. [Repeat the checks](../windows.md#reproduce-the-framework-checks) and certify your own build before sharing it.
+The checks cover Pygame, LÖVE, Godot 3, Godot 4.5.1 Linux and single-threaded Web exports, SDL2, GLFW, Canvas 2D, WebGL 2, Phaser with each renderer, Three.js and WebAssembly. The reported renderer identifies the monitor. A program inside the guest can use a software renderer. [Repeat the checks](../windows.md#reproduce-the-framework-checks) and certify your own build before sharing it.
+
+The probes use the same window build inputs as `7ed080f`. The first twelve hardware configurations ran on worker `4790010a3`. The WebAssembly run reached the return on that worker, then ran out of GPU memory opening an unused CUDA context. We repeated the whole WebAssembly check on worker `2bc04c114` with deferred CUDA setup. The hardware figures are from the completed runs. A separate Godot Web preview under load missed inputs on replay, so the exact checks describe these runs only.
 
 ## Dragging and aiming
 

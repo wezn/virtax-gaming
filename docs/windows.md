@@ -204,7 +204,9 @@ godot --headless --path "$work/probe" --export-release Web "$work/web/index.html
 .venv/bin/python -m tools.window_test --hardware --frameworks godot4 godot4-web --godot4-exports "$work"
 ```
 
-The separate reports are in `.build/windows-preview` and `.build/windows-gpu`. The [recorded results](evidence/windows/frameworks.json) include the build hashes and reference pixels for all 11 checks on both backends. These are small compatibility probes. For a real project, run `certify` against the exact build you plan to share.
+The separate reports are in `.build/windows-preview` and `.build/windows-gpu`. Run `.venv/bin/python -m tools.window_report` to compare them. Use clean output folders and run the same selection on each backend. The comparison checks the build hashes, renderers, input route, reference pixels, replay and continued play. For custom output folders pass `--preview DIR --hardware DIR`.
+
+The [recorded results](evidence/windows/frameworks.json) include the build hashes and reference pixels for all 13 configurations on both backends. These are small compatibility probes. For a real project, run `certify` against the exact build you plan to share.
 
 The browser check uses a six-button Pygame build and a one-seat studio. It verifies custom letter keys, number shortcuts, Space, Enter, note entry, the returned picture and the stream verdict. Run it with `--engine chromium`, `--engine firefox` or `--engine webkit` after installing Playwright browsers.
 

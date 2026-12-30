@@ -38,9 +38,9 @@ def test_window_frameworks_match_the_same_independent_monitor_frames():
     report = read("windows/frameworks.json")
     assert (report["width"], report["height"]) == (1280, 720)
     assert set(report["checks"]) == set(
-        "glfw godot3 love phaser phaser-webgl pygame sdl2 three wasm web webgl".split()
+        "glfw godot3 godot4 godot4-web love phaser phaser-webgl pygame sdl2 three wasm web webgl".split()
     )
-    assert len({sample["game_sha256"] for sample in report["checks"].values()}) == 11
+    assert len({sample["game_sha256"] for sample in report["checks"].values()}) == 13
     assert report["frames"] == {
         "start": window_frame(0, 0),
         "left": window_frame(-1, 0),

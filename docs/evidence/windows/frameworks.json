@@ -1,5 +1,5 @@
 {
-  "revision": "cc1726e",
+  "revision": "7ed080f",
   "width": 1280,
   "height": 720,
   "preview_renderer": "llvmpipe (LLVM 20.1.2, 128 bits)",
@@ -16,124 +16,146 @@
   "checks": {
     "glfw": {
       "window": "native",
-      "game_sha256": "93bbdd384f792a67014e1f9f58d9bf9b64cecab2fb62d677de99d77c334e0d46",
+      "game_sha256": "12a2db46d6598df2657549b9d09673880944d1c16ca85953916f2abbf31d8674",
       "preview_exact_frames": 7,
       "virtax_exact_frames": 7,
       "snapshot_replay": true,
       "continued": true,
       "source_unchanged": true,
-      "virtax_boot_ms": 13977,
-      "virtax_takeover_ms": 1978
+      "virtax_boot_ms": 30279,
+      "virtax_takeover_ms": 2242
     },
     "godot3": {
       "window": "godot3",
-      "game_sha256": "824a827ac0495861a065f2eb64583cac566db1c45f10cb346873b0714175e542",
+      "game_sha256": "0a65d3088524325c30fb3bec1babb463ed889b09faa1376a3f4725a29bb9dc96",
       "preview_exact_frames": 7,
       "virtax_exact_frames": 7,
       "snapshot_replay": true,
       "continued": true,
       "source_unchanged": true,
-      "virtax_boot_ms": 19381,
-      "virtax_takeover_ms": 1610
+      "virtax_boot_ms": 27677,
+      "virtax_takeover_ms": 2199
+    },
+    "godot4": {
+      "window": "godot4",
+      "game_sha256": "2ed4f91394bec4ea90335c724f1fcf06c1c3da1ba42cd4b0afa3339c18fafc98",
+      "preview_exact_frames": 7,
+      "virtax_exact_frames": 7,
+      "snapshot_replay": true,
+      "continued": true,
+      "source_unchanged": true,
+      "virtax_boot_ms": 30516,
+      "virtax_takeover_ms": 2328
+    },
+    "godot4-web": {
+      "window": "godot4-web",
+      "game_sha256": "5d2f310c865bc4d8fc7ba1d2ca58399cec7c8cfdd42e3ca01ea22c28e197dc33",
+      "preview_exact_frames": 7,
+      "virtax_exact_frames": 7,
+      "snapshot_replay": true,
+      "continued": true,
+      "source_unchanged": true,
+      "virtax_boot_ms": 83605,
+      "virtax_takeover_ms": 3559
     },
     "love": {
       "window": "love",
-      "game_sha256": "6667245188a056bd5e31eafc422883265c440c21658dc96d18776d331b2ecf95",
+      "game_sha256": "4efb25fb0b1da59f7d989f0b4b000a4e547e6d3ee274d99e0d373ffb938901fe",
       "preview_exact_frames": 7,
       "virtax_exact_frames": 7,
       "snapshot_replay": true,
       "continued": true,
       "source_unchanged": true,
-      "virtax_boot_ms": 12880,
-      "virtax_takeover_ms": 1883
+      "virtax_boot_ms": 21176,
+      "virtax_takeover_ms": 2134
     },
     "phaser": {
       "window": "web",
-      "game_sha256": "a6e714241fae8b79951e7590f58680ed925b6faead55fb52ee354c0166db1fe8",
+      "game_sha256": "b3de0b50e26e864674a451c1c1a08c2282bcd284ca504d30143238cac04921e5",
       "preview_exact_frames": 7,
       "virtax_exact_frames": 7,
       "snapshot_replay": true,
       "continued": true,
       "source_unchanged": true,
-      "virtax_boot_ms": 58224,
-      "virtax_takeover_ms": 2252
+      "virtax_boot_ms": 82850,
+      "virtax_takeover_ms": 2678
     },
     "phaser-webgl": {
       "window": "web",
-      "game_sha256": "f1ebf200b92941a863dffd53f6d46dcbaf332639df89b646ce17a0abca4e2161",
+      "game_sha256": "c3f555ed7d9ddc8dfe3de4148b30193ad5ba1cbcbc712ca8c0b2664bc751b62e",
       "preview_exact_frames": 7,
       "virtax_exact_frames": 7,
       "snapshot_replay": true,
       "continued": true,
       "source_unchanged": true,
-      "virtax_boot_ms": 67493,
-      "virtax_takeover_ms": 2480
+      "virtax_boot_ms": 86782,
+      "virtax_takeover_ms": 3068
     },
     "pygame": {
       "window": "pygame",
-      "game_sha256": "7d39b2e34517acb69fb080b26d208e395b1fb395f1dceda54c8d4d3646c5f30c",
+      "game_sha256": "2cdda938a6fdf91e49e381e11473dfb5882cf9b9bb4aed38fbc8ea379350d16c",
       "preview_exact_frames": 7,
       "virtax_exact_frames": 7,
       "snapshot_replay": true,
       "continued": true,
       "source_unchanged": true,
-      "virtax_boot_ms": 19062,
-      "virtax_takeover_ms": 1590
+      "virtax_boot_ms": 31621,
+      "virtax_takeover_ms": 2414
     },
     "sdl2": {
       "window": "native",
-      "game_sha256": "421aaa02ecd806530668cd3c64b38833040b196febeaf166cc37452bd8776fb3",
+      "game_sha256": "332d9f25dfc72d9d589eb17f1f3397ee76b53f7c5f52009986a3bbe234028dbb",
       "preview_exact_frames": 7,
       "virtax_exact_frames": 7,
       "snapshot_replay": true,
       "continued": true,
       "source_unchanged": true,
-      "virtax_boot_ms": 20979,
-      "virtax_takeover_ms": 1863
+      "virtax_boot_ms": 31454,
+      "virtax_takeover_ms": 2331
     },
     "three": {
       "window": "web",
-      "game_sha256": "c50ab7bcf7d2a2126704067c55ce2f88a4d9d97d86e17762a591d41e2900d40f",
+      "game_sha256": "487721a360b91dff7876a34250987002b2df4c8475b7179bd82ac01991236d70",
       "preview_exact_frames": 7,
       "virtax_exact_frames": 7,
       "snapshot_replay": true,
       "continued": true,
       "source_unchanged": true,
-      "virtax_boot_ms": 56877,
-      "virtax_takeover_ms": 2130
+      "virtax_boot_ms": 75603,
+      "virtax_takeover_ms": 2618
     },
     "wasm": {
       "window": "web",
-      "game_sha256": "33037d156a23ad583c61908dd852ec8d4ab530a793e5c9acb1a627e852a989c1",
+      "game_sha256": "9361fd37434c28eb10b82ad73ac8aab40fc2e42f0f7827825748b521d45fdb26",
       "preview_exact_frames": 7,
       "virtax_exact_frames": 7,
       "snapshot_replay": true,
       "continued": true,
       "source_unchanged": true,
-      "virtax_boot_ms": 49215,
-      "virtax_takeover_ms": 2627
+      "virtax_boot_ms": 87867,
+      "virtax_takeover_ms": 1853
     },
     "web": {
       "window": "web",
-      "game_sha256": "0f187f49b1680a2e6fe5c68de2d9d616f090f827036a42f7a0d692b685deb45e",
+      "game_sha256": "0b09d23dfd2932d3a5aaeddc56d6c4eed0ee4ae87af2092cc73ed9ca088c831a",
       "preview_exact_frames": 7,
       "virtax_exact_frames": 7,
       "snapshot_replay": true,
       "continued": true,
       "source_unchanged": true,
-      "virtax_boot_ms": 48400,
-      "virtax_takeover_ms": 2558
+      "virtax_boot_ms": 69564,
+      "virtax_takeover_ms": 2895
     },
     "webgl": {
       "window": "web",
-      "game_sha256": "71578ee0c8e0bc0181f9d06a09cb95ddd522e6b5de48791736373b7b6598e0f1",
+      "game_sha256": "fc6bf9f10a6d135a4566029e8fc3019a6df82b2b25f8f2a004c335ed42469107",
       "preview_exact_frames": 7,
       "virtax_exact_frames": 7,
       "snapshot_replay": true,
       "continued": true,
       "source_unchanged": true,
-      "virtax_boot_ms": 62983,
-      "virtax_takeover_ms": 1844
+      "virtax_boot_ms": 79825,
+      "virtax_takeover_ms": 2346
     }
   }
 }
