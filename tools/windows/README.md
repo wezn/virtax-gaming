@@ -164,9 +164,10 @@ Vulkan guest snapshots and forks are unavailable.
 ### Standalone Windows application inside a VM
 
 After building the lab, supply a trusted executable that can run on its
-own. This mode uploads one file and uses a fresh prefix, 4 GiB RAM and an
-8 GiB temporary disk. It does not search the executable's directory for
-other files. The x64 D3D11 probe still has to pass before the app launches.
+own. This mode uploads one file and uses a fresh prefix. The defaults are
+4 GiB RAM and an 8 GiB temporary disk. It does not search the executable's
+directory for other files. The x64 D3D11 probe still has to pass before
+the app launches.
 
 ```bash
 .venv/bin/python -m tools.venus --serve --app '/path/to/standalone.exe' --dxvk
@@ -179,9 +180,14 @@ files, explicitly select a trusted Virtax slirp directory. It must contain
 helper is already prepared in the local profile.
 
 ```bash
-.venv/bin/python -m tools.venus --serve --app '/path/to/installer.exe' \
+.venv/bin/python -m tools.venus --serve --app '/path/to/installer.exe' --memory-mib 10240 \
   --internet-via "$HOME/infrastructure/virtax/slirp"
 ```
+
+Use `--memory-mib` to adjust guest RAM between 2048 and 16384 MiB. The
+worker test checks for at least 4096 MiB of available host memory beyond
+the request before booting. Allow additional room for other applications,
+the host driver and the encoder. Changing RAM does not enable networking.
 
 This gives the VM outbound IPv4 through its own network namespace. The
 launcher stages enabled public Mozilla roots from Ubuntu's

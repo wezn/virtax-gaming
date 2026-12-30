@@ -89,13 +89,16 @@ def test_color_patches_detect_a_channel_error():
 def test_default_guest_is_an_offline_range():
     args = venus.arguments([])
     assert not args.app and not args.serve and not args.internet_via and not args.dxvk
-    assert args.fps == 60 and args.rounds == 12
+    assert args.fps == 60 and args.rounds == 12 and args.memory_mib == 2048
     for invalid in [
         ["--internet-via", "slirp"],
         ["--dxvk"],
         ["--serve", "--rounds", "1"],
         ["--rounds", "0"],
         ["--fps", "999"],
+        ["--memory-mib", "0"],
+        ["--memory-mib", "2047"],
+        ["--memory-mib", "16385"],
         ["--app", "missing.exe", "--serve"],
     ]:
         with pytest.raises(SystemExit):
@@ -111,7 +114,7 @@ def test_standalone_app_only_uploads_the_selected_file(tmp_path):
     with pytest.raises(SystemExit):
         venus.arguments(["--serve", "--app", str(tmp_path / "private.dat")])
     args = venus.arguments(["--app", str(app), "--serve", "--dxvk", "--fps", "120"])
-    assert args.fps == 120 and not args.internet_via
+    assert args.fps == 120 and not args.internet_via and args.memory_mib == 4096
     worker = Mock()
     venus.boot(worker, "test", args)
     assert [call.args for call in worker.write.call_args_list] == [
@@ -145,6 +148,14 @@ def test_online_installer_gets_only_enabled_public_roots(tmp_path, monkeypatch):
     config.write_text("!mozilla/Public.crt\n")
     with pytest.raises(RuntimeError, match="no enabled"):
         venus.install_roots(worker, "test")
+
+
+def test_larger_app_memory_does_not_enable_network_or_dxvk(tmp_path):
+    app = tmp_path / "Launcher.exe"
+    app.touch()
+    args = venus.arguments(["--serve", "--app", str(app), "--memory-mib", "10240"])
+    assert args.memory_mib == 10240
+    assert not args.internet_via and not args.dxvk
 
 
 async def test_guest_failure_ends_the_private_server(monkeypatch):

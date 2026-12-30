@@ -206,6 +206,11 @@ def arguments(argv=None):
     parser.add_argument("--home", type=Path)
     parser.add_argument("--fps", type=int, choices=(60, 120), default=60)
     parser.add_argument("--port", type=int, default=7926)
+    parser.add_argument(
+        "--memory-mib",
+        type=int,
+        help="guest RAM in MiB (default 2048 for the range, 4096 for a standalone app)",
+    )
     parser.add_argument("--app", type=Path, help="copy one trusted Windows executable into the guest")
     parser.add_argument("--dxvk", action="store_true", help="provide x64 D3D11 and DXGI to --app")
     parser.add_argument(
@@ -225,6 +230,10 @@ def arguments(argv=None):
             parser.error("choose a trusted .exe file")
     elif args.internet_via or args.dxvk:
         parser.error("--internet-via and --dxvk require --app")
+    if args.memory_mib is None:
+        args.memory_mib = 4096 if args.app else 2048
+    if not 2048 <= args.memory_mib <= 16384:
+        parser.error("choose 2048 to 16384 MiB of guest RAM")
     if not 1024 <= args.port <= 65535:
         parser.error("choose a port from 1024 to 65535")
     if args.rounds < 1:
@@ -259,7 +268,7 @@ def main():
             args.home or vx.PROFILE,
             args.vmm or vx.VMM,
             cpus=2,
-            memory=4096 if args.app else 2048,
+            memory=args.memory_mib,
             disk=8192 if args.app else 4096,
             extra=extra,
             internet_via=args.internet_via,
