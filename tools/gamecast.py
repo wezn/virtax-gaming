@@ -1,12 +1,15 @@
-"""Serve a dedicated Virtax flight VM or the isolated Windows range through Gamecast."""
+"""Serve a Virtax flight VM, the Windows range or an existing private game display."""
 
 import argparse
 import asyncio
 import ctypes as ct
 import fcntl
 import os
+import re
 import secrets
+import select
 import socket
+import stat
 import struct
 from pathlib import Path
 
@@ -46,9 +49,11 @@ KEYS.update(
 class Input:
     """Validate browser input and remember held keys for both Windows transports."""
 
+    size = (1920, 1080)
+
     def event(self, data):
         match data:
-            case ["point", int(x), int(y)] if 0 <= x < 1920 and 0 <= y < 1080:
+            case ["point", int(x), int(y)] if 0 <= x < self.size[0] and 0 <= y < self.size[1]:
                 self.motion(False, x, y)
             case ["wheel", step] if step in (-1, 1):
                 code = 4 if step < 0 else 5
@@ -107,9 +112,10 @@ class Controls(Input):
         self.x.XCloseDisplay(self.display)
 
 
-async def video(ws, fps, pending):
+async def video(ws, fps, pending, size):
+    width, height = size
     args = f"""ffmpeg -nostdin -loglevel error -f x11grab -draw_mouse 0
-        -video_size 1920x1080 -framerate {fps} -probesize 32 -analyzeduration 0
+        -video_size {width}x{height} -framerate {fps} -probesize 32 -analyzeduration 0
         -i {os.environ["DISPLAY"]}"""
     async with process(*args.split(), *av1(fps, "bgr0")) as proc:
         await send_ivf(ws, fps, pending, proc.stdout)
@@ -171,10 +177,14 @@ async def receive(ws, controls, pending):
                 controls.event(data)
 
 
-async def windows(ws, fps):
+async def windows(ws, fps, *, size=Input.size, sound=True):
     controls = Controls()
+    controls.size = size
     pending = set()
-    await stream(controls, receive(ws, controls, pending), video(ws, fps, pending), audio(ws))
+    sources = [receive(ws, controls, pending), video(ws, fps, pending, size)]
+    if sound:
+        sources.append(audio(ws))
+    await stream(controls, *sources)
 
 
 async def stream(controls, *sources):
@@ -192,6 +202,74 @@ async def stream(controls, *sources):
 
 def app(port, token, fps):
     return application(port, token, "windows", lambda ws: windows(ws, fps))
+
+
+def xvfb_target(pid):
+    """Only accept the single-screen, cookie-protected Xvfb used by our game launchers."""
+    proc = Path(f"/proc/{pid}")
+    if proc.stat().st_uid != os.getuid() or not (proc / "exe").samefile("/usr/bin/Xvfb"):
+        raise ValueError("Expected your own Xvfb process")
+    args = (proc / "cmdline").read_bytes().decode().rstrip("\0").split("\0")
+    return private_screen(pid, args, Path("/tmp"))
+
+
+def private_screen(pid, args, lock_dir):
+    match args:
+        case [_, display, "-screen", "0", mode, "-nolisten", "tcp", "-auth", auth, "-noreset"]:
+            pass
+        case [_, display, "-screen", "0", mode, "-auth", auth, "-nolisten", "tcp", "-noreset"]:
+            pass
+        case _:
+            raise ValueError("Expected a private Xvfb with -auth, -nolisten tcp and -noreset")
+    if not re.fullmatch(r":[1-9][0-9]*", display) or mode not in {"1600x900x24", "1920x1080x24"}:
+        raise ValueError("Expected a dedicated 900p or 1080p game display")
+    if int((lock_dir / f".X{display[1:]}-lock").read_text()) != pid:
+        raise ValueError("X display has changed")
+    cookie = Path(auth)
+    info = cookie.lstat()
+    if not (
+        cookie.is_absolute()
+        and stat.S_ISREG(info.st_mode)
+        and info.st_uid == os.getuid()
+        and not info.st_mode & 0o077
+        and info.st_size
+    ):
+        raise ValueError("Expected a private Xauthority file")
+    width, height, _ = map(int, mode.split("x"))
+    return display, auth, (width, height)
+
+
+def attached_app(port, token, fps, pid):
+    # Pin the process before inspecting it. Never follow a reused X display number.
+    fd = os.pidfd_open(pid)
+    try:
+        display, auth, size = xvfb_target(pid)
+    except BaseException:
+        os.close(fd)
+        raise
+    os.environ.update(DISPLAY=display, XAUTHORITY=auth)
+
+    async def play(ws):
+        if not select.select([fd], [], [], 0)[0]:
+            await windows(ws, fps, size=size, sound=False)
+
+    async def lifetime(server):
+        loop = asyncio.get_running_loop()
+
+        def expired():
+            loop.remove_reader(fd)
+            raise web.GracefulExit()
+
+        loop.add_reader(fd, expired)
+        try:
+            yield
+        finally:
+            loop.remove_reader(fd)
+            os.close(fd)
+
+    server = application(port, token, "desktop", play)
+    server.cleanup_ctx.append(lifetime)
+    return server
 
 
 def flight_app(port, token):
@@ -212,14 +290,23 @@ def flight_app(port, token):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", choices=("windows", "flight"), default="windows")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("--source", choices=("windows", "flight"), default="windows")
+    target.add_argument("--attach-xvfb", type=int, metavar="PID", help="reuse a private game desktop")
     parser.add_argument("--port", type=int, default=7920)
     parser.add_argument("--fps", type=int, choices=(60, 120), default=60)
     args = parser.parse_args()
     if not 1024 <= args.port <= 65535:
         parser.error("Choose a port from 1024 to 65535")
     secret = secrets.token_urlsafe(32)
-    if args.source == "flight":
+    if args.attach_xvfb is not None:
+        try:
+            server = attached_app(args.port, secret, args.fps, args.attach_xvfb)
+        except (OSError, ValueError, OverflowError) as error:
+            parser.error(str(error))
+        directory = Path(__file__).resolve().parents[1] / ".build/gamecast-attached"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    elif args.source == "flight":
         if args.fps != 60:
             parser.error("The Virtax flight guest renders at 60 Hz")
         directory = slipstream.GAME

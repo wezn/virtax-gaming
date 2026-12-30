@@ -80,6 +80,38 @@ Click inside the picture for absolute menu input and keyboard focus. Click the a
 
 The shared [Virtax flight player](../../examples/slipstream/README.md) uses a different backend. The Windows app still renders on the host. The app launcher has been exercised with Vector Range. Battle.net and Overwatch remain unverified on this path.
 
+### Attach Gamecast to a running game desktop
+
+Use this when a launcher is already signed in or downloading a game on a private
+host Xvfb. The player uses the same windows, Wine processes and files. It never
+launches Wine, imports a profile, changes the display mode or moves the game
+into a VM. The original desktop keeps its own expiry time.
+
+Identify the PID of the game session's Xvfb from its launcher. The relay accepts
+an owned, single-screen 1600×900 or 1920×1080 Xvfb with 24-bit depth, a private
+Xauthority file, TCP disabled and `-noreset`. Set `xvfb_pid` to that PID, then
+run this from the repository root.
+
+```bash
+systemd-run --user --unit=ptm-gamecast-attach --collect --working-directory="$PWD" \
+  --property=UMask=0077 --property=NoNewPrivileges=yes \
+  "$PWD/.venv/bin/python" -m tools.gamecast --attach-xvfb "${xvfb_pid:?set the game Xvfb PID}" \
+  --port 7927 --fps 60
+```
+
+Open the private URL in `.build/gamecast-attached/link` in an AV1-capable
+browser. For remote play, forward port 7927 over a private localhost tunnel.
+Anyone with the link and tunnel can control the signed-in desktop. Keep the old
+viewer open until the same launcher appears. Click in the picture for keyboard
+focus and menus. Use **Lock aim** for relative mouse movement and **Esc** to
+release it. This mode sends video and input only. It never opens the host audio
+device.
+
+Capture starts after authentication. Closing the tab stops capture and releases
+held controls. Reload the private link to reconnect. To remove just the player,
+run `systemctl --user stop ptm-gamecast-attach`. The relay also exits when the
+original Xvfb process ends, even if another desktop reuses the display number.
+
 ## Vector Range inside a Virtax Vulkan VM
 
 This opt-in lab runs the x64 D3D11 check and Vector Range in a disposable

@@ -20,7 +20,7 @@ const ws = new WebSocket('ws://' + location.host + '/stream')
 ws.binaryType = 'arraybuffer'
 const keys = {ArrowLeft:1,KeyA:1,ArrowRight:2,KeyD:2,ArrowUp:4,KeyW:4,ArrowDown:8,KeyS:8,Space:16,KeyR:32}
 const held = new Set(), frames = new Map()
-let flight = false, input = 0, sequence = 0, applied = 0
+let flight = false, desktop = false, input = 0, sequence = 0, applied = 0
 function controls() {
   let mask = 0
   for (const code of held) mask |= keys[code]
@@ -34,6 +34,11 @@ let count = 0, start = performance.now(), audio, next = 0
 const decoder = new VideoDecoder({
   output(frame) {
     try {
+      if (desktop && button.disabled) {
+        canvas.width = frame.displayWidth
+        canvas.height = frame.displayHeight
+        button.disabled = false
+      }
       ctx.drawImage(frame, 0, 0)
       if (flight) {
         const info = frames.get(frame.timestamp)
@@ -56,12 +61,13 @@ decoder.configure({codec:'av01.0.12M.08', optimizeForLatency:true})
 ws.onmessage = ({data}) => {
   if (typeof data === 'string') {
     flight = data === 'flight'
+    desktop = data === 'desktop'
     if (flight) {
       canvas.width = 1280
       canvas.height = 720
       button.textContent = 'Start flight · WASD to steer · Space to boost · R to restart'
     }
-    button.disabled = false
+    button.disabled = desktop
     return
   }
   if (flight) {
@@ -114,6 +120,7 @@ button.onclick = async () => {
   catch { await canvas.requestPointerLock() }
 }
 function enableAudio() {
+  if (desktop) return
   audio ??= new AudioContext({latencyHint:'interactive'})
   audio.resume()
 }
@@ -133,10 +140,11 @@ function point(e) {
 }
 document.onmousemove = e => {
   if (locked()) send('move',e.movementX,e.movementY)
-  else if (!flight && !button.disabled && e.target === canvas) point(e)
+  else if (!flight && !button.disabled && e.target === canvas &&
+           (!desktop || document.activeElement === canvas)) point(e)
 }
 canvas.onwheel = e => {
-  if (!flight && e.deltaY) {
+  if (!flight && !button.disabled && e.deltaY && (!desktop || locked() || document.activeElement === canvas)) {
     e.preventDefault()
     send('wheel',Math.sign(e.deltaY))
   }
