@@ -611,6 +611,16 @@ window.addEventListener('pageshow', (event) => {
   if (event.persisted) retryNow()
 })
 
+function sameScene(a, b) {
+  return (
+    a.review?.mode === b.review?.mode &&
+    a.review?.author === b.review?.author &&
+    a.card?.qr === b.card?.qr &&
+    !!a.room === !!b.room &&
+    a.game?.title === b.game?.title
+  )
+}
+
 function connect() {
   if (finished) return
   socket = new WebSocket(
@@ -669,8 +679,16 @@ function connect() {
     }
     if (!state && tab.temporary && !broadcast)
       toast('Tab storage is blocked. Keep this page open and avoid reloading.')
-    render(data)
-    for (const n of next.keys()) if (channels.has(n)) paint(n, channels.get(n))
+    const latestScene = batch?.data || queued?.data
+    if (broadcast && latestScene && !sameScene(data, latestScene)) {
+      // The creator changed scenes while these images decoded. Keep the
+      // channel updates for the next delta, but never show the withdrawn
+      // scene. Rebuild even if we return to an otherwise identical grid.
+      fingerprint = ''
+    } else {
+      render(data)
+      for (const n of next.keys()) if (channels.has(n)) paint(n, channels.get(n))
+    }
     if (queued) {
       const latest = queued
       queued = null

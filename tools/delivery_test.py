@@ -24,6 +24,8 @@ FAULTS = """
       super(...args)
       const frames = []
       this.addEventListener('message', event => {
+        if (location.pathname === '/wall' && typeof event.data === 'string')
+            document.documentElement.dataset.scene = JSON.parse(event.data).room ? 'grid' : 'other'
         if (!test.holdFrames) return
         event.stopImmediatePropagation()
         frames.push(event.data)
@@ -116,19 +118,26 @@ def check(browser, out):
             HTMLImageElement.prototype.decode = async function() {
                 if (window.holdPicture) {
                     window.holdPicture = false
-                    await new Promise(resolve => { window.releasePicture = resolve })
+                    await new Promise(resolve => {
+                        document.documentElement.dataset.picture = 'pending'
+                        window.releasePicture = () => {
+                            delete document.documentElement.dataset.picture
+                            resolve()
+                        }
+                    })
                 }
                 return decode.call(this)
             }
             window.holdPicture = true
             window.blanks = 0
             new MutationObserver(() => {
+                if (document.querySelector('.comparison')) window.sawTakeover = true
                 for (const img of document.querySelectorAll('img[data-frame]'))
                     if (!img.complete || img.naturalWidth !== 640) window.blanks++
             }).observe(document.querySelector('#main'), {subtree:true,childList:true})
         }""")
         invitation = cli("share")
-        wall.wait_for_function("!!window.releasePicture")
+        expect(wall.locator("html")).to_have_attribute("data-picture", "pending")
         expect(wall.locator(".solo img[src]")).to_be_visible()
         click(admin, "access")
         admin.evaluate("window.faults.holdState = true")
@@ -209,14 +218,25 @@ def check(browser, out):
         action(player, "report")
         other.close()
         action(admin, "take")
-        wall.evaluate("window.holdPicture = true; delete window.releasePicture")
+        wall.evaluate("window.holdPicture = true")
         action(admin, "present")
-        wall.wait_for_function("!!window.releasePicture")
+        expect(wall.locator("html")).to_have_attribute("data-picture", "pending")
         expect(wall.locator(".tiles .score").last).to_contain_text("Nova")
         wall.evaluate("window.releasePicture()")
         expect(wall.locator(".comparison img[data-frame][src]")).to_have_count(2)
         action(admin, "present")
         expect(wall.locator(".tiles .score").last).to_contain_text("Nova")
+        # Withdraw a second takeover while the browser is still decoding it.
+        wall.evaluate("window.holdPicture = true; window.sawTakeover = false")
+        action(admin, "present")
+        expect(wall.locator("html")).to_have_attribute("data-picture", "pending")
+        action(admin, "present")
+        expect(wall.locator("html")).to_have_attribute("data-scene", "grid")
+        grid = wall.locator(".tiles").element_handle()
+        wall.evaluate("window.releasePicture()")
+        grid.wait_for_element_state("hidden")
+        expect(wall.locator(".tiles .score").last).to_contain_text("Nova")
+        ensure(not wall.evaluate("window.sawTakeover"), "A cancelled takeover flashed on stream")
         ensure(not wall.evaluate("window.blanks"), "A stream scene contained undecoded game monitors")
         wall.close()
         second = browser.new_page()

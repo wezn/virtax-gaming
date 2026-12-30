@@ -12,7 +12,7 @@ This recording uses `./ptm play` and Mesa software rendering on 30 December. The
 
 The [browser checks](discovery/browsers.json) cover 19 practice screens and 51 general screens in each of Chromium, Firefox and WebKit. They include touch input, keyboard controls, fullscreen, undo after a reload, retry, one-tab handoff and axe-core checks. The phone sizes are emulated. To repeat the puzzle checks, run `.venv/bin/python -m tools.practice_test --engines chromium firefox webkit --axe /path/to/axe.min.js`. [Try the puzzle](../../README.md#which-way-would-you-go) without seeing a solution.
 
-The [delivery test](../../tools/delivery_test.py) delays decoding one monitor during the switch to a grid and again during a takeover. The stream keeps the current scene visible until the next scene is ready. Run `.venv/bin/python -m tools.delivery_test --browser chromium` or substitute `firefox` or `webkit`.
+The [delivery test](../../tools/delivery_test.py) delays decoding one monitor during the switch to a grid and again during a takeover. The stream keeps the current scene visible until the next scene is ready. If the creator cancels a takeover before it loads, it stays off the stream. Run `.venv/bin/python -m tools.delivery_test --browser chromium` or substitute `firefox` or `webkit`.
 
 ## One-tab practice in 0.6.0
 
