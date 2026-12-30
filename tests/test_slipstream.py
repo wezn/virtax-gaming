@@ -1,0 +1,40 @@
+"""The real-time relay associates inputs with the image that was actually captured."""
+
+import asyncio
+
+import pytest
+
+from serve.game import PPM_HEADER
+from tools.slipstream import read_monitor, serial
+
+
+@pytest.mark.parametrize("number", [1, 0x80, 0xA123, 0xFFFF, 0])
+def test_serial_reads_top_left_pixels(number):
+    strip = b"".join(bytes([255 if number & (1 << i) else 0]) * 3 for i in range(16))
+    assert serial(PPM_HEADER + strip) == number
+
+
+@pytest.mark.parametrize("fault", ["short", "header", None])
+async def test_monitor_reads_into_one_buffer(tmp_path, fault):
+    path = tmp_path / "monitor"
+    picture = PPM_HEADER + bytes(range(48))
+    target = memoryview(bytearray(len(picture)))
+
+    async def respond(reader, writer):
+        assert await reader.readexactly(1) == b"P"
+        writer.write(b"X" if fault == "header" else picture[:1])
+        await writer.drain()
+        await asyncio.sleep(0)
+        if fault != "short":
+            writer.write(picture[1:])
+            await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    async with await asyncio.start_unix_server(respond, path=path):
+        if fault:
+            with pytest.raises(RuntimeError, match="Short" if fault == "short" else "format"):
+                await read_monitor(path, target)
+        else:
+            await read_monitor(path, target)
+            assert target == picture

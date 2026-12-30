@@ -46,12 +46,12 @@ const $=id=>document.getElementById(id), ctx=document.querySelector('canvas').ge
 const gates=Array.from({length:24},()=>$('course').appendChild(document.createElement('i')));
 const keys={ArrowLeft:1,KeyA:1,ArrowRight:2,KeyD:2,ArrowUp:4,KeyW:4,ArrowDown:8,KeyS:8,Space:16,KeyR:32};
 const held=new Set(), events=new Map(), metadata=new Map();
-let ws,seq=0,frameCount=0,started=0,previous=0,lastHits=0,fps=0,lag=0,received=0,finished=false;
+let restartAt=0,flightStart=0,finishTime="",ws,seq=0,frameCount=0,started=0,previous=0,lastHits=0,fps=0,lag=0,received=0,finished=false;
 window.samples=[];
 function send(n,mask){if(ws?.readyState===1)ws.send(new Uint32Array([n,mask]))}
 function change(){
  let mask=0;for(const key of held)mask|=keys[key];
- events.set(++seq,performance.now());send(seq,mask);
+ events.set(++seq,performance.now());if(mask&32)restartAt=seq;send(seq,mask);
 }
 function reset(){held.clear();held.add('KeyR');change();held.clear()}
 window.onkeydown=e=>{if(!keys[e.code])return;e.preventDefault();if(!e.repeat){held.add(e.code);change()}};
@@ -84,10 +84,13 @@ function draw(frame){
  if(count>previous)gates[count-1].style.background=hits>lastHits?'#60ffdb':'#ff725b';
  previous=count;lastHits=hits;
  $('notice').textContent=flash>12?'GATE +1':flash< -12?'MISSED':'';
+ if(playing&&(!flightStart||finished||(restartAt&&ack>=restartAt))){flightStart=now;restartAt=0}
+ if(count===24&&!finished)finishTime=((now-flightStart)/1000).toFixed(2);
  finished=count===24;
+ if(finished)$("notice").textContent="";
  $('prompt').hidden=!!playing;
  $('fly').disabled=false;$('fly').textContent=finished?'Fly again   [R]':'Start flight   [R]';
- $('result').textContent=finished?hits+' of 24 gates  /  Finish':'Fly through the turquoise rings';
+ $('result').textContent=finished?hits+" of 24 gates  /  "+finishTime+" s":'Fly through the turquoise rings';
 }
 function error(text){
  $('status').textContent='Offline';$('prompt').hidden=false;$('result').textContent=text;

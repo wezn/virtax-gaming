@@ -4,6 +4,8 @@ Give everyone in chat a playable copy of the moment on your stream. When someone
 
 **[Watch three players take different paths (22s)](docs/quick-start.mp4)** · [Stream checklist](docs/stream.md) · [Setup](docs/setup.md) · [Bring a game](sdk/README.md)
 
+**Continuous play experiment** · [Fly Slipstream](examples/slipstream/README.md) through 24 canyon gates on a Virtax GPU guest with held keyboard controls and a live 720p AV1 stream. [Watch the flight](docs/evidence/slipstream/flight.mp4).
+
 ## Which way would you go?
 
 In **Startrail**, collect three stars and reach the portal. Every tile disappears when you leave it.
