@@ -198,11 +198,14 @@ async function decodePicture(bytes) {
   }
 }
 
-function composite(canvas, { image, patch, rect }, prior) {
+function composite(canvas, { image, patch, rect, pan, gap }, prior) {
   const context = canvas.getContext('2d', { alpha: false })
-  if (prior?.image !== image) {
+  if (prior?.image !== image || pan || prior?.pan) {
     context.imageSmoothingEnabled = true
     context.drawImage(image, 0, 0, canvas.width, canvas.height)
+    // Always scroll from the verified reference. Earlier poses may have
+    // been skipped. The new crop covers exposed edges and moving objects.
+    if (pan) context.drawImage(image, pan[0], pan[1])
   } else if (prior.rect) {
     // Erase just the last visible pose, even if others were skipped.
     context.drawImage(image, ...prior.rect, ...prior.rect)
@@ -211,7 +214,26 @@ function composite(canvas, { image, patch, rect }, prior) {
     // A packed patch only uses 2x when every 2x2 block was identical.
     // Expand it exactly here, then let CSS scale the complete monitor.
     context.imageSmoothingEnabled = false
-    context.drawImage(patch, ...rect)
+    if (gap) {
+      // Exposed edge and overlay share one image. Keep the already correct
+      // pixels in the gap, including any that came from scrolling.
+      const [axis, at, skip] = gap
+      const [x, y, w, h] = rect
+      const first = axis ? [w, at] : [at, h]
+      const end = axis ? [w, h - at] : [w - at, h]
+      context.drawImage(patch, 0, 0, ...first, x, y, ...first)
+      const dx = axis ? 0 : at
+      const dy = axis ? at : 0
+      context.drawImage(
+        patch,
+        dx,
+        dy,
+        ...end,
+        x + (axis ? 0 : at + skip),
+        y + (axis ? at + skip : 0),
+        ...end,
+      )
+    } else context.drawImage(patch, ...rect)
   }
 }
 
@@ -223,17 +245,37 @@ async function preparePicture(packet) {
   packet.ready = Promise.all([base && preparePicture(base), decodePicture(bytes)]).then(
     ([prior, picture]) => {
       if (!prior) return { image: picture }
-      const { x, y, scale } = region
+      const { x, y, scale, pan, gap } = region
       const width = picture.naturalWidth * scale
       const height = picture.naturalHeight * scale
       if (
+        gap !== undefined &&
+        (!pan ||
+          scale !== 1 ||
+          !Array.isArray(gap) ||
+          gap.length !== 3 ||
+          !gap.every(Number.isInteger) ||
+          ![0, 1].includes(gap[0]) ||
+          gap[1] <= 0 ||
+          gap[1] >= (gap[0] ? height : width) ||
+          gap[2] <= 0)
+      ) {
+        throw new Error('Invalid monitor strips')
+      }
+      if (
+        (pan !== undefined &&
+          (!Array.isArray(pan) ||
+            pan.length !== 2 ||
+            !pan.every(Number.isInteger) ||
+            Math.abs(pan[0]) >= 1280 ||
+            Math.abs(pan[1]) >= 720)) ||
         (scale !== 1 && scale !== 2) ||
         !Number.isInteger(x) ||
         !Number.isInteger(y) ||
         x < 0 ||
         y < 0 ||
-        x + width > 1280 ||
-        y + height > 720
+        x + width + (gap?.[0] === 0 ? gap[2] : 0) > 1280 ||
+        y + height + (gap?.[0] === 1 ? gap[2] : 0) > 720
       )
         throw new Error('Invalid monitor region')
       if (prior.patch) {
@@ -244,9 +286,9 @@ async function preparePicture(packet) {
         image.height = 720
         composite(image, prior)
         prior.image = image
-        prior.patch = prior.rect = null
+        prior.patch = prior.rect = prior.pan = prior.gap = null
       }
-      return { image: prior.image, patch: picture, rect: [x, y, width, height] }
+      return { image: prior.image, patch: picture, rect: [x, y, width, height], pan, gap }
     },
   )
   // The promise now owns the decode. Don't retain a chain of past turns.
@@ -704,7 +746,7 @@ function sameScene(a, b) {
 function connect() {
   if (finished) return
   socket = new WebSocket(
-    `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/${broadcast ? 'wall' : 'live'}?frames=png${allowWebP ? '&webp=1' : ''}`,
+    `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/${broadcast ? 'wall' : 'live'}?frames=png&pan=1${allowWebP ? '&webp=1' : ''}`,
   )
   const current = socket
   socket.binaryType = 'arraybuffer'

@@ -65,7 +65,7 @@ READBACK = """async (channel = 0) => {
 }"""
 
 
-def exercise(browser, link, cli, studio_page, index, mobile, out):
+def exercise(browser, link, cli, studio_page, index, mobile, out, check_pan=False):
     page = browser.new_page(
         viewport={"width": 390 if mobile else 1280, "height": 844},
         is_mobile=mobile and browser.browser_type.name != "firefox",
@@ -74,7 +74,7 @@ def exercise(browser, link, cli, studio_page, index, mobile, out):
     )
     page.set_default_timeout(30000)
     errors, sizes, hashes = [], [], []
-    formats = []
+    formats, pans, gaps = [], [], []
     page.on("pageerror", lambda err: errors.append(err.name))
 
     def packet(msg):
@@ -85,6 +85,11 @@ def exercise(browser, link, cli, studio_page, index, mobile, out):
             sizes.append(len(msg) - 1)
         elif 0 in (data := json.loads(msg)).get("updates", []):
             hashes.append(data["room"]["game"]["sha"])
+            region = data.get("regions", {}).get("0", {})
+            if "pan" in region:
+                pans.append(region["pan"])
+                if "gap" in region:
+                    gaps.append(region["gap"][0])
 
     page.on("websocket", lambda ws: ws.on("framereceived", packet))
     page.add_init_script(WATCH)
@@ -158,6 +163,10 @@ def exercise(browser, link, cli, studio_page, index, mobile, out):
     )
     print(label, checked, "moving pictures verified, delayed studio caught up.", flush=True)
     report = {"moves": result, "verified_poses": checked, "delayed_studio_matched": True}
+    if check_pan:
+        ensure(any(dx for dx, _ in pans) and any(dy for _, dy in pans), "Expected both scroll axes")
+        ensure(set(gaps) == {0, 1}, "Expected both horizontal and vertical strip corrections")
+        report.update(pan_frames=len(pans), packed_frames=len(gaps), opening_bytes=opening_bytes)
     if WEBP:
         ensure("webp" in formats, "No lossless WebP crops received")
         report["webp_crops"] = formats.count("webp")
@@ -174,21 +183,24 @@ def exercise(browser, link, cli, studio_page, index, mobile, out):
         }""")
         with page.expect_websocket() as connection:
             action(page, "move", key="ArrowLeft")
-        ensure(connection.value.url.endswith("?frames=png"), "Did not fall back to PNG")
+        ensure(connection.value.url.endswith("?frames=png&pan=1"), "Did not fall back to PNG")
         page.wait_for_function("""() => !document.querySelector('main').inert &&
             document.querySelector('[data-frame="0"]')?.dataset.painted !== lastPaint""")
         page.wait_for_selector('[data-do="move"]:enabled')
         ensure(verify()["tick"] == record["tick"] + 1, "Input lost or repeated during fallback")
         formats.clear()
+        pans.clear()
         action(page, "move", key="ArrowLeft")
         page.wait_for_selector('[data-do="move"]:enabled')
         ensure(set(formats) == {"png"} and not errors, "Fallback did not stay on PNG")
+        if check_pan:
+            ensure(pans, "The PNG connection lost scrolling support")
         ensure(verify()["tick"] == record["tick"] + 2, "PNG input lost after reconnect")
         report["png_fallback"] = True
     return report
 
 
-def run(out, hardware, engine, game=ROOT / ".build/startrail"):
+def run(out, hardware, engine, game=ROOT / ".build/startrail", check_pan=False):
     out.mkdir(parents=True, exist_ok=True)
     with (
         tempfile.TemporaryDirectory(dir=out) as private,
@@ -216,8 +228,8 @@ def run(out, hardware, engine, game=ROOT / ".build/startrail"):
             "browser": f"{engine} {browser.version}",
         }
         ensure(data["hardware"] == hardware, "Wrong rendering engine")
-        report["desktop"] = exercise(browser, link, cli, creator, 0, False, out)
-        report["mobile"] = exercise(browser, link, cli, creator, 1, True, out)
+        report["desktop"] = exercise(browser, link, cli, creator, 0, False, out, check_pan)
+        report["mobile"] = exercise(browser, link, cli, creator, 1, True, out, check_pan)
         save(out / "motion.json", report)
         browser.close()
 
@@ -225,8 +237,9 @@ def run(out, hardware, engine, game=ROOT / ".build/startrail"):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hardware", action="store_true")
+    parser.add_argument("--game", type=Path, default=ROOT / ".build/startrail", help="Any four-arrow game")
     parser.add_argument(
-        "--game", type=Path, default=ROOT / ".build/startrail", help="Startrail or Bankshot"
+        "--check-pan", action="store_true", help="Require both camera axes and packed strips"
     )
     parser.add_argument(
         "--engines", nargs="+", choices=("chromium", "firefox", "webkit"), default=["chromium"]
@@ -234,4 +247,4 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, default=ROOT / ".build/motion")
     args = parser.parse_args()
     for name in args.engines:
-        run(args.out / name, args.hardware, name, args.game.resolve())
+        run(args.out / name, args.hardware, name, args.game.resolve(), args.check_pan)

@@ -14,6 +14,7 @@ from typing import Any
 
 from PIL import Image, ImageChops, features
 
+from . import pan
 from .bundle import MONITOR, STATE, Move, check_reply
 
 log = logging.getLogger(__name__)
@@ -59,11 +60,11 @@ def png(image: Image.Image) -> bytes:
         return buf.getvalue()
 
 
-def crop_bytes(image: Image.Image) -> bytes:
+def crop_bytes(image: Image.Image, *, strips=False) -> bytes:
     # In lossless mode WebP quality controls compression effort. Spend more
     # time on small sprites only. Big updates would miss a refresh this way.
     area = image.width * image.height
-    if WEBP and 512 <= area <= 96 * 1024:
+    if WEBP and 512 <= area <= (256 if strips else 96) * 1024:
         method, effort = (1, 30) if area <= SPRITE_PIXELS else (0, 80)
         with io.BytesIO() as buf:
             image.save(buf, format="WEBP", lossless=True, method=method, quality=effort)
@@ -86,6 +87,8 @@ class Region:
     y: int
     scale: int
     full: Image.Image
+    pan: tuple[int, int] | None = None
+    gap: tuple[int, int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -117,7 +120,7 @@ class Frame:
         return self
 
 
-def patch(image: Image.Image, difference: Image.Image) -> tuple[bytes, int]:
+def patch(image: Image.Image, difference: Image.Image, *, strips=False) -> tuple[bytes, int]:
     """Omit unchanged scenery and repeated texels only when reconstruction is exact."""
     w, h = image.size
     # Even a single puck can cross a detailed background. The small WebP
@@ -127,18 +130,19 @@ def patch(image: Image.Image, difference: Image.Image) -> tuple[bytes, int]:
         r, g, b = difference.split()
         mask = ImageChops.lighter(r, ImageChops.lighter(g, b)).point([0] + [255] * 255)
         threshold = area // 4 if area > 1280 * 720 // 8 else area // 2
-        if WEBP and area <= SPRITE_PIXELS:
+        if strips or (WEBP and area <= SPRITE_PIXELS):
             threshold = area // 8
         if mask.histogram()[0] > threshold:
             layer = Image.new("RGBA", image.size)
             layer.paste(image, mask=mask)
             image = layer
-    if w % 2 == h % 2 == 0:
+    # A gap can split on an odd pixel boundary. Keep each strip at 1:1.
+    if not strips and w % 2 == h % 2 == 0:
         small = image.resize((w // 2, h // 2), Image.Resampling.NEAREST)
         restored = small.resize(image.size, Image.Resampling.NEAREST)
         if not ImageChops.difference(image, restored).getbbox(alpha_only=False):
             return crop_bytes(small), 2
-    return crop_bytes(image), 1
+    return crop_bytes(image, strips=strips), 1
 
 
 def encode(raw: bytes, sha: str, base: tuple[str, Image.Image] | None):
@@ -146,13 +150,23 @@ def encode(raw: bytes, sha: str, base: tuple[str, Image.Image] | None):
         raise ValueError("Unexpected monitor frame")
     image = Image.frombytes("RGB", (1280, 720), memoryview(raw)[len(PPM_HEADER) :])
     if base:
-        with ImageChops.difference(image, base[1]) as difference:
+        offset = None
+        difference = ImageChops.difference(image, base[1])
+        rect = difference.getbbox()
+        if rect and (rect[2] - rect[0]) * (rect[3] - rect[1]) > 1280 * 720 // 2:
+            guess = pan.predict(image, base[1], raw, len(PPM_HEADER), difference)
+            if guess:
+                difference.close()
+                offset, difference = guess
+                rect = difference.getbbox()
+        with difference:
             # A blocked move may animate back to the starting pixels. A
             # one-pixel crop restores the base without resending the board.
-            rect = difference.getbbox() or (0, 0, 1, 1)
-            with image.crop(rect) as changed, difference.crop(rect) as delta:
-                payload, scale = patch(changed, delta)
-            region = Region(base[0], rect[0], rect[1], scale, image)
+            rect = rect or (0, 0, 1, 1)
+            gap = pan.gap(difference, rect) if offset else None
+            with pan.crop(image, rect, gap) as changed, pan.crop(difference, rect, gap) as delta:
+                payload, scale = patch(changed, delta, strips=bool(gap))
+            region = Region(base[0], rect[0], rect[1], scale, image, offset, gap)
             return Frame(sha, b"", payload, region), image
     return Frame(sha, thumbnail(image), png(image)), image
 

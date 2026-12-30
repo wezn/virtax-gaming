@@ -144,6 +144,15 @@ Keep the studio, worker API, metrics, private archives and OBS listener off the 
 
 Run `.venv/bin/python -m tools.motion_test` to measure Startrail in a desktop window and a phone-sized touch viewport. Add `--hardware` on a Virtax worker and `--engines chromium firefox webkit` to exercise all three Playwright engines. The report for each browser is under `.build/motion`. It records distinct canvas images observed on animation frames, their timing relative to input, and image bytes per move. Separate moves compare the canvas pixels with the guest’s monitor hashes and check that a delayed studio catches up. With WebP available, the test also breaks one decode and checks that PNG recovery preserves the exact turn and subsequent input. Actual presentation depends on the renderer, network, device and refresh rate.
 
+To exercise the [camera and overlay probe](../tools/window_fixtures/scroll/map.js) from a checkout with the [web profile](windows.md#bring-a-browser-game), run the commands below. The display has a fixed reticle over a moving star chart. The test requires both scroll axes, packed corrections, an exact view after skipped updates and continued scrolling after PNG fallback.
+
+```sh
+./ptm wrap-game tools/window_fixtures/scroll .build/scroll --title "Star Chart" \
+  --step-ms 950 --settle-ms 108 --startup-ms 1050
+.venv/bin/python -m tools.motion_test --hardware --game .build/scroll --check-pan \
+  --out .build/scroll-report --engines chromium firefox webkit
+```
+
 For a full-size suite, run `.venv/bin/python -m tools.suite_test` in a development checkout with Chromium installed. It records a move on each of 64 native Startrail boards in software, stops a run, then reloads the browser during a complete run. It checks all 64 pairs of images, the first and last private notes, the unchanged OBS source and the ordering and privacy of the ZIP and JUnit downloads.
 
 `make browser` runs the Chromium workflows in software. The compatibility check covers the studio, health dialog, lobby, play and queue, report drafts across a reload, review, results, test history and room closure. It also checks narrow screens down to 320 CSS pixels. The separate delivery test simulates a stalled join, an older HTTP reply arriving after a newer socket update and a suspended tab waking after a lost move acknowledgement. It delays the picture and the acknowledgement independently and verifies that the next move stays disabled until both have arrived.

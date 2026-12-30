@@ -553,7 +553,7 @@ class Gateway:
         asyncio.get_running_loop().call_later(0.1, self.stop.set)
         return web.json_response({"ok": True})
 
-    async def push(self, ws, ticket, event, wall, *, lossless=False, webp=False):
+    async def push(self, ws, ticket, event, wall, *, lossless=False, webp=False, pan=False):
         fingerprints = {}
         bases = {}
         previous = ""
@@ -593,7 +593,11 @@ class Gateway:
                             bases.pop(n, None)
                             continue
                         area = frame.region
-                        if area and (area.base == bases.get(n) or (area.base, True) == fingerprints.get(n)):
+                        if (
+                            area
+                            and (not area.pan or pan)
+                            and (area.base == bases.get(n) or (area.base, True) == fingerprints.get(n))
+                        ):
                             # Promote the last packet only when the next crop
                             # names it as the verified base. A landing sampled
                             # before the guest reply never needs sending twice.
@@ -603,6 +607,10 @@ class Gateway:
                                 "scale": area.scale,
                                 "previous": area.base != bases.get(n),
                             }
+                            if area.pan:
+                                regions[n]["pan"] = area.pan
+                            if area.gap:
+                                regions[n]["gap"] = area.gap
                             images[n] = (
                                 await asyncio.to_thread(lambda frame=frame: frame.png_patch)
                                 if not webp and frame.lossless.startswith(b"RIFF")
@@ -692,6 +700,7 @@ class Gateway:
                         wall,
                         lossless=req.query.get("frames") == "png",
                         webp=req.query.get("webp") == "1",
+                        pan=req.query.get("pan") == "1",
                     )
                 ),
                 asyncio.create_task(reader()),

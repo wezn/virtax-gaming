@@ -3,13 +3,14 @@
 import asyncio
 import io
 import json
+import random
 import zlib
 from contextlib import asynccontextmanager
 
 import pytest
 from aiohttp import WSServerHandshakeError
 from aiohttp.test_utils import TestClient, TestServer
-from PIL import Image
+from PIL import Image, ImageChops
 
 from serve.game import PPM_HEADER
 from serve.http import Gateway
@@ -45,6 +46,49 @@ async def initial(ws, token):
             assert img[1:3] == b"\xff\xd8"
             frames[img[0]] = img[1:]
         return state, frames
+
+
+async def test_pan_requires_a_capable_receiver_and_a_matching_reference(kit, monkeypatch):
+    base = Image.frombytes("RGB", (1280, 720), random.Random(211).randbytes(1280 * 720 * 3))
+    page = PPM_HEADER + base.tobytes()
+
+    async def read(_):
+        return page
+
+    async def receive(ws, *, initial=False):
+        if initial:
+            await ws.send_str(kit.secret)
+        async with asyncio.timeout(4):
+            state = await ws.receive_json()
+            assert state["updates"] == [0]
+            data = await ws.receive_bytes()
+            assert data.startswith(b"\0\x89PNG")
+            return state.get("regions", {}).get("0"), data[1:]
+
+    monkeypatch.setattr(kit.engine, "screen", read)
+    await kit.source.refresh(final={"display_crc32": zlib.crc32(base.tobytes())})
+    path = "/api/live?frames=png"
+    async with (
+        client(kit, private=True) as site,
+        site.ws_connect(path + "&pan=1") as current,
+        site.ws_connect(path) as older,
+    ):
+        for client_ws in (current, older):
+            region, _ = await receive(client_ws, initial=True)
+            assert region is None
+        scrolled = ImageChops.offset(base, -13, 0)
+        scrolled.paste((255, 255, 0), (608, 355, 620, 374))
+        page = PPM_HEADER + scrolled.tobytes()
+        await kit.source.refresh()
+        region, crop = await receive(current)
+        assert region["pan"] == [-13, 0] and region["gap"][0] == 0
+        assert crop == kit.source.frame.png_patch
+        # Even a capable client cannot use a delta if it joined mid-move.
+        async with site.ws_connect(path + "&pan=1") as late:
+            for info, data in (await receive(older), await receive(late, initial=True)):
+                assert info is None
+                with Image.open(io.BytesIO(data)) as img:
+                    assert img.tobytes() == scrolled.tobytes()
 
 
 async def test_native_stream_keeps_a_verified_base_through_skips_reconnects_and_landing(kit, monkeypatch):
