@@ -10,12 +10,13 @@ case "${1-}" in
     cat <<'GUIDE'
 Play This Moment
 
-  ./ptm preview    Try a game locally. First launch sets up the runtime.
+  ./ptm play       Explore a fresh Startrail board on this computer.
+  ./ptm preview    Open Neon Quay or preview your own game.
   ./ptm link       Get the private link for a running studio.
   ./ptm setup      Prepare a Virtax GPU worker.
   ./ptm run        Start the GPU studio on a prepared worker.
 
-Open the private studio link, choose Try as player and send a run back.
+Open the private studio link and choose Try as player. Pick your own route.
 See docs/setup.md for Linux dependencies and remote viewers.
 GUIDE
     exit 0 ;;
@@ -24,20 +25,20 @@ if [ "${1-}" = setup ]; then
     make setup
     exec .venv/bin/python -m tools.stage
 fi
-if [ "${1-}" = preview ] && [ ! -x .venv/bin/python ]; then
+if { [ "$1" = play ] || [ "$1" = preview ]; } && [ ! -x .venv/bin/python ]; then
     if ! command -v uv >/dev/null || ! command -v make >/dev/null; then
-        echo 'Install uv, make, a C compiler and the graphics libraries listed in docs/setup.md, then run ./ptm preview again.' >&2
+        echo "Install uv, make, a C compiler and the graphics libraries listed in docs/setup.md, then run ./ptm $1 again." >&2
         exit 2
     fi
     echo 'Setting up the local preview for the first time…' >&2
     uv sync --frozen --no-dev
 fi
 if [ ! -x .venv/bin/python ]; then
-    echo 'Run ./ptm preview (local) or ./ptm setup (Virtax) first.' >&2
+    echo 'Run ./ptm play (local) or ./ptm setup (Virtax) first.' >&2
     exit 2
 fi
 case "${1-}" in
-  preview|run|check|suite|certify|prove|review)
+  play|preview|run|check|suite|certify|prove|review)
     if ! make -s game; then
         echo 'Game build failed. Check the compiler and graphics packages in docs/setup.md.' >&2
         exit 1

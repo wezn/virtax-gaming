@@ -27,8 +27,29 @@ def test_example_files_match_their_manifests():
             with (base / name).open("rb") as f:
                 assert hashlib.file_digest(f, "sha256").hexdigest() == expected, name
         if base == DOCS:
-            for folder in ("stream", "practice"):
+            for folder in ("stream", "practice", "discovery"):
                 assert {p.relative_to(DOCS).as_posix() for p in (DATA / folder).iterdir()} <= recorded
+
+
+def test_opening_playtest_preserves_the_source_and_stops_before_the_solution():
+    clip = read("discovery/recording.json")
+    assert clip["independent_players"] == len(clip["player_frames"]) == 3
+    assert len({clip["initial"], *clip["player_frames"]}) == 4
+    assert clip["initial"] == clip["source_after"] != clip["closing_board"]
+    assert clip["return"] in clip["player_frames"]
+    assert clip["return"] == clip["restored"] != clip["continued"]
+    assert clip["outcome"] == "ready" and clip["private_note_hidden"] and not clip["errors"]
+    assert clip["wall_images_checked"] > 0 and clip["undecoded_images"] == 0
+    browsers = read("discovery/browsers.json")
+    assert set(browsers) == {"chromium", "firefox", "webkit"}
+    for engine, results in browsers.items():
+        assert {"board", "puzzle", "puzzle-expanded", "puzzle-resumed"} <= set(
+            results["practice"]["checked"]
+        )
+        for group, count in (("general", 51), ("practice", 19)):
+            report = results[group]
+            assert report["browser"] == engine and len(set(report["checked"])) == count
+            assert report["axe"] and not report["errors"] and not report["violations"]
 
 
 def test_recorded_gate_cases_match_the_returns_and_control():

@@ -1,6 +1,9 @@
 // Compact, stroke-based controls that stay legible next to the pixel art.
 const paths = {
   minus: 'M5 12h14',
+  undo: 'M9 4 3 10l6 6M3 10h11a6 6 0 0 1 0 12h-3',
+  shuffle: 'M3 6h2c6 0 7 12 13 12h3m-4-4 4 4-4 4M3 18h2c2.5 0 4-2 5-4m4-5c1-2 2-3 4-3h3m-4-4 4 4-4 4',
+  star: 'm12 2 2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6Z',
   plus: 'M5 12h14M12 5v14',
   games: 'M8 6h8q3 0 4 4l2 8q-1 4-4 1l-3-4H9l-3 4q-3 3-4-1l2-8q1-4 4-4M6 11h4m-2-2v4m7-1v.2m2-2.2v.2',
   scan: 'M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6M3 12h18',

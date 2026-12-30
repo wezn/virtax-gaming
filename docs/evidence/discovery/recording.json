@@ -1,0 +1,20 @@
+{
+  "browser": "161.0.8219.4",
+  "independent_players": 3,
+  "initial": "ee714ec4d05a21e16c7a1fc7c3cdbf8ce9134d393a60a078240238d4872dc8c5",
+  "player_frames": [
+    "ba52851a661918d2d25cc6ce86b0974901232a79ecc7da02beef2782152288c5",
+    "a0dbf7ca2b1a1dc60db4d58ce376cf8ee6eac6115f6a614b4ce00db8f548773d",
+    "e7ebe9480593b179c8ecbbcf9de88273e552f0eec372eb9d48929a28385d2012"
+  ],
+  "return": "a0dbf7ca2b1a1dc60db4d58ce376cf8ee6eac6115f6a614b4ce00db8f548773d",
+  "restored": "a0dbf7ca2b1a1dc60db4d58ce376cf8ee6eac6115f6a614b4ce00db8f548773d",
+  "continued": "7a1be898eaa5f7b750bfebc56252de177c2a31fd0c9398fdf29ca199ebb18bd0",
+  "outcome": "ready",
+  "closing_board": "411c2778817ef3f754047c6eb22e87864b89fc17e36a74f531884acef669008d",
+  "source_after": "ee714ec4d05a21e16c7a1fc7c3cdbf8ce9134d393a60a078240238d4872dc8c5",
+  "private_note_hidden": true,
+  "wall_images_checked": 152,
+  "undecoded_images": 0,
+  "errors": []
+}

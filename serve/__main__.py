@@ -264,7 +264,7 @@ async def service(args, saved=None):
     bundle = saved.bundle() if saved else Bundle.read(args.game) if args.game else None
     if not bundle:
         check_build()
-    preview = args.mode == "preview"
+    preview = args.mode in ("play", "preview")
     recover = args.mode == "run" and args.recover
     snapshot = recovery.for_port(OWNERS, args.port) if args.mode == "run" else None
     if snapshot and not recover:
@@ -298,7 +298,7 @@ async def service(args, saved=None):
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     engine = (
-        Preview(bundle=bundle)
+        Preview(bundle=bundle, fresh_boards=args.mode == "play")
         if preview
         else Virtax(bundle=bundle, restore_only=bool(saved), resume=snapshot)
     )
@@ -784,7 +784,7 @@ async def run(args):
             print(f"{args.id}  {detail}")
     elif args.mode == "forget":
         library.forget(args.id)
-    elif args.mode in ("run", "preview", "review"):
+    elif args.mode in ("run", "play", "preview", "review"):
         if args.viewer_url and not args.viewer_port:
             raise ValueError("Set --viewer-port with --viewer-url")
         if args.viewer_port == args.port:
@@ -822,6 +822,7 @@ def main():
     group = parser.add_subparsers(dest="mode", required=True)
     for name, help_text in [
         *installed.items(),
+        ("play", "Open a local studio with a fresh Startrail board"),
         ("run", "Start a Virtax GPU studio"),
         ("preview", "Start a software replay studio"),
         ("new-game", "Create a standalone SDK game with source, build instructions and a replay test"),
@@ -881,14 +882,14 @@ def main():
         ("certify", "Test a trusted SDK game through capture, handback and replay"),
         ("prove", "Exercise live GPU capture, branching and regression"),
     ]:
-        if installed and name in ("run", "preview"):
+        if installed and name in ("run", "play", "preview"):
             continue
         sub = group.add_parser(name, help=help_text)
         if name == "new-game":
             sub.add_argument("directory", type=user_path, help="New project directory")
             sub.add_argument("--example", choices=tuple(starter.EXAMPLES), default="signal-cove")
             sub.add_argument("--title", help="Game title, up to 42 printable characters")
-        if name in PORT_MODES or name in ("run", "preview"):
+        if name in PORT_MODES or name in ("run", "play", "preview"):
             sub.add_argument("--port", type=port, default=7850)
         if name == "save-check":
             sub.add_argument("id", nargs="?", help="Require this exact run to still be current")
@@ -1025,7 +1026,7 @@ def main():
                 max_per_ip=0,
                 ready_seconds=0,
             )
-        if name in ("run", "preview"):
+        if name in ("run", "play", "preview"):
             sub.add_argument(
                 "--check-config",
                 action="store_true",
@@ -1034,7 +1035,10 @@ def main():
             sub.add_argument(
                 "--metrics-key-file", type=user_path, help="Optional read-only Prometheus credential file"
             )
-            sub.add_argument("--game", type=user_path, help="Trusted local moment.game/v1 directory")
+            if name == "play":
+                sub.set_defaults(game=ROOT / ".build/startrail")
+            else:
+                sub.add_argument("--game", type=user_path, help="Trusted local moment.game/v1 directory")
             sub.add_argument(
                 "--also-game",
                 type=user_path,

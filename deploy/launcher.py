@@ -193,7 +193,7 @@ def invoke(root, release, args):
             flags.extend(("--" + key.replace("_", "-"), str(cfg[key])))
         if cfg["viewer_url"]:
             flags.extend(("--viewer-url", cfg["viewer_url"]))
-    elif cmd in ("run", "preview"):
+    elif cmd in ("run", "play", "preview"):
         raise ValueError("Use ptm start with studio.toml in an installed release")
     else:
         flags = list(args)

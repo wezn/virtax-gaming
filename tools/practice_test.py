@@ -13,6 +13,114 @@ from tools.prove import ensure, save
 from tools.walkthrough import action, click, studio
 
 
+def explore(out, open_studio, check, finish):
+    """Play the bundled puzzle without putting a winning route in the walkthrough."""
+
+    def tap(p, col, row):
+        board = p.locator("img[data-pilot]")
+        box = board.bounding_box()
+        scale = min(box["width"] / 640, box["height"] / 360)
+        board.tap(
+            position={
+                "x": box["width"] / 2 + (158 + 62 * col - 320) * scale,
+                "y": box["height"] / 2 + (58 + 60 * row - 180) * scale,
+            }
+        )
+
+    with (
+        tempfile.TemporaryDirectory(dir=out) as state_dir,
+        studio(out / "play.log", True, fast=True, play=True, state_dir=Path(state_dir)) as (cli, _),
+    ):
+
+        def status():
+            return json.loads(cli("status"))
+
+        p = open_studio(cli("link"))
+        pilot = p.locator("img[data-pilot]")
+        undo = p.locator('[data-do="undo"]')
+        expect(undo).to_be_disabled()
+        check(p, "board")
+        first = status()["source"]["sha"]
+        action(p, "new-board")
+        p.wait_for_selector('[data-do="new-board"]:enabled')
+        start = status()["source"]["sha"]
+        ensure(start != first, "New board repeated the previous layout")
+        tap(p, 1, 2)
+        expect(pilot).to_have_attribute("data-pilot", "1,2")
+        click(p, "new-board")
+        expect(p.locator("#dialogTitle")).to_have_text("Play a different board?")
+        check(p, "change-board")
+        p.keyboard.press("Escape")
+        action(p, "undo", key="z")
+        expect(undo).to_be_disabled()
+        ensure(status()["source"]["sha"] == start, "Cancel or undo changed the layout")
+        click(p, "practice")
+        p.wait_for_url("**/play")
+        p.wait_for_selector('[data-do="move"]:enabled')
+        p.set_viewport_size({"width": 390, "height": 844})
+        check(p, "puzzle")
+        tap(p, 3, 2)
+        expect(p.locator("#toast")).to_contain_text("next to your astronaut")
+        expect(undo).to_be_disabled()
+        tap(p, 0, 3)
+        expect(pilot).to_have_attribute("data-pilot", "0,3")
+        action(p, "retry", key="r")
+        expect(pilot).to_have_attribute("data-pilot", "0,2")
+        ensure(status()["room"]["seats"][0]["game"]["sha"] == start, "Retry changed the board")
+        action(p, "move", key="ArrowUp")
+        expect(pilot).to_have_attribute("data-pilot", "0,1")
+        p.reload()
+        expect(undo).to_be_enabled()
+        action(p, "undo")
+        expect(pilot).to_have_attribute("data-pilot", "0,2")
+        p.evaluate("Object.defineProperty(document, 'fullscreenEnabled', {value: false})")
+        click(p, "expand")
+        expect(p.locator(".expandedPlayer .gamepad")).to_be_visible()
+        tap(p, 1, 2)
+        expect(pilot).to_have_attribute("data-pilot", "1,2")
+        check(p, "puzzle-expanded")
+        click(p, "expand")
+        action(p, "move", key="ArrowLeft")
+        expect(p.locator("#toast")).to_contain_text("blocked")
+        expect(pilot).to_have_attribute("data-pilot", "1,2")
+        action(p, "undo")
+        expect(p.locator(".padInfo")).to_contain_text("Move 1")
+        expect(p.locator("#toast")).to_be_hidden()
+        check(p, "puzzle-moved")
+        click(p, "report-note")
+        action(p, "report")
+        expect(p.locator(".submitted")).to_contain_text("Continue in studio")
+        check(p, "puzzle-sent")
+        click(p, "leave")
+        p.wait_for_url("**/studio")
+        p.wait_for_selector('[data-do="back"]:enabled')
+        expect(pilot).to_have_attribute("data-pilot", "1,2")
+        expect(undo).to_be_disabled()
+        check(p, "puzzle-resumed")
+        state = status()
+        report = state["room"]["reports"][0]
+        ensure(report["route"] == [3], "Undone or discarded moves in the return")
+        returned = report["handoff"]["sha"]
+        ensure(state["inspection"]["sha"] == returned != start, "The position changed in transit")
+        tap(p, 1, 1)
+        expect(pilot).to_have_attribute("data-pilot", "1,1")
+        action(p, "undo")
+        expect(undo).to_be_disabled()
+        state = status()
+        ensure(
+            state["source"]["sha"] == start and state["inspection"]["sha"] == returned,
+            "Studio undo crossed the handoff",
+        )
+        action(p, "back")
+        p.reload()
+        expect(p.locator('.pageTitle [data-do="take"]')).to_be_visible()
+        finish(p)
+        click(p, "new-board")
+        p.wait_for_selector('[data-do="new-board"]:enabled')
+        ensure(status()["source"]["sha"] != start, "Changing the puzzle after practice failed")
+        p.close()
+
+
 def exercise(browser, out, hardware=False, axe=None):
     out.mkdir(exist_ok=True, parents=True)
     errors, checked, issues = [], [], []
@@ -239,6 +347,8 @@ def exercise(browser, out, hardware=False, axe=None):
         finish(kit)
         kit.close()
     ensure(url.split("#")[-1] not in (out / "studio.log").read_text(), "Creator key logged")
+    if not hardware:
+        explore(out, open_studio, check, finish)
     result = {
         "timestamp": datetime.now(UTC).isoformat(),
         "browser": engine,

@@ -11,7 +11,7 @@ Start with the included Startrail example. Run these from the application checko
 ./ptm suite examples/startrail/tests --game .build/startrail --preview --junit .build/results.xml
 ```
 
-The sample moves Right before sharing. The player then moves Up, Right, Down and Right. The test expects a score of one at the center of the board and the game to be ready for another move. Run your downloaded file the same way. Omit `--preview` to perform a new GPU boot for each case.
+The sample records one move before sharing and four player moves. It checks the resulting score and position, including whether play can continue. Run your downloaded file the same way. Omit `--preview` to perform a new GPU boot for each case.
 
 ```sh
 ./ptm check reports/route.json --game /absolute/path/to/reviewed/build

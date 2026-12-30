@@ -14,7 +14,7 @@ sudo apt-get install build-essential linux-libc-dev libdrm-dev libegl-dev libgl-
 From this repository run the following as your normal user.
 
 ```sh
-./ptm preview
+./ptm play
 ```
 
 First launch uses `uv sync --frozen --no-dev` to set up the runtime and builds the games. Run `make setup` if you also want the development and test tools.
@@ -23,15 +23,21 @@ First launch uses `uv sync --frozen --no-dev` to set up the runtime and builds t
 
 Open the private studio link printed in your terminal. For a background or redirected process, run `./ptm link` in a second terminal. Every new studio process has a new private link.
 
-1. Choose **Try as player** before you open a room. This prepares the configured seats in a pass-only room. Your source stays independent. A connected OBS view can still show this practice round.
-2. Make a move. In Neon Quay, try an **85%** dash. Choose **Send run** and confirm. You can leave the note empty.
-3. Choose **Back to studio → Take over my run**. You can keep playing from the returned game or test it. End the room before sharing another start.
+**The challenge.** Collect all three stars and reach the portal. The tile you leave disappears, so every choice changes what you can do next. Choose **Try as player** for your own copy in the same tab. The studio prepares a pass-only room. The original board stays independent. A connected OBS view can still show this practice round.
+
+**Experiment.** Tap a neighboring tile, use the arrow keys or press a direction button. In `./ptm play`, **Undo** (Z) restores your previous position. **Try again** (R) restores the board as it was shared. You have up to 16 moves per route and 32 inputs per turn, including moves you undo. A blocked direction uses an input. The board stays the same when you try again.
+
+**Pass it on.** Choose **Send run** any time after your first move. Only the route you keep goes into the replay. Your note is optional. In solo practice, **Continue in studio** opens the exact position you sent. You can undo your own moves up to the handoff. For a finished game, **Review in studio** lets you replay it. You can also open the return later from **Returned runs** while the room stays open.
+
+**Change the puzzle.** End the room before sharing a different start. **Restart** keeps the layout. **New board** changes the star placement. Each new `./ptm play` session starts on a fresh board.
 
 If you go back before sending, choose **Try as player** again for a fresh turn. When the tab cannot keep a session or already holds a seat, the studio offers **Open player** in a separate tab. Keep the studio tab open and use **Returned runs** there to take over.
 
 To try a queue, choose **Create local link** or press **S**. **Open player** opens a separate tab. The default setup has three seats, so a fourth player waits. Reloading a tab tries to resume its turn. A private window helps if your browser duplicates tab storage.
 
-The preview runs native game processes with Mesa software rendering. It replays their input history on restore. Startrail uses a fixed preview board. This checks the app, native rules, presentation and game hooks. It does not exercise GPU VM snapshots. Preview runs operator-selected executables as your user. Only run code you trust.
+For development, `./ptm preview` opens Neon Quay and `./ptm preview --game .build/startrail` opens a fixed Startrail board. Tapping a tile, **Undo**, **New board** and the direct practice handoff are specific to `./ptm play` in a source checkout.
+
+Both local commands run native games as your user with Mesa software rendering. They reconstruct the chosen board and input history on restore. Use only trusted builds. The hardware workflow below also tests GPU VM snapshots.
 
 Stop with Ctrl-C or `./ptm stop`. Use `--port N` consistently for non-default studio ports.
 

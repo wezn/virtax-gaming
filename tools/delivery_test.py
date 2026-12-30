@@ -102,13 +102,34 @@ def check(browser, out):
         errors = []
         admin = browser.new_page()
         player = browser.new_page()
-        for p in (admin, player):
+        wall = browser.new_page()
+        for p in (admin, player, wall):
             p.set_default_timeout(15000)
             p.add_init_script(FAULTS)
             p.on("pageerror", lambda err: errors.append(err.name))
         admin.goto(cli("link"))
         admin.wait_for_selector('[data-do="share"]:enabled')
+        wall.goto(cli("wall"))
+        wall.wait_for_selector(".solo img[src]")
+        wall.evaluate("""() => {
+            const decode = HTMLImageElement.prototype.decode
+            HTMLImageElement.prototype.decode = async function() {
+                if (window.holdPicture) {
+                    window.holdPicture = false
+                    await new Promise(resolve => { window.releasePicture = resolve })
+                }
+                return decode.call(this)
+            }
+            window.holdPicture = true
+            window.blanks = 0
+            new MutationObserver(() => {
+                for (const img of document.querySelectorAll('img[data-frame]'))
+                    if (!img.complete || img.naturalWidth !== 640) window.blanks++
+            }).observe(document.querySelector('#main'), {subtree:true,childList:true})
+        }""")
         invitation = cli("share")
+        wall.wait_for_function("!!window.releasePicture")
+        expect(wall.locator(".solo img[src]")).to_be_visible()
         click(admin, "access")
         admin.evaluate("window.faults.holdState = true")
         click(admin, "pause")
@@ -129,6 +150,9 @@ def check(browser, out):
 
         player.goto(invitation)
         player.wait_for_selector('[data-do="move"]:enabled')
+        wall.evaluate("window.releasePicture()")
+        expect(wall.locator(".tiles .score").last).to_contain_text("Nova")
+        expect(wall.locator(".tiles img[data-frame][src]")).to_have_count(2)
         ensure(
             player.evaluate("window.faults.joins===2 && window.faults.timedOut"),
             "Join deadline not enforced",
@@ -185,6 +209,16 @@ def check(browser, out):
         action(player, "report")
         other.close()
         action(admin, "take")
+        wall.evaluate("window.holdPicture = true; delete window.releasePicture")
+        action(admin, "present")
+        wall.wait_for_function("!!window.releasePicture")
+        expect(wall.locator(".tiles .score").last).to_contain_text("Nova")
+        wall.evaluate("window.releasePicture()")
+        expect(wall.locator(".comparison img[data-frame][src]")).to_have_count(2)
+        action(admin, "present")
+        expect(wall.locator(".tiles .score").last).to_contain_text("Nova")
+        ensure(not wall.evaluate("window.blanks"), "A stream scene contained undecoded game monitors")
+        wall.close()
         second = browser.new_page()
         second.on("pageerror", lambda err: errors.append(err.name))
         second.goto(cli("link"))
@@ -207,6 +241,7 @@ def check(browser, out):
         print("Stalled join, late control response and suspended browser input verified.", flush=True)
         print("Move controls waited for both the acknowledgement and the next picture.", flush=True)
         print("Stale feedback and delayed takeover input rejected across tabs.", flush=True)
+        print("OBS waited for all monitors and caught up through a delayed scene change.", flush=True)
 
 
 if __name__ == "__main__":

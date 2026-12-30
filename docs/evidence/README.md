@@ -2,11 +2,21 @@
 
 [Watch the walkthrough](../demo.mp4) · [Read the transcript](../transcript.md) · [Reproduce the installation](../setup.md) · [Follow the restore path](../architecture.md)
 
-These are individual runs on 29 December 2026. The host was ARM64 Linux 6.17.0-1031-nvidia with an NVIDIA GB10 and driver 580.173.02. The guest renderer reported `virgl (NVIDIA GB10/PCIe)`. The player, studio and stream view ran in separate Chromium contexts on the same host. Timings include local scheduling and recording overhead. Network distance, desktop composition, the OBS encoder and physical display latency are outside this measurement.
+These are individual runs from 29–30 December 2026. The host was ARM64 Linux 6.17.0-1031-nvidia with an NVIDIA GB10 and driver 580.173.02. The GPU guest renderer reported `virgl (NVIDIA GB10/PCIe)`. The player, studio and stream view ran in separate browser contexts on the same host. Timings include local scheduling and recording overhead. Network distance, desktop composition, the OBS encoder and physical display latency are outside this measurement.
+
+## Startrail in 0.6.1
+
+The [22-second local playtest](../quick-start.mp4) follows three automated Chromium players from one [opening board](discovery/board.png). They can tap a tile in the [phone layout](discovery/phone.png), choose different routes and change their minds. The [stream view](discovery/stream.png) shows the original alongside the three copies. The creator continues an unfinished return. The clip ends on a different, untouched board and includes English captions.
+
+This recording uses `./ptm play` and Mesa software rendering on 30 December. The [frame checks](discovery/recording.json) compare each player's game with the source, the return and the creator's copy. The creator received the exact returned frame and moved independently. The private note stayed off the stream. All 152 game images checked during stream layout updates were ready for display. The recording cuts directly from the takeover to the fresh board.
+
+The [browser checks](discovery/browsers.json) cover 19 practice screens and 51 general screens in each of Chromium, Firefox and WebKit. They include touch input, keyboard controls, fullscreen, undo after a reload, retry, one-tab handoff and axe-core checks. The phone sizes are emulated. To repeat the puzzle checks, run `.venv/bin/python -m tools.practice_test --engines chromium firefox webkit --axe /path/to/axe.min.js`. [Try the puzzle](../../README.md#which-way-would-you-go) without seeing a solution.
+
+The [delivery test](../../tools/delivery_test.py) delays decoding one monitor during the switch to a grid and again during a takeover. The stream keeps the current scene visible until the next scene is ready. Run `.venv/bin/python -m tools.delivery_test --browser chromium` or substitute `firefox` or `webkit`.
 
 ## One-tab practice in 0.6.0
 
-The [31-second quick start](../quick-start.mp4) follows the local software preview in one browser tab. It includes English captions. [Follow the same steps in writing](../../README.md#try-the-whole-loop) or compare the GPU screenshots below.
+The archived [31-second gate reproduction](practice/quick-start.mp4) reveals the Neon Quay solution. It follows the local software preview in one browser tab and includes English captions. [Run the regression](../../README.md#reproduce-the-recorded-bug) or compare the GPU screenshots below.
 
 [Open the studio](practice/start.png) · [Adjust power](practice/player.png) · [Send a turn](practice/sent.png) · [Take over](practice/handback.png) · [Continue the run](practice/takeover.png) · [Check the fix](practice/patch.png)
 

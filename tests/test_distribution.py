@@ -28,13 +28,14 @@ SHA = hashlib.sha256(PAYLOAD).hexdigest()
 BASE = "https://files.pythonhosted.org/packages/12/34/aa/"
 
 
-def test_first_run_guide_and_preview_install_only_runtime_dependencies(tmp_path):
+@pytest.mark.parametrize("command", ["play", "preview"])
+def test_first_run_guide_and_preview_install_only_runtime_dependencies(tmp_path, command):
     project = tmp_path / "fresh copy"
     project.mkdir()
     script = shutil.copy(ROOT / "ptm", project)
     for argv in ([], ["--help"], ["-h"]):
         help_text = subprocess.check_output([script, *argv], text=True, cwd=tmp_path)
-        assert "./ptm preview" in help_text and "Try as player" in help_text
+        assert f"./ptm {command}" in help_text and "Try as player" in help_text
     assert not (project / ".venv").exists()
 
     # Record the shell dispatch without needing a package index or a display.
@@ -49,14 +50,14 @@ def test_first_run_guide_and_preview_install_only_runtime_dependencies(tmp_path)
         tool.chmod(0o700)
     for first in (True, False):
         lines = subprocess.check_output(
-            [script, "preview", "--port", "7890"],
+            [script, command, "--port", "7890"],
             cwd=tmp_path,
             text=True,
             env={"PATH": f"{fake}:/usr/bin:/bin"},
         ).splitlines()
         if first:
             assert lines.pop(0) == "uv sync --frozen --no-dev"
-        assert lines == ["make -s game", "-m serve preview --port 7890"]
+        assert lines == ["make -s game", f"-m serve {command} --port 7890"]
 
 
 def test_installed_commands_follow_the_configured_port(tmp_path, monkeypatch):
@@ -70,6 +71,8 @@ def test_installed_commands_follow_the_configured_port(tmp_path, monkeypatch):
         "image": "ubuntu",
     }
     monkeypatch.setattr(launcher, "profile", lambda _: settings)
+    with pytest.raises(ValueError, match="Use ptm start"):
+        launcher.invoke(tmp_path, tmp_path / "release", ["play"])
     for mode in sorted(PORT_MODES):
         args, _ = launcher.invoke(tmp_path, tmp_path / "release", [mode])
         assert args[-3:] == [mode, "--port", "27462"]

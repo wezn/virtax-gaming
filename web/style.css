@@ -534,6 +534,16 @@ aside {
 img[data-frame]:not([src]) {
   opacity: 0;
 }
+.monitor:has(.gamepad [data-do='move']:enabled) img[data-pilot] {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+img[data-pilot] + .hud {
+  pointer-events: none;
+}
+img[data-pilot] + .hud button {
+  pointer-events: auto;
+}
 .hud {
   position: absolute;
   top: 16px;
@@ -674,6 +684,24 @@ kbd {
 }
 .tools .sub svg {
   color: var(--lav);
+}
+.boardTools {
+  flex-wrap: wrap;
+}
+@media (max-width: 520px) {
+  .tools.boardTools .btn {
+    min-height: 44px;
+    flex: 1 1 auto;
+    padding-inline: 7px;
+  }
+  .tools.boardTools .subtle {
+    display: none;
+  }
+}
+@media (max-width: 370px) {
+  .boardTools .btn .ico {
+    display: none;
+  }
 }
 .subtle,
 .small,
@@ -2399,6 +2427,62 @@ textarea,
 }
 .padInfo {
   flex: none;
+}
+.starProgress {
+  display: flex;
+  align-items: center;
+  font-size: 13px;
+  gap: 2px;
+  margin-top: 3px;
+  color: var(--muted);
+}
+.starProgress .ico {
+  display: block;
+  color: #878da6;
+}
+.starProgress .lit .ico {
+  color: #ffc066;
+  fill: #ffb34d;
+}
+.starProgress span:last-child {
+  margin-left: 5px;
+}
+.routeTip {
+  font-size: 14px;
+  line-height: 1.55;
+  color: #d8dbe9;
+  margin: 0 0 18px;
+}
+.expandedPlayer .routeTip,
+.boardGoal {
+  display: none;
+}
+@media (max-width: 840px) {
+  .boardGoal {
+    display: flex;
+  }
+  .boardGoal .ico {
+    color: #ffc066;
+  }
+}
+@media (max-width: 720px) {
+  .starProgress {
+    margin-top: 0;
+  }
+  .trailActions .actions .btn {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 420px) {
+  .trailActions .actions {
+    gap: 6px;
+  }
+  .trailActions .btn .ico {
+    display: none;
+  }
+  .trailActions .actions .btn {
+    padding-inline: 5px;
+  }
 }
 .gamepad .btn:active {
   background: #36463e;

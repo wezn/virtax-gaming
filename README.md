@@ -1,22 +1,26 @@
 # Play This Moment
 
-Give stream chat a playable copy of the game on screen. When someone finds a bug, **open their running game, take the next move, and turn their inputs into a test**.
+Give everyone in chat a playable copy of the moment on your stream. When someone sends a run back, **take the next move in their game**. Your original stays where you left it.
 
-**[Watch your first playtest in 31 seconds](docs/quick-start.mp4)** · [GPU demo (2m 41s)](docs/demo.mp4) · [Stream checklist](docs/stream.md) · [Setup](docs/setup.md) · [Bring a game](sdk/README.md)
+**[Watch three players take different paths (22s)](docs/quick-start.mp4)** · [Stream checklist](docs/stream.md) · [Setup](docs/setup.md) · [Bring a game](sdk/README.md)
 
-## Try the whole loop
+## Which way would you go?
 
-On Linux with [the build tools and Mesa installed](docs/setup.md#1-build-the-games), run one command.
+In **Startrail**, collect three stars and reach the portal. Every tile disappears when you leave it.
+
+![An untouched Startrail board with three stars, a locked portal and a choice of paths.](docs/evidence/discovery/board.png)
+
+On Linux with [the build tools and Mesa installed](docs/setup.md#1-build-the-games), launch a local game.
 
 ```sh
-./ptm preview
+./ptm play
 ```
 
-1. Open the **private studio link** in your terminal. Choose **Try as player**. The studio makes a copy of Neon Quay and opens it in this tab.
-2. Set the power to **85%** and press **Dash**. On a phone, use **+** and **−** for small adjustments. Choose **Send run**, add a note if you like, then confirm.
-3. Choose **Back to studio → Take over my run**. Press **Jump** to keep playing from the returned position or **Test patch** to compare it with the fix. Choose **Back to studio → End room** when you finish.
+Open the **private studio link** in your terminal. Tap a neighboring tile to move, or use the arrow keys. **Try as player** gives you [your own copy](docs/evidence/discovery/phone.png) in the same tab. **Undo** takes back a move. **Try again** restores the same board.
 
-[See the studio](docs/evidence/practice/start.png) · [See the phone controls](docs/evidence/practice/player.png) · [See the returned run](docs/evidence/practice/handback.png)
+**Where would you hand it over?** You can finish the puzzle or choose **Send run** while there’s still a decision to make. **Continue in studio** lets you play from that exact spot.
+
+Each launch draws a fresh board. Between rooms, **New board** changes the layout. [More about local play](docs/setup.md#practice-in-one-tab).
 
 The first launch installs the locked runtime packages in a local environment. The preview runs native games in separate Mesa processes and reconstructs their input history. The [Virtax GPU path](#run-on-virtax) captures the running VM with its graphics state. Stop the studio with Ctrl-C or `./ptm stop`.
 
@@ -24,7 +28,7 @@ The first launch installs the locked runtime packages in a local environment. Th
 
 Local links work on this computer. For remote viewers, [configure an HTTPS viewer site](docs/setup.md#4-invite-remote-viewers), then open **Stream setup**. Check the site, copy the private OBS link into a Browser Source and decide whether to pin a lobby link for the stream.
 
-![Neon Quay’s source and three GPU-backed player copies. Pip crosses the closed gate while the other two players stop.](docs/evidence/neon/diverged.png)
+![Three Startrail players exploring different routes from the same starting point.](docs/evidence/discovery/stream.png)
 
 For a single round, choose **Share with chat** or press **S** and paste the play link in chat. Three people can play immediately after the studio verifies their copies. Others wait for a clean seat. Each viewer controls a private instance in a browser without downloading the build. One read-only OBS source shows all four monitors. Select **Show on stream** in a returned run to show chat the takeover or a side-by-side fix while keeping the player’s note private.
 
@@ -50,9 +54,9 @@ Use [Find feedback](docs/replay.md#find-a-players-report) to look up a player's 
 
 ## Reproduce the recorded bug
 
-In a fresh Neon Quay studio, click **Stir tide** four times to reach tick 58. Choose **Create local link** or press **S**. Choose **Open player** twice to open separate copies. Dash at **55%** in the first tab and **85%** in the second. The gate stops the first robot. The second crosses it.
+For a different challenge, launch `./ptm preview`. In **Neon Quay**, the developer thinks the gate is fixed. Can chat get past it? Open any returned attempt and select **Test patch** to compare the two builds.
 
-Send the second run and open it under **Returned runs**. Select **Test patch**, then **Replay without tide** to see why the GPU field matters. **Download test** exports the inputs and expected observations. The recorded case runs after the room closes.
+**Download test** saves a case for later. To run the existing regression without playing, use the command below. The [recorded reproduction](docs/evidence/README.md#one-tab-practice-in-060) reveals the bug.
 
 ```sh
 ./ptm check docs/evidence/neon/download.json --preview
@@ -68,11 +72,11 @@ make -C ../my-game check PTM="$PWD/ptm"
 ./ptm preview --game ../my-game/build
 ```
 
-Share the opening board. In the software preview, press **Left**, then **Center**, and send the run. Take it over in the studio and press **Right** to light all three towers. The GPU game can start on a different puzzle. See the [phone layout](docs/evidence/stream/signal-cove.png) and [GPU replay after a clean rebuild](docs/evidence/README.md#signal-cove-from-a-new-project).
+Can chat light all three towers in five moves? Each switch flips its own tower and its neighbors. Share a puzzle and see what people try. [See the phone layout](docs/evidence/stream/signal-cove.png) or [check a replay after a clean rebuild](docs/evidence/README.md#signal-cove-from-a-new-project).
 
 ## Run on Virtax
 
-[Watch the 2m 41s GPU demo](docs/demo.mp4) · [Read the transcript](docs/transcript.md) · [How the GPU fork works](docs/architecture.md) · [Measured runs](docs/evidence/README.md)
+[Watch the 2m 41s GPU demo (reveals the gate solution)](docs/demo.mp4) · [Read the transcript](docs/transcript.md) · [How the GPU fork works](docs/architecture.md) · [Measured runs](docs/evidence/README.md)
 
 Use the [pinned ARM64 GPU fork](https://github.com/wezn/virtax-arm64/tree/4790010a339853b9d7a2ed148396d0b271344266). The [host guide](docs/setup.md#2-prepare-the-real-worker) walks through the required KVM, NVIDIA and VirGL setup. On a prepared worker, run the following in this checkout.
 
@@ -99,9 +103,9 @@ Use `./ptm backup DIRECTORY` to make a verified private copy of saved games, res
 
 A playtest needs two different moments. The first capture keeps the creator's starting point. The second captures what a viewer actually reached. The creator can continue the latter and independently rerun the former. A failed replay leaves the captured return intact.
 
-**Neon Quay** runs a native OpenGL game with a GPU water simulation. At the recorded tide, an 85% dash skips across the locked interval in one tick. The studio reproduces the bypass, loads a compatible native rule in another copy and checks all 19 power settings. The [downloaded JSON](docs/evidence/neon/download.json) can run in a new process on a compatible build. `./ptm check FILE --rule original` exits 1 on this bug. `./ptm check FILE` exits 0 when the patch passes. Startup failures, bad fixtures and replay drift exit 2.
+**Neon Quay** runs a native OpenGL game with a GPU water simulation. The studio reproduces a reported bypass, loads a compatible native rule in another copy and checks all 19 power settings. The [downloaded JSON](docs/evidence/neon/download.json) can run in a new process on a compatible build. `./ptm check FILE --rule original` exits 1 on this bug. `./ptm check FILE` exits 0 when the patch passes. Startup failures, bad fixtures and replay drift exit 2.
 
-![The OBS comparison shows the original bypass alongside the fix that blocks all 19 settings.](docs/evidence/neon/on-stream.png)
+[See the recorded gate comparison in OBS](docs/evidence/neon/on-stream.png)
 
 **Startrail** uses the [native game kit](sdk/README.md). Its randomly generated board lives in a GL texture. It supports multi-step routes and has no application save or load code. Use **Keep run** in the GPU studio to preserve both VM snapshots privately. Open [Saved runs](docs/setup.md#saved-runs-and-upgrades) to label, verify and revisit them after a restart. Each pair takes several GiB. A downloaded move trace alone cannot reconstruct a random board.
 
@@ -114,7 +118,7 @@ A playtest needs two different moments. The first capture keeps the creator's st
 With a compatible kit game, choose **Download replay test** for a small JSON test that includes the initial game variant and the moves before sharing. Run it in another process with a build you trust. The [regression guide](docs/replay.md) covers custom assertions, reproducibility and CI.
 
 ```sh
-./ptm certify .build/startrail --preview --setup 3 --moves 2,3,4,3
+./ptm certify .build/startrail --preview
 ./ptm suite examples/startrail/tests --game .build/startrail --preview --junit .build/results.xml
 ```
 

@@ -120,7 +120,7 @@ Keep the previous offline archive and its trusted digest. On a matching developm
 
 The test uses the previous installer, stages a build, returns a game, backs up results, installs the current checkout, rolls back and upgrades again. It verifies that saved test data, exported ZIP and JUnit files, settings and monitoring credentials survive. On hardware it also checks a protected room in each direction, extracts feedback from the older record, verifies a saved VM pair and reopens a named start after reactivation. See `.build/upgrade-test/upgrade.json` for the result. Omit `--hardware` for software rehearsal without protected rooms or VM archives.
 
-For the 0.6.0 release, use the trusted 0.5.0 archive as the previous release. End any practice session before switching versions.
+For the 0.6.1 release, use the trusted 0.6.0 archive as the previous release. End any practice session before switching versions.
 
 For older installations, 0.4.0 cannot use a 0.5.0 named start or test report. Leave those files in place and manage them after returning to the newer release. A previously saved ZIP or JUnit export stays readable separately. Complete any pending final save before switching releases.
 

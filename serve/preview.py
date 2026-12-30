@@ -15,16 +15,54 @@ import time
 from pathlib import Path
 
 from .bundle import variant_args
-from .game import ASSETS, BUILD, Game, Point, milliseconds
+from .game import ASSETS, BUILD, ROOT, Game, Point, milliseconds
 from .retirement import Retirements
+
+
+class _Board(Game):
+    """The local Startrail challenge can be played directly on the monitor."""
+
+    def __init__(self, engine, name, opening):
+        super().__init__(engine, name)
+        self.pilot = (0, 2)
+        self._opening = opening["field"]
+
+    async def act(self, op, power=0, *, stream=True):
+        # Rebuild the cursor during replay too. Only live inputs can be undone.
+        field = self.state.get("field", self._opening)
+        before = await self.capture() if stream and op == "move" else None
+        try:
+            result = await super().act(op, power, stream=stream)
+        except BaseException:
+            if before:
+                await self.engine.discard(before)
+            raise
+        if before:
+            self.engine._undo.setdefault(self.name, []).append(before)
+        # The native game decides what is legal. A blocked step consumes an
+        # input but leaves both the GPU tile map and the pilot unchanged.
+        if op == "move" and field != result["field"]:
+            x, y = self.pilot
+            dx, dy = ((-1, 0), (0, -1), (1, 0), (0, 1))[power - 1]
+            self.pilot = (x + dx, y + dy)
+        return result
+
+    def public(self):
+        return super().public() | {"pilot": self.pilot}
 
 
 class Preview:
     label = "Software replay"
     hardware = False
 
-    def __init__(self, *, fast=False, bundle=None):
+    def __init__(self, *, fast=False, bundle=None, fresh_boards=False):
+        if fresh_boards and (not bundle or bundle.root != ROOT / ".build/startrail" or not bundle.replay):
+            raise ValueError("Fresh boards require the bundled Startrail game.")
         self.bundle = bundle
+        # Only the bundled game selected by "play" gets a fresh layout. A
+        # developer preview or a game switched in later keeps its normal seed.
+        self._board = bundle if fresh_boards else None
+        self._undo: dict[str, list[Point]] = {}
         self.fast = fast
         self.machines = {}
         self.points = set()
@@ -41,7 +79,13 @@ class Preview:
         self.points.clear()
         self.scratch.cleanup()
 
+    @property
+    def fresh_boards(self):
+        return self._board is not None and self.bundle == self._board
+
     async def start(self, *, variant=None):
+        if variant is None and self.fresh_boards:
+            variant = secrets.randbits(32)
         return await self._spawn(None, variant)
 
     async def restore(self, point: Point):
@@ -49,6 +93,19 @@ class Preview:
             raise ValueError("Missing replay")
         variant = point.state.get("variant") if self.bundle and self.bundle.replay else None
         return await self._spawn(point, variant)
+
+    def can_undo(self, game: Game):
+        return bool(game and not game.broken and not game.dead and self._undo.get(game.name))
+
+    async def undo_move(self, game: Game):
+        # The active copy and its history stay intact if reconstruction fails.
+        if not self.can_undo(game):
+            raise ValueError("No move to undo in this copy.")
+        route = self._undo[game.name]
+        restored = await self.restore(route[-1])
+        self.points.discard(route.pop().name)
+        self._undo[restored.name] = self._undo.pop(game.name)
+        return restored
 
     async def _spawn(self, point, variant):
         self.retired.check()
@@ -69,8 +126,8 @@ class Preview:
             "./game" if self.bundle else "./quay", "--software", *extra, cwd=folder, env=env
         )
         try:
-            await self.wait(name, 0)
-            game = Game(self, name)
+            opening = await self.wait(name, 0)
+            game = _Board(self, name, opening) if self.fresh_boards else Game(self, name)
             if point:
                 for op, val in point.commands:
                     await game.act(op, val, stream=False)
@@ -86,7 +143,8 @@ class Preview:
         async with asyncio.timeout(30):
             while True:
                 if self.machines[name].returncode is not None:
-                    raise RuntimeError("Neon Quay exited. Check the Mesa installation.")
+                    title = self.bundle.title if self.bundle else "Neon Quay"
+                    raise RuntimeError(f"{title} exited. Check the Mesa installation.")
                 if reply.exists():
                     state = json.loads(reply.read_text())
                     if state["seq"] == seq:
@@ -126,4 +184,6 @@ class Preview:
                 await proc.wait()
         if (self.root / name).exists():
             shutil.rmtree(self.root / name)
+        for point in self._undo.pop(name, ()):
+            self.points.discard(point.name)
         del self.machines[name]

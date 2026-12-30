@@ -36,6 +36,7 @@ def studio(
     *,
     fast=False,
     game=None,
+    play=False,
     review=None,
     viewer_url=None,
     options=(),
@@ -43,6 +44,8 @@ def studio(
     ca_file=None,
     ports=None,
 ):
+    if play and (not preview or game or review):
+        raise ValueError("The play command launches the bundled local challenge.")
     port, viewer = ports or port_pair()
     private = keyfile(port)
     env = os.environ.copy()
@@ -66,7 +69,7 @@ def studio(
             if review
             else [
                 CLI,
-                "preview" if preview else "run",
+                "play" if play else "preview" if preview else "run",
                 "--port",
                 str(port),
                 "--viewer-port",

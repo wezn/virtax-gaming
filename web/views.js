@@ -61,9 +61,11 @@ export function loading(stage, hardware, name) {
 
 function monitor(channel, title, game, options = {}) {
   const { tone = '', mask = '', buttons = '', small = false } = options
+  const pilot =
+    game?.pilot && buttons && !small ? `data-pilot="${game.pilot.join(',')}" draggable="false"` : ''
   return `<section class="monitor ${tone}">
    <div class="screen">
-    <img data-frame="${channel}" alt="${e(title)} game monitor" width="640" height="360">
+    <img data-frame="${channel}" ${pilot} alt="${e(title)} game monitor" width="640" height="360">
     <div class="hud"><span class="osd"><span class="signal"></span>${e(title)}</span>
     ${small || mask ? '' : tool('expand', 'Toggle fullscreen', 'expand')}</div>
     ${mask}
@@ -110,6 +112,16 @@ function controller(g, busy, own, power, attempts = 0, max = 12) {
  </div>`
 }
 
+const undoButton = (unavailable) =>
+  cmd('undo', 'Undo', 'undo', 'sub', unavailable, 'aria-label="Undo move" title="Undo move (Z)"')
+
+function starProgress(score) {
+  const stars = [1, 2, 3]
+    .map((n) => `<span class="${n <= score ? 'lit' : ''}">${i('star', 16)}</span>`)
+    .join('')
+  return `<div class="starProgress">${stars}<span>${score === 3 ? 'Portal open' : score + ' of 3 stars'}</span></div>`
+}
+
 function pads(pack, g, busy, limit) {
   const locked = g.broken || g.outcome !== 'ready' || g.tick >= limit
   const status = g.broken
@@ -135,7 +147,7 @@ function pads(pack, g, busy, limit) {
     )
     .join('')
   return `<div class="controller gamepad">
-   <div class="padInfo"><strong>${status}</strong><div class="small">Score ${g.score}</div></div>
+   <div class="padInfo"><strong>${status}</strong>${pack.explore ? starProgress(g.score) : `<div class="small">Score ${g.score}</div>`}</div>
    <div class="buttons">${keys}</div>
  </div>`
 }
@@ -227,7 +239,14 @@ function invitations(s) {
   const disabled = s.busy || s.source.broken || s.source.outcome !== 'ready'
   const main = s.lobby ? 'share-lobby' : local ? 'practice' : 'share'
   const choices = [
-    ['practice', 'Try as player', 'play', 'Play a copy and send it back to this studio.'],
+    [
+      'practice',
+      'Try as player',
+      'play',
+      s.game?.explore
+        ? 'Find your own route. You can send back an unfinished board.'
+        : 'Play a copy and send it back to this studio.',
+    ],
     [
       'share',
       local ? 'Create local link' : s.lobby ? 'Direct play link' : 'Share with chat',
@@ -349,7 +368,14 @@ export function creator(s, prompt, power, compare, mine = null) {
   const rehearsal = live && r.access.private && mine !== null
   const ownRun = rehearsal && r.reports.find((report) => report.author === mine)
   const privateAction = ownRun
-    ? cmd('take', 'Take over my run', 'play', 'primary', b, `data-id="${e(ownRun.id)}"`)
+    ? cmd(
+        'take',
+        s.game && ownRun.outcome !== 'ready' ? 'Review my run' : 'Take over my run',
+        'play',
+        'primary',
+        b,
+        `data-id="${e(ownRun.id)}"`,
+      )
     : rehearsal
       ? cmd('practice-again', 'Try as player', 'play', 'primary', b)
       : cmd('new-pass', 'New pass', 'lock', 'primary', b === 'end')
@@ -389,13 +415,16 @@ export function creator(s, prompt, power, compare, mine = null) {
         : '') +
     `<div class="workspace">
    <div class="primaryCol">
+    ${s.game?.explore && !r ? `<p class="question boardGoal">${i('star', 17)}<span>${e(prompt)}</span></p>` : ''}
     ${monitor(0, 'Source', g, { buttons: controls })}
     ${s.previous ? `<div class="sourceUndo line"><span>${b === 'undo-source' ? 'Restoring previous game…' : 'Previous source · Tick ' + s.previous.tick}</span>${cmd('source-choice', 'Undo switch', 'reset', 'plain', b, 'data-which="undo"')}</div>` : ''}
-    <div class="tools">
+    <div class="tools${s.game?.explore ? ' boardTools' : ''}">
+     ${s.game?.explore ? undoButton(b || !s.can_undo) : ''}
+     ${s.game?.explore && !r ? cmd('new-board', b === 'new-board' ? 'Shuffling…' : 'New board', 'shuffle', 'sub', b) : ''}
      ${s.game ? '' : cmd('pulse', 'Stir tide', 'water', 'sub', b || g.broken || g.pulses >= 6 || g.outcome !== 'ready')}
      ${cmd('reset', 'Restart', 'reset', 'plain', b)}
      ${s.start_options?.length ? tool('new-start', 'Save a starting position', 'layers', b) : ''}
-     <div class="push subtle">${r ? `Shared at tick ${r.tick} · ${r.preparing ? 'Preparing seats' : 'Source stays independent'}` : s.game ? 'Make a move or share this start.' : 'Try to dash past the pink gate.'}</div>
+     <div class="push subtle">${r ? `Shared at tick ${r.tick} · ${r.preparing ? 'Preparing seats' : 'Source stays independent'}` : s.game?.explore ? 'Tap a neighboring tile or use the arrow keys.' : s.game ? 'Make a move or share this start.' : 'Try to dash past the pink gate.'}</div>
     </div>
     ${dataStrip(g, s.hardware)}
     ${
@@ -481,6 +510,7 @@ function reviewMoves(s, compare) {
         : ''
     }
     ${side}
+    ${!replay && s.game.explore && (s.can_undo || g.outcome === 'ready') ? `<div class="tools boardTools">${undoButton(b || !s.can_undo)}<span class="subtle">The original run stays intact.</span></div>` : ''}
     ${dataStrip(g, s.hardware)}
     ${!replay && s.use_view ? `<div class="sourceChoice line"><span>Start the next playtest here</span>${cmd('source-choice', b === 'use-view' ? 'Switching…' : 'Use as source', 'play', 'sub', b, 'data-which="view"')}</div>` : ''}
    </div>
@@ -664,14 +694,24 @@ function playerView(s, power, returnTo) {
   )
   if (r.reported) {
     const practice = returnTo === 'studio'
-    const advice = practice
-      ? 'Take over your run when you get back to the studio.'
-      : returnTo
-        ? 'The creator has your run. You can wait in the lobby for the next round.'
-        : 'The creator can take over your game. You can close this tab.'
+    const resume = practice && s.game?.explore
+    const complete = s.game && g.outcome !== 'ready'
+    const advice = resume
+      ? complete
+        ? 'You can replay your moves in the studio.'
+        : 'Pick up exactly where you stopped. Your original board stays intact.'
+      : practice
+        ? complete
+          ? 'Open your run in the studio to replay your moves.'
+          : 'Take over your run when you get back to the studio.'
+        : returnTo
+          ? 'The creator has your run. You can wait in the lobby for the next round.'
+          : complete
+            ? 'The creator can replay your moves. You can close this tab.'
+            : 'The creator can take over your game. You can close this tab.'
     const receipt = `<div class="controller submitted">
       <span class="iconbox">${i('check')}</span><div role="status"><strong>Run sent</strong><p>${advice}</p></div>
-      ${cmd('leave', returnTo ? 'Back to ' + returnTo : 'Done', returnTo ? 'back' : 'check', returnTo ? 'primary' : 'sub', !!r.op)}</div>`
+      ${cmd('leave', resume ? (complete ? 'Review in studio' : 'Continue in studio') : returnTo ? 'Back to ' + returnTo : 'Done', returnTo ? 'back' : 'check', returnTo ? 'primary' : 'sub', !!r.op)}</div>`
     return `<div class="watching">${head}${monitor(0, 'Your run', g, { buttons: receipt })}</div>`
   }
   if (s.game) {
@@ -688,10 +728,12 @@ function playerView(s, power, returnTo) {
     return `<div class="watching">${head}
     <p class="question">${i('chat')}<span>“${e(r.prompt)}”</span></p>
     ${monitor(0, 'Your run', g, { buttons: pads(s.game, g, r.op, limit) })}${capacity}
-    <div class="under"><div class="line actions">
+    <div class="under${s.game.explore ? ' trailActions' : ''}"><div class="line actions">
+     ${s.game.explore ? undoButton(!!r.op || !moved || g.broken || r.attempts >= r.limit) : ''}
      ${cmd('retry', 'Try again', 'reset', 'sub', !!r.op || (!moved && !g.broken) || r.attempts >= r.limit)}
      ${cmd('report-note', 'Send run', 'flag', 'primary', !!r.op || !moved || g.broken)}
     </div><div class="line">${progress}<em></em>${i('clock', 14)}${timer(r.deadline)}</div></div>
+    ${s.game.explore ? `<p class="routeTip">${trailAdvice(g, r, moved, limit, returnTo === 'studio')}</p>` : ''}
    </div>`
   }
   const bottom = controller(g, r.op, false, power, r.attempts, r.limit)
@@ -702,15 +744,25 @@ function playerView(s, power, returnTo) {
         ? 'Choose a power and dash past the pink gate to grab the crystal.'
         : g.outcome === 'escaped'
           ? 'You got through. Send this run so the creator can try it.'
-          : r.attempts === 1
-            ? 'Try a different power. The gate checks your position once per tick.'
-            : 'Look for a dash that skips over the gate between two ticks.'
+          : 'Try another power or send this attempt back to the studio.'
   return `<div class="watching">${head}
    <p class="question">${i('chat')}<span>“${e(r.prompt)}”</span></p>
    ${monitor(0, 'Your run', g, { buttons: bottom })}${capacity}
    <div class="under"><span>${detail}</span>
     <div class="line"><span>Attempt ${Math.max(1, r.attempts + (g.outcome === 'ready' && !r.op ? 1 : 0))}</span><em></em>${i('clock', 14)}${timer(r.deadline)}</div></div>
  </div>`
+}
+
+function trailAdvice(game, room, moved, limit, practice) {
+  if (game.broken) return 'Choose Try again to restore the shared board.'
+  if (room.attempts >= room.limit) return 'Turn limit reached. Send this run or leave the seat.'
+  if (!moved) return 'Tap a neighboring tile or use the arrow keys. Undo takes back one move.'
+  if (game.outcome === 'won') return 'You made it! Send your route or try another way.'
+  if (game.outcome === 'over' || game.tick >= limit)
+    return 'No moves left. Undo a move, try again or send this route.'
+  return practice
+    ? 'Send an unfinished run to keep playing it in the studio.'
+    : 'You can send this run unfinished. The creator can take the next move.'
 }
 
 export function dialogHTML(heading, content, footer = '') {

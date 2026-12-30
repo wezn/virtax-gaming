@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import secrets
 from dataclasses import dataclass
 
 from .admission import Refused
@@ -104,7 +105,11 @@ async def switch(studio, body):
     ):
         raise Refused("The source changed. Choose a game again.")
     key = body.get("build")
-    if key == current.build:
+    new_board = body.get("op") == "new-board"
+    if new_board:
+        if key != current.build or not getattr(studio.engine, "fresh_boards", False):
+            raise Refused("Open the current Startrail challenge to choose a new board.")
+    elif key == current.build:
         raise Refused("This game is already open. Use Restart to reset it.")
     pack = await asyncio.to_thread(studio.games.verified, key)
     engine = studio.engine
@@ -114,7 +119,13 @@ async def switch(studio, body):
     # its new bundle while starting the candidate. Views still use studio.bundle.
     engine.bundle = pack
     try:
-        candidate = await engine.start()
+        if new_board:
+            # Startrail uses the two low bits for the outer stars. Change
+            # at least one even if the random terrain would look similar.
+            layout = (current.state["variant"] & 3) ^ (1 + secrets.randbelow(3))
+            candidate = await engine.start(variant=(secrets.randbits(30) << 2) | layout)
+        else:
+            candidate = await engine.start()
         if candidate.build != key or candidate.state["outcome"] != "ready":
             raise Refused("The selected build did not start at a playable position.")
         initial = await candidate.capture()
@@ -128,7 +139,8 @@ async def switch(studio, body):
     studio.source = candidate
     studio.begin = initial
     studio.previous = None
-    studio.check_run = None
+    if not new_board:
+        studio.check_run = None
     studio.source_version += 1
     candidate.changed = studio.notify
     studio.notify()

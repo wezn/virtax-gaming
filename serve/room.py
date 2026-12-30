@@ -327,13 +327,13 @@ class Room:
         self.clock_revision += 1
         self.notify()
 
-    async def refresh(self, seat):
+    async def refresh(self, seat, *, undo=False):
         prior = seat.game
         # A departed player's VM can release its resources before replacement.
         # A player retrying their own move keeps the previous game on failure.
         if not seat.player:
             await prior.close()
-        game = await self.engine.restore(self.point)
+        game = await self.engine.undo_move(prior) if undo else await self.engine.restore(self.point)
         game.changed = self.notify
         seat.game = game
         if not prior.dead:
@@ -483,7 +483,8 @@ class Room:
         if p.reported:
             raise Refused("This run has already been returned.")
         pack = self.engine.bundle
-        if op not in ("move" if pack else "dash", "retry", "report"):
+        exploring = getattr(self.engine, "fresh_boards", False)
+        if op not in ("move" if pack else "dash", "retry", "report") and not (op == "undo" and exploring):
             raise Refused("Unknown player action.", 400)
         async with seat.lock:
             game = seat.game
@@ -503,11 +504,11 @@ class Room:
                     raise Refused("Choose a game button.", 400)
                 if not ready or moved >= bundle.MAX_PATH or p.attempts >= limit:
                     raise Refused("This route has finished.")
-            if pack and op in ("report", "retry") and not moved and not game.broken:
+            if pack and op in ("report", "retry", "undo") and not moved and not game.broken:
                 raise Refused("Play a move first.")
             if not pack and op != "dash" and ready:
                 raise Refused("Play a dash first.")
-            if op == "retry" and p.attempts >= limit:
+            if op in ("retry", "undo") and p.attempts >= limit:
                 raise Refused("Attempt limit reached. Send this run or free the seat.")
             seat.op = op
             self.notify()
@@ -518,8 +519,8 @@ class Room:
                     await game.act(op, request["button" if pack else "power"])
                     if not moved:
                         self.runs += 1
-                elif op == "retry":
-                    await self.refresh(seat)
+                elif op in ("retry", "undo"):
+                    await self.refresh(seat, undo=op == "undo")
                     p.turn_version += 1
                 else:
                     await self.report(p, game, text(request.get("note", ""), 240))
@@ -1105,6 +1106,10 @@ class Studio:
             "error": self.error,
             "room": self.room.view(player) if self.room else None,
         }
+        if data["game"] and getattr(self.engine, "fresh_boards", False):
+            data["game"]["explore"] = True
+            if not player:
+                data["can_undo"] = self.engine.can_undo(self.inspection or self.source)
         frames = {}
         if player:
             if player.finished:
@@ -1291,6 +1296,7 @@ class Studio:
             "pulse",
             "dash",
             "move",
+            "undo",
             "jump",
             "take",
             "back",
@@ -1354,7 +1360,15 @@ class Studio:
             raise Refused("Finish the saved review operation first.")
         if self.archived and op not in ("test", "control", "move", "jump", "take"):
             raise Refused("This is a private saved review.")
-        if op in ("open-save", "switch-game", "apply-build", "use-save", "use-view", "undo-source"):
+        if op in (
+            "open-save",
+            "switch-game",
+            "new-board",
+            "apply-build",
+            "use-save",
+            "use-view",
+            "undo-source",
+        ):
             self.card.hide()
         self.busy = op
         self.notify()
@@ -1390,7 +1404,7 @@ class Studio:
                     await asyncio.to_thread(history.forget, body.get("id"), body.get("confirm"))
                 except (ValueError, OSError) as exc:
                     raise Refused("This saved test report is unavailable.", 404) from exc
-            elif op == "switch-game":
+            elif op in ("switch-game", "new-board"):
                 await games.switch(self, body)
             elif op == "apply-build":
                 return await staging.apply(self, body)
@@ -1455,6 +1469,18 @@ class Studio:
                             "The room is ready but stayed hidden. Check the lobby before listing it."
                         ) from exc
                     return {"listed_room": self.room.access.id}
+            elif op == "undo" and getattr(self.engine, "fresh_boards", False):
+                game = self.inspection or self.source
+                if not self.engine.can_undo(game):
+                    raise Refused("No move to undo in this copy.")
+                restored = await self.engine.undo_move(game)
+                restored.changed = self.notify
+                if self.inspection:
+                    self.inspection = restored
+                else:
+                    self.source = restored
+                self.source_version += 1
+                await game.retire()
             elif op == "move" and self.bundle:
                 game = self.inspection or self.source
                 limit = (

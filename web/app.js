@@ -58,7 +58,7 @@ let reconnectTimer
 let expanded = false
 let previousScroll = 0
 let awaitingMove = null
-const moves = new Set(['move', 'dash', 'pulse', 'jump', 'retry'])
+const moves = new Set(['move', 'dash', 'pulse', 'jump', 'retry', 'undo'])
 const moveControls = [...moves, 'report-note'].map((op) => `[data-do="${op}"]:enabled`).join(',')
 let clockOffset = Date.now() - performance.now()
 const channels = new Map()
@@ -106,9 +106,15 @@ function clearSeat() {
 
 function toast(text, sticky = false) {
   clearTimeout(timer)
+  notice.removeAttribute('data-board')
   notice.textContent = text
   notice.hidden = false
   if (!sticky) timer = setTimeout(() => (notice.hidden = true), 3600)
+}
+
+function boardHint(text) {
+  toast(text)
+  notice.setAttribute('data-board', '')
 }
 
 function modal(html) {
@@ -170,9 +176,14 @@ function clocks() {
 setInterval(clocks, 1000)
 popup.addEventListener('close', clocks)
 
-function paint(channel, url) {
-  for (const img of main.querySelectorAll(`img[data-frame="${channel}"]`))
-    if (img.src !== url) img.src = url
+function paint(channel, { url, image }) {
+  for (const img of main.querySelectorAll(`img[data-frame="${channel}"]`)) {
+    if (image && img !== image) {
+      image.alt = img.alt
+      image.dataset.frame = channel
+      img.replaceWith(image)
+    } else if (img.src !== url) img.src = url
+  }
 }
 
 function sizePlayer(open) {
@@ -461,12 +472,12 @@ function render(s) {
   if (playing) sizePlayer(expanded)
   if (awaitingMove !== null || moves.has(pending)) syncMoveControls()
   if (seatScroll && main.querySelector('.seats')) main.querySelector('.seats').scrollTop = seatScroll
-  for (const [n, url] of channels) {
+  for (const [n, frame] of channels) {
     // When OBS cuts to a new scene, don't flash a previous return while waiting for the new JPEG.
     if (broadcast && !main.querySelector(`img[data-frame="${n}"]`)) {
-      URL.revokeObjectURL(url)
+      URL.revokeObjectURL(frame.url)
       channels.delete(n)
-    } else paint(n, url)
+    } else paint(n, frame)
   }
   if (focus) main.querySelector(focus)?.focus({ preventScroll: true })
   if (playing && s.room?.reported && !before?.room?.reported)
@@ -478,6 +489,27 @@ function render(s) {
     )
   if (studio && before?.room?.reports?.length < s.room?.reports?.length)
     toast(s.room.reports[0].author + ' sent a run.')
+  if (studio && s.stage === 'ready' && tab.getItem('ptm.continue')) {
+    // Consume this explicit, same-tab handback just once. A changed room,
+    // missing return or busy studio falls back to the regular inbox.
+    const room = tab.getItem('ptm.continue')
+    tab.removeItem('ptm.continue')
+    if (
+      s.game?.explore &&
+      room === s.room?.access.id &&
+      room === tab.getItem('ptm.rehearsal') &&
+      !s.focus &&
+      !s.busy
+    )
+      main.querySelector('.pageTitle [data-do="take"]:enabled')?.click()
+  }
+  if (s.game?.explore && before?.game?.explore) {
+    const current = (snapshot) => (playing ? snapshot.room?.game : snapshot.inspection || snapshot.source)
+    const old = current(before),
+      game = current(s)
+    if (game && old && before.focus === s.focus && game.tick === old.tick + 1 && game.field === old.field)
+      boardHint('That space is blocked.')
+  }
 }
 
 function end() {
@@ -522,10 +554,13 @@ function end() {
                 'Run ./ptm link in the project directory to get the current studio URL.',
               )
   offerReturn()
-  for (const url of channels.values()) URL.revokeObjectURL(url)
+  for (const frame of channels.values()) URL.revokeObjectURL(frame.url)
   channels.clear()
   socket?.close()
-  if (left && returnTo) location.replace('/' + returnTo)
+  if (left && returnTo) {
+    if (practice && sent && state.game?.explore) tab.setItem('ptm.continue', tab.getItem('ptm.rehearsal'))
+    location.replace('/' + returnTo)
+  }
 }
 
 function offerReturn() {
@@ -587,6 +622,61 @@ function connect() {
   // A proxy can accept the socket without ever forwarding the first full frame.
   const opening = setTimeout(() => current.close(), 12000)
   let batch = null
+  let decoding = false
+  let queued = null
+  async function draw({ data, frames }) {
+    // OBS switches scenes as a unit. Decode offscreen so the audience never
+    // sees an empty grid or a new player's name over an old return.
+    if (decoding) {
+      if (!queued) queued = { frames: new Map() }
+      queued.data = data
+      // The socket sends changes only. Keep the newest picture per channel
+      // while decoding, with at most one more batch waiting.
+      for (const [n, bytes] of frames) queued.frames.set(n, bytes)
+      return
+    }
+    const next = new Map()
+    for (const [n, bytes] of frames) {
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }))
+      const image = broadcast ? new Image(640, 360) : null
+      if (image) image.src = url
+      next.set(n, { url, image })
+    }
+    if (broadcast && next.size) {
+      decoding = true
+      try {
+        await Promise.all([...next.values()].map(({ image }) => image.decode()))
+      } catch {
+        current.close()
+      }
+      decoding = false
+      if (finished || current !== socket || current.readyState !== WebSocket.OPEN) {
+        for (const frame of next.values()) URL.revokeObjectURL(frame.url)
+        return
+      }
+    }
+    clearTimeout(opening)
+    if (retry) {
+      retry = 0
+      connectionStatus()
+      notice.hidden = true
+      main.inert = false
+    }
+    for (const [n, frame] of next) {
+      const prior = channels.get(n)
+      channels.set(n, frame)
+      if (prior) URL.revokeObjectURL(prior.url)
+    }
+    if (!state && tab.temporary && !broadcast)
+      toast('Tab storage is blocked. Keep this page open and avoid reloading.')
+    render(data)
+    for (const n of next.keys()) if (channels.has(n)) paint(n, channels.get(n))
+    if (queued) {
+      const latest = queued
+      queued = null
+      return draw(latest)
+    }
+  }
   socket.onmessage = (event) => {
     if (finished || current !== socket) return
     // Never enable controls for a new turn against the previous turn's
@@ -607,24 +697,9 @@ function connect() {
       batch.frames.set(n, event.data.slice(1))
     }
     if (batch.waiting.size) return
-    clearTimeout(opening)
-    if (retry) {
-      retry = 0
-      connectionStatus()
-      notice.hidden = true
-      main.inert = false
-    }
-    const { data, frames } = batch
+    const complete = batch
     batch = null
-    for (const [n, bytes] of frames) {
-      const prior = channels.get(n)
-      channels.set(n, URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' })))
-      if (prior) URL.revokeObjectURL(prior)
-    }
-    if (!state && tab.temporary && !broadcast)
-      toast('Tab storage is blocked. Keep this page open and avoid reloading.')
-    render(data)
-    for (const n of frames.keys()) if (channels.has(n)) paint(n, channels.get(n))
+    draw(complete)
   }
   socket.onclose = () => {
     clearTimeout(opening)
@@ -960,8 +1035,9 @@ function help() {
       dialogHTML(
         'Playing ' + e(state.game.title),
         `<p>${e(state.game.challenge)}</p><dl>
-    ${state.game.controls.map((key, n) => `<div><dt>${e(key)}</dt><dd><kbd>${n + 1}</kbd></dd></div>`).join('')}
-    <div><dt>Try again</dt><dd><kbd>R</kbd></dd></div>
+    ${state.game.controls.map((key, n) => `<div><dt>${e(key)}</dt><dd>${state.game.explore ? `<kbd>${['←', '↑', '→', '↓'][n]}</kbd> or ` : ''}<kbd>${n + 1}</kbd></dd></div>`).join('')}
+    ${state.game.explore ? '<div><dt>Undo move</dt><dd><kbd>Z</kbd></dd></div>' : ''}
+    ${playing || !state.focus ? `<div><dt>${playing ? 'Try again' : 'Restart'}</dt><dd><kbd>R</kbd></dd></div>` : ''}
     <div><dt>Fullscreen</dt><dd><kbd>F</kbd></dd></div></dl>
     <p>${playing ? 'Send a run at any time after your first move.' : 'Share your current move with S. A player’s route can be replayed while the room is open.'}</p>`,
       ),
@@ -1042,16 +1118,17 @@ async function act(op, button) {
   }
   if (op === 'setup' && studio) return modal(streamSetup(state))
   if (op === 'lobby' || op.startsWith('lobby-')) return manageLobby(op)
-  if (studio && ['games', 'game-details', 'game-confirm'].includes(op)) {
+  if (studio && ['games', 'game-details', 'new-board', 'game-confirm'].includes(op)) {
     if (pending || state.busy || !state.games || state.room) return
     if (op === 'games') {
       nextGame = null
       return modal(chooseGame(state))
     }
-    if (op === 'game-details') {
-      const choice = gameDetails(state, button.dataset.build)
+    if (op === 'game-details' || op === 'new-board') {
+      const fresh = op === 'new-board'
+      const choice = gameDetails(state, fresh ? state.selected : button.dataset.build, fresh)
       nextGame = choice.data
-      return modal(choice.html)
+      if (!fresh || state.source.tick || state.previous || state.stream_views) return modal(choice.html)
     }
     if (!nextGame) return
     const data = nextGame
@@ -1062,7 +1139,11 @@ async function act(op, button) {
       await api('/api/action', ticket, data)
       render(await api('/api/state', ticket))
       if (!finished && state.selected === data.build)
-        toast('New game ready. The lobby and OBS links are unchanged.')
+        toast(
+          data.op === 'new-board'
+            ? 'New board ready.'
+            : 'New game ready. The lobby and OBS links are unchanged.',
+        )
     } finally {
       pending = null
     }
@@ -1415,6 +1496,7 @@ async function act(op, button) {
       'pulse',
       'dash',
       'move',
+      'undo',
       'reset',
       'jump',
       'take',
@@ -1425,7 +1507,7 @@ async function act(op, button) {
     ].includes(data.op)
   )
     data.version = state.source_version
-  if (playing && ['move', 'dash', 'retry', 'report'].includes(data.op))
+  if (playing && ['move', 'dash', 'retry', 'undo', 'report'].includes(data.op))
     data.version = op === 'report' ? Number(button.dataset.version) : state.room.turn_version
   if (op === 'dash') data.power = power
   if (op === 'move') data.button = Number(button.dataset.button)
@@ -1502,7 +1584,30 @@ document.addEventListener('input', (ev) => {
   }
   if (playing && ev.target.id === 'message') tab.setItem('ptm.draft', ev.target.value)
 })
+function tapTile(ev) {
+  const img = ev.target
+  const pad = img.closest('.monitor').querySelector('.gamepad')
+  if (!pad?.querySelector('[data-do="move"]:enabled')) return
+  // The screen uses object-fit: contain, including in portrait fullscreen.
+  // Match the grid in examples/startrail/board.frag. Never plan a route.
+  const box = img.getBoundingClientRect()
+  const scale = Math.min(box.width / 640, box.height / 360)
+  const x = (ev.clientX - box.left - box.width / 2) / scale + 320
+  const y = (ev.clientY - box.top - box.height / 2) / scale + 180
+  const col = Math.round((x - 158) / 62)
+  const row = Math.round((y - 58) / 60)
+  if (col < 0 || row < 0 || col > 6 || row > 4) return
+  const [px, py] = img.dataset.pilot.split(',').map(Number)
+  const dx = col - px,
+    dy = row - py
+  if (Math.abs(dx) + Math.abs(dy) !== 1) return boardHint('Choose a tile next to your astronaut.')
+  const n = dx ? 2 + dx : 3 + dy
+  pad.querySelector(`[data-button="${n}"]:enabled`)?.click()
+}
+
 document.addEventListener('click', (ev) => {
+  if (notice.hasAttribute('data-board')) notice.hidden = true
+  if (ev.target.matches('img[data-pilot]') && state?.game?.explore && !popup.open) return tapTile(ev)
   const button = ev.target.closest('[data-do]')
   if (button && !button.disabled)
     act(button.dataset.do, button).catch((err) => {
@@ -1556,6 +1661,7 @@ document.addEventListener('keydown', (ev) => {
   const action = {
     ' ': state?.focus ? 'jump' : 'dash',
     f: 'expand',
+    z: 'undo',
     r: playing ? 'retry' : 'reset',
     s: 'share',
     '?': 'help',

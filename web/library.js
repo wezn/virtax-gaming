@@ -107,7 +107,7 @@ export function savedDetail(r, blocked, message = '') {
      <p class="hint">${date(r)} · ${gib(r.bytes)} · ${e(r.outcome)}</p>
      ${r.note ? `<p class="quote">“${e(r.note)}”</p>` : ''}
      <label for="runLabel">Label</label>
-     <input id="runLabel" maxlength="64" autocomplete="off" placeholder="e.g. Gate collision at 85%" value="${e(r.label)}">
+     <input id="runLabel" maxlength="64" autocomplete="off" placeholder="e.g. Friday’s playtest" value="${e(r.label)}">
      <label for="runStatus">Status</label>
      <div class="line"><select id="runStatus">${Object.entries(statuses)
        .map(

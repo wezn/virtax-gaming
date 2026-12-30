@@ -14,7 +14,7 @@ make -C ../my-game check PTM="$PWD/ptm"
 
 The same generator is available in an installed release. Use the installed `ptm` path in `make check`. To play on an installed studio, run `ptm stage-game ../my-game/build` and select the new build under **Games**. The generator prints commands for your installation. It needs no network, worker or existing studio. It refuses to overwrite a project.
 
-The default example, [Signal Cove](../examples/signal-cove/game.c), has three switches and five moves. Each switch toggles its beacon and the adjacent beacons. In the software preview press **S** at the start. Choose **Open player**, press **Left** and **Center** and send the run. Open the return and press **Right**. On hardware there are four possible initial puzzles. All are solvable in two or three moves.
+The default example, [Signal Cove](../examples/signal-cove/game.c), has three switches and five moves. Each switch toggles its beacon and the adjacent beacons. Can you light all three? Try an opening, share the puzzle and see how someone else finishes it. On hardware there are four possible starting puzzles.
 
 Edit `game.c`, `board.frag` and `moment.json` in your project. Run `make check` again after changes. It tests the declared controls, capture, handback and replay, then runs the included regression fixture and writes `build/tests.xml`. Save a viewer's **Download replay test** in `tests/` to add a case. The fixture records the original build hash. Its title is adapted to the project name so a renamed build can replay the same case. Changes to the build ID alone do not fail a test.
 
@@ -29,9 +29,9 @@ make setup
 ./ptm run --game .build/startrail
 ```
 
-In the studio, press Right once and share. In a player tab press Up, Right, Down, Right. Send that run. Open the return in the studio and press Right again. Select **Replay moves** to check all four recorded inputs from a fresh copy of the shared board. Replay and takeover each have their own private machine.
+Collect the three stars and reach the portal. Every tile you leave disappears. Share the board at a decision you find interesting. Open a return and choose your own next move. **Replay moves** checks the player's route on an independent copy of the shared board. Your takeover stays intact.
 
-The preview uses a fixed board. From the very beginning, one winning route is Right, Down, Right, Up, Right, Right, Down, Right, Right, Up. In a hardware VM, use the lit stars to choose the two detours.
+The developer preview uses a fixed board. A hardware boot picks a layout. For a local challenge with fresh layouts, use `./ptm play` from the application checkout. The studio supplies a variant and keeps it fixed through retries, undo and replay.
 
 ## Wire in a game
 
