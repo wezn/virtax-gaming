@@ -5,11 +5,12 @@
   body { margin:0; background:#060d16; color:#d5f8f6; font:16px system-ui; display:grid; place-items:center; height:100vh }
   canvas { width:min(100vw,177.777vh); aspect-ratio:16/9 }
   button,output { position:fixed; background:#091928eb; padding:16px 22px; border-radius:10px; color:inherit; font:inherit }
+  button { top:12px }
   output { bottom:12px; right:12px; pointer-events:none; font:13px monospace }
   button { border:1px solid #62efdd; cursor:pointer }
 </style>
-<canvas width="1920" height="1080"></canvas>
-<button disabled>Click to aim · Fire to hit · R to reset · Esc to release</button>
+<canvas tabindex="0" width="1920" height="1080"></canvas>
+<button disabled>Click here to lock aim · Esc for menus</button>
 <output>Connecting…</output>
 <script>
 const canvas = document.querySelector('canvas'), button = document.querySelector('button')
@@ -108,10 +109,13 @@ button.onclick = async () => {
     controls()
     return
   }
-  audio ??= new AudioContext({latencyHint:'interactive'})
-  audio.resume()
+  enableAudio()
   try { await canvas.requestPointerLock({unadjustedMovement:true}) }
   catch { await canvas.requestPointerLock() }
+}
+function enableAudio() {
+  audio ??= new AudioContext({latencyHint:'interactive'})
+  audio.resume()
 }
 const locked = () => document.pointerLockElement === canvas
 document.onpointerlockchange = () => {
@@ -122,9 +126,30 @@ window.onblur = () => {
   if (flight) { held.clear(); controls() }
   else send('release')
 }
-document.onmousemove = e => { if (locked()) send('move',e.movementX,e.movementY) }
+function point(e) {
+  const rect = canvas.getBoundingClientRect()
+  send('point', Math.floor((e.clientX-rect.left)*canvas.width/rect.width),
+                Math.floor((e.clientY-rect.top)*canvas.height/rect.height))
+}
+document.onmousemove = e => {
+  if (locked()) send('move',e.movementX,e.movementY)
+  else if (!flight && !button.disabled && e.target === canvas) point(e)
+}
+canvas.onwheel = e => {
+  if (!flight && e.deltaY) {
+    e.preventDefault()
+    send('wheel',Math.sign(e.deltaY))
+  }
+}
 document.onmousedown = document.onmouseup = e => {
-  if (locked()) send('button',e.button,e.type === 'mousedown')
+  if (flight || button.disabled) return
+  if (!locked() && e.type === 'mousedown') {
+    if (e.target !== canvas) return
+    canvas.focus()
+    enableAudio()
+    point(e)
+  }
+  send('button',e.button,e.type === 'mousedown')
 }
 document.oncontextmenu = e => e.preventDefault()
 document.onkeydown = document.onkeyup = e => {
@@ -136,7 +161,8 @@ document.onkeydown = document.onkeyup = e => {
     controls()
     return
   }
-  if (locked() && !e.repeat && !e.metaKey && !e.altKey && e.code !== 'Escape') {
+  if (!flight && (locked() || document.activeElement === canvas) &&
+      !e.repeat && !e.metaKey && !e.altKey && !(locked() && e.code === 'Escape')) {
     e.preventDefault()
     send('key',e.code,e.type === 'keydown')
   }

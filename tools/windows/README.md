@@ -63,3 +63,19 @@ systemctl --user stop ptm-range
 The test checks for a stereo hit, positive raw mouse movement and 24 Space transitions. Timings start at a Chromium key event and end at the first canvas draw with the matching marker. FPS counts decoded draws. This excludes physical input, display scanout and the remote player's network. The range is a lightweight shader workload. These measurements cannot predict Overwatch frame rates.
 
 The relay captures 1920×1080 BGR0 through X11, hands it to NVENC at an 18 Mbps video target and sends AV1 plus 48 kHz stereo PCM over one WebSocket. PCM adds about 1.54 Mbps. Slow clients can stall the stream. The relay disconnects when too many frames await acknowledgement. Check the unit journal if NVENC cannot allocate a CUDA context.
+
+## Windows applications in Gamecast
+
+The same player can launch a trusted local Windows executable on this development host. Run the range first to verify dependencies. Supply an absolute executable path and a separate copy of any writable game files. Wine runs with your user permissions. Only launch trusted software. The app can write to its own installation directory.
+
+```bash
+systemd-run --user --unit=ptm-gamecast-windows --collect --working-directory="$PWD" \
+  --property=RuntimeMaxSec=3h --property=TimeoutStopSec=15s --property=Nice=5 \
+  /bin/bash "$PWD/tools/windows/range.sh" --app /absolute/path/to/game.exe --port 7923 --fps 60
+```
+
+This uses a separate persistent prefix under `.build/gamecast-windows/prefix` and a private link at `.build/gamecast-windows/link`. The app and range reserve the same test display and run one at a time. Neither imports an existing login. The launcher selects native DXGI and D3D11 when both DLLs sit next to the executable. A launcher may exit after starting another process, so the desktop remains available until the unit stops. Check `.build/gamecast-windows/app.log` if the desktop stays empty. Stop only this unit with `systemctl --user stop ptm-gamecast-windows`.
+
+Click inside the picture for absolute menu input and keyboard focus. Click the aim button for relative movement. Escape returns to menu mode. Wheel and left, middle and right buttons are supported. Key mapping uses physical US keyboard positions. The browser has no clipboard bridge.
+
+The shared [Virtax flight player](../../examples/slipstream/README.md) uses a different backend. The Windows app still renders on the host. The app launcher has been exercised with Vector Range. Battle.net and Overwatch remain unverified on this path.

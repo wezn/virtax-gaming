@@ -37,3 +37,39 @@ async def test_reject_before_opening_display(monkeypatch):
             await ws.send_str("wrong")
             assert (await ws.receive()).data == 1008
     controls.assert_not_called()
+
+
+def test_menu_bounds_and_scroll():
+    controls = gamecast.Controls.__new__(gamecast.Controls)
+    controls.x = Mock()
+    controls.test = Mock()
+    controls.display = object()
+    controls.held = set()
+    controls.event(["point", -1, 0])
+    controls.event(["point", 1920, 1080])
+    controls.event(["point", 1919, 1079])
+    controls.test.XTestFakeMotionEvent.assert_called_once_with(controls.display, 0, 1919, 1079, 0)
+    controls.event(["wheel", -1])
+    controls.test.XTestFakeButtonEvent.assert_called_with(controls.display, 4, False, 0)
+    assert not controls.held
+
+
+async def test_one_authenticated_player_and_reconnect():
+    async def play(ws):
+        await ws.receive()
+        await ws.close()
+
+    server = gamecast.application(7920, "secret", "flight", play)
+    headers = {"Host": "localhost:7920", "Origin": "http://localhost:7920"}
+    async with TestClient(TestServer(server)) as client:
+        async with client.ws_connect("/stream", headers=headers) as first:
+            await first.send_str("secret")
+            assert await first.receive_str() == "flight"
+            async with client.ws_connect("/stream", headers=headers) as second:
+                await second.send_str("secret")
+                assert (await second.receive()).data == 1013
+            await first.send_str("finish")
+            await first.receive()
+        async with client.ws_connect("/stream", headers=headers) as third:
+            await third.send_str("secret")
+            assert await third.receive_str() == "flight"

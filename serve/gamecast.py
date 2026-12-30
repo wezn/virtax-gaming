@@ -38,7 +38,7 @@ def application(port, token, source, play):
             return ws
         busy = True
         try:
-            async with asyncio.timeout(900):
+            async with asyncio.timeout(900 if source == "flight" else None):
                 await ws.send_str(source)
                 await play(ws)
         except (TimeoutError, ConnectionResetError):

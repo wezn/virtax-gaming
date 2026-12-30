@@ -44,3 +44,9 @@ Key-to-canvas time starts at the browser key handler and ends when the matching 
 The two local runs on [worker d58db7187](https://github.com/wezn/virtax-arm64/commit/d58db7187) drew 59.33 and 59.74 frames per second. Both measured 29.9 ms median key-to-canvas latency. The corresponding 95th percentiles were 47.7 and 34.5 ms. We observed 99 of 100 input sequences individually. On the simulated link all 50 were observed, with 55.58 fps and 150.2 ms median latency.
 
 Worker `2bc04c114` waits 15 ms after a capture. The experimental branch counts readback toward the 15 ms interval and reserves at least 4 ms for the guest after a long readback. With the same relay, local median monitor request time was 16.18–16.28 ms on the original worker and 2.23–2.43 ms on the branch. The end-to-end median improved less because a request can spend part of its wait before the next image exists. These are short single-player runs on a shared host. They do not establish performance across the internet or capacity per GPU.
+
+## Opt-in Gamecast player
+
+After building the flight game, run `.venv/bin/python -m tools.gamecast --source flight --port 7922`. This boots a fresh offline Virtax VM. The private URL appears in `.build/slipstream/link` after guest startup. Keep the link private. Open it in Chromium on localhost, click Start flight and use the controls above. The compact player shares its connection and video UI with the Windows stream. The flight guest retains its 720p60 video, keyboard protocol and silent audio path. The original Slipstream viewer carries the full race HUD.
+
+With the player disconnected, run `.venv/bin/python -m tools.gamecast_test --source flight` for a browser check of frame delivery and guest input acknowledgements. Ctrl-C in the server terminal releases this VM and removes its link.

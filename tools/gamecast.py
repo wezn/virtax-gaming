@@ -3,8 +3,10 @@
 import argparse
 import asyncio
 import ctypes as ct
+import fcntl
 import os
 import secrets
+import socket
 import struct
 from pathlib import Path
 
@@ -15,8 +17,30 @@ from serve.virtax import Virtax
 from tools import slipstream
 from tools.slipstream import process
 
-KEYS = {f"Key{k}": k.lower() for k in "WASDREQF"}
-KEYS.update(Space="space", ShiftLeft="Shift_L", ControlLeft="Control_L")
+KEYS = {f"Key{k}": k.lower() for k in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+KEYS.update({f"Digit{i}": str(i) for i in range(10)})
+KEYS.update({f"Arrow{k}": k for k in ("Up", "Down", "Left", "Right")})
+KEYS.update(
+    Enter="Return",
+    Tab="Tab",
+    Backspace="BackSpace",
+    Escape="Escape",
+    Period="period",
+    Minus="minus",
+    Equal="equal",
+    Slash="slash",
+    Comma="comma",
+    Semicolon="semicolon",
+    Quote="apostrophe",
+    Backslash="backslash",
+    BracketLeft="bracketleft",
+    BracketRight="bracketright",
+    ShiftRight="Shift_R",
+    ControlRight="Control_R",
+    Space="space",
+    ShiftLeft="Shift_L",
+    ControlLeft="Control_L",
+)
 
 
 class Controls:
@@ -35,6 +59,12 @@ class Controls:
 
     def event(self, data):
         match data:
+            case ["point", int(x), int(y)] if 0 <= x < 1920 and 0 <= y < 1080:
+                self.test.XTestFakeMotionEvent(self.display, 0, x, y, 0)
+            case ["wheel", step] if step in (-1, 1):
+                code = 4 if step < 0 else 5
+                self.toggle("button", code, True)
+                self.toggle("button", code, False)
             case ["move", int(dx), int(dy)] if max(abs(dx), abs(dy)) <= 4096:
                 self.test.XTestFakeRelativeMotionEvent(self.display, dx, dy, 0)
             case ["key", str(key), bool(down)] if key in self.keys:
@@ -154,6 +184,8 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=7920)
     parser.add_argument("--fps", type=int, choices=(60, 120), default=60)
     args = parser.parse_args()
+    if not 1024 <= args.port <= 65535:
+        parser.error("Choose a port from 1024 to 65535")
     secret = secrets.token_urlsafe(32)
     if args.source == "flight":
         if args.fps != 60:
@@ -166,8 +198,9 @@ if __name__ == "__main__":
         directory = Path(os.environ["LAB"])
         server = app(args.port, secret, args.fps)
 
+    link = directory / "link"
+
     def write_link():
-        link = directory / "link"
         with open(os.open(link, os.O_CREAT | os.O_TRUNC | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "w") as f:
             os.fchmod(f.fileno(), 0o600)
             print(f"http://localhost:{args.port}/#{secret}", file=f)
@@ -176,4 +209,12 @@ if __name__ == "__main__":
         await asyncio.to_thread(write_link)
 
     server.on_startup.append(publish)
-    web.run_app(server, host="127.0.0.1", port=args.port, access_log=None, shutdown_timeout=2)
+    with (directory / "relay.lock").open("a") as lock, socket.socket() as listener:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", args.port))
+        listener.listen()
+        try:
+            web.run_app(server, sock=listener, access_log=None, shutdown_timeout=2)
+        finally:
+            link.unlink(missing_ok=True)

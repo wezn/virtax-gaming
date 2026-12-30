@@ -11,6 +11,7 @@ from tools.slipstream_test import distribution
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", choices=("windows", "flight"), default="windows")
+    parser.add_argument("--link", type=Path)
     args = parser.parse_args()
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
@@ -53,10 +54,17 @@ def main():
             if(e.code==='Space') window.probe={x:12,white:type==='keydown',start:performance.now()}
           },true)
         }""")
-        page.goto(Path(".build/stream-lab/link").read_text().strip())
+        page.goto((args.link or Path(".build/stream-lab/link")).read_text().strip())
         page.wait_for_function("times.length >= 45 || ws.readyState === WebSocket.CLOSED")
         assert page.evaluate("ws.readyState === WebSocket.OPEN"), page.locator("output").text_content()
         print(page.locator("output").text_content(), page.evaluate("times.length"))
+        page.mouse.click(450, 300)
+        page.wait_for_function("document.activeElement === canvas && !document.pointerLockElement")
+        page.keyboard.down("Space")
+        page.wait_for_function("!window.probe")
+        page.keyboard.up("Space")
+        page.wait_for_function("!window.probe")
+        page.evaluate("samples.length=0")
         page.locator("button").click()
         page.wait_for_function("document.pointerLockElement !== null")
         page.keyboard.press("r")
