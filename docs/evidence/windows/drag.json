@@ -1,0 +1,105 @@
+{
+  "probe": {
+    "revision": "f586d27",
+    "worker": "4790010a3",
+    "window_size": [
+      480,
+      360
+    ],
+    "game_sha256": "25347bea72e219b87da9bd0db5d2855a9965c5ddccb7c65d723d906d0312b5e7",
+    "moves": [
+      [
+        240,
+        180,
+        384,
+        216
+      ],
+      [
+        384,
+        216,
+        70,
+        120
+      ],
+      1,
+      [
+        200,
+        40
+      ]
+    ],
+    "screens": {
+      "start.png": "10a53ddca7a390a866b359ee668e51e07c3f2d5f0bde67491447b97472400524",
+      "button-1.png": "3be6f9a2c3b7a51242422b61f59680d27a0164cac5bc51f7cb78eb47586ae023",
+      "tap.png": "8815df815f0d745a6e4a61341c37f045f5dd12f22490d18a4e7f7be1323c491e",
+      "drag.png": "090b6524227bd4e6f7db31b3ac03d4c4987ad493514d65a762460ad189d92641",
+      "move-01.png": "090b6524227bd4e6f7db31b3ac03d4c4987ad493514d65a762460ad189d92641",
+      "move-02.png": "183d56ea7136203066d880501fb79b653547bfd80ee066ed30301eaeb479ca30",
+      "move-03.png": "1966a976aca085a9c2cb356ffc88c63d42d1eaf15ed556089a4b3fe537715ea9",
+      "move-04.png": "8815df815f0d745a6e4a61341c37f045f5dd12f22490d18a4e7f7be1323c491e",
+      "returned.png": "8815df815f0d745a6e4a61341c37f045f5dd12f22490d18a4e7f7be1323c491e",
+      "continued.png": "04fd4f33ff873487ccbe5e9d908c7506d90e4e88f609e95c8ee86583316c5e6e"
+    },
+    "snapshot_replay": true,
+    "continued": true,
+    "source_unchanged": true,
+    "visible_change": true,
+    "passed": true,
+    "independent_probes": [
+      "Left",
+      "Tap",
+      "Drag"
+    ],
+    "preview_renderer": "llvmpipe (LLVM 20.1.2, 128 bits)",
+    "virtax_renderer": "virgl (NVIDIA GB10/PCIe)"
+  },
+  "bankshot": {
+    "revision": "7ad3594",
+    "worker": "2bc04c114",
+    "window_size": [
+      1280,
+      720
+    ],
+    "game_sha256": "ed2308c1742e93f9ab889b9136a3635ea40addeeeb3aec4f3bd2a2e8f0aacef8",
+    "moves": [
+      [
+        620,
+        310,
+        760,
+        448
+      ],
+      [
+        840,
+        520
+      ],
+      1
+    ],
+    "screens": {
+      "start.png": "d9f28526851f4adf4e36d88795fdea4ad7e0f11c6173e3d5f3c32c627806dc84",
+      "button-1.png": "60bb6fa5e6d8371037c05f309a6cafc633af145a84773c3cffe9eb82ccd0747d",
+      "button-2.png": "5d8e5c4a4479f54e6573f1c07b461107dc8bf61616e542f2d58a8c43bae6af0a",
+      "button-3.png": "b703153ad2bf2b8c5aeadb67c805687de186f8f748292ae9cd49e0e5a889d29e",
+      "button-4.png": "e3e40ec4f7d95edb188e6e27507d7bda319e04bf3067cf8b106d97a963b6d387",
+      "tap.png": "465e7b70cded4baf7231671b9a06f22bdcc08cc83ce974635fee013bb45b1d61",
+      "drag.png": "a1c0643f89b136e4a1014355feeaf2bdd4f654d6fa49ba3b6d55a793e5607c06",
+      "move-01.png": "a1c0643f89b136e4a1014355feeaf2bdd4f654d6fa49ba3b6d55a793e5607c06",
+      "move-02.png": "bf80269aa8958cec875db153d6be8af7b7b07f594f5e785574a83001e96c5163",
+      "move-03.png": "a3a1c6142a0e45cbb98c9f31de121a757f85b85a4685d977d8607d1fa1ec8c4d",
+      "returned.png": "a3a1c6142a0e45cbb98c9f31de121a757f85b85a4685d977d8607d1fa1ec8c4d",
+      "continued.png": "9f2996ed79edb5b67126878d2752e36bc22a9168842ed22e2262f7e536243f61"
+    },
+    "snapshot_replay": true,
+    "continued": true,
+    "source_unchanged": true,
+    "visible_change": true,
+    "passed": true,
+    "independent_probes": [
+      "Left",
+      "Up",
+      "Right",
+      "Down",
+      "Tap",
+      "Drag"
+    ],
+    "preview_renderer": "llvmpipe (LLVM 20.1.2, 128 bits)",
+    "virtax_renderer": "virgl (NVIDIA GB10/PCIe)"
+  }
+}

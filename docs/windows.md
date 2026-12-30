@@ -64,8 +64,8 @@ For a scripted test, `120x80` means 120 pixels from the left and 80 pixels from 
 Use `--drag` to enable both taps and straight drags. Press or touch the game and move to aim. The line previews the gesture locally. Release inside the game to send **one move**. Releasing outside, pressing Escape or cancelling the touch costs no move. Small slips under five CSS pixels count as taps. For keyboard access, Tab to the screen, aim with arrows and press Space to mark the start. Use arrows again and press Enter to drop.
 
 ```sh
-./ptm wrap-game tools/window_fixtures/taps ../drag-build --drag --press-ms 110 --step-ms 380
-./ptm certify ../drag-build --moves 240x180-384x216,384x216-70x120 --require-change --screens ../drag-check
+./ptm wrap-game tools/window_fixtures/taps ../drag-build --drag --control Left=a --press-ms 110 --step-ms 380
+./ptm certify ../drag-build --moves 240x180-384x216,384x216-70x120,1,200x40 --require-change --screens ../drag-check
 ```
 
 Each drag records both endpoints in the original game window. The guest presses the left button, moves along a straight line in eight steps over `--press-ms` and releases at the exact destination. Use a long enough move for the game to respond after the release. The independent probe uses your first drag, or a horizontal drag across the center. Handbacks and replay preserve the endpoints. Freehand paths, continuous motion, hover and multi-touch are outside this mode.
@@ -198,4 +198,4 @@ The separate reports are in `.build/windows-preview` and `.build/windows-gpu`. T
 
 The browser check uses a six-button Pygame build and a one-seat studio. It verifies custom letter keys, number shortcuts, Space, Enter, note entry, the returned picture and the stream verdict. Run it with `--engine chromium`, `--engine firefox` or `--engine webkit` after installing Playwright browsers.
 
-From a source checkout, run `.venv/bin/python -m tools.tap_test --hardware` for a 4:3 Pygame window or add `--web` for a tap-only Canvas game. Both check the actual monitor after keyboard aiming, mouse clicks, phone touches, expansion, handoff and takeover. Omit `--hardware` for local preview.
+From a source checkout, run `.venv/bin/python -m tools.tap_test --hardware` for a 4:3 Pygame window or add `--web` for a tap-only Canvas game. Both check the actual monitor after keyboard aiming, mouse clicks, phone touches, expansion, handoff and takeover. Add `--drag` to exercise a mouse drag, keyboard pick-up and drop, and cancellation. Chromium also checks a touchscreen drag. Omit `--hardware` for local preview.

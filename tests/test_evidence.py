@@ -9,6 +9,7 @@ from PIL import Image, features
 
 from serve import cases
 from serve.game import PPM_HEADER, ROOT
+from tools.tap_test import expected as pointer_frame
 from tools.window_test import expected as window_frame
 
 DOCS = ROOT / "docs"
@@ -53,6 +54,40 @@ def test_window_frameworks_match_the_same_independent_monitor_frames():
         assert len(bytes.fromhex(sample["game_sha256"])) == 32
         assert sample["preview_exact_frames"] == sample["virtax_exact_frames"] == 7
         assert sample["snapshot_replay"] and sample["continued"] and sample["source_unchanged"]
+
+
+def test_drag_endpoints_survive_the_handoff_and_the_next_move():
+    samples = read("windows/drag.json")
+    positions = {
+        "start": (240, 180),
+        "button-1": (208, 180),
+        "tap": (200, 40),
+        "drag": (384, 216),
+        "move-01": (384, 216),
+        "move-02": (70, 120),
+        "move-03": (38, 120),
+        "move-04": (200, 40),
+        "returned": (200, 40),
+        "continued": (168, 40),
+    }
+    assert samples["probe"]["screens"] == {
+        f"{name}.png": pointer_frame(False, xy) for name, xy in positions.items()
+    }
+    assert samples["probe"]["window_size"] == [480, 360]
+    assert samples["bankshot"]["window_size"] == [1280, 720]
+    assert len(samples["bankshot"]["screens"]) == 12
+    for sample in samples.values():
+        assert sample["passed"] and sample["visible_change"]
+        assert sample["snapshot_replay"] and sample["continued"] and sample["source_unchanged"]
+        frames = sample["screens"]
+        assert sample["independent_probes"][-2:] == ["Tap", "Drag"]
+        assert frames["move-01.png"] == frames["drag.png"] != frames["tap.png"]
+        assert frames[f"move-{len(sample['moves']):02}.png"] == frames["returned.png"]
+        assert frames["returned.png"] != frames["continued.png"]
+        assert len(sample["moves"][0]) == 4
+        assert len({frames[k] for k in frames if not k.startswith("move-") and k != "returned.png"}) == (
+            len(sample["independent_probes"]) + 2
+        )
 
 
 def test_window_motion_reports_and_browser_fallback():

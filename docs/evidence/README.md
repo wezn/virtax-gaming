@@ -10,6 +10,12 @@ The [framework results](windows/frameworks.json) cover 11 small programs and ren
 
 The checks cover Pygame, LÖVE, Godot 3, SDL2, GLFW, Canvas 2D, WebGL 2, Phaser with each renderer, Three.js and WebAssembly. The reported renderer identifies the monitor. A program inside the guest can use a software renderer. [Repeat the checks](../windows.md#reproduce-the-framework-checks) and certify your own build before sharing it.
 
+## Dragging and aiming
+
+The [drag checks](windows/drag.json) paired the same two builds in local preview and on the Virtax monitor. We decoded 44 full 1280 × 720 PNGs and checked their RGB pixels. Each saved hash covers the PPM header and uncompressed pixels. All 22 pairs matched, including the image after resuming a returned game and taking another move.
+
+In the 480 × 360 probe, ten positions per backend also matched an independently drawn image with side bars. In [Bankshot](../windows.md#play-bankshot), the four keys, tap and drag each produced a different picture from the same start. The Bankshot check used the [updated display worker](https://github.com/wezn/virtax-arm64/pull/29). Both builds passed replay and left the source unchanged. The Bankshot comparison checks consistency across the two runs. Separate unit tests cover the puck physics.
+
 ## Window game motion
 
 The [Beacon Bay recording](windows/beacon-bay.webp) shows two turns and two undos on Virtax. The animated WebP preserves all 53 sampled frames at 1280 × 720. Each decoded frame matched the guest monitor, and the last frame matched the opening. This clip measures the monitor output. The separate browser runs below check what the player sees.
