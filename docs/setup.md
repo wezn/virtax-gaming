@@ -43,6 +43,8 @@ Stop with Ctrl-C or `./ptm stop`. Use `--port N` consistently for non-default st
 
 To develop a game in a separate directory, [create an SDK project](../sdk/README.md#start-a-project) with `./ptm new-game ../my-game`. It includes a working puzzle and a replay test.
 
+For an existing Pygame, LÖVE, Godot 3 or native Linux project, see [Bring a Linux game window](windows.md).
+
 ## 2. Prepare the real worker
 
 **Already have the GPU worker?** Set `VIRTAX_SRC` to the pinned fork, skip installation and run the commands under **Launch on Virtax**. The app never reinstalls the worker or restarts an existing service.

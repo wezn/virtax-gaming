@@ -35,8 +35,11 @@ static void frame(float fraction) {
 
 // Use the same short move duration on fast and slow renderers. A missed
 // deadline skips a pose, never an input or the exact final draw.
+#ifndef MOMENT_ANIMATION_STEPS
+#define MOMENT_ANIMATION_STEPS 9
+#endif
 static void animate(void) {
-    enum { steps = 9 };
+    enum { steps = MOMENT_ANIMATION_STEPS };
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
     for (int i = 1; i < steps; i++) {

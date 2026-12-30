@@ -1,0 +1,380 @@
+// A dedicated X server and game process inside each guest. Never connect to
+// the operator's display. The presented monitor is still the kit's GL target.
+#define _GNU_SOURCE
+#include "moment.h"
+#include "platform.h"
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/prctl.h>
+#include <sys/random.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+// The extension's stable ABI only requires the runtime library.
+extern int XTestFakeKeyEvent(Display *, unsigned int, Bool, unsigned long);
+
+static Display *display;
+static Window client;
+static pid_t server, game;
+static unsigned count, press_ms, step_ms, startup_ms;
+static KeyCode controls[6];
+static int width, height;
+static GLuint target, source, texture;
+static XImage *previous;
+static uint64_t fingerprint;
+
+static int64_t clock_us(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+}
+
+static void wait_until(int64_t us) {
+    struct timespec time = {us / 1000000, us % 1000000 * 1000};
+    while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &time, NULL) == EINTR)
+        ;
+}
+
+static int join(pid_t child, int flags) {
+    int status;
+    pid_t result;
+    do {
+        result = waitpid(child, &status, flags);
+    } while (result < 0 && errno == EINTR);
+    return result == child ? status : -1;
+}
+
+static void cleanup(void) {
+    if (game > 0) {
+        // A stopped application cannot process SIGTERM. It has its own group.
+        kill(-game, SIGKILL);
+        join(game, 0);
+    }
+    if (server > 0) {
+        kill(server, SIGTERM);
+        join(server, 0);
+    }
+    unlink("window.auth");
+}
+
+static pid_t spawn(char *const argv[], bool app, int log) {
+    pid_t parent = getpid(), pid = fork();
+    if (pid < 0)
+        fatal("cannot start a window process");
+    if (!pid) {
+        if (prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent)
+            _exit(125);
+        if (log >= 0 && dup2(log, STDERR_FILENO) < 0)
+            _exit(125);
+        if (app && (setpgid(0, 0) || chdir("payload")))
+            _exit(126);
+        execvp(argv[0], argv);
+        perror(argv[0]);
+        _exit(127);
+    }
+    if (app && setpgid(pid, pid) && errno != EACCES)
+        fatal("cannot create private game process group");
+    return pid;
+}
+
+static _Noreturn void display_error(const char *why) {
+    FILE *log = fopen("window-server.log", "r");
+    if (log) {
+        if (fseek(log, -720, SEEK_END))
+            rewind(log);
+        char line[256];
+        while (fgets(line, sizeof(line), log))
+            fputs(line, stderr);
+        fclose(log);
+    }
+    fatal(why);
+}
+
+static void start_display(void) {
+    // A wildcard display number lets Xvfb choose an unused socket. Only the
+    // server and game in this private work directory receive the cookie.
+    static const unsigned char header[] = {255, 255, 0, 0, 0, 0, 0, 18};
+    unsigned char cookie[16];
+    umask(0077);
+    FILE *file = fopen("window.auth", "wx");
+    if (!file || getrandom(cookie, sizeof(cookie), 0) != sizeof(cookie) ||
+        fwrite(header, 1, sizeof(header), file) != sizeof(header) ||
+        fwrite("MIT-MAGIC-COOKIE-1\0\020", 1, 20, file) != 20 ||
+        fwrite(cookie, 1, sizeof(cookie), file) != sizeof(cookie) || fclose(file))
+        fatal("cannot prepare private display");
+    explicit_bzero(cookie, sizeof(cookie));
+    char auth[PATH_MAX], home[PATH_MAX];
+    if (!realpath("window.auth", auth) || mkdir("home", 0700) || !realpath("home", home))
+        fatal("cannot create private home");
+    unsetenv("DISPLAY");
+    unsetenv("WAYLAND_DISPLAY");
+    unsetenv("DBUS_SESSION_BUS_ADDRESS");
+    setenv("XAUTHORITY", auth, 1);
+    setenv("HOME", home, 1);
+    setenv("XDG_RUNTIME_DIR", home, 1);
+    setenv("XDG_CONFIG_HOME", home, 1);
+    setenv("XDG_DATA_HOME", home, 1);
+    setenv("XDG_CACHE_HOME", home, 1);
+    setenv("SDL_VIDEODRIVER", "x11", 1);
+    setenv("SDL_AUDIODRIVER", "dummy", 1);
+    setenv("SDL_FRAMEBUFFER_ACCELERATION", "0", 1);
+    setenv("ALSOFT_DRIVERS", "null", 1);
+    // Xvfb and its clients render in software. The parent already has its
+    // separate GBM context for hardware presentation on Virtax.
+    setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+    // LLVM's host-vector JIT can emit illegal instructions for an ARM
+    // virtual CPU. Softpipe runs the window's shaders without that JIT.
+    setenv("GALLIUM_DRIVER", "softpipe", 1);
+    setenv("__GLX_VENDOR_LIBRARY_NAME", "mesa", 1);
+    setenv("LP_NUM_THREADS", "2", 1);
+    int pipefd[2];
+    if (pipe(pipefd))
+        fatal("cannot create display pipe");
+    char fd[24], address[32];
+    snprintf(fd, sizeof(fd), "%d", pipefd[1]);
+    char *args[] = {"Xvfb",      "-displayfd", fd,    "-screen", "0",  "1280x720x24", "-noreset",
+                    "-nocursor", "-nolisten",  "tcp", "-auth",   auth, NULL};
+    // Keep non-fatal keyboard map warnings out of the operator's console.
+    int log = open("window-server.log", O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL, 0600);
+    if (log < 0)
+        fatal("cannot open Xvfb log");
+    server = spawn(args, false, log);
+    close(log);
+    close(pipefd[1]);
+    struct pollfd ready = {.fd = pipefd[0], .events = POLLIN};
+    if (poll(&ready, 1, 4000) <= 0)
+        display_error("Xvfb startup timed out");
+    char number[16] = {0};
+    ssize_t bytes = read(pipefd[0], number, sizeof(number) - 1);
+    close(pipefd[0]);
+    if (bytes < 2 || number[bytes - 1] != '\n' || strspn(number, "0123456789") != (size_t)bytes - 1)
+        display_error("Xvfb did not start");
+    number[bytes - 1] = '\0';
+    snprintf(address, sizeof(address), ":%s", number);
+    setenv("DISPLAY", address, 1);
+    display = XOpenDisplay(address);
+    if (!display)
+        display_error("cannot connect to private display");
+}
+
+static Window find_window(void) {
+    Window root, parent, *children = NULL, candidate = None;
+    unsigned n = 0;
+    int best = 0;
+    if (!XQueryTree(display, DefaultRootWindow(display), &root, &parent, &children, &n))
+        fatal("cannot enumerate game windows");
+    for (unsigned i = 0; i < n; i++) {
+        XWindowAttributes a;
+        if (XGetWindowAttributes(display, children[i], &a) && a.map_state == IsViewable &&
+            a.class == InputOutput && a.width >= 32 && a.height >= 32 && a.width * a.height >= best) {
+            candidate = children[i];
+            best = a.width * a.height;
+            width = a.width;
+            height = a.height;
+        }
+    }
+    if (children)
+        XFree(children);
+    return candidate;
+}
+
+static void pause_game(void) {
+    if (kill(-game, SIGSTOP))
+        fatal("game exited before the end of its turn");
+    int status = join(game, WUNTRACED);
+    if (status < 0 || !WIFSTOPPED(status)) {
+        if (status < 0)
+            perror("waitpid");
+        else if (WIFSIGNALED(status))
+            fprintf(stderr, "Game received signal %d\n", WTERMSIG(status));
+        else if (WIFEXITED(status))
+            fprintf(stderr, "Game exited with status %d\n", WEXITSTATUS(status));
+        fatal("the game must keep its window open between turns");
+    }
+    XSync(display, False);
+}
+
+static bool same_tile(XImage *image, int x, int y, int w, int h) {
+    for (int row = y; row < y + h; row++) {
+        int offset = row * image->bytes_per_line + x * 4;
+        if (memcmp(image->data + offset, previous->data + offset, (size_t)w * 4))
+            return false;
+    }
+    return true;
+}
+
+// Journal only changed runs of tiles. Uploading 3.5 MiB on every refresh can
+// exhaust a 512 MiB VirGL checkpoint in a few seconds of animation.
+static bool update_texture(void) {
+    XImage *image = XGetImage(display, client, 0, 0, width, height, AllPlanes, ZPixmap);
+    if (!image || image->bits_per_pixel != 32 || image->byte_order != LSBFirst ||
+        image->bytes_per_line != width * 4 || image->red_mask != 0xff0000 ||
+        image->green_mask != 0xff00 || image->blue_mask != 0xff)
+        fatal("expected a fixed-size 24-bit X11 game window");
+    // Ignore XRGB padding in both tile comparisons and observations.
+    uint32_t *pixels = (uint32_t *)image->data;
+    for (int i = 0; i < width * height; i++)
+        pixels[i] |= 0xff000000;
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, width);
+    bool changed = !previous;
+    if (!previous) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_BGRA, GL_UNSIGNED_BYTE,
+                     image->data);
+    } else {
+        for (int y = 0; y < height; y += 32) {
+            int h = height - y < 32 ? height - y : 32;
+            int start = -1;
+            for (int x = 0; x < width; x += 32) {
+                int w = width - x < 32 ? width - x : 32;
+                bool dirty = !same_tile(image, x, y, w, h);
+                if (dirty && start < 0)
+                    start = x;
+                if (start >= 0 && (!dirty || x + w == width)) {
+                    int end = dirty ? x + w : x;
+                    glTexSubImage2D(GL_TEXTURE_2D, 0, start, y, end - start, h, GL_BGRA,
+                                    GL_UNSIGNED_BYTE, image->data + (y * width + start) * 4);
+                    changed = true;
+                    start = -1;
+                }
+            }
+        }
+        XDestroyImage(previous);
+    }
+    previous = image;
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    return changed;
+}
+
+void moment_draw(float fraction) {
+    (void)fraction;
+    int w = W, h = H;
+    if (W * height > H * width)
+        w = H * width / height;
+    else
+        h = W * height / width;
+    int left = (W - w) / 2, top = (H - h) / 2;
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target);
+    glClearColor(0.015f, 0.02f, 0.035f, 1.f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
+    glBlitFramebuffer(0, 0, width, height, left, top, left + w, top + h, GL_COLOR_BUFFER_BIT,
+                      w % width || h % height ? GL_LINEAR : GL_NEAREST);
+}
+
+static void observe(void) { fingerprint = digest(previous->data, (size_t)width * height * 4); }
+
+void moment_start(uint32_t variant) {
+    (void)variant;
+    GLint current;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &current);
+    target = (GLuint)current;
+    char *extract[] = {"tar", "-xf", "app.tar", "-C", "payload", "--no-same-owner", NULL};
+    if (mkdir("payload", 0700) || join(spawn(extract, false, -1), 0) != 0)
+        fatal("cannot unpack game folder");
+    if (atexit(cleanup))
+        fatal("cannot register cleanup");
+    start_display();
+    FILE *cfg = fopen("window.cfg", "r");
+    if (!cfg || fscanf(cfg, "%u %u %u %u", &count, &press_ms, &step_ms, &startup_ms) != 4 || !count ||
+        count > 6 || !press_ms || press_ms >= step_ms || step_ms > 2000 || startup_ms > 5000)
+        fatal("invalid game window timing");
+    for (unsigned i = 0; i < count; i++) {
+        char name[32];
+        if (fscanf(cfg, "%31s", name) != 1 ||
+            !(controls[i] = XKeysymToKeycode(display, XStringToKeysym(name))))
+            fatal("unavailable X11 key");
+    }
+    if (fgetc(cfg) != '\n')
+        fatal("invalid game window configuration");
+    char lines[12][1024], *args[13] = {0};
+    int n = 0;
+    while (n < 12 && fgets(lines[n], sizeof(lines[n]), cfg)) {
+        char *newline = strchr(lines[n], '\n');
+        if (!newline)
+            fatal("oversize game argument");
+        *newline = 0;
+        args[n] = lines[n];
+        n++;
+    }
+    if (!n || !feof(cfg))
+        fatal("invalid game command");
+    fclose(cfg);
+    game = spawn(args, true, -1);
+    int64_t deadline = clock_us() + 6000000;
+    while (!(client = find_window())) {
+        if (join(game, WNOHANG) != -1)
+            fatal("game exited without opening a window");
+        if (clock_us() > deadline)
+            fatal("no Linux game window appeared within six seconds");
+        usleep(10000);
+    }
+    XMoveWindow(display, client, 0, 0);
+    XSetInputFocus(display, client, RevertToParent, CurrentTime);
+    XSync(display, False);
+    wait_until(clock_us() + (int64_t)startup_ms * 1000);
+    pause_game();
+    client = find_window();
+    if (!client || width > W || height > H)
+        fatal("choose a fixed-size game window up to 1280 by 720");
+    XMoveWindow(display, client, 0, 0);
+    XSetInputFocus(display, client, RevertToParent, CurrentTime);
+    glGenTextures(1, &texture);
+    update_texture();
+    glGenFramebuffers(1, &source);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        fatal("window framebuffer unavailable");
+    observe();
+}
+
+void moment_action(unsigned button) {
+    if (!button || button > count)
+        fatal("unmapped button");
+    KeyCode code = controls[button - 1];
+    if (!XTestFakeKeyEvent(display, code, True, 0))
+        fatal("cannot press game key");
+    XSync(display, False);
+    if (kill(-game, SIGCONT))
+        fatal("game unavailable");
+    int64_t start = clock_us(), release = start + press_ms * 1000, end = start + step_ms * 1000;
+    bool held = true;
+    for (int64_t next = start + 8000;;) {
+        int64_t due = held && release < next ? release : next;
+        wait_until(due < end ? due : end);
+        int64_t now = clock_us();
+        if (held && now >= release) {
+            if (!XTestFakeKeyEvent(display, code, False, 0))
+                fatal("cannot release game key");
+            XSync(display, False);
+            held = false;
+        }
+        if (now >= end)
+            break;
+        if (now >= next) {
+            if (update_texture()) {
+                moment_draw(1);
+                present(target);
+            }
+            do {
+                next += 16667;
+            } while (next <= now);
+        }
+    }
+    pause_game();
+    update_texture();
+    observe();
+}
+
+MomentState moment_inspect(void) { return (MomentState){fingerprint, 0, MOMENT_PLAYING}; }

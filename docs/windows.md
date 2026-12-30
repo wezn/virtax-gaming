@@ -1,0 +1,36 @@
+# Bring a Linux game window
+
+A Virtax snapshot preserves the running machine, including the game process, memory, disk and display. A game still needs to start in that machine. The studio also needs a way to press buttons, stop at a playable moment and get a picture. For many keyboard games the window adapter can do this without source changes or a custom save format.
+
+Use a **trusted, offline, single-window game** that you have permission to run and share. The worker runs Linux ARM64. A native build must match its CPU and installed libraries. The adapter starts a private X11 display and looks for a visible, fixed-size window from 32 × 32 through 1280 × 720. Smaller windows keep their aspect ratio. A game that exits on a win, changes windows, depends on another server, or needs continuous mouse or analog input is a poor fit.
+
+## Wrap a game
+
+Follow [setup](setup.md) and add the Ubuntu packages `libx11-dev` and `libxtst6` on the machine building the adapter. On the worker, run `./ptm setup --windows` once. Games receive the chosen runtime and its dependencies.
+
+| Profile | Entry in the game folder | Guest runtime |
+| --- | --- | --- |
+| `pygame` | `main.py` or `--entry path/to/game.py` | System Python 3 and Pygame |
+| `love` | `main.lua` at the root | LÖVE 11.5 |
+| `godot3` | `project.godot` at the root | Godot 3.5 runner with GLES2 |
+| `native` | `--entry my-game` | SDL2, SDL2_image, SDL2_ttf, SDL2_mixer and GLFW 3 |
+
+The builder infers the profile from the entry. Specify `--runtime` to disambiguate. Supply a clean folder containing only the game and its assets. Keep the entire bundle under 96 MiB. Nested asset paths are preserved. Links, special files and hidden files are refused. Version-control directories and Python bytecode caches are skipped. Keep credentials out of the folder. There is no shell command field or viewer upload.
+
+```sh
+./ptm wrap-game ../my-game ../my-build --title "My Game"
+./ptm certify ../my-build
+./ptm run --game ../my-build
+```
+
+Choose a new output folder for each build. By default the four buttons send Left, Up, Right and Down. To use your own, supply one to six distinct `--control LABEL=KEY` arguments. For example, `--control Left=a --control Right=d --control Jump=space`. Keys can be the four arrows, a lowercase letter, a digit, `space`, `Return`, `Tab`, `Escape`, `BackSpace`, `Shift_L` or `Control_L`.
+
+## What one turn means
+
+After the window appears, the game runs for `--startup-ms` (550 by default). Increase this for a splash screen. Each input presses a key for `--press-ms` (45 by default) and runs the game for `--step-ms` (260 including the press). The adapter samples frames while the game runs and stops the process group between inputs. Choose a step long enough to finish a move and accept the next key. The game can still see elapsed wall time on resume.
+
+In this mode, Xvfb and the game draw in software inside the guest. The adapter presents the captured pixels through the Virtax VirGL monitor. Use the [native OpenGL kit](../sdk/README.md) for GPU game rendering, explicit scores, wins, reproducible starting variants or portable input replays.
+
+`certify` tries each button on a separate fork, captures a return, destroys the player, continues the return, checks replay from the shared snapshot and verifies the untouched original. Check that the intended buttons changed the picture. Window verification compares visible pixels. Matching pictures cannot guarantee that every hidden variable matches. Games with random timers, loading screens or continuous animation may fail exact replay even when a fork restores correctly.
+
+For an optional local check install `xvfb`, `xkb-data` and the selected runtime on your Linux machine, then use `./ptm certify ../my-build --preview`. Preview runs the game as your user and reconstructs a position by replaying inputs. The private display provides no security sandbox. Use Virtax to test real machine forks.

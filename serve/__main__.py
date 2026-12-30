@@ -35,6 +35,7 @@ from . import (
     starter,
     supervisor,
     viewer,
+    window,
 )
 from .admission import Limits, Refused
 from .bundle import Bundle
@@ -686,6 +687,8 @@ async def recover_results(identifier, directory_hint=None):
 
 
 async def run(args):
+    if args.mode == "wrap-game":
+        return window.wrap(args)
     if args.mode == "new-game":
         return starter.scaffold(args.directory, args.example, args.title)
     if args.mode in ("backup", "verify-backup", "restore"):
@@ -825,6 +828,7 @@ def main():
         ("play", "Open a local studio with a fresh Startrail board"),
         ("run", "Start a Virtax GPU studio"),
         ("preview", "Start a software replay studio"),
+        ("wrap-game", "Package a trusted, keyboard-driven Linux game window"),
         ("new-game", "Create a standalone SDK game with source, build instructions and a replay test"),
         ("review", "Reopen a saved start and playable return on this worker"),
         ("saved", "List private saves on disk"),
@@ -885,6 +889,8 @@ def main():
         if installed and name in ("run", "play", "preview"):
             continue
         sub = group.add_parser(name, help=help_text)
+        if name == "wrap-game":
+            window.arguments(sub, user_path)
         if name == "new-game":
             sub.add_argument("directory", type=user_path, help="New project directory")
             sub.add_argument("--example", choices=tuple(starter.EXAMPLES), default="signal-cove")

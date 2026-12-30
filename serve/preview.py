@@ -144,6 +144,11 @@ class Preview:
             while True:
                 if self.machines[name].returncode is not None:
                     title = self.bundle.title if self.bundle else "Neon Quay"
+                    if self.bundle and self.bundle.window:
+                        raise RuntimeError(
+                            f"{title} exited. Check Xvfb, the {self.bundle.window} runtime and "
+                            "the game window. See docs/windows.md."
+                        )
                     raise RuntimeError(f"{title} exited. Check the Mesa installation.")
                 if reply.exists():
                     state = json.loads(reply.read_text())

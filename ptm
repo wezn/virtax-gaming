@@ -12,6 +12,7 @@ Play This Moment
 
   ./ptm play       Explore a fresh Startrail board on this computer.
   ./ptm preview    Open Neon Quay or preview your own game.
+  ./ptm wrap-game  Package a trusted Linux window game and its controls.
   ./ptm link       Get the private link for a running studio.
   ./ptm setup      Prepare a Virtax GPU worker.
   ./ptm run        Start the GPU studio on a prepared worker.

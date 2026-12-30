@@ -1,0 +1,203 @@
+"""Package a trusted game directory for an isolated Linux game window."""
+
+import os
+import re
+import shlex
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path
+
+from tools.stage import WINDOW_RUNTIMES
+
+from .bundle import MAX_BYTES, Bundle
+from .game import ROOT
+
+ENTRIES = {"pygame": "main.py", "love": "main.lua", "godot3": "project.godot"}
+ARROWS = ("Left", "Up", "Right", "Down")
+KEYS = {*ARROWS, "space", "Return", "Tab", "Escape", "BackSpace", "Shift_L", "Control_L"}
+SKIP = {"__pycache__", ".git", ".hg", ".svn"}
+
+
+def arguments(parser, user_path):
+    parser.add_argument("directory", type=user_path, help="Trusted game folder with its assets")
+    parser.add_argument("output", type=user_path, help="New bundle outside the game folder")
+    parser.add_argument(
+        "--runtime", choices=tuple(WINDOW_RUNTIMES), help="Default is inferred from the entry"
+    )
+    parser.add_argument("--entry", help="Relative executable or Python script inside the folder")
+    parser.add_argument("--title", help="Default is the folder name")
+    parser.add_argument("--challenge", default="Explore the game and send back your run.")
+    parser.add_argument(
+        "--control",
+        dest="controls",
+        action="append",
+        metavar="LABEL=KEY",
+        help="Repeat for up to six buttons. Defaults to the four arrows.",
+    )
+    parser.add_argument("--press-ms", type=int, default=45, help="Time to hold a key")
+    parser.add_argument("--step-ms", type=int, default=260, help="Total time to run after pressing a key")
+    parser.add_argument("--startup-ms", type=int, default=550, help="Time to run after the window appears")
+
+
+def launch(root, runtime, entry):
+    if runtime is None:
+        if entry:
+            runtime = "pygame" if entry.endswith(".py") else "native"
+        else:
+            candidates = [name for name, filename in ENTRIES.items() if (root / filename).is_file()]
+            if len(candidates) != 1:
+                raise ValueError("Choose --runtime or specify the native executable with --entry")
+            runtime = candidates[0]
+    if runtime not in WINDOW_RUNTIMES:
+        raise ValueError("Unknown game window runtime")
+    filename = ENTRIES.get(runtime) if entry is None else entry
+    if not filename or len(filename.encode()) > 512 or not filename.isprintable():
+        raise ValueError("Supply a relative --entry filename")
+    path = Path(filename)
+    if (
+        path.is_absolute()
+        or any(part.startswith(".") or part in SKIP for part in path.parts)
+        or (root / path).is_symlink()
+        or not (root / path).is_file()
+    ):
+        raise ValueError("The entry must be a regular file inside the game folder")
+    if runtime in ("love", "godot3") and str(path) != ENTRIES[runtime]:
+        raise ValueError(f"Use the folder containing {ENTRIES[runtime]}")
+    relative = "./" + path.as_posix()
+    if runtime == "native":
+        if not os.access(root / path, os.X_OK):
+            raise ValueError("The native entry must be executable")
+        return runtime, [relative]
+    if runtime == "pygame":
+        return runtime, ["python3", "-s", relative]
+    if runtime == "love":
+        return runtime, ["love", "."]
+    return runtime, ["godot3-runner", "--path", ".", "--audio-driver", "Dummy", "--video-driver", "GLES2"]
+
+
+def controls(spec):
+    labels, keys = [], []
+    for item in spec or [f"{key}={key}" for key in ARROWS]:
+        label, _, key = item.partition("=")
+        if key not in KEYS and not re.fullmatch("[a-z0-9]", key):
+            raise ValueError("Use LABEL=KEY with an arrow, a lowercase letter, a digit or a named key")
+        if key in keys:
+            raise ValueError("Choose a different key for each control")
+        labels.append(label)
+        keys.append(key)
+    return labels, keys
+
+
+def payload(root, target):
+    # The archive preserves relative asset paths and is only unpacked inside
+    # a fresh game directory. Exclude VCS data and reject external references.
+    size = 0
+    with tarfile.open(target, "w") as tar:
+        for folder, dirs, files in os.walk(root, onerror=raise_error):
+            dirs[:] = sorted(d for d in dirs if d not in SKIP)
+            for name in [*dirs, *sorted(files)]:
+                if tar.offset >= MAX_BYTES:
+                    raise ValueError("Game archive exceeds the 96 MiB bundle limit")
+                path = Path(folder) / name
+                if name.startswith(".") or path.is_symlink() or not name.isprintable():
+                    raise ValueError(f"Use a clean game folder without links or hidden files ({name!r})")
+                if not path.is_dir() and not path.is_file():
+                    raise ValueError("Only ordinary game assets are supported")
+                info = tarfile.TarInfo(path.relative_to(root).as_posix())
+                if path.is_dir():
+                    info.type, info.mode = tarfile.DIRTYPE, 0o755
+                    tar.addfile(info)
+                    continue
+                info.size = path.stat().st_size
+                size += info.size
+                if size > MAX_BYTES:
+                    raise ValueError("Game assets exceed the 96 MiB bundle limit")
+                info.mode = 0o755 if os.access(path, os.X_OK) else 0o644
+                with path.open("rb") as stream:
+                    tar.addfile(info, stream)
+    if target.stat().st_size > MAX_BYTES:
+        raise ValueError("Game archive exceeds the 96 MiB bundle limit")
+
+
+def raise_error(error):
+    raise error
+
+
+def compile_adapter(output):
+    command = [
+        os.getenv("CC", "cc"),
+        "-std=gnu11",
+        "-O2",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-I",
+        ROOT / "game",
+        "-I",
+        ROOT / "sdk",
+        "-DMOMENT_ANIMATION_STEPS=1",
+        ROOT / "sdk/runner.c",
+        ROOT / "game/platform.c",
+        ROOT / "sdk/window.c",
+        "-l:libEGL.so.1",
+        "-l:libOpenGL.so.0",
+        "-l:libgbm.so.1",
+        "-lz",
+        "-lX11",
+        "-l:libXtst.so.6",
+        "-o",
+        output,
+    ]
+    if subprocess.run(command).returncode:
+        raise RuntimeError("Window adapter build failed. Check the SDK and X11 development packages.")
+
+
+def build(args):
+    import json
+
+    root = args.directory.resolve()
+    path = args.output
+    if not root.is_dir() or path.resolve().is_relative_to(root):
+        raise ValueError("Choose a game directory and an output folder outside it")
+    if path.exists() or path.is_symlink() or not path.parent.is_dir():
+        raise ValueError("Choose a new output directory under an existing parent")
+    if not 1 <= args.press_ms < args.step_ms <= 2000 or not 0 <= args.startup_ms <= 5000:
+        raise ValueError("Use 1 ≤ press < step ≤ 2000 and 0 ≤ startup ≤ 5000 milliseconds")
+    runtime, command = launch(root, args.runtime, args.entry)
+    labels, keys = controls(args.controls)
+    manifest = {
+        "format": "moment.game/v1",
+        "title": args.title if args.title is not None else root.name,
+        "controls": labels,
+        "challenge": args.challenge,
+        "window": runtime,
+        "assets": ["app.tar", "window.cfg"],
+    }
+    Bundle.description(path, manifest)
+    with tempfile.TemporaryDirectory(dir=path.parent, prefix=".ptm-window-") as work:
+        build = Path(work)
+        payload(root, build / "app.tar")
+        (build / "moment.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        (build / "window.cfg").write_text(
+            f"{len(keys)} {args.press_ms} {args.step_ms} {args.startup_ms}\n"
+            + "\n".join([*keys, *command])
+            + "\n"
+        )
+        compile_adapter(build / "game")
+        Bundle.read(build)
+        path.mkdir(mode=0o700)
+        try:
+            build.rename(path)
+        except OSError:
+            path.rmdir()
+            raise
+    return Bundle.read(path)
+
+
+def wrap(args):
+    game = build(args)
+    cli = (ROOT if (ROOT / "ptm").exists() else ROOT.parent.parent) / "ptm"
+    print(f"Prepared {game.title} ({game.window}) in {game.root}")
+    print(shlex.join([str(cli), "certify", str(game.root), "--preview"]))
+    print(shlex.join([str(cli), "certify", str(game.root)]))
