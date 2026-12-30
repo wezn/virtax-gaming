@@ -203,7 +203,7 @@ function composite(canvas, { image, patch, rect, pan, gap }, prior) {
   if (prior?.image !== image || pan || prior?.pan) {
     context.imageSmoothingEnabled = true
     context.drawImage(image, 0, 0, canvas.width, canvas.height)
-    // Always scroll from the verified reference. Earlier poses may have
+    // Always scroll from the named reference. Earlier poses may have
     // been skipped. The new crop covers exposed edges and moving objects.
     if (pan) context.drawImage(image, pan[0], pan[1])
   } else if (prior.rect) {
@@ -238,8 +238,8 @@ function composite(canvas, { image, patch, rect, pan, gap }, prior) {
 }
 
 async function preparePicture(packet) {
-  // Bind each crop to the last verified picture at receipt time. A decoder
-  // may skip animation poses, including the entire preceding move.
+  // Bind each crop to the named picture at receipt time. A decoder may
+  // skip camera positions, including the entire preceding move.
   if (packet.ready) return packet.ready
   const { base, region, bytes } = packet
   packet.ready = Promise.all([base && preparePicture(base), decodePicture(bytes)]).then(
@@ -279,8 +279,8 @@ async function preparePicture(packet) {
       )
         throw new Error('Invalid monitor region')
       if (prior.patch) {
-        // Flatten a verified landing once, when it becomes the reference
-        // for another move. Never read back from a scaled or stale canvas.
+        // Flatten a landing or camera position once, when it becomes a
+        // reference. Never read back from a scaled or stale canvas.
         const image = document.createElement('canvas')
         image.width = 1280
         image.height = 720

@@ -74,7 +74,7 @@ def exercise(browser, link, cli, studio_page, index, mobile, out, check_pan=Fals
     )
     page.set_default_timeout(30000)
     errors, sizes, hashes = [], [], []
-    formats, pans, gaps = [], [], []
+    formats, pans, gaps, promotions = [], [], [], []
     page.on("pageerror", lambda err: errors.append(err.name))
 
     def packet(msg):
@@ -88,6 +88,8 @@ def exercise(browser, link, cli, studio_page, index, mobile, out, check_pan=Fals
             region = data.get("regions", {}).get("0", {})
             if "pan" in region:
                 pans.append(region["pan"])
+                if len(hashes) > 1 and region["previous"]:
+                    promotions.append(region["pan"])
                 if "gap" in region:
                     gaps.append(region["gap"][0])
 
@@ -166,7 +168,13 @@ def exercise(browser, link, cli, studio_page, index, mobile, out, check_pan=Fals
     if check_pan:
         ensure(any(dx for dx, _ in pans) and any(dy for _, dy in pans), "Expected both scroll axes")
         ensure(set(gaps) == {0, 1}, "Expected both horizontal and vertical strip corrections")
-        report.update(pan_frames=len(pans), packed_frames=len(gaps), opening_bytes=opening_bytes)
+        ensure(promotions, "Never used a newer reference during a pan")
+        report.update(
+            pan_frames=len(pans),
+            packed_frames=len(gaps),
+            camera_references=len(promotions),
+            opening_bytes=opening_bytes,
+        )
     if WEBP:
         ensure("webp" in formats, "No lossless WebP crops received")
         report["webp_crops"] = formats.count("webp")

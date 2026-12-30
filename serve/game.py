@@ -27,6 +27,10 @@ DISPLAY_WAIT = 2.0
 SAMPLE_INTERVAL = 1 / 60
 WEBP = features.check("webp")
 SPRITE_PIXELS = 32 * 1024
+# Keep the new edges of a scrolling picture small without requiring the
+# browser to decode an unbounded chain of skipped pictures.
+PAN_EDGE_PIXELS = 15_000
+MAX_PAN_BASES = 8
 POWERS = tuple(range(10, 101, 5))
 COMMANDS = ("status", "pulse", "dash", "jump", "patch", "reset-field")
 # No implementation-specific process IDs in a portable test. Hardware restore also checks those below.
@@ -80,7 +84,7 @@ def thumbnail(image: Image.Image) -> bytes:
 
 @dataclass(frozen=True)
 class Region:
-    """A crop relative to the last verified turn, never a transient animation pose."""
+    """A crop relative to the verified turn or a named camera position within it."""
 
     base: str
     x: int
@@ -89,6 +93,11 @@ class Region:
     full: Image.Image
     pan: tuple[int, int] | None = None
     gap: tuple[int, int, int] | None = None
+    origin: str | None = None
+
+    @property
+    def turn(self):
+        return self.origin or self.base
 
 
 @dataclass(frozen=True)
@@ -145,16 +154,18 @@ def patch(image: Image.Image, difference: Image.Image, *, strips=False) -> tuple
     return crop_bytes(image, strips=strips), 1
 
 
-def encode(raw: bytes, sha: str, base: tuple[str, Image.Image] | None):
+def encode(raw: bytes, sha: str, base: tuple[str, Image.Image] | None, *, origin=None):
     if len(raw) != PPM_SIZE or not raw.startswith(PPM_HEADER):
         raise ValueError("Unexpected monitor frame")
     image = Image.frombytes("RGB", (1280, 720), memoryview(raw)[len(PPM_HEADER) :])
     if base:
-        return delta_frame(image, sha, base, ppm=raw), image
+        return delta_frame(image, sha, base, ppm=raw, origin=origin), image
     return Frame(sha, thumbnail(image), png(image)), image
 
 
-def delta_frame(image: Image.Image, sha: str, base: tuple[str, Image.Image], *, ppm: bytes | None = None):
+def delta_frame(
+    image: Image.Image, sha: str, base: tuple[str, Image.Image], *, ppm: bytes | None = None, origin=None
+):
     """Encode a picture against a known reference without changing the game's shared frame."""
     offset = None
     difference = ImageChops.difference(image, base[1])
@@ -175,7 +186,7 @@ def delta_frame(image: Image.Image, sha: str, base: tuple[str, Image.Image], *, 
         gap = pan.gap(difference, rect) if offset else None
         with pan.crop(image, rect, gap) as changed, pan.crop(difference, rect, gap) as delta:
             payload, scale = patch(changed, delta, strips=bool(gap))
-        region = Region(base[0], rect[0], rect[1], scale, image, offset, gap)
+        region = Region(base[0], rect[0], rect[1], scale, image, offset, gap, origin)
         return Frame(sha, b"", payload, region)
 
 
@@ -209,6 +220,8 @@ class Game:
         self.state: dict = {}
         self.frame: Frame | None = None
         self._still: tuple[str, Image.Image] | None = None
+        self._camera: tuple[str, Image.Image] | None = None
+        self._pan_bases = 0
         self._pixels: Image.Image | None = None
         self.frames = 0
         self.ready_ms = 0
@@ -261,23 +274,32 @@ class Game:
             else await self.final_screen(final, sampled)
         )
 
-        def sample(previous, still):
+        def sample(previous, still, camera):
             # One monitor read is 2.6 MiB. Keep both hashing and compression
             # off the event loop when several players move at once.
             if sampled is not None and raw == sampled:
                 return None
             sha = hashlib.sha256(raw).hexdigest()
             if previous is None or sha != previous.sha:
+                if camera:
+                    return encode(raw, sha, camera, origin=still[0])
                 return encode(raw, sha, still)
             return None
 
-        change = await asyncio.to_thread(sample, self.frame, self._still)
+        change = await asyncio.to_thread(sample, self.frame, self._still, self._camera)
         if change:
             self.frame, self._pixels = change
             self.frames += 1
         if final is not None:
             # A transient pose must never become the next move's reference.
             self._still = (self.frame.sha, self._pixels)
+            self._camera = None
+            self._pan_bases = 0
+        elif change and self.frame.region and self.frame.region.pan and self._pan_bases < MAX_PAN_BASES:
+            dx, dy = map(abs, self.frame.region.pan)
+            if dx * MONITOR[1] + dy * MONITOR[0] >= PAN_EDGE_PIXELS:
+                self._camera = (self.frame.sha, self._pixels)
+                self._pan_bases += 1
         if change:
             self.changed()
         return raw
