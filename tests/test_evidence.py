@@ -5,9 +5,10 @@ import json
 from xml.etree import ElementTree as ET
 
 import pytest
+from PIL import Image, features
 
 from serve import cases
-from serve.game import ROOT
+from serve.game import PPM_HEADER, ROOT
 
 DOCS = ROOT / "docs"
 DATA = DOCS / "evidence"
@@ -27,8 +28,42 @@ def test_example_files_match_their_manifests():
             with (base / name).open("rb") as f:
                 assert hashlib.file_digest(f, "sha256").hexdigest() == expected, name
         if base == DOCS:
-            for folder in ("stream", "practice", "discovery"):
+            for folder in ("stream", "practice", "discovery", "windows"):
                 assert {p.relative_to(DOCS).as_posix() for p in (DATA / folder).iterdir()} <= recorded
+
+
+def test_window_motion_reports_and_browser_fallback():
+    report = read("windows/motion.json")
+    for sample in report["samples"].values():
+        assert sample["verified_native_and_fallback"]
+        for field in ("frames", "before_bytes", "after_bytes"):
+            assert sum(move[field] for move in sample["moves"]) == sample[field]
+        assert sample["after_bytes"] < sample["before_bytes"]
+    checks = report["scroll_browser_checks"]
+    assert {name.split()[0] for name in checks} == {"chromium", "firefox", "webkit"}
+    count = 0
+    for run in checks.values():
+        for kind in ("desktop", "mobile"):
+            data = run[kind]
+            assert data["png_fallback"] and data["delayed_studio_matched"]
+            assert data["pan_frames"] >= data["packed_frames"] > 0
+            count += data["verified_poses"]
+    assert count == 159
+
+
+@pytest.mark.skipif(not features.check("webp"), reason="Optional WebP decoder unavailable")
+def test_beacon_recording_matches_the_original_monitor_sequence():
+    clip = read("windows/motion.json")["recording"]
+    sequence = hashlib.sha256()
+    with Image.open(DATA / "windows/beacon-bay.webp") as recording:
+        assert recording.size == (1280, 720) and recording.n_frames == clip["frames"] == 53
+        for i in range(recording.n_frames):
+            recording.seek(i)
+            digest = hashlib.sha256(PPM_HEADER + recording.convert("RGB").tobytes())
+            if i == 0 or i == recording.n_frames - 1:
+                assert digest.hexdigest() == clip["first"] == clip["last"]
+            sequence.update(digest.digest())
+    assert sequence.hexdigest() == clip["sequence_sha256"]
 
 
 def test_opening_playtest_preserves_the_source_and_stops_before_the_solution():

@@ -1,0 +1,290 @@
+{
+  "revision": "cc1726e",
+  "width": 1280,
+  "height": 720,
+  "webp": "1.6.0",
+  "samples": {
+    "Startrail": {
+      "reference": "612d88a",
+      "frames": 24,
+      "before_bytes": 98868,
+      "after_bytes": 80040,
+      "verified_native_and_fallback": true,
+      "sequence_sha256": "34abf7fd1d341934eb4220ce9e045eb93e4eabe7c3093f65690b5238445cd4dd",
+      "moves": [
+        {
+          "frames": 8,
+          "before_bytes": 37194,
+          "after_bytes": 29624
+        },
+        {
+          "frames": 9,
+          "before_bytes": 39150,
+          "after_bytes": 32004
+        },
+        {
+          "frames": 7,
+          "before_bytes": 22524,
+          "after_bytes": 18412
+        }
+      ]
+    },
+    "Bankshot": {
+      "reference": "612d88a",
+      "frames": 126,
+      "before_bytes": 1265049,
+      "after_bytes": 1127309,
+      "verified_native_and_fallback": true,
+      "sequence_sha256": "20b729fb45e18144076564d477a118464c23bf1a3b594ee12c5856cfce4ea178",
+      "moves": [
+        {
+          "frames": 18,
+          "before_bytes": 178165,
+          "after_bytes": 155157
+        },
+        {
+          "frames": 18,
+          "before_bytes": 225642,
+          "after_bytes": 212140
+        },
+        {
+          "frames": 18,
+          "before_bytes": 216616,
+          "after_bytes": 199742
+        },
+        {
+          "frames": 18,
+          "before_bytes": 127126,
+          "after_bytes": 112730
+        },
+        {
+          "frames": 18,
+          "before_bytes": 141245,
+          "after_bytes": 116865
+        },
+        {
+          "frames": 18,
+          "before_bytes": 195323,
+          "after_bytes": 161815
+        },
+        {
+          "frames": 18,
+          "before_bytes": 180932,
+          "after_bytes": 168860
+        }
+      ]
+    },
+    "Beacon Bay": {
+      "reference": "612d88a",
+      "frames": 170,
+      "before_bytes": 5297727,
+      "after_bytes": 4340289,
+      "verified_native_and_fallback": true,
+      "sequence_sha256": "bb29c73e75dddddd6a821e54fb07dc4ea23817815369679060c8e98e95e4a446",
+      "moves": [
+        {
+          "frames": 11,
+          "before_bytes": 196957,
+          "after_bytes": 142355
+        },
+        {
+          "frames": 13,
+          "before_bytes": 225963,
+          "after_bytes": 156895
+        },
+        {
+          "frames": 12,
+          "before_bytes": 425676,
+          "after_bytes": 349840
+        },
+        {
+          "frames": 12,
+          "before_bytes": 362739,
+          "after_bytes": 291899
+        },
+        {
+          "frames": 13,
+          "before_bytes": 442073,
+          "after_bytes": 366531
+        },
+        {
+          "frames": 1,
+          "before_bytes": 179142,
+          "after_bytes": 179142
+        },
+        {
+          "frames": 13,
+          "before_bytes": 329141,
+          "after_bytes": 262167
+        },
+        {
+          "frames": 12,
+          "before_bytes": 418115,
+          "after_bytes": 346525
+        },
+        {
+          "frames": 13,
+          "before_bytes": 381052,
+          "after_bytes": 303616
+        },
+        {
+          "frames": 12,
+          "before_bytes": 320761,
+          "after_bytes": 261845
+        },
+        {
+          "frames": 1,
+          "before_bytes": 174573,
+          "after_bytes": 174573
+        },
+        {
+          "frames": 13,
+          "before_bytes": 375669,
+          "after_bytes": 289995
+        },
+        {
+          "frames": 11,
+          "before_bytes": 346876,
+          "after_bytes": 277068
+        },
+        {
+          "frames": 13,
+          "before_bytes": 215973,
+          "after_bytes": 148503
+        },
+        {
+          "frames": 12,
+          "before_bytes": 429870,
+          "after_bytes": 354340
+        },
+        {
+          "frames": 7,
+          "before_bytes": 271735,
+          "after_bytes": 233583
+        },
+        {
+          "frames": 1,
+          "before_bytes": 201412,
+          "after_bytes": 201412
+        }
+      ]
+    },
+    "Star Chart": {
+      "reference": "64717ba",
+      "frames": 78,
+      "before_bytes": 50475063,
+      "after_bytes": 1373551,
+      "verified_native_and_fallback": true,
+      "sequence_sha256": "c3c57030829ff8836acc93da720ba9cdd6071d79b6e4a483c8cd644292e8022a",
+      "moves": [
+        {
+          "frames": 14,
+          "before_bytes": 8977754,
+          "after_bytes": 217686
+        },
+        {
+          "frames": 14,
+          "before_bytes": 8988477,
+          "after_bytes": 162921
+        },
+        {
+          "frames": 12,
+          "before_bytes": 7908556,
+          "after_bytes": 341899
+        },
+        {
+          "frames": 14,
+          "before_bytes": 9122339,
+          "after_bytes": 195035
+        },
+        {
+          "frames": 14,
+          "before_bytes": 9124326,
+          "after_bytes": 193080
+        },
+        {
+          "frames": 10,
+          "before_bytes": 6353611,
+          "after_bytes": 262930
+        }
+      ]
+    }
+  },
+  "scroll_browser_checks": {
+    "chromium 161.0.8219.4": {
+      "desktop": {
+        "verified_poses": 28,
+        "pan_frames": 60,
+        "packed_frames": 60,
+        "delayed_studio_matched": true,
+        "png_fallback": true
+      },
+      "mobile": {
+        "verified_poses": 28,
+        "pan_frames": 62,
+        "packed_frames": 62,
+        "delayed_studio_matched": true,
+        "png_fallback": true
+      }
+    },
+    "firefox 162.0.1": {
+      "desktop": {
+        "verified_poses": 26,
+        "pan_frames": 59,
+        "packed_frames": 59,
+        "delayed_studio_matched": true,
+        "png_fallback": true
+      },
+      "mobile": {
+        "verified_poses": 27,
+        "pan_frames": 63,
+        "packed_frames": 63,
+        "delayed_studio_matched": true,
+        "png_fallback": true
+      }
+    },
+    "webkit 27.2": {
+      "desktop": {
+        "verified_poses": 26,
+        "pan_frames": 60,
+        "packed_frames": 60,
+        "delayed_studio_matched": true,
+        "png_fallback": true
+      },
+      "mobile": {
+        "verified_poses": 24,
+        "pan_frames": 60,
+        "packed_frames": 60,
+        "delayed_studio_matched": true,
+        "png_fallback": true
+      }
+    }
+  },
+  "recording": {
+    "game": "Beacon Bay",
+    "renderer": "virgl (NVIDIA GB10/PCIe)",
+    "taps": [
+      [
+        735,
+        220
+      ],
+      [
+        130,
+        600
+      ],
+      [
+        535,
+        400
+      ],
+      [
+        130,
+        600
+      ]
+    ],
+    "frames": 53,
+    "duration_ms": 4291,
+    "first": "d36ca1ba6915111fdd33cfad2edc4824603111c7cd2c872c6903a7353ce565a8",
+    "last": "d36ca1ba6915111fdd33cfad2edc4824603111c7cd2c872c6903a7353ce565a8",
+    "sequence_sha256": "9ef6008b2eee4110f20f9ae075eeaad2b5154c7e54a6174646dcbd5f35d2c415"
+  }
+}

@@ -4,6 +4,23 @@
 
 These are individual runs from 29–30 December 2026. The host was ARM64 Linux 6.17.0-1031-nvidia with an NVIDIA GB10 and driver 580.173.02. The GPU guest renderer reported `virgl (NVIDIA GB10/PCIe)`. The player, studio and stream view ran in separate browser contexts on the same host. Timings include local scheduling and recording overhead. Network distance, desktop composition, the OBS encoder and physical display latency are outside this measurement.
 
+## Window game motion
+
+The [Beacon Bay recording](windows/beacon-bay.webp) shows two turns and two undos on Virtax. The animated WebP preserves all 53 sampled frames at 1280 × 720. Each decoded frame matched the guest monitor, and the last frame matched the opening. This clip measures the monitor output. The separate browser runs below check what the player sees.
+
+The [image measurements](windows/motion.json) use identical input pixels for each pair of encoders. The sprite comparison uses `612d88a` as its reference. The scrolling comparison uses `64717ba`, which already has the sprite changes. Both compare with `cc1726e`. Sample counts and bytes exclude openings, metadata and network overhead. The normal path and PNG fallback both reconstructed the original pixels throughout. The sequence digest hashes the ordered binary SHA-256 digests of the PPM frames.
+
+| Sample | Frames | Earlier image bytes | Updated image bytes | Saved |
+| --- | ---: | ---: | ---: | ---: |
+| Startrail | 24 | 98,868 | 80,040 | 19.0% |
+| Bankshot | 126 | 1,265,049 | 1,127,309 | 10.9% |
+| Beacon Bay | 170 | 5,297,727 | 4,340,289 | 18.1% |
+| Star Chart scroll probe | 78 | 50,475,063 | 1,373,551 | 97.3% |
+
+The first three samples used 16.7% fewer image bytes in total. The [scrolling probe](../../tools/window_fixtures/scroll/map.js) is a favourable case for reusing a picture. A fixed telescope sits over a star chart that moves in whole pixels. Camera rotation, scene cuts and full-screen effects may still require a large update.
+
+On the Virtax worker, Chromium, Firefox and WebKit each ran a desktop and a phone-sized playtest. All 159 moving pictures sampled for a full browser readback matched the guest. All six runs recovered from a failed WebP decode, continued scrolling over PNG and caught up after the studio deliberately skipped updates. Follow the [motion check instructions](../operations.md) to repeat the browser tests.
+
 ## Startrail motion on Virtax
 
 The [motion measurements](discovery/motion.json) pair six inputs on the same Startrail board. The original build sent three 640 × 360 JPEGs per move. The updated build produced eight or nine lossless updates per move at 1280 × 720. The combined image payload fell from 1,542,827 to 323,971 bytes, a 79% reduction. This excludes the opening image, state messages and network overhead. Each landing matched the original monitor hash, tick, field, score and outcome.
