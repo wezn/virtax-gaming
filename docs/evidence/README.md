@@ -41,6 +41,12 @@ In a separate Chromium trial over loopback HTTPS with 40 ms of added delay each 
 
 All 119 sampled moving frames in the updated desktop and phone-sized tests across Chromium, Firefox and WebKit matched the guest. All six tests exercised a delayed studio and PNG fallback. These measurements cover the viewer connection. A successful display alone does not establish that the guest can still be captured after a long animation.
 
+## Returning a full turn of camera moves
+
+The previous window adapter accumulated 347,222,264 bytes in the VirGL journal on the first long pan and the worker refused capture by the second. After [renewing the presentation resources](../architecture.md#keeping-scrolling-windows-playable), the [16-move Virtax test](windows/journal.json) sampled 1,318 changed images. The journal at each stop stayed between 3,705,152 and 3,737,776 bytes. This measures retained history at a move boundary, not peak memory during the animation.
+
+The route repeats three circuits to check the same four landings, then ends at a fifth position. The test captures that return, removes the player VM and restores the return. One more input takes the creator to a known earlier position. The original remains at the opening. Run `.venv/bin/python -m tools.window_journal` on a [prepared web worker](../windows.md#bring-a-browser-game) to repeat the check.
+
 ## Startrail motion on Virtax
 
 The [motion measurements](discovery/motion.json) pair six inputs on the same Startrail board. The original build sent three 640 × 360 JPEGs per move. The updated build produced eight or nine lossless updates per move at 1280 × 720. The combined image payload fell from 1,542,827 to 323,971 bytes, a 79% reduction. This excludes the opening image, state messages and network overhead. Each landing matched the original monitor hash, tick, field, score and outcome.

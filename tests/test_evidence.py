@@ -101,6 +101,20 @@ def test_camera_references_preserve_the_original_frames_and_bound_reconnects():
         assert last["bytes"] < first["bytes"]
 
 
+def test_returned_camera_is_distinct_from_source_and_can_continue():
+    run = read("windows/journal.json")
+    assert run["engine"] == "Virtax GPU" and run["source_unchanged"]
+    moves = run["moves"]
+    assert len(moves) == 16 and sum(m["frames"] for m in moves) == 1318
+    assert [m["button"] for m in moves] == [3, 4, 1, 2] * 3 + [3, 4, 1, 4]
+    stops = [m["sha"] for m in moves]
+    assert stops[:4] * 3 == stops[:12] and stops[3] == run["start"]
+    assert len(set(stops)) == 5 and run["handoff"] == stops[-1] != run["start"]
+    assert run["continued"]["button"] == 2 and run["continued"]["sha"] == stops[2]
+    assert all(0 < m["journal_bytes"] < 4 << 20 for m in [*moves, run["continued"]])
+    assert 0 < run["handoff_gpu_bytes"] < 4 << 20
+
+
 @pytest.mark.skipif(not features.check("webp"), reason="Optional WebP decoder unavailable")
 def test_beacon_recording_matches_the_original_monitor_sequence():
     clip = read("windows/motion.json")["recording"]

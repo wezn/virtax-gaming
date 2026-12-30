@@ -58,6 +58,9 @@ static EGLDisplay display;
 static EGLContext context;
 static struct gbm_device *gbm;
 static int card = -1;
+#ifdef MOMENT_WINDOW
+static int retiring = -1;
+#endif
 static struct drm_mode_modeinfo mode;
 static uint32_t connector;
 static uint32_t crtc;
@@ -251,6 +254,12 @@ void present(GLuint framebuffer) {
                                       .mode_valid = 1,
                                       .mode = mode};
         kms(DRM_IOCTL_MODE_SETCRTC, &route);
+#ifdef MOMENT_WINDOW
+        if (retiring >= 0) {
+            close(retiring);
+            retiring = -1;
+        }
+#endif
     } else {
         flip(fb.fb_id);
         kms(DRM_IOCTL_MODE_RMFB, &shown_id);
@@ -275,8 +284,10 @@ uint32_t display_crc32(void) {
 void close_graphics(void) {
     eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     if (shown) {
-        kms(DRM_IOCTL_MODE_RMFB, &shown_id);
+        if (card >= 0)
+            kms(DRM_IOCTL_MODE_RMFB, &shown_id);
         gbm_surface_release_buffer(window, shown);
+        shown = NULL;
     }
     if (surface)
         eglDestroySurface(display, surface);
@@ -289,3 +300,19 @@ void close_graphics(void) {
     if (card >= 0)
         close(card);
 }
+
+#ifdef MOMENT_WINDOW
+// The X11 adapter owns a complete CPU copy of the picture. Replace only
+// its presentation resources. Keep the old DRM file (and its visible
+// framebuffer) alive until a new SETCRTC has put the replacement on screen.
+const char *renew_graphics(void) {
+    if (card < 0 || !shown || retiring >= 0)
+        fatal("invalid presentation renewal");
+    glFinish();
+    kms(DRM_IOCTL_DROP_MASTER, NULL);
+    retiring = card;
+    card = -1;
+    close_graphics();
+    return open_graphics(false);
+}
+#endif

@@ -94,6 +94,8 @@ For a turn-based game that rests between moves, try `--step-ms 950 --settle-ms 8
 
 The default window uses software rendering inside the guest. With `--webgl`, WebKit can choose its own graphics driver inside Virtax. This does not guarantee hardware acceleration for a particular game. The adapter presents the captured pixels through the Virtax VirGL monitor in both cases. Use the [native OpenGL kit](../sdk/README.md) for direct GPU rendering, explicit scores, wins, reproducible starting variants or portable input replays.
 
+For games that scroll or redraw the whole window, rebuild older bundles with `wrap-game` to pick up the adapter that releases old presentation resources between moves. Try a full turn with `certify --moves` before sharing. A large graphics history created by the game itself can still exceed the worker's capture limit.
+
 `certify` tries each button on a separate fork, captures a return, destroys the player, continues the return, checks replay from the shared snapshot and verifies the untouched original. Check that the intended buttons changed the picture. Window verification compares visible pixels. Matching pictures cannot guarantee that every hidden variable matches. Games with random timers, loading screens or continuous animation may fail exact replay even when a fork restores correctly.
 
 For an optional local check install `xvfb`, `xkb-data` and the selected runtime on your Linux machine, then use `./ptm certify ../my-build --preview`. Preview runs the game as your user and reconstructs a position by replaying inputs. The private display provides no security sandbox. Use Virtax to test real machine forks.

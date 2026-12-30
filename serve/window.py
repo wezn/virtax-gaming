@@ -154,6 +154,7 @@ def compile_adapter(output, *, tap=False):
         "-I",
         ROOT / "sdk",
         "-DMOMENT_ANIMATION_STEPS=1",
+        "-DMOMENT_WINDOW",
         *(["-DMOMENT_TAPS"] if tap else []),
         ROOT / "sdk/runner.c",
         ROOT / "game/platform.c",

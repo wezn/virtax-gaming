@@ -33,7 +33,8 @@ static KeyCode controls[6];
 static int width, height;
 static GLuint target, source, texture;
 static XImage *previous;
-static uint64_t fingerprint;
+static uint64_t fingerprint, uploads;
+static bool virgl;
 
 static int64_t clock_us(void) {
     struct timespec t;
@@ -83,6 +84,14 @@ static pid_t spawn(char *const argv[], bool app, int log) {
         // Keep the operator CLI's machine-readable stdout free of game logs.
         if (app && dup2(STDERR_FILENO, STDOUT_FILENO) < 0)
             _exit(126);
+        if (app || log >= 0) {
+            setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
+            // LLVM's host-vector JIT can emit illegal instructions for an ARM
+            // virtual CPU. Softpipe runs the window's shaders without that JIT.
+            setenv("GALLIUM_DRIVER", "softpipe", 1);
+            setenv("__GLX_VENDOR_LIBRARY_NAME", "mesa", 1);
+            setenv("LP_NUM_THREADS", "2", 1);
+        }
         execvp(argv[0], argv);
         perror(argv[0]);
         _exit(127);
@@ -170,13 +179,8 @@ static void start_display(void) {
     // Default to software on the private display. Only an opted-in WebKit
     // child on a VirGL monitor may let Mesa pick a hardware device.
     const char *renderer = (const char *)glGetString(GL_RENDERER);
-    setenv("PTM_VIRGL", renderer && !strncmp(renderer, "virgl", 5) ? "1" : "0", 1);
-    setenv("LIBGL_ALWAYS_SOFTWARE", "1", 1);
-    // LLVM's host-vector JIT can emit illegal instructions for an ARM
-    // virtual CPU. Softpipe runs the window's shaders without that JIT.
-    setenv("GALLIUM_DRIVER", "softpipe", 1);
-    setenv("__GLX_VENDOR_LIBRARY_NAME", "mesa", 1);
-    setenv("LP_NUM_THREADS", "2", 1);
+    virgl = renderer && !strncmp(renderer, "virgl", 5);
+    setenv("PTM_VIRGL", virgl ? "1" : "0", 1);
     int pipefd[2];
     if (pipe(pipefd))
         fatal("cannot create display pipe");
@@ -288,6 +292,7 @@ static bool update_texture(void) {
     glPixelStorei(GL_UNPACK_ROW_LENGTH, width);
     bool changed = !previous;
     if (!previous) {
+        uploads = (uint64_t)width * height * 4;
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_BGRA, GL_UNSIGNED_BYTE,
                      image->data);
     } else {
@@ -303,6 +308,7 @@ static bool update_texture(void) {
                     int end = dirty ? x + w : x;
                     glTexSubImage2D(GL_TEXTURE_2D, 0, start, y, end - start, h, GL_BGRA,
                                     GL_UNSIGNED_BYTE, image->data + (y * width + start) * 4);
+                    uploads += (uint64_t)(end - start) * h * 4;
                     changed = true;
                     start = -1;
                 }
@@ -332,6 +338,16 @@ void moment_draw(float fraction) {
 }
 
 static void observe(void) { fingerprint = digest(previous->data, (size_t)width * height * 4); }
+
+static void create_surface(void) {
+    glGenTextures(1, &texture);
+    update_texture();
+    glGenFramebuffers(1, &source);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+    if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        fatal("window framebuffer unavailable");
+}
 
 void moment_start(uint32_t variant) {
     (void)variant;
@@ -398,13 +414,7 @@ void moment_start(uint32_t variant) {
     client = focus_window();
     if (!client || width > W || height > H)
         fatal("choose a fixed-size game window up to 1280 by 720");
-    glGenTextures(1, &texture);
-    update_texture();
-    glGenFramebuffers(1, &source);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, source);
-    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
-    if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-        fatal("window framebuffer unavailable");
+    create_surface();
     observe();
 }
 
@@ -456,7 +466,17 @@ static void play_turn(KeyCode code) {
         }
     }
     pause_game();
-    update_texture();
+    // A 720p camera pan can upload hundreds of MiB in a single turn.
+    // Retire the adapter's old VirGL history at a boundary, while the
+    // paused game and its private display retain the authoritative pixels.
+    if (virgl && uploads >= (32u << 20)) {
+        target = renew_window_target();
+        XDestroyImage(previous);
+        previous = NULL;
+        create_surface();
+    } else {
+        update_texture();
+    }
     observe();
 }
 

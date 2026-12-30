@@ -1,0 +1,147 @@
+{
+  "engine": "Virtax GPU",
+  "renderer": "virgl (NVIDIA GB10/PCIe)",
+  "game_sha256": "de25c7086f2a3767b89683a3de778a93245f2cc6c00ddcc1bdd223e7d40e593d",
+  "start": "ae0b50bd48cb3e0ce95bebd57e8812bc2475713f383772cb9a021bd79b1e8b84",
+  "moves": [
+    {
+      "button": 3,
+      "sha": "959d3485ae70598ad786505eda08c3cace8232e8652c5b5c8ad04d9390181112",
+      "frames": 85,
+      "journal_bytes": 3732400,
+      "resources": 4,
+      "contexts": 2
+    },
+    {
+      "button": 4,
+      "sha": "cb3b2d4b1bacfd11632e9a3aadfb3837b53e560f32d8ccf858b11edfbbb7ab49",
+      "frames": 83,
+      "journal_bytes": 3709872,
+      "resources": 4,
+      "contexts": 2
+    },
+    {
+      "button": 1,
+      "sha": "cfb8f62f606db4ca1465c4d970bd45d8ea42fdd0e5a0a5dce69e7d5557a88f72",
+      "frames": 81,
+      "journal_bytes": 3727632,
+      "resources": 4,
+      "contexts": 2
+    },
+    {
+      "button": 2,
+      "sha": "ae0b50bd48cb3e0ce95bebd57e8812bc2475713f383772cb9a021bd79b1e8b84",
+      "frames": 95,
+      "journal_bytes": 3728384,
+      "resources": 4,
+      "contexts": 2
+    },
+    {
+      "button": 3,
+      "sha": "959d3485ae70598ad786505eda08c3cace8232e8652c5b5c8ad04d9390181112",
+      "frames": 95,
+      "journal_bytes": 3708432,
+      "resources": 4,
+      "contexts": 2
+    },
+    {
+      "button": 4,
+      "sha": "cb3b2d4b1bacfd11632e9a3aadfb3837b53e560f32d8ccf858b11edfbbb7ab49",
+      "frames": 94,
+      "journal_bytes": 3737776,
+      "resources": 4,
+      "contexts": 2
+    },
+    {
+      "button": 1,
+      "sha": "cfb8f62f606db4ca1465c4d970bd45d8ea42fdd0e5a0a5dce69e7d5557a88f72",
+      "frames": 88,
+      "journal_bytes": 3705152,
+      "resources": 4,
+      "contexts": 2
+    },
+    {
+      "button": 2,
+      "sha": "ae0b50bd48cb3e0ce95bebd57e8812bc2475713f383772cb9a021bd79b1e8b84",
+      "frames": 92,
+      "journal_bytes": 3728944,
+      "resources": 4,
+      "contexts": 2
+    },
+    {
+      "button": 3,
+      "sha": "959d3485ae70598ad786505eda08c3cace8232e8652c5b5c8ad04d9390181112",
+      "frames": 72,
+      "journal_bytes": 3723024,
+      "resources": 4,
+      "contexts": 2
+    },
+    {
+      "button": 4,
+      "sha": "cb3b2d4b1bacfd11632e9a3aadfb3837b53e560f32d8ccf858b11edfbbb7ab49",
+      "frames": 74,
+      "journal_bytes": 3725776,
+      "resources": 4,
+      "contexts": 2
+    },
+    {
+      "button": 1,
+      "sha": "cfb8f62f606db4ca1465c4d970bd45d8ea42fdd0e5a0a5dce69e7d5557a88f72",
+      "frames": 37,
+      "journal_bytes": 3715872,
+      "resources": 4,
+      "contexts": 2
+    },
+    {
+      "button": 2,
+      "sha": "ae0b50bd48cb3e0ce95bebd57e8812bc2475713f383772cb9a021bd79b1e8b84",
+      "frames": 68,
+      "journal_bytes": 3725840,
+      "resources": 4,
+      "contexts": 2
+    },
+    {
+      "button": 3,
+      "sha": "959d3485ae70598ad786505eda08c3cace8232e8652c5b5c8ad04d9390181112",
+      "frames": 75,
+      "journal_bytes": 3708240,
+      "resources": 4,
+      "contexts": 2
+    },
+    {
+      "button": 4,
+      "sha": "cb3b2d4b1bacfd11632e9a3aadfb3837b53e560f32d8ccf858b11edfbbb7ab49",
+      "frames": 94,
+      "journal_bytes": 3725264,
+      "resources": 4,
+      "contexts": 2
+    },
+    {
+      "button": 1,
+      "sha": "cfb8f62f606db4ca1465c4d970bd45d8ea42fdd0e5a0a5dce69e7d5557a88f72",
+      "frames": 92,
+      "journal_bytes": 3717472,
+      "resources": 4,
+      "contexts": 2
+    },
+    {
+      "button": 4,
+      "sha": "bb35155eefd9c92ed9fcce1c4e9536a9814a434e4213cdc912ab38c7369d0bb2",
+      "frames": 93,
+      "journal_bytes": 3713200,
+      "resources": 4,
+      "contexts": 2
+    }
+  ],
+  "handoff": "bb35155eefd9c92ed9fcce1c4e9536a9814a434e4213cdc912ab38c7369d0bb2",
+  "handoff_gpu_bytes": 3715072,
+  "continued": {
+    "button": 2,
+    "sha": "cfb8f62f606db4ca1465c4d970bd45d8ea42fdd0e5a0a5dce69e7d5557a88f72",
+    "frames": 85,
+    "journal_bytes": 3718640,
+    "resources": 4,
+    "contexts": 2
+  },
+  "source_unchanged": true
+}

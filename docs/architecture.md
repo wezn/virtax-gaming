@@ -31,6 +31,12 @@ The unit of sharing is a **running guest at an input boundary**. The creator dec
 
 A checkpoint supplies the starting point. Forking supplies several simultaneous writable continuations. The second capture preserves what a viewer actually did. Copying inputs alone works when the program can reconstruct every relevant state transition. That is useful for Neon Quay’s portable regression. A developer using the native kit can also inspect a returned process when reconstruction is unavailable or an input replay disagrees.
 
+### Keeping scrolling windows playable
+
+The [window adapter](../sdk/window.c) uploads changed tiles from a private X11 window into a VirGL texture. Even a one-pixel camera pan can change almost the entire 3.5 MiB texture. Repeating that upload can exhaust the worker's 512 MiB graphics journal within two moves. Smaller network updates alone cannot prevent this.
+
+Once uploads reach 32 MiB, the adapter renews its own GL context at the end of the move. The game stays paused with its display and memory intact. The old DRM file keeps the current picture visible until the new context presents a fresh copy of the window. Closing that file lets Virtax retire the old presentation resources. The normal monitor checksum still has to match. This mechanism depends on having the complete source picture available in X11. It leaves game-owned GL contexts and native kit games alone.
+
 ## How the browser displays a move
 
 The player, studio and OBS view request `?frames=png&pan=1&webp=1` on their live sockets. Each monitor starts with a full 1280 × 720 PNG. Each move starts with the last verified board as its reference. The server compares the sampled picture with that reference and sends a rectangle covering the changes. Sparse rectangles can leave unchanged pixels transparent. When every 2 × 2 block is identical, the server can send one sample per block after checking that expanding it recovers every colour and alpha byte.

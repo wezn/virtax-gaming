@@ -1,6 +1,7 @@
 // A moving star chart, a fixed telescope and a direction indicator.
 // An old or incorrectly shifted frame leaves a visible second reticle.
 const ctx = document.querySelector('canvas').getContext('2d')
+const longPan = new URL(import.meta.url).searchParams.has('long')
 const map = document.createElement('canvas')
 map.width = 1920
 map.height = 1280
@@ -72,14 +73,14 @@ document.addEventListener('keydown', (event) => {
   if (!direction || event.repeat || moving) return
   event.preventDefault()
   const [dx, dy] = direction
-  const endX = Math.max(0, Math.min(map.width - 1280, x + dx * 60))
-  const endY = Math.max(0, Math.min(map.height - 720, y + dy * 60))
+  const endX = Math.max(0, Math.min(map.width - 1280, x + dx * (longPan ? 150 : 60)))
+  const endY = Math.max(0, Math.min(map.height - 720, y + dy * (longPan ? 100 : 60)))
   moving = true
   draw(x, y, dx, dy)
   const start = performance.now() + 60
   function move(t) {
     if (t < start) return requestAnimationFrame(move)
-    const k = Math.min(1, (t - start) / 205)
+    const k = Math.min(1, (t - start) / (longPan ? 1550 : 205))
     if (k < 1) {
       draw(Math.round(x + (endX - x) * k), Math.round(y + (endY - y) * k), dx, dy)
       requestAnimationFrame(move)
