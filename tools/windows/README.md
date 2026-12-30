@@ -227,13 +227,23 @@ zstd -dc "$lab/runtime.tar.zst" | tar -xOf - game/aim.exe >"$lab/OfflineRange.ex
   --hostmem-mib 2048 --memory-mib 4096 --dxgi-memory-mib 4096 --check-textures --fps 120
 ```
 
-Once the private player is ready, run the following in another terminal
-with no player connected. Stop the first command with Ctrl-C after the check.
+Once the private player is ready, wait five seconds for the range to open.
+Run the following in another terminal with no player connected. It connects
+twice to the same guest. Stop the first command with Ctrl-C after the check.
 
 ```bash
-.venv/bin/python -m tools.gamecast_test --link .build/venus-gamecast/link \
-  --rounds 72 --frame-ids --report .build/venus-gamecast/standalone.json
+for run in initial reconnect; do
+  .venv/bin/python -m tools.gamecast_test --link .build/venus-gamecast/link \
+    --rounds 72 --frame-ids --report ".build/venus-gamecast/standalone-$run.json" || break
+done
 ```
+
+The [standalone run and reconnect](../../docs/evidence/windows/venus-standalone.json)
+on the GB10 delivered 116.92 distinct frames per second over 32.476 seconds
+of steady playback. The browser saw 59 skipped game frames and no repeats.
+The 288 key transitions took 35.9 ms at the median and 45.3 ms at the 95th
+percentile. First draws and the first key pair on each connection are recorded
+separately. These local measurements cover Vector Range only.
 
 To allow an installer to download files, explicitly select a trusted
 Virtax slirp directory. It must contain

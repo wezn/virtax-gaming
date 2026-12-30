@@ -36,26 +36,60 @@ def test_example_files_match_their_manifests():
                 assert {p.relative_to(DOCS).as_posix() for p in (DATA / folder).iterdir()} <= recorded
 
 
+def verified_venus_fps(run):
+    assert run["canvas"] == [1920, 1080] and run["raw_mouse_and_score_reset"]
+    assert min(run["stereo_hit_peaks"]) > 0.01
+    assert run["test_colors"]["max_channel_error"] <= 12
+    steady = run["steady"]
+    samples = sorted(steady["transitions_ms"])
+    assert len(samples) == 144 and min(samples) > 0
+    assert steady["key_to_canvas_ms"] == {
+        "median": round(median(samples), 2),
+        "p95": samples[math.ceil(0.95 * len(samples)) - 1],
+    }
+    intervals = steady["frames"] - 1
+    assert steady["canvas_fps"] == pytest.approx(intervals / steady["seconds"], abs=0.01)
+    fresh = (intervals - steady["repeated_frames"]) / steady["seconds"]
+    assert steady["fresh_canvas_fps"] == pytest.approx(fresh, abs=0.01)
+    return fresh
+
+
 def test_venus_range_measurements():
     report = read("windows/venus.json")
     assert report["guest"]["d3d11_probe_pixels"] == 3 * 640 * 360
     assert set(report["runs"]) == {"60", "120"}
     for rate, run in report["runs"].items():
-        assert run["canvas"] == [1920, 1080] and run["raw_mouse_and_score_reset"]
-        assert min(run["stereo_hit_peaks"]) > 0.01
-        assert run["test_colors"]["max_channel_error"] <= 12
-        steady = run["steady"]
-        samples = sorted(steady["transitions_ms"])
-        assert len(samples) == 144 and min(samples) > 0
-        assert steady["key_to_canvas_ms"] == {
-            "median": round(median(samples), 2),
-            "p95": samples[math.ceil(0.95 * len(samples)) - 1],
-        }
-        intervals = steady["frames"] - 1
-        assert steady["canvas_fps"] == pytest.approx(intervals / steady["seconds"], abs=0.01)
-        fresh = (intervals - steady["repeated_frames"]) / steady["seconds"]
-        assert steady["fresh_canvas_fps"] == pytest.approx(fresh, abs=0.01)
-        assert fresh >= 0.98 * int(rate)
+        assert verified_venus_fps(run) >= 0.98 * int(rate)
+
+
+def test_venus_standalone_program_and_reconnect():
+    report = read("windows/venus-standalone.json")
+    guest = report["guest"]
+    assert not guest["internet"]
+    assert guest["hostmem_mib"] == 2048 and guest["memory_mib"] == 4096
+    assert guest["d3d11_probe_pixels"] == 3 * 640 * 360
+    assert guest["texture_pixels"] == 18 * 4096 * 4096
+    assert guest["texture_mib"] * 2**20 == guest["texture_pixels"] * 4
+    assert guest["dxgi_dedicated_mib"] == guest["dxgi_shared_mib"] == 4096
+    assert guest["dxgi_local_budget_mib"] > guest["dxgi_dedicated_mib"]
+    assert report["target_fps"] == 120
+    assert set(report["runs"]) == {"initial", "reconnect"}
+    for run in report["runs"].values():
+        assert len(run["first_space_down_up_ms"]) == 2
+        assert run["steady"]["repeated_frames"] == 0
+        assert 0 < verified_venus_fps(run) <= report["target_fps"] + 1
+    samples = [run["steady"] for run in report["runs"].values()]
+    times = sorted(t for sample in samples for t in sample["transitions_ms"])
+    intervals = sum(sample["frames"] - 1 for sample in samples)
+    duration = sum(sample["seconds"] for sample in samples)
+    assert report["combined_steady"] == {
+        "seconds": round(duration, 3),
+        "transitions": len(times),
+        "median_ms": round(median(times), 2),
+        "p95_ms": times[math.ceil(0.95 * len(times)) - 1],
+        "fresh_canvas_fps": round(intervals / duration, 2),
+        "skipped_game_frames": sum(sample["skipped_game_frames"] for sample in samples),
+    }
 
 
 def test_window_frameworks_match_the_same_independent_monitor_frames():
