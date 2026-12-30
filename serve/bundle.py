@@ -15,7 +15,7 @@ MAX_PATH = 16
 MAX_PLAY = 32
 MAX_REVIEW = 12
 MAX_BYTES = 96 << 20
-Move = int | tuple[int, int]
+Move = int | tuple[int, int] | tuple[int, int, int, int]
 MONITOR = (1280, 720)
 ARROWS = ("Left", "Up", "Right", "Down")
 KEYS = {*ARROWS, "space", "Return", "Tab", "Escape", "BackSpace", "Shift_L", "Control_L"}
@@ -38,6 +38,12 @@ def window_key(key):
     return isinstance(key, str) and (key in KEYS or re.fullmatch("[a-z0-9]", key) is not None)
 
 
+def move_fields(move: Move):
+    if type(move) is int:
+        return {"button": move}
+    return {"tap" if len(move) == 2 else "drag": list(move)}
+
+
 @dataclass(frozen=True)
 class Bundle:
     root: Path
@@ -50,26 +56,33 @@ class Bundle:
     window: str | None = None
     keys: tuple[str, ...] = ()
     tap: bool = False
+    drag: bool = False
 
     def accepts(self, n, size=MONITOR):
         if type(n) is int:
             return 1 <= n <= len(self.controls)
-        return (
-            self.tap
-            and isinstance(n, (list, tuple))
-            and len(n) == 2
-            and all(type(c) is int and 0 <= c < limit for c, limit in zip(n, size, strict=True))
+        if not self.tap or not isinstance(n, (list, tuple)):
+            return False
+        if len(n) == 4 and self.drag and n[:2] != n[2:]:
+            size = (*size, *size)
+        elif len(n) != 2:
+            return False
+        return len(size) == len(n) and all(
+            type(c) is int and 0 <= c < limit for c, limit in zip(n, size, strict=True)
         )
 
     def read_move(self, data, size=MONITOR) -> Move | None:
         """Allow one named input, with coordinates in the game's own window."""
-        if "tap" in data:
-            pos = data["tap"]
-            if "button" in data or not isinstance(pos, (tuple, list)) or not self.accepts(pos, size):
-                return None
-            return tuple(pos)
-        button = data.get("button")
-        return button if type(button) is int and self.accepts(button) else None
+        keys = data.keys() & {"button", "tap", "drag"}
+        if len(keys) != 1:
+            return None
+        key = keys.pop()
+        value = data[key]
+        if key == "button":
+            return value if type(value) is int and self.accepts(value) else None
+        if not isinstance(value, (tuple, list)) or len(value) != (2 if key == "tap" else 4):
+            return None
+        return tuple(value) if self.accepts(value, size) else None
 
     def public(self):
         return {
@@ -81,6 +94,7 @@ class Bundle:
             **({"window": self.window} if self.window else {}),
             **({"keys": self.keys} if self.keys else {}),
             **({"tap": True} if self.tap else {}),
+            **({"drag": True} if self.drag else {}),
             "source_limit": MAX_SOURCE,
             "path_limit": MAX_PATH,
             "review_limit": MAX_REVIEW,
@@ -108,6 +122,9 @@ class Bundle:
         tap = data.get("tap", False)
         if type(tap) is not bool or (tap and not data.get("window")):
             raise ValueError("Tap input requires a game window")
+        drag = data.get("drag", False)
+        if type(drag) is not bool or (drag and not tap):
+            raise ValueError("Drag input requires a tap-enabled game window")
         if not isinstance(controls, list) or not (0 if tap else 1) <= len(controls) <= 6:
             raise ValueError("Define one to six controls")
         controls = tuple(label(key, 16) for key in controls)
@@ -134,7 +151,7 @@ class Bundle:
         ):
             raise ValueError("Use a distinct window key for each control")
         return cls(
-            root, title, challenge, controls, (), data.get("replay"), turns, window, tuple(keys), tap
+            root, title, challenge, controls, (), data.get("replay"), turns, window, tuple(keys), tap, drag
         )
 
     @classmethod

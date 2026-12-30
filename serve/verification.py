@@ -6,7 +6,7 @@ import re
 import time
 
 from . import cases, replay
-from .bundle import MAX_PATH, MAX_SOURCE, STATE
+from .bundle import MAX_PATH, MAX_SOURCE, STATE, move_fields
 from .game import build_id, match, milliseconds
 
 
@@ -19,8 +19,12 @@ def route(value, bundle, *, setup=False):
             move = int(token)
         elif bundle.tap and re.fullmatch("[0-9]{1,4}x[0-9]{1,3}", token):
             move = tuple(map(int, token.split("x")))
+        elif bundle.drag and (
+            drag := re.fullmatch(r"([0-9]{1,4})x([0-9]{1,3})-([0-9]{1,4})x([0-9]{1,3})", token)
+        ):
+            move = tuple(map(int, drag.groups()))
         else:
-            raise ValueError("Use comma-separated buttons or window taps such as 120x80")
+            raise ValueError("Use comma-separated buttons, taps (120x80) or drags (120x80-240x160)")
         if not bundle.accepts(move) or len(moves) >= (MAX_SOURCE if setup else MAX_PATH):
             raise ValueError("Choose valid game inputs within the move limit")
         moves.append(move)
@@ -74,9 +78,13 @@ async def certify(engine, setup=(), moves=(), *, screens=None, require_change=Fa
         if bundle.tap:
             w, h = report["window_size"] = source.state["window_size"]
             if not all(bundle.accepts(m, (w, h)) for m in (*setup, *moves)):
-                raise ValueError(f"Choose taps inside the {w} by {h} game window")
-            tap = next((m for m in moves if isinstance(m, (list, tuple))), (w // 2, h // 2))
+                raise ValueError(f"Choose positions inside the {w} by {h} game window")
+            positions = [m for m in moves if isinstance(m, (list, tuple))]
+            tap = next((m for m in positions if len(m) == 2), (w // 2, h // 2))
             probes.append((tap, "Tap"))
+            if bundle.drag:
+                drag = next((m for m in positions if len(m) == 4), (w // 4, h // 2, 3 * w // 4, h // 2))
+                probes.append((drag, "Drag"))
         for button in setup:
             await replay.move(source, button)
         if source.state["outcome"] != "ready":
@@ -90,10 +98,10 @@ async def certify(engine, setup=(), moves=(), *, screens=None, require_change=Fa
             branch = await engine.restore(point)
             try:
                 await replay.move(branch, i)
-                await picture(f"button-{i}.png" if type(i) is int else "tap.png", branch.frame)
+                await picture(f"button-{i}.png" if type(i) is int else f"{label.lower()}.png", branch.frame)
                 report["buttons"].append(
                     {
-                        **({"button": i} if type(i) is int else {"tap": i}),
+                        **move_fields(i),
                         "control": label,
                         "restore_ms": branch.ready_ms,
                         "input_ms": branch.timings["duration_ms"],

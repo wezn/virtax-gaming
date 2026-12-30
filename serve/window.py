@@ -41,11 +41,16 @@ def arguments(parser, user_path):
         help="Click or tap the game directly. Add --control for keyboard buttons.",
     )
     parser.add_argument(
+        "--drag",
+        action="store_true",
+        help="Allow a straight drag as one move. Includes clicks and taps.",
+    )
+    parser.add_argument(
         "--control",
         dest="controls",
         action="append",
         metavar="LABEL=KEY",
-        help="Repeat for up to six buttons. Defaults to four arrows unless --tap is used.",
+        help="Repeat for up to six buttons. Defaults to four arrows unless --tap or --drag is used.",
     )
     parser.add_argument("--press-ms", type=int, default=45, help="Time to hold a key or mouse button")
     parser.add_argument(
@@ -312,7 +317,8 @@ def build(args):
         if runtime not in WEB_RUNTIMES:
             raise ValueError("--webgl requires an HTML5 build")
         command.append("--webgl")
-    labels, keys = ([], []) if args.tap and not args.controls else controls(args.controls)
+    tap = args.tap or args.drag
+    labels, keys = ([], []) if tap and not args.controls else controls(args.controls)
     manifest = {
         "format": "moment.game/v1",
         "title": args.title if args.title is not None else root.name,
@@ -324,8 +330,10 @@ def build(args):
     }
     if runtime in WEB_RUNTIMES:
         manifest["assets"].append("web.py")
-    if args.tap:
+    if tap:
         manifest["tap"] = True
+    if args.drag:
+        manifest["drag"] = True
     Bundle.description(path, manifest)
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".ptm-window-") as work:
         build = Path(work)
@@ -337,7 +345,7 @@ def build(args):
         if args.settle_ms:
             timing += f" {args.settle_ms}"
         (build / "window.cfg").write_text("\n".join([timing, *keys, *command]) + "\n")
-        compile_adapter(build / "game", tap=args.tap)
+        compile_adapter(build / "game", tap=tap)
         Bundle.read(build)
         path.mkdir(mode=0o700)
         try:

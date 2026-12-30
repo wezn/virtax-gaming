@@ -74,8 +74,44 @@ def test_window_tap_size_cannot_drift(tmp_path):
             check_reply(game, state | {"window_size": size}, 1, state)
 
 
+def test_drag_is_opt_in_and_validates_both_endpoints(tmp_path, monkeypatch):
+    monkeypatch.setattr(window, "compile_adapter", stub_adapter)
+    game = window.build(options(tmp_path, "--drag"))
+    assert game.drag and game.tap and not game.controls
+    assert Archive(tmp_path, {"game": game.public()}).bundle().drag
+    size = (480, 360)
+    drag = (479, 359, 0, 0)
+    assert game.read_move({"drag": list(drag)}, size) == drag
+    assert game.read_move({"tap": [0, 1]}, size) == (0, 1)
+    assert route("479x359-0x0,15x8", game) == (drag, (15, 8))
+    for move in (
+        {"drag": [0, 0]},
+        {"drag": [1, 1, 1, 1]},
+        {"drag": [True, 0, 4, 2]},
+        {"drag": [[0, 0], [3, 6]]},
+        {"drag": [0, 0, 480, 0]},
+        {"drag": [0, 360, 0, 0]},
+        {"drag": [0, -1, 1, 1]},
+        {"drag": [0, 0, 2, 1.0]},
+        {"tap": drag},
+        {"tap": [0, 1], "drag": drag},
+        {"drag": drag, "button": 1},
+    ):
+        assert game.read_move(move, size) is None
+    for value in ("0x0-0x0", "0x0-1280x0", "0x0-1x720", "0x0-1x1-2x2", "0x0--1x0"):
+        with pytest.raises(ValueError):
+            route(value, game)
+    simple = Bundle.description(tmp_path, GAME | {"window": "web", "tap": True})
+    assert simple.read_move({"drag": drag}, size) is None
+    with pytest.raises(ValueError):
+        route("2x3-4x5", simple)
+    for fields in ({"drag": True}, {"drag": 1, "tap": True}):
+        with pytest.raises(ValueError):
+            Bundle.description(tmp_path, GAME | {"window": "native"} | fields)
+
+
 def test_window_taps_survive_saves_traces_and_feedback(tmp_path):
-    game = Bundle.description(tmp_path, GAME | {"window": "pygame", "tap": True})
+    game = Bundle.description(tmp_path, GAME | {"window": "pygame", "tap": True, "drag": True})
 
     def point(*moves):
         state = {
@@ -89,18 +125,29 @@ def test_window_taps_survive_saves_traces_and_feedback(tmp_path):
         return Point("saved", state, frame, tuple(("move", m) for m in moves), 0, "b" * 64)
 
     start = point((0, 1))
-    attempt = point((0, 1), 2, (479, 359))
+    attempt = point((0, 1), 2, (479, 359), (479, 359, 12, 1))
     item = json.loads(json.dumps(describe(attempt)))
     assert sources.playable(game, item["state"], item["commands"])
-    assert not sources.playable(game, item["state"], [*item["commands"][:2], ["move", [480, 1]]])
+    assert not sources.playable(game, item["state"], [*item["commands"][:3], ["move", [480, 1]]])
     assert point_from(item, "saved") == attempt
     trace = cases.trace(start, point_from(item, "saved"))
-    assert trace["steps"] == [{"at": 1, "button": 2}, {"at": 2, "tap": [479, 359]}]
+    assert trace["steps"] == [
+        {"at": 1, "button": 2},
+        {"at": 2, "tap": [479, 359]},
+        {"at": 3, "drag": [479, 359, 12, 1]},
+    ]
     results.check_trace(trace, game)
     data = {"controls": list(game.controls), "reports": [{"fixture": trace}]}
-    assert results.move_labels(data, trace) == ["Right", "Tap 479, 359"]
-    for bad in ({"tap": [1, -1]}, {"tap": 1}, {"button": 2, "tap": [0, 0]}, {"button": [1, 2]}):
-        broken = trace | {"steps": [trace["steps"][0], {"at": 2, **bad}]}
+    assert results.move_labels(data, trace) == ["Right", "Tap 479, 359", "Drag 479, 359 → 12, 1"]
+    for bad in (
+        {"tap": [1, -1]},
+        {"tap": 1},
+        {"button": 2, "tap": [0, 0]},
+        {"button": [1, 2]},
+        {"drag": [0, 0, 0, 720]},
+        {"drag": [10, 10, 2, 3], "tap": [0, 0]},
+    ):
+        broken = trace | {"steps": [*trace["steps"][:2], {"at": 3, **bad}]}
         with pytest.raises(ValueError, match="Invalid input trace"):
             results.check_trace(broken, game)
 

@@ -1096,8 +1096,10 @@ def main():
             sub.add_argument("--junit", type=user_path, help="Write an XML report for CI")
         if name == "certify":
             sub.add_argument("game", type=user_path, help="Trusted SDK game directory")
-            sub.add_argument("--setup", help="Creator buttons or taps before sharing, e.g. 3,2 or 120x80")
-            sub.add_argument("--moves", help="Player route to hand back, e.g. 2,3,4,3 or 120x80,2")
+            sub.add_argument("--setup", help="Creator buttons, taps or drags before sharing")
+            sub.add_argument(
+                "--moves", help="Player route to hand back, e.g. 2,3,4,3 or 120x80,2,20x50-100x90"
+            )
             sub.add_argument(
                 "--screens", type=user_path, help="Save full-resolution PNGs in a new directory"
             )

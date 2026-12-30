@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+from .bundle import move_fields
 from .game import POWERS, SAME, WORLD, Game, Point, match, power_ok
 
 MAX_CASES = 64
@@ -201,7 +202,7 @@ def trace(start: Point, attempt: Point):
         "steps": [
             {
                 "at": start.state["tick"] + index,
-                **({"button": button} if type(button) is int else {"tap": list(button)}),
+                **move_fields(button),
             }
             for index, (_, button) in enumerate(attempt.commands[len(start.commands) :])
         ],

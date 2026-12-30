@@ -147,8 +147,14 @@ int main(int argc, char **argv) {
         }
         unsigned long long seq = 0;
         char op[24] = {0};
+#ifdef MOMENT_TAPS
+        // Two 720p pixel indices fit in 40 bits.
+        long long val = 0;
+        int count = fscanf(request, "%llu %23s %lld", &seq, op, &val);
+#else
         int val = 0;
         int count = fscanf(request, "%llu %23s %d", &seq, op, &val);
+#endif
         fclose(request);
         unlink("request");
         if (count != 3 || seq <= last)
@@ -159,6 +165,9 @@ int main(int argc, char **argv) {
 #ifdef MOMENT_TAPS
         } else if (!strcmp(op, "tap") && val >= 0 && val < W * H) {
             moment_tap((unsigned)val % W, (unsigned)val / W);
+        } else if (!strcmp(op, "drag") && val >= 0 && val < 1LL * W * H * W * H) {
+            unsigned from = (unsigned)(val / (W * H)), to = (unsigned)(val % (W * H));
+            moment_drag(from % W, from / W, to % W, to / W);
 #endif
         } else if (!strcmp(op, "status")) {
             respond(seq);

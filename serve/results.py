@@ -107,6 +107,7 @@ def batch(game, start, reports, *, engine, prompt, joined, runs):
         "controls": list(game.controls) if game else [],
         **({"window": game.window} if game and game.window else {}),
         **({"tap": True} if game and game.tap else {}),
+        **({"drag": True} if game and game.drag else {}),
         "prompt": prompt,
         "engine": engine,
         "joined": joined,
@@ -135,7 +136,7 @@ def check_trace(data, pack):
         raise ValueError("Invalid input trace")
     for offset, step in enumerate(steps):
         if (
-            set(step) not in ({"at", "button"}, {"at", "tap"})
+            set(step) not in ({"at", "button"}, {"at", "tap"}, {"at", "drag"})
             or type(step["at"]) is not int
             or step["at"] != tick + offset
             or pack.read_move(step) is None
@@ -170,6 +171,9 @@ def validate(meta, key):
         tap = data.get("tap", False)
         if type(tap) is not bool or (tap and (kind != TRACE or data.get("window") not in WINDOW_RUNTIMES)):
             raise ValueError("Invalid playtest controls")
+        drag = data.get("drag", False)
+        if type(drag) is not bool or (drag and not tap):
+            raise ValueError("Invalid playtest controls")
         game = Bundle(
             Path("."),
             data["title"],
@@ -179,6 +183,7 @@ def validate(meta, key):
             replay=REPLAY if kind == replay.FORMAT else None,
             window=data.get("window"),
             tap=tap,
+            drag=drag,
         )
         for row in rows:
             item = row["fixture"]
@@ -334,10 +339,16 @@ def one_fixture(meta, number):
 
 
 def move_labels(data, case):
-    return [
-        f"Tap {step['tap'][0]}, {step['tap'][1]}" if "tap" in step else data["controls"][step["button"] - 1]
-        for step in case.get("steps", [])
-    ]
+    labels = []
+    for step in case.get("steps", []):
+        if "drag" in step:
+            x, y, end_x, end_y = step["drag"]
+            labels.append(f"Drag {x}, {y} → {end_x}, {end_y}")
+        elif "tap" in step:
+            labels.append(f"Tap {step['tap'][0]}, {step['tap'][1]}")
+        else:
+            labels.append(data["controls"][step["button"] - 1])
+    return labels
 
 
 def feedback(meta, number):

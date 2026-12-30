@@ -24,6 +24,7 @@ MomentState moment_inspect(void);    // Observe the current position without adv
 // Private to the optional X11 window adapter. Positions use the game's pixels.
 void moment_window_size(int *w, int *h);
 void moment_tap(unsigned x, unsigned y);
+void moment_drag(unsigned x, unsigned y, unsigned to_x, unsigned to_y);
 #endif
 
 #ifdef __cplusplus

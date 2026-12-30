@@ -334,9 +334,13 @@ class Game:
                 if isinstance(power, (tuple, list)):
                     # The runner's private request file has one integer slot.
                     # Keep the original window coordinates in the recorded route.
-                    x, y = power
-                    power = (x, y)
+                    power = tuple(power)
+                    x, y = power[:2]
                     wire_op, value = "tap", y * MONITOR[0] + x
+                    if len(power) == 4:
+                        x, y = power[2:]
+                        wire_op = "drag"
+                        value = (value * MONITOR[1] + y) * MONITOR[0] + x
             elif op != "status" or power != 0:
                 raise ValueError("Invalid game input")
         elif op not in COMMANDS or (op == "dash" and not power_ok(power)) or (op != "dash" and power != 0):

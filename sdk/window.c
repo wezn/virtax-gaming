@@ -428,7 +428,13 @@ static void send_input(KeyCode code, Bool pressed) {
     XSync(display, False);
 }
 
-static void play_turn(KeyCode code) {
+typedef struct {
+    int x, y, to_x, to_y;
+} Drag;
+
+static void play_turn(KeyCode code, const Drag *drag) {
+    const int steps = 8;
+    int segment = 0;
     send_input(code, True);
     if (kill(-game, SIGCONT))
         fatal("game unavailable");
@@ -437,8 +443,24 @@ static void play_turn(KeyCode code) {
     bool held = true, responded = false;
     for (int64_t next = start + 8000;;) {
         int64_t due = held && release < next ? release : next;
+        if (drag && held) {
+            int64_t motion = start + (release - start) * (segment + 1) / steps;
+            if (motion < due)
+                due = motion;
+        }
         wait_until(due < end ? due : end);
         int64_t now = clock_us();
+        if (drag && held) {
+            // Emit the same path even if a slow paint spans multiple samples.
+            // The last event must reach the destination before button-up.
+            while (segment < steps && now >= start + (release - start) * (segment + 1) / steps) {
+                ++segment;
+                int x = drag->x + (drag->to_x - drag->x) * segment / steps;
+                int y = drag->y + (drag->to_y - drag->y) * segment / steps;
+                XWarpPointer(display, None, client, 0, 0, 0, 0, x, y);
+            }
+            XFlush(display);
+        }
         if (held && now >= release) {
             send_input(code, False);
             held = false;
@@ -485,7 +507,7 @@ static void play_turn(KeyCode code) {
 void moment_action(unsigned button) {
     if (!button || button > count)
         fatal("unmapped button");
-    play_turn(controls[button - 1]);
+    play_turn(controls[button - 1], NULL);
 }
 
 #ifdef MOMENT_TAPS
@@ -498,7 +520,16 @@ void moment_tap(unsigned x, unsigned y) {
     if (x >= (unsigned)width || y >= (unsigned)height)
         fatal("tap outside game window");
     XWarpPointer(display, None, client, 0, 0, 0, 0, (int)x, (int)y);
-    play_turn(0);
+    play_turn(0, NULL);
+}
+
+void moment_drag(unsigned x, unsigned y, unsigned to_x, unsigned to_y) {
+    if (x >= (unsigned)width || y >= (unsigned)height || to_x >= (unsigned)width ||
+        to_y >= (unsigned)height || (x == to_x && y == to_y))
+        fatal("invalid drag coordinates");
+    Drag drag = {(int)x, (int)y, (int)to_x, (int)to_y};
+    XWarpPointer(display, None, client, 0, 0, 0, 0, drag.x, drag.y);
+    play_turn(0, &drag);
 }
 #endif
 
