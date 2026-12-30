@@ -40,7 +40,7 @@ LAUNCH = """cd /opt
 while ! test -e quay/start; do sleep 0.05; done
 cd quay
 exec ./game --virtax "$@"\n"""
-INSTALL = """cd /opt/virtax-mesa
+INSTALL_RUNTIME = """cd /opt/virtax-mesa
 tar -xf packages.tar --no-same-owner
 rm packages.tar
 sha256sum --quiet -c SHA256SUMS
@@ -58,7 +58,8 @@ apt-get -q -o DPkg::Options::=--force-unsafe-io install --yes libegl1 libgbm1 li
     tail -40 install.log >&2
     exit 1
 }
-cd /opt/quay
+"""
+START_GAME = """cd /opt/quay
 tar -xf game.tar --no-same-owner
 chmod 755 game
 rm game.tar
@@ -68,6 +69,7 @@ touch start
 for i in $(seq 1 850); do test ! -s reply || exit 0; sleep 0.03; done
 echo 'no initial game state' >&2
 exit 1"""
+INSTALL = INSTALL_RUNTIME + START_GAME
 # All values arrive as positional arguments, never interpolated shell.
 INPUT = r"""cd /opt/quay
 printf '%s %s %s\n' "$1" "$2" "$3" > next
@@ -267,6 +269,28 @@ class Virtax:
         self.save()
         return name
 
+    async def boot(self, vm, runtime, windows, extra):
+        await self.api(
+            "machines",
+            {
+                "name": vm,
+                "image": IMAGE,
+                "network": self.prefix,
+                "network_serial": self.net_serial,
+                "cpus": 2,
+                # The WebAssembly engine and WebKit processes share the guest.
+                "memory_mib": 1024 if runtime == "godot4-web" else 768,
+                "disk_mib": 1536,
+                "command": ["/bin/sh", "-ec", LAUNCH, "ptm", *extra],
+            },
+            timeout=600,
+        )
+        log.info("Booted %s, staging Mesa", vm)
+        await self.script(vm, "mkdir -p /opt/virtax-mesa /opt/quay")
+        await self.send(vm, self.stage, "/opt/virtax-mesa/packages.tar")
+        if windows:
+            await self.send(vm, windows, "/opt/virtax-mesa/windows.tar")
+
     @needs_space(GUEST_GIB)
     async def start(self, *, variant=None):
         if self.restore_only:
@@ -284,27 +308,7 @@ class Virtax:
         packages = (*WINDOW_COMMON, *WINDOW_RUNTIMES[runtime]) if runtime else ()
         vm = self.reserve("s")
         try:
-            await self.api(
-                "machines",
-                {
-                    "name": vm,
-                    "image": IMAGE,
-                    "network": self.prefix,
-                    "network_serial": self.net_serial,
-                    "cpus": 2,
-                    # The WebAssembly engine and the WebKit processes share
-                    # the same guest. Keep within the 1 GiB per-guest budget.
-                    "memory_mib": 1024 if runtime == "godot4-web" else 768,
-                    "disk_mib": 1536,
-                    "command": ["/bin/sh", "-ec", LAUNCH, "ptm", *extra],
-                },
-                timeout=600,
-            )
-            log.info("Booted %s, staging Mesa", vm)
-            await self.script(vm, "mkdir -p /opt/virtax-mesa /opt/quay")
-            await self.send(vm, self.stage, "/opt/virtax-mesa/packages.tar")
-            if windows:
-                await self.send(vm, windows, "/opt/virtax-mesa/windows.tar")
+            await self.boot(vm, runtime, windows, extra)
             with tempfile.TemporaryDirectory() as temp:
                 path = Path(temp) / "game.tar"
                 root, files = (self.bundle.root, self.bundle.files) if self.bundle else (BUILD, ASSETS)
