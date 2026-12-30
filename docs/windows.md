@@ -22,11 +22,15 @@ The builder infers the profile from the entry. Specify `--runtime` to disambigua
 
 ```sh
 ./ptm wrap-game ../my-game ../my-build --title "My Game"
-./ptm certify ../my-build
+./ptm certify ../my-build --require-change --screens ../my-check
 ./ptm run --game ../my-build
 ```
 
-Choose a new output folder for each build. By default the four buttons send Left, Up, Right and Down. To use your own, supply one to six distinct `--control LABEL=KEY` arguments. For example, `--control Left=a --control Right=d --control Jump=space`. Keys can be the four arrows, a lowercase letter, a digit, `space`, `Return`, `Tab`, `Escape`, `BackSpace`, `Shift_L` or `Control_L`.
+Choose a new output folder for each build and a fresh directory for `--screens`. That flag writes full 1280 × 720 PNGs of the start, each independent input, the player’s moves, the return and the first move after takeover. Open `start.png` and `move-01.png` to catch a loading screen or a misdirected input. The report maps each file to the hash of the monitor pixels.
+
+`--require-change` exits with code 1 if every probe and player move leaves the same settled picture. This catches a frozen screen even when the machine restores and replays it perfectly. A route that moves and returns to its start still counts. Animation alone can also change pixels, so check the images against the intended response. Without the flag a static window produces a warning.
+
+By default the four buttons send Left, Up, Right and Down. To use your own, supply one to six distinct `--control LABEL=KEY` arguments. For example, `--control Left=a --control Right=d --control Jump=space`. Keys can be the four arrows, a lowercase letter, a digit, `space`, `Return`, `Tab`, `Escape`, `BackSpace`, `Shift_L` or `Control_L`.
 
 The browser shows the usable shortcut on each button. Arrow keys, letters, Space and Enter can control the game directly. A mapped letter takes priority over the studio shortcut while the buttons are visible. The number row always selects buttons 1–6 in order. Use the buttons or their numbers for guest navigation keys and modifiers so Tab and Escape keep working in the browser. Press `?` to check the layout.
 

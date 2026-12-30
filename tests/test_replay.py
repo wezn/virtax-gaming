@@ -1,5 +1,6 @@
 """The creator chooses the executable. No browser or test document can supply one."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -9,10 +10,11 @@ from dataclasses import replace
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
+from PIL import Image
 
 from serve import ci, replay
 from serve.bundle import Bundle, check_reply, variant_args
-from serve.game import ROOT
+from serve.game import PPM_HEADER, ROOT, Game
 from serve.http import Gateway
 from serve.preview import Preview
 from serve.room import Studio
@@ -108,7 +110,7 @@ async def test_fresh_launch_checks_state_and_optional_pixels(game):
         assert not engine.machines and not engine.points
 
 
-async def test_verify_a_nondefault_variant_and_fork(game):
+async def test_verify_a_nondefault_variant_and_fork(game, tmp_path):
     async with Preview(bundle=game, fast=True) as engine:
         source = await engine.start(variant=2**32 - 1)
         await source.act("move", 3)
@@ -120,11 +122,49 @@ async def test_verify_a_nondefault_variant_and_fork(game):
         await other.close()
         await source.close()
         await engine.discard(point)
-        report, case = await certify(engine, (3,), (2, 3, 4, 3))
+        screens = tmp_path / "screens"
+        report, case = await certify(engine, (3,), (2, 3, 4, 3), screens=screens, require_change=True)
         assert report["source_unchanged"] and report["snapshot_replay"]
+        assert report["passed"] and report["visible_change"]
+        assert set(report["screens"]) == {
+            "start.png",
+            "returned.png",
+            "continued.png",
+            *(f"button-{i}.png" for i in range(1, 5)),
+            *(f"move-{i:02}.png" for i in range(1, 5)),
+        }
+        for name, sha in report["screens"].items():
+            with Image.open(screens / name) as image:
+                assert image.format == "PNG" and image.size == (1280, 720)
+                assert hashlib.sha256(PPM_HEADER + image.convert("RGB").tobytes()).hexdigest() == sha
+        assert report["screens"]["start.png"] == report["start"]
+        assert report["screens"]["returned.png"] == report["screens"]["move-04.png"] == report["returned"]
+        with pytest.raises(FileExistsError):
+            await certify(engine, screens=screens)
         assert report["fresh_boot"]["frame_equal"] and report["continued"]
         assert [b["button"] for b in report["buttons"]] == [1, 2, 3, 4]
         assert case["setup"] == [3] and case["expect"]["score"] == 1
+        assert not engine.points and not engine.machines
+
+
+async def test_frozen_display_can_replay_but_fails_the_visible_change_check(game, monkeypatch):
+    original = Game.refresh
+    frozen = None
+
+    async def stalled(self, **kwargs):
+        nonlocal frozen
+        raw = await original(self, **kwargs)
+        frozen = frozen or self.frame
+        self.frame = frozen
+        return raw
+
+    monkeypatch.setattr(Game, "refresh", stalled)
+    window = replace(game, window="native", replay=None, turn_limit=None)
+    async with Preview(bundle=window, fast=True) as engine:
+        report, case = await certify(engine, moves=(3, 4), require_change=True)
+        assert report["snapshot_replay"] and report["source_unchanged"]
+        assert not report["visible_change"] and not report["passed"] and case is None
+        assert "No probe" in report["warning"] and "screens" not in report
         assert not engine.points and not engine.machines
 
 

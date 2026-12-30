@@ -153,14 +153,26 @@ async def run(args):
                 raise ValueError("Saving a portable test requires a variant-v1 game")
             if args.out.suffix != ".json" or args.out.exists() or args.out.is_symlink():
                 raise ValueError("Choose a new .json file for the test")
+        if args.screens and (
+            args.screens.exists() or args.screens.is_symlink() or not args.screens.parent.is_dir()
+        ):
+            raise ValueError("Choose a new screenshots directory under an existing parent")
         async with (Preview if args.preview else Virtax)(bundle=bundle) as engine:
-            report, fixture = await certify(engine, setup, moves)
-        if args.out:
+            report, fixture = await certify(
+                engine,
+                setup,
+                moves,
+                screens=args.screens,
+                require_change=args.require_change,
+            )
+        if args.out and report["passed"]:
             with args.out.open("x") as dest:
                 json.dump(fixture, dest, indent=2)
                 dest.write("\n")
         print(json.dumps(report, indent=2))
-        return 0
+        if report.get("warning"):
+            print(f"ptm: {report['warning']}", file=sys.stderr)
+        return 0 if report["passed"] else 1
     if bundle and args.rule:
         raise ValueError("--rule only applies to Neon Quay tests")
     if not bundle and args.strict_pixels:

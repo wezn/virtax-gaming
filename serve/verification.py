@@ -27,7 +27,7 @@ def route(value, bundle, *, setup=False):
     return tuple(moves)
 
 
-async def certify(engine, setup=(), moves=()):
+async def certify(engine, setup=(), moves=(), *, screens=None, require_change=False):
     """One source, independent button probes, a handback, takeover and deterministic replay."""
     bundle = engine.bundle
     if not bundle or not bundle.files:
@@ -50,6 +50,21 @@ async def certify(engine, setup=(), moves=()):
     }
     if bundle.window:
         report.update(window=bundle.window, observation="window-pixels")
+    if screens is not None:
+        screens.mkdir(mode=0o700)
+        report["screens"] = {}
+
+    def save(name, frame):
+        # A region can be a scaled WebP patch or a strip of the camera view.
+        # Always export the entire settled monitor with a fixed local name.
+        with (screens / name).open("xb") as file:
+            file.write(frame.complete.png_patch)
+
+    async def picture(name, frame):
+        if screens is not None:
+            await asyncio.to_thread(save, name, frame)
+            report["screens"][name] = frame.sha
+
     case = None
     async with contextlib.AsyncExitStack() as scope:
         source = await engine.start()
@@ -69,11 +84,13 @@ async def certify(engine, setup=(), moves=()):
         point = await source.capture()
         scope.push_async_callback(engine.discard, point)
         report.update(capture_ms=point.capture_ms, start=point.first.sha)
+        await picture("start.png", point.first)
         for i, label in probes:
             # Every probe starts at the same turn, even if the previous button won the game.
             branch = await engine.restore(point)
             try:
                 await replay.move(branch, i)
+                await picture(f"button-{i}.png" if type(i) is int else "tap.png", branch.frame)
                 report["buttons"].append(
                     {
                         **({"button": i} if type(i) is int else {"tap": i}),
@@ -87,17 +104,22 @@ async def certify(engine, setup=(), moves=()):
                 )
             finally:
                 await branch.close()
+        changed = any(probe["frame_changed"] for probe in report["buttons"])
         player = await engine.restore(point)
         try:
-            for button in moves or [value for value, _ in probes]:
+            for idx, button in enumerate(moves or [value for value, _ in probes], 1):
                 if not moves and player.state["outcome"] != "ready":
                     break
                 await replay.move(player, button)
+                changed |= player.frame.sha != point.first.sha
+                await picture(f"move-{idx:02}.png", player.frame)
             handback = await player.capture()
         finally:
             await player.close()
         scope.push_async_callback(engine.discard, handback)
+        await picture("returned.png", handback.first)
         report.update(
+            visible_change=changed,
             return_ms=handback.capture_ms,
             returned=handback.first.sha,
             moves=[button for _, button in handback.commands[len(point.commands) :]],
@@ -108,6 +130,7 @@ async def certify(engine, setup=(), moves=()):
             report["continued"] = takeover.state["outcome"] == "ready"
             if report["continued"]:
                 await replay.move(takeover, probes[0][0])
+                await picture("continued.png", takeover.frame)
                 if bundle.window:
                     report["continued_sha"] = takeover.frame.sha
         finally:
@@ -119,9 +142,9 @@ async def certify(engine, setup=(), moves=()):
         if source.frame.sha != point.first.sha:
             raise RuntimeError("Player inputs changed the source display")
         report["source_unchanged"] = True
-        if bundle.window and not any(b["frame_changed"] for b in report["buttons"]):
+        if not changed and (bundle.window or require_change):
             report["warning"] = (
-                "No individual input changed the opening picture. Check the window, controls and startup timing."
+                "No probe or player move changed the picture. Check the controls, starting position and startup timing."
             )
         if bundle.replay:
             case = replay.export(bundle, point, handback)
@@ -133,5 +156,5 @@ async def certify(engine, setup=(), moves=()):
             )
     if before != await asyncio.to_thread(build_id, bundle):
         raise RuntimeError("The build changed during verification")
-    report.update(passed=True, elapsed_ms=milliseconds(started))
+    report.update(passed=changed or not require_change, elapsed_ms=milliseconds(started))
     return report, case

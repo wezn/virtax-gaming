@@ -83,7 +83,7 @@ Replace the game source, shader and manifest with your own. Link additional libr
 
 ### Validate your build
 
-Run `./ptm certify .build/my-game --preview` first. Omit `--preview` on a prepared worker. The command probes every declared control from an independent copy, checks that the original stays unchanged, takes over a returned game and verifies the replay. You can select a specific challenge with `--setup 3 --moves 2,3,4,3`. A successful check covers that route and those controls on the selected backend.
+Run `./ptm certify .build/my-game --preview` first. Omit `--preview` on a prepared worker. The command probes every declared control from an independent copy, checks that the original stays unchanged, takes over a returned game and verifies the replay. You can select a specific challenge with `--setup 3 --moves 2,3,4,3`. A successful check covers that route and those controls on the selected backend. Add `--screens .build/check-images` to save full-size PNGs in a new directory. Use `--require-change` if at least one input should change the settled picture.
 
 The optional `"replay": "variant-v1"` field tells the studio that the unsigned 32-bit value passed to `moment_start` and the player inputs determine the game’s observable state. Use the current SDK runner and a deterministic random number generator initialized from that value. Leave the field out for games that rely on external state, time or extra randomness. With the field present, certification also starts a fresh process with that variant and checks the two original monitor hashes.
 

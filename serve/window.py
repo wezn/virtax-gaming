@@ -352,5 +352,6 @@ def wrap(args):
     game = build(args)
     cli = (ROOT if (ROOT / "ptm").exists() else ROOT.parent.parent) / "ptm"
     print(f"Prepared {game.title} ({game.window}) in {game.root}")
-    print(shlex.join([str(cli), "certify", str(game.root), "--preview"]))
-    print(shlex.join([str(cli), "certify", str(game.root)]))
+    check = [str(cli), "certify", str(game.root), "--require-change"]
+    print(shlex.join([*check, "--preview"]))
+    print(shlex.join(check))

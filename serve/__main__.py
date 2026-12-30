@@ -1098,6 +1098,14 @@ def main():
             sub.add_argument("game", type=user_path, help="Trusted SDK game directory")
             sub.add_argument("--setup", help="Creator buttons or taps before sharing, e.g. 3,2 or 120x80")
             sub.add_argument("--moves", help="Player route to hand back, e.g. 2,3,4,3 or 120x80,2")
+            sub.add_argument(
+                "--screens", type=user_path, help="Save full-resolution PNGs in a new directory"
+            )
+            sub.add_argument(
+                "--require-change",
+                action="store_true",
+                help="Fail if no probe or player move changes the settled picture",
+            )
             sub.add_argument("--out", type=user_path, help="New .json file for a portable replay test")
         if name == "prove":
             sub.add_argument("--out", type=user_path, default=ROOT / ".build/proof")

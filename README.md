@@ -75,7 +75,7 @@ For a different challenge, launch `./ptm preview`. In **Neon Quay**, the develop
 ```sh
 ./ptm setup --windows --web
 ./ptm wrap-game ../my-game ../my-build
-./ptm certify ../my-build
+./ptm certify ../my-build --require-change --screens ../my-check
 ./ptm run --game ../my-build
 ```
 
