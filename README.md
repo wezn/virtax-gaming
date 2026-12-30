@@ -79,6 +79,8 @@ After [installing the window dependencies](docs/windows.md#wrap-a-game), open a 
 ./ptm run --window ../my-game
 ```
 
+For repeat launches, [prepare a clean runtime](docs/windows.md#prepare-a-runtime-for-repeated-launches) once. For example, `./ptm runtime prepare web` lets the next HTML5 game start with WebKit already installed. To save a permanent build and check its controls before inviting players, use [`wrap-game` and `certify`](docs/windows.md#wrap-a-game).
+
 Use a trusted, offline game with a fixed X11 window up to 1280 × 720. Native builds need compatible Linux ARM64 libraries. Use `--entry` to choose between multiple executables. The window draws inside the guest and VirGL presents its pixels. Godot 4 Web exports enable WebGL automatically. For other WebGL games add `--webgl`. For direct GPU rendering and access to the game’s internal score and outcome, use the [OpenGL kit](sdk/README.md).
 
 ## Start your own game

@@ -23,7 +23,7 @@ import aiohttp
 
 from tools.stage import WEB_RUNTIMES, WINDOW_COMMON, WINDOW_RUNTIMES, verify_stage, verify_windows
 
-from . import recovery
+from . import recovery, runtimes
 from .bundle import variant_args
 from .game import ASSETS, BUILD, PPM_SIZE, Game, Point, milliseconds
 from .library import StorageFull
@@ -70,6 +70,7 @@ for i in $(seq 1 850); do test ! -s reply || exit 0; sleep 0.03; done
 echo 'no initial game state' >&2
 exit 1"""
 INSTALL = INSTALL_RUNTIME + START_GAME
+EMPTY_GAME = 'test -d /opt/quay && test -z "$(ls -A /opt/quay)"'
 # All values arrive as positional arguments, never interpolated shell.
 INPUT = r"""cd /opt/quay
 printf '%s %s %s\n' "$1" "$2" "$3" > next
@@ -93,6 +94,24 @@ def needs_space(gib):
         return guarded
 
     return decorate
+
+
+def boot_spec(runtime, extra=()):
+    return {
+        "image": IMAGE,
+        "cpus": 2,
+        "memory_mib": 1024 if runtime == "godot4-web" else 768,
+        "disk_mib": 1536,
+        "command": ["/bin/sh", "-ec", LAUNCH, "ptm", *extra],
+    }
+
+
+async def dependencies(runtime):
+    if not runtime:
+        return None, ()
+    layer = "web" if runtime in WEB_RUNTIMES else "windows"
+    archive = await asyncio.to_thread(verify_windows, layer=layer)
+    return archive, (*WINDOW_COMMON, *WINDOW_RUNTIMES[runtime])
 
 
 class Virtax:
@@ -138,7 +157,7 @@ class Virtax:
             base_url=address + "/api/v1/", headers={"Authorization": "Bearer " + token}
         )
         try:
-            node = (await self.api())["node"]
+            self.node = node = (await self.api())["node"]
             if not node["display"] or not node["virgl"] or not node["vgpu"]:
                 raise RuntimeError("Install and run the GPU worker with --gpu --virgl")
             log.info(
@@ -274,14 +293,9 @@ class Virtax:
             "machines",
             {
                 "name": vm,
-                "image": IMAGE,
                 "network": self.prefix,
                 "network_serial": self.net_serial,
-                "cpus": 2,
-                # The WebAssembly engine and WebKit processes share the guest.
-                "memory_mib": 1024 if runtime == "godot4-web" else 768,
-                "disk_mib": 1536,
-                "command": ["/bin/sh", "-ec", LAUNCH, "ptm", *extra],
+                **boot_spec(runtime, extra),
             },
             timeout=600,
         )
@@ -290,6 +304,34 @@ class Virtax:
         await self.send(vm, self.stage, "/opt/virtax-mesa/packages.tar")
         if windows:
             await self.send(vm, windows, "/opt/virtax-mesa/windows.tar")
+
+    def runtime_identity(self, runtime, windows, packages):
+        spec = {**boot_spec(runtime), "install": INSTALL_RUNTIME, "packages": packages}
+        return runtimes.fingerprint(self.home, self.node, self.stage, windows, spec)
+
+    @needs_space(GUEST_GIB)
+    async def prepare_runtime(self, runtime):
+        """Only a fresh, dedicated network can produce an empty runtime."""
+        if self.bundle or self.restore_only or self.resume or self.machines or self.points:
+            raise ValueError("Prepare a runtime in a fresh session without a game")
+        runtime = runtimes.profile(runtime)
+        windows, packages = await dependencies(runtime)
+        recipe = await asyncio.to_thread(self.runtime_identity, runtime, windows, packages)
+        vm = self.reserve("s")
+        await self.boot(vm, runtime, windows, ())
+        await self.script(vm, INSTALL_RUNTIME + EMPTY_GAME, *packages, timeout=120)
+        image = (await self.record("disks", vm))["image"]["digest"]
+        point, _ = await self.capture(vm)
+        await self.remove(vm)
+        return await runtimes.save(self, runtime, point, recipe, image)
+
+    async def clone(self, point, vm):
+        if point not in self.points or vm not in self.machines:
+            raise ValueError("Unknown restore point or guest")
+        await self.api(
+            f"points/{point}/clone",
+            {"name": vm, "network": self.prefix, "network_serial": self.net_serial},
+        )
 
     @needs_space(GUEST_GIB)
     async def start(self, *, variant=None):
@@ -303,12 +345,23 @@ class Virtax:
         runtime = self.bundle.window if self.bundle else None
         # Only the operator's approved build can select a fixed runtime.
         # Verify the package layer before creating any VM resources.
-        layer = "web" if runtime in WEB_RUNTIMES else "windows"
-        windows = await asyncio.to_thread(verify_windows, layer=layer) if runtime else None
-        packages = (*WINDOW_COMMON, *WINDOW_RUNTIMES[runtime]) if runtime else ()
+        windows, packages = await dependencies(runtime)
         vm = self.reserve("s")
         try:
-            await self.boot(vm, runtime, windows, extra)
+            point = None
+            if runtime and not extra:
+                point = await runtimes.load(
+                    self, runtime, functools.partial(self.runtime_identity, runtime, windows, packages)
+                )
+            if point:
+                try:
+                    await self.clone(point, vm)
+                finally:
+                    await self.discard(point)
+                await self.script(vm, EMPTY_GAME)
+                log.info("Restored prepared %s runtime for %s", runtime, vm)
+            else:
+                await self.boot(vm, runtime, windows, extra)
             with tempfile.TemporaryDirectory() as temp:
                 path = Path(temp) / "game.tar"
                 root, files = (self.bundle.root, self.bundle.files) if self.bundle else (BUILD, ASSETS)
@@ -317,7 +370,10 @@ class Virtax:
                         dest = "game" if not self.bundle and item == "quay" else item
                         archive.add(root / item, arcname=dest, recursive=False)
                 await self.send(vm, path, "/opt/quay/game.tar")
-            await self.script(vm, INSTALL, *packages, timeout=120)
+            if point:
+                await self.script(vm, START_GAME)
+            else:
+                await self.script(vm, INSTALL, *packages, timeout=120)
             game = await Game(self, vm).initialize()
             if not game.state["renderer"].startswith("virgl"):
                 raise RuntimeError("The guest is not rendering via VirGL")
@@ -381,10 +437,7 @@ class Virtax:
         vm = self.reserve("v")
         t = time.monotonic()
         try:
-            await self.api(
-                f"points/{point.name}/clone",
-                {"name": vm, "network": self.prefix, "network_serial": self.net_serial},
-            )
+            await self.clone(point.name, vm)
             game = await Game(self, vm, point.commands).initialize(point)
             game.ready_ms = milliseconds(t)
             log.info(
@@ -400,11 +453,12 @@ class Virtax:
             raise
 
     async def write_archive(self, point, path, *, maximum, reserve):
-        if point.name not in self.points:
+        name = point if isinstance(point, str) else point.name
+        if name not in self.points:
             raise ValueError("Unknown saved point")
         timeout = aiohttp.ClientTimeout(total=600)
         async with self.client.get(
-            f"points/{point.name}/archive", allow_redirects=False, timeout=timeout, read_bufsize=1024 * 1024
+            f"points/{name}/archive", allow_redirects=False, timeout=timeout, read_bufsize=1024 * 1024
         ) as response:
             if response.status != 200 or response.content_type != "application/octet-stream":
                 raise RuntimeError("Worker could not export the VM")

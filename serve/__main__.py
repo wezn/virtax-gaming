@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 import aiohttp
 from aiohttp import web
 
-from tools.stage import verify_stage
+from tools.stage import WINDOW_RUNTIMES, verify_stage
 
 from . import (
     backup,
@@ -31,6 +31,7 @@ from . import (
     lobby,
     recovery,
     results,
+    runtimes,
     staging,
     starter,
     supervisor,
@@ -45,7 +46,7 @@ from .preview import Preview
 from .room import Studio
 from .sizing import POINT_GIB, RoomBudget
 from .storage import GIB, LOCAL, directory, gib_setting, regular
-from .virtax import HOME, OWNERS, Virtax
+from .virtax import HOME, OWNERS, Virtax, dependencies
 
 # The system-Python launcher runs before the application environment loads.
 # Its independent port list is checked against these commands at build time.
@@ -288,6 +289,8 @@ async def service(args, saved=None):
                 sock.listen()
         if not preview:
             await doctor(limits.seats, recovering=bool(snapshot))
+            if bundle and bundle.window and not snapshot:
+                await dependencies(bundle.window)
         if snapshot:
             await snapshot.check_game(bundle)
             if snapshot.meta["home"] != str(HOME):
@@ -712,7 +715,20 @@ async def run(args):
         print(json.dumps(report, indent=2))
         return
     directory(LOCAL)
-    if args.mode == "doctor":
+    if args.mode == "runtime":
+        if args.action == "list":
+            print(json.dumps(runtimes.listing(), indent=2))
+        elif args.action == "remove":
+            name = runtimes.profile(args.profile)
+            if runtimes.remove(name):
+                print(f"Removed prepared {name} runtime.")
+            else:
+                print(f"No prepared {name} runtime.")
+        else:
+            async with Virtax() as machine:
+                size = await machine.prepare_runtime(args.profile)
+            print(f"Prepared {runtimes.profile(args.profile)} runtime ({size / (1 << 20):.1f} MiB).")
+    elif args.mode == "doctor":
         await doctor(args.seats)
     elif args.mode == "recoveries":
         recovery.listing(OWNERS)
@@ -833,6 +849,7 @@ def main():
         ("run", "Start a Virtax GPU studio"),
         ("preview", "Start a software replay studio"),
         ("wrap-game", "Package a trusted Linux or offline HTML5 game"),
+        ("runtime", "Prepare a clean Virtax game runtime for faster launches"),
         ("new-game", "Create a standalone SDK game with source, build instructions and a replay test"),
         ("review", "Reopen a saved start and playable return on this worker"),
         ("saved", "List private saves on disk"),
@@ -895,6 +912,17 @@ def main():
         sub = group.add_parser(name, help=help_text)
         if name == "wrap-game":
             window.arguments(sub, user_path)
+        if name == "runtime":
+            actions = sub.add_subparsers(dest="action", required=True)
+            actions.add_parser("list", help="List prepared runtimes and disk use")
+            for action, description in (
+                ("prepare", "Install and snapshot a runtime before uploading any game"),
+                ("remove", "Remove a prepared runtime without changing running guests"),
+            ):
+                cmd = actions.add_parser(action, help=description)
+                cmd.add_argument(
+                    "profile", choices=tuple(WINDOW_RUNTIMES), help="Godot 4 Linux shares native"
+                )
         if name == "new-game":
             sub.add_argument("directory", type=user_path, help="New project directory")
             sub.add_argument("--example", choices=tuple(starter.EXAMPLES), default="signal-cove")

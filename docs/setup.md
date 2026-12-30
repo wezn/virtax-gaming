@@ -87,6 +87,8 @@ For Linux game windows, run `./ptm setup --windows` on the worker. This adds an 
 
 For an [offline HTML5 game](windows.md#bring-a-browser-game), run `./ptm setup --web`. The WebKitGTK layer is separate and about 92 MiB. To prepare or verify all profiles, include both `--web` and `--windows`.
 
+If you launch several builds on the same worker, [prepare a clean game runtime](windows.md#prepare-a-runtime-for-repeated-launches). For example, `./ptm runtime prepare pygame` installs Pygame once. Later launches fork a private guest from this archive before the game is uploaded.
+
 The app requests two vCPUs and a 1.5 GiB disk per VM. Each VM uses 768 MiB of RAM except for the Godot 4 Web profile, which uses 1 GiB. A complete test may temporarily run the source, three seats, a takeover and two test copies together. Allow additional space for the initial snapshot, the room capture, the returned runs and transient replacements. Start with several tens of GiB free. The UI estimates disk use before keeping a pair.
 
 Use `./ptm doctor --seats 8` to check the worker without starting a game. Startup budgeting allows 1 GiB of available memory and 2 GiB of free disk for each guest, 1 GiB of memory for overhead and 3 GiB of disk for each capture. A new three-seat room budgets for four guests and two captures, or 5 GiB of available memory and 18 GiB of free disk with the default 4 GiB reserve. The eight-seat figures are 10 GiB and 28 GiB. A protected room reuses its two existing checkpoints. The installed preflight accounts for this when checking a recovery.

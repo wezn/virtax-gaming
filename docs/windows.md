@@ -44,6 +44,24 @@ By default the four buttons send Left, Up, Right and Down. To use your own, supp
 
 The browser shows the usable shortcut on each button. Arrow keys, letters, Space and Enter can control the game directly. A mapped letter takes priority over the studio shortcut while the buttons are visible. The number row always selects buttons 1–6 in order. Use the buttons or their numbers for guest navigation keys and modifiers so Tab and Escape keep working in the browser. Press `?` to check the layout.
 
+## Prepare a runtime for repeated launches
+
+The first launch of a window game installs packages in an empty guest. If you regularly switch builds, you can do that work once. On a prepared Virtax worker, choose a profile from the table above.
+
+```sh
+./ptm runtime prepare web
+./ptm runtime list
+./ptm run --window ../puzzle/dist --tap
+```
+
+Preparation starts a new offline box and installs the verified Mesa and window packages. It saves a private Virtax archive **before any game files are sent** and releases the guest and checkpoint. There is no idle VM. Each launch imports a fresh copy, checks that the game folder is empty and uploads your current build. You can still change games, controls and artwork between launches. Player seats always fork from the creator’s current game.
+
+This also works with `--example`, `--game` and hardware `certify` in the same state directory. Choose `pygame` for Bankshot and `web` for Beacon Bay. Linux Godot 4 exports use the same prepared runtime as `native`. Godot 4 Web has a separate `godot4-web` profile because it needs more guest memory. Local software preview never uses these archives.
+
+Allow up to 3 GiB of persistent space per prepared profile, plus room for the temporary VM and capture. Archives contain guest memory and disks. Keep the studio state directory private. Prepared runtimes are rebuildable and excluded from studio backups.
+
+The worker checks the archive checksum before import. A missing, outdated or damaged file falls back to the ordinary package install. Matching covers the worker path and binaries, kernel, image reference, package archives and guest configuration. A prepared runtime keeps the resolved image digest shown by `runtime list` even if a registry tag later moves. Run `runtime prepare` again to refresh it. To release the space, use `./ptm runtime remove web`. Existing rooms and saved games keep their own copies.
+
 ## Bring a Linux export
 
 For a Linux ARM64 build, keep the executable bit set on the game. The builder can pick a single top-level ELF executable. If the folder also includes another executable, use `--entry "My Game.arm64"` to choose one. The worker checks the CPU type while wrapping. Windows executables need a Linux or web export.
