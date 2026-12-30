@@ -495,7 +495,7 @@ class Virtax:
                     timeout=aiohttp.ClientTimeout(total=600),
                 ) as response:
                     if response.status != 200 or (await response.json()).get("name") != name:
-                        raise RuntimeError(
+                        raise runtimes.ArchiveRejected(
                             "Could not import this archive. Check the worker, kernel and GPU."
                         )
             return name

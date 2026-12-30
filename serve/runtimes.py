@@ -33,6 +33,10 @@ WORKER_FILES = (
 )
 
 
+class ArchiveRejected(RuntimeError):
+    """The worker declined an archive import."""
+
+
 def profile(name):
     if name not in WINDOW_RUNTIMES:
         raise ValueError("Unknown game runtime")
@@ -114,7 +118,7 @@ async def load(engine, name, identity):
             log.info("Prepared %s runtime is out of date. Installing from the verified packages.", name)
     except FileNotFoundError:
         pass
-    except (ValueError, InUse) as exc:
+    except (ValueError, InUse, ArchiveRejected) as exc:
         log.warning("Skipping prepared %s runtime. %s", name, exc)
     return None
 

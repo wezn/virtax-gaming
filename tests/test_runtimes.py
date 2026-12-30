@@ -166,3 +166,13 @@ async def test_game_upload_is_after_a_clean_clone_or_a_fresh_boot(worker, tmp_pa
         assert order == ["boot", "send", "script"]
         assert machine.script.await_args.args[1] == virtax.INSTALL
     assert machine.send.await_args.args[-1] == "/opt/quay/game.tar"
+
+
+async def test_only_optional_worker_import_rejections_fall_back(worker):
+    await runtimes.save(worker, "web", "empty", RECIPE, IMAGE)
+    worker.load_archive = AsyncMock(side_effect=runtimes.ArchiveRejected("incompatible"))
+    assert await runtimes.load(worker, "web", lambda: RECIPE) is None
+    worker.load_archive.assert_awaited_once()
+    worker.load_archive.side_effect = RuntimeError("worker offline")
+    with pytest.raises(RuntimeError, match="worker offline"):
+        await runtimes.load(worker, "web", lambda: RECIPE)

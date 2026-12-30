@@ -62,7 +62,7 @@ This also works with `--example`, `--game` and hardware `certify` in the same st
 
 Allow up to 3 GiB of persistent space per prepared profile, plus room for the temporary VM and capture. Archives contain guest memory and disks. Keep the studio state directory private. Prepared runtimes are rebuildable and excluded from studio backups.
 
-The worker checks the archive checksum before import. A missing, outdated or damaged file falls back to the ordinary package install. Matching covers the worker path and binaries, kernel, image reference, package archives and guest configuration. A prepared runtime keeps the resolved image digest shown by `runtime list` even if a registry tag later moves. Run `runtime prepare` again to refresh it. To release the space, use `./ptm runtime remove web`. Existing rooms and saved games keep their own copies.
+The worker checks the archive checksum before import. If the archive is missing, outdated, damaged or rejected by the worker, the studio installs the packages in a fresh guest. Matching covers the worker path and binaries, kernel, image reference, package archives and guest configuration. A prepared runtime keeps the resolved image digest shown by `runtime list` even if a registry tag later moves. Run `runtime prepare` again to refresh it. To release the space, use `./ptm runtime remove web`. Existing rooms and saved games keep their own copies.
 
 ## Bring a Linux export
 
