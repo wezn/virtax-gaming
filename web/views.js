@@ -63,6 +63,11 @@ function display(channel, label, attributes = '') {
   return `<canvas data-frame="${channel}" ${attributes} role="img" aria-label="${e(label)}" width="1280" height="720"></canvas>`
 }
 
+function pointerLabel(coords) {
+  if (coords.length === 2) return 'Tap ' + coords.join(', ')
+  return 'Drag ' + coords.slice(0, 2).join(', ') + ' → ' + coords.slice(2).join(', ')
+}
+
 function monitor(channel, title, game, options = {}) {
   const { tone = '', mask = '', buttons = '', small = false, tap = false } = options
   const pilot =
@@ -72,7 +77,7 @@ function monitor(channel, title, game, options = {}) {
     ${display(channel, title + ' game monitor', pilot)}
     ${
       tap && game?.window_size
-        ? `<button type="button" data-do="move" data-tap="${game.window_size.join(',')}" ${lock(tap.locked)}><span></span></button>`
+        ? `<button type="button" data-do="move" data-tap="${game.window_size.join(',')}" ${tap.drag ? 'data-drag' : ''} ${lock(tap.locked)}><span></span>${tap.drag ? '<i aria-hidden="true"></i>' : ''}</button>`
         : `<div class="hud"><span class="osd"><span class="signal"></span>${e(title)}</span>
     ${small || mask ? '' : tool('expand', 'Toggle fullscreen', 'expand')}</div>`
     }
@@ -186,8 +191,8 @@ function gameControls(pack, g, busy, limit) {
       ),
     )
     .join('')
-  const tap = pack.tap && { locked: !!busy || locked }
-  const hint = tap ? ' · Tap the game' : ''
+  const tap = pack.tap && { locked: !!busy || locked, drag: pack.drag }
+  const hint = tap?.drag ? ' · Tap or drag' : tap ? ' · Tap the game' : ''
   const buttons = `<div class="controller gamepad">
    <div class="padInfo"><strong>${status}</strong>${pack.explore ? starProgress(g.score) : `<div class="small">${pack.window ? windowNames[pack.window] + hint : 'Score ' + g.score}</div>`}</div>
    ${keys ? `<div class="buttons">${keys}</div>` : ''}
@@ -573,7 +578,7 @@ function reviewMoves(s, compare) {
     </section>
     <section class="panel testbox">
      <h2>${i('compare')}Input trace</h2>
-     <p>${report.route.map((n) => e(Array.isArray(n) ? 'Tap ' + n.join(', ') : s.game.controls[n - 1])).join(' · ')}</p>
+     <p>${report.route.map((n) => e(Array.isArray(n) ? pointerLabel(n) : s.game.controls[n - 1])).join(' · ')}</p>
      ${cmd('test', b === 'test' ? dots() + 'Replaying…' : 'Replay moves', 'play', 'primary wide', b)}
      ${s.game.replay ? cmd('export-replay', 'Download replay test', 'download', 'sub wide', b) : ''}
      ${cmd('export', 'Download inputs', 'download', 'plain wide', b)}

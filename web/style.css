@@ -555,8 +555,38 @@ canvas[data-frame]:not([data-painted]) {
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
-.screen [data-tap]:focus-visible span {
+.screen [data-tap]:focus-visible span,
+.screen [data-tap][data-aiming] span {
   display: block;
+}
+.screen [data-drag] {
+  touch-action: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.screen [data-drag] i {
+  display: none;
+  pointer-events: none;
+}
+.screen [data-drag][data-aiming] i {
+  display: block;
+  position: absolute;
+  height: 2px;
+  margin-top: -1px;
+  background: white;
+  box-shadow: 0 0 0 1px #101119a8;
+  transform-origin: left center;
+}
+.screen [data-drag][data-aiming] i::before {
+  content: '';
+  position: absolute;
+  left: -4px;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  background: white;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #101119;
 }
 .gamepad:has(> .square) {
   gap: 12px;

@@ -1,4 +1,4 @@
-"""Check clicks, touch and keyboard aiming in real player, studio and takeover views."""
+"""Check taps, drags and keyboard aiming in real player, studio and takeover views."""
 
 import argparse
 import hashlib
@@ -28,7 +28,7 @@ def expected(web, position):
     return hashlib.sha256(PPM_HEADER + image.tobytes()).hexdigest()
 
 
-def tap_at(p, fx, fy, *, size=(1280, 720), touch=False):
+def screen_position(p, fx, fy, size):
     width, height = size
     # Target the visible field using only the screen bounds and game aspect.
     # Do not derive these coordinates from the overlay under test.
@@ -39,8 +39,14 @@ def tap_at(p, fx, fy, *, size=(1280, 720), touch=False):
     game_scale = min(1280 / width, 720 / height) * scale
     x = box["x"] + box["width"] / 2 + (fx - 0.5) * width * game_scale
     y = box["y"] + box["height"] / 2 + (fy - 0.5) * height * game_scale
+    return round(x), round(y)
+
+
+def tap_at(p, fx, fy, *, size=(1280, 720), touch=False):
+    width, height = size
+    x, y = screen_position(p, fx, fy, size)
     with p.expect_response(lambda r: r.url.endswith("/api/action"), timeout=15000) as response:
-        (p.touchscreen.tap if touch else p.mouse.click)(round(x), round(y))
+        (p.touchscreen.tap if touch else p.mouse.click)(x, y)
     ensure(response.value.ok, "Game rejected a tap")
     pos = response.value.request.post_data_json["tap"]
     # Browsers round to a whole CSS pixel before hit testing on touch devices.
@@ -48,7 +54,36 @@ def tap_at(p, fx, fy, *, size=(1280, 720), touch=False):
     return pos
 
 
-def exercise(browser, cli, web):
+def drag_to(p, start, end, size, *, touch=False):
+    x, y = screen_position(p, *start, size)
+    to_x, to_y = screen_position(p, *end, size)
+    if touch:
+        session = p.context.new_cdp_session(p)
+
+        def dispatch(kind, points):
+            session.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+        dispatch("touchStart", [{"x": x, "y": y}])
+        dispatch("touchMove", [{"x": to_x, "y": to_y}])
+    else:
+        p.mouse.move(x, y)
+        p.mouse.down()
+        p.mouse.move(to_x, to_y, steps=5)
+    expect(p.locator("[data-drag][data-aiming] i")).to_be_visible()
+    with p.expect_response(lambda r: r.url.endswith("/api/action"), timeout=15000) as response:
+        if touch:
+            dispatch("touchEnd", [])
+            session.detach()
+        else:
+            p.mouse.up()
+    ensure(response.value.ok, "Game rejected a drag")
+    move = response.value.request.post_data_json["drag"]
+    for pos, frac, limit in zip(move, (*start, *end), (*size, *size), strict=True):
+        ensure(abs(pos - frac * limit) < 6, f"Incorrect drag endpoints {move}")
+    return move
+
+
+def exercise(browser, cli, web, drag=False):
     errors = []
     width, height = (1280, 720) if web else (480, 360)
 
@@ -81,15 +116,34 @@ def exercise(browser, cli, web):
     if not web:
         admin.locator(".screen").first.click(position={"x": 3, "y": 60})
         ensure(json.loads(cli("status"))["source"]["tick"] == 0, "A side bar consumed a move")
-    opening = send(admin, 0.25, 0.75)
+    size = width, height
+    if drag:
+        # Releasing in a side bar or pressing Escape must not spend a move,
+        # including the compatibility click browsers send after pointer-up.
+        for cancel in (False, True):
+            admin.mouse.move(*screen_position(admin, 0.5, 0.5, size))
+            admin.mouse.down()
+            admin.mouse.move(*screen_position(admin, 0.25 if cancel else -0.1, 0.75, size))
+            if cancel:
+                admin.keyboard.press("Escape")
+            admin.mouse.up()
+        ensure(json.loads(cli("status"))["source"]["tick"] == 0, "A cancelled drag consumed a move")
+        opening = drag_to(admin, (0.5, 0.5), (0.25, 0.75), size)[2:]
+    else:
+        opening = send(admin, 0.25, 0.75)
     check(admin, opening, 1)
     action(admin, "share")
     invite = admin.locator("#invite").input_value()
     click(admin, "close")
     player = page(invite, phone=True)
     check(player, opening, 1)
-    first = send(player, 0.75, 0.25, touch=True)
-    check(player, first, 2)
+    if drag:
+        first = drag_to(
+            player, (0.25, 0.75), (0.75, 0.25), size, touch=browser.browser_type.name == "chromium"
+        )
+    else:
+        first = send(player, 0.75, 0.25, touch=True)
+    check(player, first[-2:], 2)
     click(player, "expand")
     player.wait_for_selector(".expandedPlayer .screen")
     player.wait_for_function("document.querySelector('.screen').clientHeight > 300")
@@ -112,9 +166,17 @@ def exercise(browser, cli, web):
     third = send(admin, 0.625, 0.375)
     check(admin, third, tick + 1, 4)
     admin.locator("[data-tap]").focus()
+    if drag:
+        admin.keyboard.press("Space")
+        admin.keyboard.press("ArrowLeft")
+        admin.keyboard.press("Escape")
+        admin.keyboard.press("ArrowRight")
+        admin.keyboard.press("Space")
+        admin.keyboard.press("ArrowRight")
+        expect(admin.locator("[data-aiming] i")).to_be_visible()
     admin.keyboard.press("Shift+ArrowRight")
     action(admin, "move", key="Enter")
-    check(admin, [third[0] + 1, third[1]], tick + 2, 4)
+    check(admin, [third[0] + 1 + (width // 32 if drag else 0), third[1]], tick + 2, 4)
     action(admin, "test")
     admin.wait_for_selector(".verdict.pass")
     ensure(not errors, f"Browser errors {errors}")
@@ -124,6 +186,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hardware", action="store_true")
     parser.add_argument("--web", action="store_true", help="Test a tap-only HTML5 Canvas")
+    parser.add_argument(
+        "--drag", action="store_true", help="Test pointer capture, cancellation and keyboard dragging"
+    )
     parser.add_argument("--engine", choices=("chromium", "firefox", "webkit"), default="chromium")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as root, sync_playwright() as pw:
@@ -132,6 +197,8 @@ def main():
         window.arguments(wrapper, Path)
         fixture = SOURCES / ("web" if args.web else "taps")
         options = [] if args.web else ["--control", "Left=a"]
+        if args.drag:
+            options.extend(["--drag", "--press-ms", "110", "--step-ms", "380"])
         game = window.build(wrapper.parse_args([str(fixture), str(work / "game"), "--tap", *options]))
         with studio(
             work / "studio.log",
@@ -142,7 +209,7 @@ def main():
         ) as (cli, _):
             browser = getattr(pw, args.engine).launch()
             try:
-                exercise(browser, cli, args.web)
+                exercise(browser, cli, args.web, args.drag)
             finally:
                 browser.close()
     print(f"{args.engine} {game.window} passed desktop, touch, expanded player, takeover and replay")

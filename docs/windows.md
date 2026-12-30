@@ -1,6 +1,6 @@
 # Bring a Linux game window
 
-A Virtax snapshot preserves the running machine, including the game process, memory, disk and display. A game still needs to start in that machine. The studio also needs a way to send input, stop at a playable moment and get a picture. For many keyboard and point-and-click games the window adapter can do this without source changes or a custom save format.
+A Virtax snapshot preserves the running machine, including the game process, memory, disk and display. A game still needs to start in that machine. The studio also needs a way to send input, stop at a playable moment and get a picture. For many keyboard, point-and-click and drag games the window adapter can do this without source changes or a custom save format.
 
 Use a **trusted, offline, single-window game** that you have permission to run and share. The worker runs Linux ARM64. A native build must match its CPU and installed libraries. The adapter starts a private X11 display and looks for a visible, fixed-size window from 32 × 32 through 1280 × 720. Smaller windows keep their aspect ratio. A game that exits on a win, changes windows, depends on another server, or needs continuous mouse or analog input is a poor fit.
 
@@ -47,7 +47,7 @@ For **Godot 4**, export a Linux ARM64 release using the Compatibility renderer. 
 
 ## Click or tap the game
 
-Use `--tap` for games where you pick a card, select a unit or click a tile. A mouse click or phone tap sends one left-button press and release to the private game window. The game sees the same position on desktop, mobile and in fullscreen. The black bars around the picture are inactive. Each click counts as one move. Continuous aiming, hovering, dragging and multi-touch gestures are outside this mode.
+Use `--tap` for games where you pick a card, select a unit or click a tile. A mouse click or phone tap sends one left-button press and release to the private game window. The game sees the same position on desktop, mobile and in fullscreen. The black bars around the picture are inactive. Each click counts as one move. Choose the drag option below if the game needs the pointer to move while pressed.
 
 ```sh
 ./ptm wrap-game ../my-game ../click-build --tap
@@ -59,11 +59,22 @@ With `--tap` alone there are no keyboard buttons. Add `--control Undo=u --contro
 
 For a scripted test, `120x80` means 120 pixels from the left and 80 pixels from the top of the **game window**, starting at zero. Window size appears in the certification report. You can mix taps and button numbers in `--setup` and `--moves`. The independent tap check uses the first player tap you specify, or the center by default. A handoff keeps the coordinates in its input trace so the studio can replay them on the original snapshot.
 
+## Drag a piece or aim a shot
+
+Use `--drag` to enable both taps and straight drags. Press or touch the game and move to aim. The line previews the gesture locally. Release inside the game to send **one move**. Releasing outside, pressing Escape or cancelling the touch costs no move. Small slips under five CSS pixels count as taps. For keyboard access, Tab to the screen, aim with arrows and press Space to mark the start. Use arrows again and press Enter to drop.
+
+```sh
+./ptm wrap-game tools/window_fixtures/taps ../drag-build --drag --press-ms 110 --step-ms 380
+./ptm certify ../drag-build --moves 240x180-384x216,384x216-70x120 --require-change --screens ../drag-check
+```
+
+Each drag records both endpoints in the original game window. The guest presses the left button, moves along a straight line in eight steps over `--press-ms` and releases at the exact destination. Use a long enough move for the game to respond after the release. The independent probe uses your first drag, or a horizontal drag across the center. Handbacks and replay preserve the endpoints. Freehand paths, continuous motion, hover and multi-touch are outside this mode.
+
 ## Bring a browser game
 
 Use the static output directory from your build. The launcher picks `index.html` or a single top-level HTML page. For a nested game or multiple pages, choose one with `--entry "play/My Game.html"`. Relative URLs resolve from that page. Keep the JavaScript, fonts and assets local. The game runs in a 1280 × 720 WebKitGTK window inside the guest. The viewer receives the virtual monitor and sends button presses. Game scripts stay in the box.
 
-The launcher uses an ephemeral profile and a private `ptm://game/` origin for the build. It supports inline scripts, ES modules, relative asset requests and WebAssembly. There is no development server. Use keyboard or click events. The profile disables media capture, mutes the window and blocks navigation outside the game. Remote scripts, logins, server APIs, controller input and browser storage shared with the player are outside this profile.
+The launcher uses an ephemeral profile and a private `ptm://game/` origin for the build. It supports inline scripts, ES modules, relative asset requests and WebAssembly. There is no development server. Use keyboard, click or pointer events. The profile disables media capture, mutes the window and blocks navigation outside the game. Remote scripts, logins, server APIs, controller input and browser storage shared with the player are outside this profile.
 
 ```sh
 ./ptm setup --web

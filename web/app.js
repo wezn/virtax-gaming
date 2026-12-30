@@ -593,7 +593,9 @@ function render(s) {
     }
   } else main.replaceChildren(content.content)
   if (playing) sizePlayer(expanded)
-  bindTap(main)
+  bindTap(main, (button, move) => {
+    if (!popup.open && !retry) act('move', button, move).catch((error) => toast(error.message))
+  })
   if (awaitingMove !== null || moves.has(pending)) syncMoveControls()
   if (seatScroll && main.querySelector('.seats')) main.querySelector('.seats').scrollTop = seatScroll
   for (const [n, frame] of channels) {
@@ -1185,6 +1187,7 @@ function help() {
         'Playing ' + e(state.game.title),
         `<p>${e(state.game.challenge)}</p><dl>
     ${pack.tap ? '<div><dt>Click or tap the game</dt><dd>Tab to the screen, aim with arrows, then press Enter. Hold Shift for single pixels.</dd></div>' : ''}
+    ${pack.drag ? '<div><dt>Drag</dt><dd>Swipe on the game. With the screen focused, press Space to pick up, aim with arrows and press Enter to drop. Escape cancels.</dd></div>' : ''}
     ${buttons.join('')}
     ${state.game.explore ? '<div><dt>Undo move</dt><dd><kbd>Z</kbd></dd></div>' : ''}
     ${(playing || !state.focus) && !shortcuts.includes('r') ? `<div><dt>${playing ? 'Try again' : 'Restart'}</dt><dd><kbd>R</kbd></dd></div>` : ''}
@@ -1662,7 +1665,7 @@ async function act(op, button, tap) {
     data.version = op === 'report' ? Number(button.dataset.version) : state.room.turn_version
   if (op === 'dash') data.power = power
   if (op === 'move') {
-    if (tap) data.tap = tap
+    if (tap) data[tap.length === 4 ? 'drag' : 'tap'] = tap
     else data.button = Number(button.dataset.button)
   }
   if (op === 'report') data.note = $('#message').value
@@ -1786,10 +1789,10 @@ document.addEventListener('fullscreenchange', () => {
   }
 })
 document.addEventListener('keydown', (ev) => {
+  if (!broadcast && !popup.open && !ev.ctrlKey && !ev.metaKey && !ev.altKey && !retry && aimKey(ev)) return
   if (ev.key === 'Escape' && expanded && !document.fullscreenElement && !popup.open)
     return sizePlayer(false)
   if (broadcast || popup.open || ev.ctrlKey || ev.metaKey || ev.altKey || retry) return
-  if (aimKey(ev)) return
   const input = $('#power')
   if (input && !input.disabled && ['ArrowLeft', 'ArrowRight'].includes(ev.key)) {
     if (ev.target === input) return
