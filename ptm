@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 export PTM_CALLER_DIR="$PWD"
+# Keep uv and the launcher on the same environment, including in a parent project.
+export UV_PROJECT_ENVIRONMENT=.venv
 cd "$(dirname "$(realpath "$0")")"
 
 check_local() {
@@ -31,15 +33,15 @@ case "${1-}" in
     cat <<'GUIDE'
 Virtax Gaming
 
-  ./ptm play       Explore a fresh Startrail board on this computer.
-  ./ptm doctor --local                Check the build tools and Mesa without installing anything.
-  ./ptm preview    Open Neon Quay or preview your own game.
-  ./ptm preview --example bankshot     Play the Pygame example with swipe controls.
-  ./ptm run --window ../my-game        Open a game folder on a prepared Virtax worker.
-  ./ptm wrap-game  Package a trusted Linux or offline HTML5 game.
-  ./ptm link       Get the private link for a running studio.
-  ./ptm setup      Prepare a Virtax GPU worker.
-  ./ptm run        Start the GPU studio on a prepared worker.
+  ./ptm play            Try Startrail in your browser.
+  ./ptm doctor --local  Check build tools and Mesa without installing packages.
+  ./ptm preview         Launch Neon Quay with software rendering.
+  ./ptm new-game DIR    Create a game with source code and a replay test.
+  ./ptm link            Get the private link for a running studio.
+  ./ptm stop            Close the studio.
+
+  ./ptm setup           Prepare the games for an installed Virtax GPU worker.
+  ./ptm run             Start the GPU studio on that worker.
 
 Open the private studio link and choose Try as player. Pick your own route.
 See docs/setup.md for Linux dependencies and remote viewers.
@@ -60,14 +62,19 @@ if [ "${1-}" = setup ]; then
     make setup
     exec .venv/bin/python -m tools.stage "$@"
 fi
-if { [ "$1" = play ] || [ "$1" = preview ]; } && [ ! -x .venv/bin/python ]; then
-    check_local
-    echo 'Setting up the local preview for the first time…' >&2
-    if ! uv sync --frozen --no-dev; then
+case "$1" in
+  play|preview|new-game)
+    if [ ! -x .venv/bin/python ]; then
+        check_local
+        echo 'Preparing the local environment for the first time…' >&2
+    fi
+    # A failed download can leave a working interpreter with no dependencies.
+    # Reconcile the runtime on retry and keep any development tools installed.
+    if command -v uv >/dev/null && ! uv sync --frozen --no-dev --inexact --quiet; then
         echo "Could not prepare .venv. Check network access and Python 3.12 or 3.13, then retry ./ptm $1." >&2
         exit 2
-    fi
-fi
+    fi ;;
+esac
 if [ ! -x .venv/bin/python ]; then
     echo 'Run ./ptm play (local) or ./ptm setup (Virtax) first.' >&2
     exit 2

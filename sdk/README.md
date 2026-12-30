@@ -12,7 +12,7 @@ make -C ../my-game check PTM="$PWD/ptm"
 ./ptm preview --game ../my-game/build
 ```
 
-The same generator is available in an installed release. Use the installed `ptm` path in `make check`. To play on an installed studio, run `ptm stage-game ../my-game/build` and select the new build under **Games**. The generator prints commands for your installation. It needs no network, worker or existing studio. It refuses to overwrite a project.
+The same generator is available in an installed release. Use the installed `ptm` path in `make check`. To play on an installed studio, run `ptm stage-game ../my-game/build` and select the new build under **Games**. The generator prints commands for your installation. The first command in a fresh checkout downloads the locked Python runtime dependencies. Once installed, the generator works offline without a worker or running studio. It refuses to overwrite a project.
 
 The default example, [Signal Cove](../examples/signal-cove/game.c), has three switches and five moves. Each switch toggles its beacon and the adjacent beacons. Can you light all three? Try an opening, share the puzzle and see how someone else finishes it. On hardware there are four possible starting puzzles.
 

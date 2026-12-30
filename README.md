@@ -43,7 +43,7 @@ Stop with **Ctrl+C**. Run `./ptm link` to recover the link while the studio is r
 | Goal | Start here |
 | --- | --- |
 | Turn a bug report into a test | Run `./ptm preview` for Neon Quay, then [replay a recorded bug](docs/guide.md#reproduce-the-recorded-bug). |
-| Build a game | Run `./ptm new-game ../my-game` after the first launch. The [starter](sdk/README.md#start-a-project) includes a puzzle and a test. |
+| Build a game | Run `./ptm new-game ../my-game` from a fresh checkout. The [starter](sdk/README.md#start-a-project) includes a puzzle and a test. |
 | Use an existing game | [Wrap a Linux or HTML5 game](docs/windows.md). The guide covers Pygame, LÖVE, Godot and WebGL. |
 | Fork a running GPU game | [Set up the pinned ARM64 worker](docs/setup.md#2-prepare-the-real-worker) and start `./ptm run`. |
 | Invite players | Follow the [playtest guide](docs/guide.md#invite-players) and [stream checklist](docs/stream.md). |

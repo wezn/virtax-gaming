@@ -17,7 +17,7 @@ check-local: .build/check-local
 	$(CC) $(CFLAGS) $(WARN) -Igame tools/check_local.c game/platform.c $(LIBS) -o $@
 game: $(G)/quay $(G)/quay.atlas $(G)/gate.so $(G)/quay.frag $(G)/tide.frag $(S)/game $(S)/board.frag $(S)/moment.json
 setup:
-	uv sync --frozen
+	UV_PROJECT_ENVIRONMENT=.venv uv sync --frozen
 	$(MAKE) game
 check: setup
 	uv lock --check

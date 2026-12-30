@@ -842,7 +842,9 @@ def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s", datefmt="%H:%M:%S")
     installed = json.loads(os.environ.get("PTM_INSTALLED_HELP", "{}")) if sys.argv[1:] == ["--help"] else {}
     parser = argparse.ArgumentParser(prog="ptm" if installed else "./ptm", description=__doc__)
-    group = parser.add_subparsers(dest="mode", required=True)
+    if not installed:
+        parser.epilog = "Start with ./ptm play or check the local renderer with ./ptm doctor --local."
+    group = parser.add_subparsers(dest="mode", title="commands", metavar="COMMAND", required=True)
     for name, help_text in [
         *installed.items(),
         ("play", "Open a local studio with a fresh Startrail board"),

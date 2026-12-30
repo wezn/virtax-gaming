@@ -28,8 +28,8 @@ SHA = hashlib.sha256(PAYLOAD).hexdigest()
 BASE = "https://files.pythonhosted.org/packages/12/34/aa/"
 
 
-@pytest.mark.parametrize("command", ["play", "preview"])
-def test_first_run_guide_and_preview_install_only_runtime_dependencies(tmp_path, command):
+@pytest.mark.parametrize("command", ["play", "preview", "new-game"])
+def test_first_run_guide_and_local_commands_install_only_runtime_dependencies(tmp_path, command):
     project = tmp_path / "fresh copy"
     project.mkdir()
     script = shutil.copy(ROOT / "ptm", project)
@@ -43,7 +43,7 @@ def test_first_run_guide_and_preview_install_only_runtime_dependencies(tmp_path,
     fake = tmp_path / "bin"
     fake.mkdir()
     for name, body in {
-        "uv": 'echo "uv $*"; mkdir -p .venv/bin; ln -s /bin/echo .venv/bin/python',
+        "uv": 'echo "uv $UV_PROJECT_ENVIRONMENT $*"; mkdir -p .venv/bin; ln -sf /bin/echo .venv/bin/python',
         "make": 'echo "make $*"',
     }.items():
         tool = fake / name
@@ -58,8 +58,31 @@ def test_first_run_guide_and_preview_install_only_runtime_dependencies(tmp_path,
         ).splitlines()
         if first:
             assert lines.pop(0) == "make -s check-local"
-            assert lines.pop(0) == "uv sync --frozen --no-dev"
-        assert lines == ["make -s game", f"-m serve {command} --port 7890"]
+        assert lines.pop(0) == "uv .venv sync --frozen --no-dev --inexact --quiet"
+        if command != "new-game":
+            assert lines.pop(0) == "make -s game"
+        assert lines == [f"-m serve {command} --port 7890"]
+
+
+def test_retry_bootstrap_after_uv_left_an_empty_venv(tmp_path):
+    script = shutil.copy(ROOT / "ptm", tmp_path)
+    (tmp_path / ".venv/bin").mkdir(parents=True)
+    (tmp_path / ".venv/bin/python").symlink_to("/bin/echo")
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "uv").symlink_to("/bin/false")
+    (fake / "make").symlink_to("/bin/true")
+    env = {"PATH": f"{fake}:/usr/bin:/bin", "UV_PROJECT_ENVIRONMENT": "/unrelated"}
+
+    def launch():
+        return subprocess.run([script, "play"], env=env, text=True, capture_output=True)
+
+    failed = launch()
+    assert failed.returncode == 2 and "retry ./ptm play" in failed.stderr
+    (fake / "uv").unlink()
+    (fake / "uv").symlink_to("/bin/true")
+    retried = launch()
+    assert retried.returncode == 0 and retried.stdout.strip() == "-m serve play"
 
 
 def test_local_doctor_checks_graphics_without_installing_or_starting_a_studio(tmp_path):

@@ -23,7 +23,7 @@ cd virtax-gaming
 ./ptm play
 ```
 
-First launch checks that Mesa can create a headless OpenGL 3.3 context, runs `uv sync --frozen --no-dev` and builds the games. Keep network access available for this step. Run `make setup` for development and test tools.
+The first launch checks that Mesa can create a headless OpenGL 3.3 context, installs the locked runtime dependencies in `.venv` and builds the games. Keep network access available for this step. If a download is interrupted, run the same command again. Subsequent launches check the runtime without removing development tools. Run `make setup` to install those tools.
 
 ### If the studio does not start
 
