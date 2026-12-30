@@ -23,6 +23,7 @@ SOURCES = ROOT / "tools/window_fixtures"
 LIBS = {"sdl2": ["-lSDL2"], "glfw": ["-lglfw", "-l:libOpenGL.so.0"]}
 FRAMEWORKS = (*window.ENTRIES, *LIBS, "webgl")
 PHASER = ("phaser", "phaser-webgl")
+THREE = ("three.module.js", "three.core.js")
 DELTAS = ((-1, 0), (0, -1), (1, 0), (0, 1))
 
 
@@ -34,7 +35,7 @@ def expected(x, y):
     return hashlib.sha256(PPM_HEADER + image.tobytes()).hexdigest()
 
 
-def prepare(name, work, phaser_js=None):
+def prepare(name, work, phaser_js=None, three_build=None):
     root = SOURCES / name
     extra = []
     if name in LIBS:
@@ -59,6 +60,30 @@ def prepare(name, work, phaser_js=None):
         extra = ["--startup-ms", "950"]
     if name == "webgl":
         extra = ["--webgl"]
+    if name == "wasm":
+        root = shutil.copytree(root, work / name)
+        linker = shutil.which("wasm-ld")
+        subprocess.run(
+            [
+                os.getenv("CLANG", "clang"),
+                "--target=wasm32",
+                *([f"-fuse-ld={linker}"] if linker else []),
+                "-nostdlib",
+                "-Oz",
+                "-Wl,--no-entry",
+                "-Wl,--strip-all",
+                SOURCES / "wasm.c",
+                "-o",
+                root / "board.wasm",
+            ],
+            check=True,
+        )
+        extra = ["--startup-ms", "950"]
+    if name == "three":
+        root = shutil.copytree(root, work / name)
+        for filename in THREE:
+            shutil.copyfile(three_build / filename, root / filename)
+        extra = ["--webgl"]
     if name in PHASER:
         # Use a local copy of the operator's library. Nothing is downloaded or
         # written into the installed fixtures when running a compatibility test.
@@ -77,9 +102,9 @@ def prepare(name, work, phaser_js=None):
     return window.build(parser.parse_args([str(root), str(work / "bundle"), *extra]))
 
 
-async def check(name, engine, out, phaser_js=None):
+async def check(name, engine, out, phaser_js=None, three_build=None):
     with tempfile.TemporaryDirectory() as tmp:
-        bundle = await asyncio.to_thread(prepare, name, Path(tmp), phaser_js)
+        bundle = await asyncio.to_thread(prepare, name, Path(tmp), phaser_js, three_build)
         async with engine(bundle=bundle) as runtime:
             report, case = await certify(runtime, moves=(3, 4))
         ensure(case is None, "A window cannot promise a portable replay")
@@ -98,18 +123,27 @@ async def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--hardware", action="store_true")
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--frameworks", nargs="+", choices=(*FRAMEWORKS, *PHASER))
+    parser.add_argument("--frameworks", nargs="+", choices=(*FRAMEWORKS, *PHASER, "three", "wasm"))
     parser.add_argument("--phaser-js", type=Path, help="Include a trusted local Phaser 3 browser build")
+    parser.add_argument("--three-build", type=Path, help="Include a trusted local Three.js build directory")
     args = parser.parse_args()
     frameworks = args.frameworks or list(FRAMEWORKS)
     if args.phaser_js and not args.frameworks:
         frameworks.extend(PHASER)
+    if args.three_build and not args.frameworks:
+        frameworks.append("three")
     if set(PHASER).intersection(frameworks) and not (args.phaser_js and args.phaser_js.is_file()):
         parser.error("Pass --phaser-js with the path to your Phaser 3 dist/phaser.min.js")
+    if "three" in frameworks and (
+        not args.three_build or not all((args.three_build / file).is_file() for file in THREE)
+    ):
+        parser.error("Pass --three-build with the folder containing three.module.js and three.core.js")
+    if "wasm" in frameworks and not shutil.which(os.getenv("CLANG", "clang")):
+        parser.error("Install Clang and its wasm-ld linker to build the WebAssembly probe")
     out = args.out or ROOT / (".build/windows-gpu" if args.hardware else ".build/windows-preview")
     out.mkdir(parents=True, exist_ok=True)
     for name in frameworks:
-        await check(name, Virtax if args.hardware else Preview, out, args.phaser_js)
+        await check(name, Virtax if args.hardware else Preview, out, args.phaser_js, args.three_build)
 
 
 if __name__ == "__main__":

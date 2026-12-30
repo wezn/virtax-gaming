@@ -46,7 +46,7 @@ For a scripted test, `120x80` means 120 pixels from the left and 80 pixels from 
 
 Use the static output directory from your build, with `index.html` at the top. Keep the JavaScript, fonts and assets local. The game runs in a 1280 × 720 WebKitGTK window inside the guest. The viewer receives the virtual monitor and sends button presses. Game scripts stay in the box.
 
-The launcher uses an ephemeral profile and a private `ptm://game/` origin for the build. It supports inline scripts, ES modules and relative asset requests. There is no development server. Use keyboard or click events. The profile disables media capture, mutes the window and blocks navigation outside the game. Remote scripts, logins, server APIs, controller input and browser storage shared with the player are outside this profile.
+The launcher uses an ephemeral profile and a private `ptm://game/` origin for the build. It supports inline scripts, ES modules, relative asset requests and WebAssembly. There is no development server. Use keyboard or click events. The profile disables media capture, mutes the window and blocks navigation outside the game. Remote scripts, logins, server APIs, controller input and browser storage shared with the player are outside this profile.
 
 ```sh
 ./ptm setup --web
@@ -70,6 +70,21 @@ For **Phaser 3**, bundle the library locally and choose `type: Phaser.CANVAS` or
 .venv/bin/python -m tools.window_test --hardware --frameworks phaser phaser-webgl \
   --phaser-js ../my-game/node_modules/phaser/dist/phaser.min.js
 ```
+
+For **Three.js**, include the local modules in your build and wrap it with `--webgl`. The [r180 example](../tools/window_fixtures/three/scene.js) renders two boxes through an orthographic camera. The front box must hide the second one before and after a handback. The check uses a local copy of the library.
+
+```sh
+.venv/bin/python -m tools.window_test --hardware --frameworks three \
+  --three-build ../my-game/node_modules/three/build
+```
+
+For **WebAssembly**, include the uncompressed `.wasm` file beside your JavaScript. Use `--webgl` only if the renderer needs it. The [WebAssembly example](../tools/window_fixtures/wasm/board.js) calls `WebAssembly.instantiateStreaming` and keeps its position in [compiled C](../tools/window_fixtures/wasm.c). To build the test module install Clang and its WebAssembly linker (`clang` and `lld` on Ubuntu). Prebuilt games don't need a compiler for their WebAssembly assets.
+
+```sh
+.venv/bin/python -m tools.window_test --hardware --frameworks wasm
+```
+
+Use a self-contained build. Check larger exports on the worker before sharing. These probes don't establish support for every Unity, Godot 4 or other engine export. Some require specific response headers, browser services, more memory or input devices that this profile doesn't provide.
 
 ## What one turn means
 
@@ -118,7 +133,7 @@ For local play through the browser, use `./ptm preview --game .build/bankshot`. 
 
 ## Reproduce the framework checks
 
-The [framework test](../tools/window_test.py) renders one square with identical coordinates in Pygame, LÖVE, Godot 3, HTML5 Canvas, WebGL 2, SDL2 and GLFW. Add `--phaser-js` to include Phaser 3 with both Canvas and WebGL. Each program uses its own event loop. The test computes the expected RGB image independently, then checks all 921,600 pixels at the start, after each of four independent moves, at handback and after a move in the restored game. It also requires a successful replay and unchanged source.
+The [framework test](../tools/window_test.py) renders one square with identical coordinates in Pygame, LÖVE, Godot 3, HTML5 Canvas, WebGL 2, SDL2 and GLFW. Optional profiles cover Phaser 3 in both Canvas and WebGL, Three.js and WebAssembly. Each program uses its own event loop. The test computes the expected RGB image independently, then checks all 921,600 pixels at the start, after each of four independent moves, at handback and after a move in the restored game. It also requires a successful replay and unchanged source.
 
 Install `libsdl2-dev` and `libglfw3-dev` to compile the two native probes. To try just one framework, append `--frameworks pygame`. The local command needs the corresponding host runtimes. On Ubuntu these include `python3-pygame`, `love` and `godot3-runner`.
 

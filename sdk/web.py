@@ -60,6 +60,9 @@ def main():
         response.set_status(200 if path else 404, None)
         response.set_content_type(mime)
         headers = Soup.MessageHeaders.new(Soup.MessageHeadersType.RESPONSE)
+        # Fetch exposes the HTTP headers separately from WebKit's resource
+        # type. WebAssembly.instantiateStreaming checks the actual header.
+        headers.append("Content-Type", mime)
         headers.append("Content-Security-Policy", POLICY)
         response.set_http_headers(headers)
         request.finish_with_response(response)
