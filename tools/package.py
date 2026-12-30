@@ -29,7 +29,13 @@ def files(root):
         "deploy/launcher.py",
         "tools/__init__.py",
         "tools/stage.py",
+        "tools/window_stage.py",
+        "tools/window_test.py",
         "sdk/window.c",
+        "sdk/web.py",
+        "examples/bankshot/main.py",
+        "examples/bankshot/art.py",
+        "examples/bankshot/table.py",
         "tools/prove.py",
         "docs/operations.md",
         "docs/backup.md",
@@ -43,10 +49,14 @@ def files(root):
         "docs/credits.md",
     ):
         yield root / name
-    tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "serve", "web"], cwd=root, text=True)
+    tracked = subprocess.check_output(
+        ["git", "ls-files", "-z", "--", "serve", "web", "tools/window_fixtures"], cwd=root, text=True
+    )
     for name in tracked.split("\0"):
         item = root / name
-        if (item.parent == root / "serve" and item.suffix == ".py") or (
+        if item.is_relative_to(root / "tools/window_fixtures"):
+            yield item
+        elif (item.parent == root / "serve" and item.suffix == ".py") or (
             item.is_relative_to(root / "web")
             and (item.suffix in (".html", ".svg", ".css", ".js", ".woff2") or name.endswith("-LICENSE.txt"))
         ):

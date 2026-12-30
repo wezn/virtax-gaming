@@ -277,7 +277,8 @@ class Virtax:
         runtime = self.bundle.window if self.bundle else None
         # Only the operator's approved build can select a fixed runtime.
         # Verify the package layer before creating any VM resources.
-        windows = await asyncio.to_thread(verify_windows) if runtime else None
+        layer = "web" if runtime == "web" else "windows"
+        windows = await asyncio.to_thread(verify_windows, layer=layer) if runtime else None
         packages = (*WINDOW_COMMON, *WINDOW_RUNTIMES[runtime]) if runtime else ()
         vm = self.reserve("s")
         try:

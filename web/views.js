@@ -132,7 +132,7 @@ const directions = new Map([
   ['arrowright', '→'],
   ['arrowdown', '↓'],
 ])
-const windowNames = { pygame: 'Pygame', love: 'LÖVE', godot3: 'Godot 3', native: 'Linux' }
+const windowNames = { pygame: 'Pygame', love: 'LÖVE', godot3: 'Godot 3', native: 'Linux', web: 'HTML5' }
 
 // Browser navigation keys stay available. Every button retains its number,
 // including when the guest key is Tab, Escape or a modifier.

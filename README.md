@@ -66,12 +66,12 @@ For a different challenge, launch `./ptm preview`. In **Neon Quay**, the develop
 
 ## Bring an existing game
 
-**Already have a Linux game?** A Virtax fork captures the running box, including the game’s memory. For a keyboard-driven game, [wrap the existing window](docs/windows.md) to supply the controls and monitor without adding a save system. We’ve tested Pygame, LÖVE 11.5, Godot 3.5, SDL2 and GLFW 3 on the ARM64 worker.
+**Already have a game?** A Virtax fork captures the running box, including the game’s memory. For a keyboard-driven game, [wrap the existing window](docs/windows.md) to supply the controls and monitor without adding a save system. We’ve tested Pygame, LÖVE 11.5, Godot 3.5, SDL2, GLFW 3 and [offline HTML5 Canvas](docs/windows.md#bring-a-browser-game) on the ARM64 worker.
 
 **Try Bankshot.** Use the arrows to launch a puck across a table. Your last shot carries momentum into your next one. Collect three gold rings in as few shots as possible. [Play or inspect this standalone Pygame example](docs/windows.md#play-bankshot).
 
 ```sh
-./ptm setup --windows
+./ptm setup --windows --web
 ./ptm wrap-game ../my-game ../my-build
 ./ptm certify ../my-build
 ./ptm run --game ../my-build

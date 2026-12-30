@@ -79,6 +79,9 @@ static pid_t spawn(char *const argv[], bool app, int log) {
             _exit(125);
         if (app && (setpgid(0, 0) || chdir("payload")))
             _exit(126);
+        // Keep the operator CLI's machine-readable stdout free of game logs.
+        if (app && dup2(STDERR_FILENO, STDOUT_FILENO) < 0)
+            _exit(126);
         execvp(argv[0], argv);
         perror(argv[0]);
         _exit(127);
@@ -128,6 +131,7 @@ static void start_display(void) {
     setenv("XDG_CACHE_HOME", home, 1);
     setenv("SDL_VIDEODRIVER", "x11", 1);
     setenv("SDL_AUDIODRIVER", "dummy", 1);
+    setenv("PYGAME_HIDE_SUPPORT_PROMPT", "1", 1);
     setenv("SDL_FRAMEBUFFER_ACCELERATION", "0", 1);
     setenv("ALSOFT_DRIVERS", "null", 1);
     // Xvfb and its clients render in software. The parent already has its

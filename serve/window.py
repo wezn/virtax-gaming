@@ -2,6 +2,7 @@
 
 import os
 import shlex
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -12,7 +13,7 @@ from tools.stage import WINDOW_RUNTIMES
 from .bundle import ARROWS, MAX_BYTES, Bundle, window_key
 from .game import ROOT
 
-ENTRIES = {"pygame": "main.py", "love": "main.lua", "godot3": "project.godot"}
+ENTRIES = {"pygame": "main.py", "love": "main.lua", "godot3": "project.godot", "web": "index.html"}
 SKIP = {"__pycache__", ".git", ".hg", ".svn"}
 
 
@@ -40,7 +41,8 @@ def arguments(parser, user_path):
 def launch(root, runtime, entry):
     if runtime is None:
         if entry:
-            runtime = "pygame" if entry.endswith(".py") else "native"
+            fallback = "pygame" if entry.endswith(".py") else "native"
+            runtime = next((k for k, file in ENTRIES.items() if Path(entry) == Path(file)), fallback)
         else:
             candidates = [name for name, filename in ENTRIES.items() if (root / filename).is_file()]
             if len(candidates) != 1:
@@ -59,7 +61,7 @@ def launch(root, runtime, entry):
         or not (root / path).is_file()
     ):
         raise ValueError("The entry must be a regular file inside the game folder")
-    if runtime in ("love", "godot3") and str(path) != ENTRIES[runtime]:
+    if runtime in ("love", "godot3", "web") and str(path) != ENTRIES[runtime]:
         raise ValueError(f"Use the folder containing {ENTRIES[runtime]}")
     relative = "./" + path.as_posix()
     if runtime == "native":
@@ -70,6 +72,8 @@ def launch(root, runtime, entry):
         return runtime, ["python3", "-s", relative]
     if runtime == "love":
         return runtime, ["love", "."]
+    if runtime == "web":
+        return runtime, ["/usr/bin/python3", "-I", "../web.py"]
     return runtime, ["godot3-runner", "--path", ".", "--audio-driver", "Dummy", "--video-driver", "GLES2"]
 
 
@@ -172,10 +176,14 @@ def build(args):
         "keys": keys,
         "assets": ["app.tar", "window.cfg"],
     }
+    if runtime == "web":
+        manifest["assets"].append("web.py")
     Bundle.description(path, manifest)
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".ptm-window-") as work:
         build = Path(work)
         payload(root, build / "app.tar")
+        if runtime == "web":
+            shutil.copyfile(ROOT / "sdk/web.py", build / "web.py")
         (build / "moment.json").write_text(json.dumps(manifest, indent=2) + "\n")
         (build / "window.cfg").write_text(
             f"{len(keys)} {args.press_ms} {args.step_ms} {args.startup_ms}\n"

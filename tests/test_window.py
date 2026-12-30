@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from sdk.web import ORIGIN, asset
 from serve import window
 from serve.bundle import Bundle
 from serve.library import Archive
@@ -29,6 +30,37 @@ def options(tmp_path, *args):
 def stub_adapter(filename):
     filename.write_bytes(b"adapter")
     filename.chmod(0o700)
+
+
+def test_html5_launcher_serves_only_the_trusted_game(tmp_path, monkeypatch):
+    monkeypatch.setattr(window, "compile_adapter", stub_adapter)
+    args = options(tmp_path, "--runtime", "web")
+    folder = args.directory
+    (folder / "main.py").unlink()
+    (folder / "index.html").write_text("<canvas></canvas>")
+    (folder / "media").mkdir()
+    image = folder / "media/tile 1.png"
+    image.write_bytes(b"tile")
+    game = window.build(args)
+    assert game.window == "web" and "web.py" in game.files
+    assert (game.root / "window.cfg").read_text().endswith("/usr/bin/python3\n-I\n../web.py\n")
+    assert asset(folder, ORIGIN + "media/tile%201.png?v=2") == image
+    outside = tmp_path / "secret"
+    outside.write_text("not a game asset")
+    (folder / "linked").symlink_to(outside)
+    for uri in (
+        ORIGIN + "linked",
+        ORIGIN + "../secret",
+        ORIGIN + "%2e%2e/secret",
+        ORIGIN + "%00",
+        ORIGIN + ".env",
+        ORIGIN + "missing.js",
+        ORIGIN + str(outside),
+        "ptm://game.invalid/index.html",
+        "file://" + str(outside),
+        "https://game/index.html",
+    ):
+        assert asset(folder, uri) is None
 
 
 def test_wrap_keeps_relative_assets_and_builds_a_fixed_argv(tmp_path, monkeypatch):
@@ -58,6 +90,7 @@ def test_infer_launch_and_avoid_command_interpretation(tmp_path):
         source = tmp_path / file
         source.touch()
         assert window.launch(tmp_path, None, None)[0] == runtime
+        assert window.launch(tmp_path, None, file)[0] == runtime
         source.unlink()
     exe = tmp_path / "-board;echo"
     exe.touch()

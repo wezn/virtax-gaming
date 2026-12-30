@@ -1,4 +1,4 @@
-"""Compare five ordinary Linux game loops against the same expected monitor pixels."""
+"""Compare ordinary game loops against the same expected monitor pixels."""
 
 import argparse
 import asyncio

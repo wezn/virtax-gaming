@@ -1,0 +1,105 @@
+"""Run a trusted offline HTML5 build on the game's private Linux display."""
+
+import mimetypes
+import sys
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+ORIGIN = "ptm://game/"
+POLICY = (
+    "default-src 'self' data: blob:; connect-src 'self' data: blob:; "
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "
+    "object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self'"
+)
+
+
+def asset(root, url):
+    """Resolve only this build's files. There is no HTTP listener or file:// access."""
+    if not url.startswith(ORIGIN):
+        return None
+    try:
+        relative = Path(unquote(urlsplit(url).path[1:], errors="strict"))
+        if relative.is_absolute() or any(p.startswith(".") for p in relative.parts):
+            return None
+        path = (root / relative).resolve()
+        if path.is_relative_to(root) and path.is_file():
+            return path
+    except (OSError, ValueError, RuntimeError):
+        pass
+    return None
+
+
+def main():
+    import gi
+
+    gi.require_version("WebKit2", "4.1")
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Soup", "3.0")
+    from gi.repository import Gio, GLib, Gtk, Soup, WebKit2
+
+    root = Path.cwd()
+
+    def serve(request, *_):
+        path = asset(root, request.get_uri())
+        try:
+            data = path.read_bytes() if path else b""
+        except OSError:
+            path = None
+            data = b""
+        mime = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(data))
+        response = WebKit2.URISchemeResponse.new(stream, len(data))
+        response.set_status(200 if path else 404, None)
+        response.set_content_type(mime)
+        headers = Soup.MessageHeaders.new(Soup.MessageHeadersType.RESPONSE)
+        headers.append("Content-Security-Policy", POLICY)
+        response.set_http_headers(headers)
+        request.finish_with_response(response)
+
+    context = WebKit2.WebContext.new_ephemeral()
+    context.register_uri_scheme("ptm", serve, None)
+    manager = context.get_security_manager()
+    manager.register_uri_scheme_as_secure("ptm")
+    manager.register_uri_scheme_as_cors_enabled("ptm")
+    view = WebKit2.WebView.new_with_context(context)
+    view.set_is_muted(True)
+    settings = view.get_settings()
+    settings.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.NEVER)
+    settings.set_enable_webgl(False)
+    settings.set_enable_media_stream(False)
+    settings.set_allow_file_access_from_file_urls(False)
+    settings.set_allow_universal_access_from_file_urls(False)
+    window = Gtk.Window()
+    window.set_decorated(False)
+    window.set_default_size(1280, 720)
+    window.add(view)
+
+    def navigate(_, decision, kind):
+        if kind == WebKit2.PolicyDecisionType.RESPONSE:
+            return False
+        action = decision.get_navigation_action()
+        url = action.get_request().get_uri()
+        if kind == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION or not url.startswith(ORIGIN):
+            decision.ignore()
+            return True
+        return False
+
+    def loaded(_, event):
+        if event == WebKit2.LoadEvent.FINISHED:
+            window.show_all()
+            view.grab_focus()
+
+    def terminated(_, reason):
+        print("HTML5 game process stopped", reason, file=sys.stderr)
+        Gtk.main_quit()
+
+    view.connect("decide-policy", navigate)
+    view.connect("load-changed", loaded)
+    view.connect("web-process-terminated", terminated)
+    window.connect("destroy", Gtk.main_quit)
+    view.load_uri(ORIGIN + "index.html")
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

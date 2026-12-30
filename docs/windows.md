@@ -6,13 +6,14 @@ Use a **trusted, offline, single-window game** that you have permission to run a
 
 ## Wrap a game
 
-Follow [setup](setup.md) and add the Ubuntu packages `libx11-dev` and `libxtst6` on the machine building the adapter. On the worker, run `./ptm setup --windows` once. Games receive the chosen runtime and its dependencies.
+Follow [setup](setup.md) and add the Ubuntu packages `libx11-dev` and `libxtst6` on the machine building the adapter. On the worker, run `./ptm setup --windows` for Linux games, `./ptm setup --web` for HTML5, or `./ptm setup --windows --web` for both. Each guest receives just its selected package layer.
 
 | Profile | Entry in the game folder | Guest runtime |
 | --- | --- | --- |
 | `pygame` | `main.py` or `--entry path/to/game.py` | System Python 3 and Pygame |
 | `love` | `main.lua` at the root | LÖVE 11.5 |
 | `godot3` | `project.godot` at the root | Godot 3.5 runner with GLES2 |
+| `web` | `index.html` at the root | WebKitGTK 4.1 with Canvas 2D |
 | `native` | `--entry my-game` | SDL2, SDL2_image, SDL2_ttf, SDL2_mixer and GLFW 3 |
 
 The builder infers the profile from the entry. Specify `--runtime` to disambiguate. Supply a clean folder containing only the game and its assets. Keep the entire bundle under 96 MiB. Nested asset paths are preserved. Links, special files and hidden files are refused. Version-control directories and Python bytecode caches are skipped. Keep credentials out of the folder. There is no shell command field or viewer upload.
@@ -26,6 +27,21 @@ The builder infers the profile from the entry. Specify `--runtime` to disambigua
 Choose a new output folder for each build. By default the four buttons send Left, Up, Right and Down. To use your own, supply one to six distinct `--control LABEL=KEY` arguments. For example, `--control Left=a --control Right=d --control Jump=space`. Keys can be the four arrows, a lowercase letter, a digit, `space`, `Return`, `Tab`, `Escape`, `BackSpace`, `Shift_L` or `Control_L`.
 
 The browser shows the usable shortcut on each button. Arrow keys, letters, Space and Enter can control the game directly. A mapped letter takes priority over the studio shortcut while the buttons are visible. The number row always selects buttons 1–6 in order. Use the buttons or their numbers for guest navigation keys and modifiers so Tab and Escape keep working in the browser. Press `?` to check the layout.
+
+## Bring a browser game
+
+Use the static output directory from your build, with `index.html` at the top. Keep the JavaScript, fonts and assets local. The game runs in a 1280 × 720 WebKitGTK window inside the guest. The viewer receives the virtual monitor and sends button presses. Game scripts stay in the box.
+
+The launcher uses an ephemeral profile and a private `ptm://game/` origin for the build. It supports inline scripts, ES modules and relative asset requests. There is no development server. Use Canvas 2D and keyboard events. The profile disables WebGL and media capture, mutes the window and blocks navigation outside the game. Remote scripts, logins, server APIs, controller input and browser storage shared with the player are outside this profile.
+
+```sh
+./ptm setup --web
+./ptm wrap-game ../my-game/dist ../web-build --title "My Game"
+./ptm certify ../web-build
+./ptm run --game ../web-build
+```
+
+On Ubuntu, optional local preview also needs `python3-gi` and `gir1.2-webkit2-4.1` for the system Python. The [Canvas example](../tools/window_fixtures/web/index.html) loads a JavaScript module and a JSON file. All local previews run with the operator’s account permissions. Use trusted games only.
 
 ## What one turn means
 
@@ -55,7 +71,7 @@ For local play through the browser, use `./ptm preview --game .build/bankshot`. 
 
 ## Reproduce the framework checks
 
-The [test programs](../tools/window_fixtures) render one square with identical coordinates in Pygame, LÖVE, Godot 3, SDL2 and GLFW. They use their own event loops. The test computes the expected RGB image independently, then checks all 921,600 pixels at the start, after each of four independent moves and at handback. It also requires a successful takeover, replay and unchanged source.
+The [framework test](../tools/window_test.py) renders one square with identical coordinates in Pygame, LÖVE, Godot 3, HTML5 Canvas, SDL2 and GLFW. Each program uses its own event loop. The test computes the expected RGB image independently, then checks all 921,600 pixels at the start, after each of four independent moves and at handback. It also requires a successful takeover, replay and unchanged source.
 
 Install `libsdl2-dev` and `libglfw3-dev` to compile the two native probes. To try just one framework, append `--frameworks pygame`. The local command needs the corresponding host runtimes. On Ubuntu these include `python3-pygame`, `love` and `godot3-runner`.
 
