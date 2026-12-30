@@ -89,16 +89,21 @@ def test_color_patches_detect_a_channel_error():
 def test_default_guest_is_an_offline_range():
     args = venus.arguments([])
     assert not args.app and not args.serve and not args.internet_via and not args.dxvk
-    assert args.fps == 60 and args.rounds == 12 and args.memory_mib == 2048
+    assert args.fps == 60 and args.rounds == 12
+    assert (args.cpus, args.memory_mib, args.disk_mib) == (2, 2048, 4096)
     for invalid in [
         ["--internet-via", "slirp"],
         ["--dxvk"],
         ["--serve", "--rounds", "1"],
         ["--rounds", "0"],
         ["--fps", "999"],
+        ["--cpus", "0"],
+        ["--cpus", "9"],
         ["--memory-mib", "0"],
         ["--memory-mib", "2047"],
         ["--memory-mib", "16385"],
+        ["--disk-mib", "4095"],
+        ["--disk-mib", "65537"],
         ["--app", "missing.exe", "--serve"],
     ]:
         with pytest.raises(SystemExit):
@@ -114,7 +119,8 @@ def test_standalone_app_only_uploads_the_selected_file(tmp_path):
     with pytest.raises(SystemExit):
         venus.arguments(["--serve", "--app", str(tmp_path / "private.dat")])
     args = venus.arguments(["--app", str(app), "--serve", "--dxvk", "--fps", "120"])
-    assert args.fps == 120 and not args.internet_via and args.memory_mib == 4096
+    assert args.fps == 120 and not args.internet_via
+    assert (args.cpus, args.memory_mib, args.disk_mib) == (2, 4096, 8192)
     worker = Mock()
     venus.boot(worker, "test", args)
     assert [call.args for call in worker.write.call_args_list] == [
@@ -150,11 +156,13 @@ def test_online_installer_gets_only_enabled_public_roots(tmp_path, monkeypatch):
         venus.install_roots(worker, "test")
 
 
-def test_larger_app_memory_does_not_enable_network_or_dxvk(tmp_path):
+def test_larger_guest_does_not_enable_network_or_dxvk(tmp_path):
     app = tmp_path / "Launcher.exe"
     app.touch()
-    args = venus.arguments(["--serve", "--app", str(app), "--memory-mib", "10240"])
-    assert args.memory_mib == 10240
+    args = venus.arguments(
+        ["--serve", "--app", str(app), "--memory-mib", "10240", "--cpus", "4", "--disk-mib", "65536"]
+    )
+    assert (args.cpus, args.memory_mib, args.disk_mib) == (4, 10240, 65536)
     assert not args.internet_via and not args.dxvk
 
 

@@ -7,10 +7,11 @@ cd "$(dirname "$0")/../.."
 root=$PWD
 out=$root/.build/venus-gamecast
 mkdir -p "$out/deps"
-if [[ ! -f "$out/deps/.ready" || ! -f "$out/deps/usr/include/X11/extensions/Xdamage.h" ]]; then
+headers=$out/deps/usr/include/X11/extensions
+if [[ ! -f "$out/deps/.ready" || ! -f "$headers/Xdamage.h" || ! -f "$headers/Xcomposite.h" ]]; then
     (
         cd "$out/deps"
-        apt-get download libxext-dev libxtst-dev libxi-dev libxfixes-dev libxdamage-dev libyuv-dev
+        apt-get download libxext-dev libxtst-dev libxi-dev libxfixes-dev libxdamage-dev libxcomposite-dev libyuv-dev
         for package in ./*.deb; do dpkg-deb -x "$package" .; done
         touch .ready
     )
@@ -29,7 +30,7 @@ for app in d3d11 aim; do
 done
 cp "$ow"/dxvk-3.2.1/x64/{dxgi,d3d11}.dll game/
 cc -std=c11 -O3 -Wall -Wextra -Werror -I"$out/deps/usr/include" "$root/tools/windows/venus.c" \
-    -l:libX11.so.6 -l:libXext.so.6 -l:libXtst.so.6 -l:libXdamage.so.1 -l:libyuv.so.0 -o relay
+    -l:libX11.so.6 -l:libXext.so.6 -l:libXtst.so.6 -l:libXdamage.so.1 -l:libXcomposite.so.1 -l:libyuv.so.0 -o relay
 install -m 700 "$root/tools/windows/venus-guest.sh" app
 cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf fonts/
 if [[ -f /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc ]]; then

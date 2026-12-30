@@ -5,6 +5,7 @@
 #include <X11/Xutil.h>
 #include <X11/extensions/XShm.h>
 #include <X11/extensions/XTest.h>
+#include <X11/extensions/Xcomposite.h>
 #include <X11/extensions/Xdamage.h>
 #include <errno.h>
 #include <libyuv/convert_from_argb.h>
@@ -163,10 +164,27 @@ static int controls(Display *d, int fd) {
     return 0;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     if (!getenv("DISPLAY") || strcmp(getenv("DISPLAY"), ":1") || !getenv("PULSE_SINK") ||
         strcmp(getenv("PULSE_SINK"), "lab"))
         return 1;
+    // Some Windows launchers fail to repaint parts of their embedded browser
+    // after another window closes. Keep a backing pixmap for each top-level
+    // window for the whole desktop session, even between player connections.
+    Display *desktop = NULL;
+    if (argc > 1) {
+        if (argc != 2 || strcmp(argv[1], "--composite"))
+            return 1;
+        int event, error, major, minor;
+        desktop = XOpenDisplay(NULL);
+        if (!desktop || !XCompositeQueryExtension(desktop, &event, &error) ||
+            !XCompositeQueryVersion(desktop, &major, &minor)) {
+            fputs("Guest display needs the Composite extension\n", stderr);
+            return 1;
+        }
+        XCompositeRedirectSubwindows(desktop, DefaultRootWindow(desktop), CompositeRedirectAutomatic);
+        XSync(desktop, False);
+    }
     signal(SIGCHLD, SIG_IGN);
     int listener = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     struct sockaddr_in address = {
@@ -187,6 +205,8 @@ int main(void) {
         pid_t child = fork();
         if (child == 0) {
             close(listener);
+            if (desktop)
+                close(ConnectionNumber(desktop));
             signal(SIGCHLD, SIG_DFL);
             int one = 1;
             setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));

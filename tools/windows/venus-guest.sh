@@ -52,7 +52,26 @@ until [[ -f initialized ]]; do sleep .1; done
 cd game
 export DXVK_LOG_LEVEL=info
 native="dxgi,d3d11=n;$WINEDLLOVERRIDES"
-WINEDLLOVERRIDES="$native" box64 "$WINE" d3d11.exe >probe.log 2>&1 || { tail -30 probe.log; exit 1; }
+if [[ -e "$lab/native" ]]; then
+    # A launcher may install its game in another directory. Provide only
+    # the x64 DLLs in this disposable prefix and leave SysWOW64 intact.
+    test -e "$lab/standalone"
+    windows="$WINEPREFIX/drive_c/windows"
+    cp --remove-destination dxgi.dll d3d11.dll "$windows/system32/"
+    export WINEDLLOVERRIDES="dxgi,d3d11=n,b;$WINEDLLOVERRIDES"
+    # Verify a 32-bit launcher starting a 64-bit child. Keep the probe and
+    # working directory away from game/ so local DLLs cannot mask a failure.
+    probe="$WINEPREFIX/drive_c/VirtaxProbe"
+    mkdir "$probe"
+    cp d3d11.exe "$probe/check.exe"
+    (cd "$lab/launch" && box64 "$WINE" 'C:\windows\syswow64\cmd.exe' /d /c 'C:\VirtaxProbe\check.exe') \
+        >probe.log 2>&1 || { tail -30 probe.log; exit 1; }
+    rm "$probe/check.exe"
+    rmdir "$probe"
+    echo "32-bit launcher started the x64 DXVK probe"
+else
+    WINEDLLOVERRIDES="$native" box64 "$WINE" d3d11.exe >probe.log 2>&1 || { tail -30 probe.log; exit 1; }
+fi
 grep -F 'Found device: Virtio-GPU Venus (NVIDIA' probe.log
 grep -F 'three 640x360 frames verified and presented' probe.log
 if [[ -e "$lab/standalone" ]]; then
@@ -60,15 +79,12 @@ if [[ -e "$lab/standalone" ]]; then
     shopt -s nullglob nocaseglob
     executables=(*.exe)
     [[ ${#executables[@]} == 1 ]]
-    if [[ -e "$lab/native" ]]; then
-        cp ../game/{d3d11,dxgi}.dll .
-        export WINEDLLOVERRIDES="$native"
-    fi
     # Keep serving when an installer hands off to another Windows process.
     # Its output stays inside the disposable guest.
+    "$lab/relay" --composite &
+    relay=$!
     box64 "$WINE" "./${executables[0]}" >program.log 2>&1 &
-    "$lab/relay" &
-    wait -n "$audio" "$!"
+    wait -n "$audio" "$relay"
     exit 1
 fi
 export WINEDLLOVERRIDES="$native"

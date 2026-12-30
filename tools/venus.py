@@ -206,13 +206,19 @@ def arguments(argv=None):
     parser.add_argument("--home", type=Path)
     parser.add_argument("--fps", type=int, choices=(60, 120), default=60)
     parser.add_argument("--port", type=int, default=7926)
+    parser.add_argument("--cpus", type=int, choices=range(1, 9), default=2, help="guest vCPUs (default 2)")
     parser.add_argument(
         "--memory-mib",
         type=int,
         help="guest RAM in MiB (default 2048 for the range, 4096 for a standalone app)",
     )
+    parser.add_argument(
+        "--disk-mib",
+        type=int,
+        help="temporary disk in MiB (default 4096 for the range, 8192 for a standalone app)",
+    )
     parser.add_argument("--app", type=Path, help="copy one trusted Windows executable into the guest")
-    parser.add_argument("--dxvk", action="store_true", help="provide x64 D3D11 and DXGI to --app")
+    parser.add_argument("--dxvk", action="store_true", help="enable x64 DXVK for the app and its children")
     parser.add_argument(
         "--internet-via",
         type=Path,
@@ -234,6 +240,10 @@ def arguments(argv=None):
         args.memory_mib = 4096 if args.app else 2048
     if not 2048 <= args.memory_mib <= 16384:
         parser.error("choose 2048 to 16384 MiB of guest RAM")
+    if args.disk_mib is None:
+        args.disk_mib = 8192 if args.app else 4096
+    if not 4096 <= args.disk_mib <= 65536:
+        parser.error("choose 4096 to 65536 MiB of temporary storage")
     if not 1024 <= args.port <= 65535:
         parser.error("choose a port from 1024 to 65535")
     if args.rounds < 1:
@@ -267,9 +277,9 @@ def main():
         with vx.guest(
             args.home or vx.PROFILE,
             args.vmm or vx.VMM,
-            cpus=2,
+            cpus=args.cpus,
             memory=args.memory_mib,
-            disk=8192 if args.app else 4096,
+            disk=args.disk_mib,
             extra=extra,
             internet_via=args.internet_via,
         ) as worker:

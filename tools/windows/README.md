@@ -92,7 +92,7 @@ a game installation, a running display or a host prefix.
 The tested machine is a GB10 running Ubuntu 24.04 ARM64 with 4 KiB host pages.
 Use only trusted local programs. Start with the Windows build tools and
 private audio runtime from the host range instructions. You also need
-`libyuv0`, `libxdamage1`, XTest, zstd, FFmpeg with AV1 NVENC tile support,
+`libyuv0`, `libxdamage1`, `libxcomposite1`, XTest, zstd, FFmpeg with AV1 NVENC tile support,
 the project venv with Playwright Chromium, and a
 sibling checkout of [Virtax with Venus](https://github.com/wezn/virtax-arm64)
 including its experimental VMM, local GPU profile and guest test prerequisites.
@@ -173,9 +173,17 @@ the app launches.
 .venv/bin/python -m tools.venus --serve --app '/path/to/standalone.exe' --dxvk
 ```
 
-Use `--dxvk` for an x64 D3D11 app that needs DXGI and D3D11 next to it.
-Omit that flag for a 32-bit installer. To allow an installer to download
-files, explicitly select a trusted Virtax slirp directory. It must contain
+Use `--dxvk` for x64 D3D11 programs, including games started by a 32-bit
+launcher. This places DXGI and D3D11 in the guest prefix's 64-bit System32
+and leaves the 32-bit SysWOW64 files alone. A 32-bit command interpreter
+launches the 64-bit graphics check from a separate directory before the
+installer starts. It must still select NVIDIA-backed Venus and verify
+every pixel. Omit the flag to leave the application's Wine DLLs unchanged.
+The guest uses XComposite to retain the contents of covered windows, even
+when no player is connected.
+
+To allow an installer to download files, explicitly select a trusted
+Virtax slirp directory. It must contain
 `slirp4netns` and `libslirp.so.0`. The example assumes the optional egress
 helper is already prepared in the local profile.
 
@@ -184,10 +192,12 @@ helper is already prepared in the local profile.
   --internet-via "$HOME/infrastructure/virtax/slirp"
 ```
 
-Use `--memory-mib` to adjust guest RAM between 2048 and 16384 MiB. The
-worker test checks for at least 4096 MiB of available host memory beyond
-the request before booting. Allow additional room for other applications,
-the host driver and the encoder. Changing RAM does not enable networking.
+Use `--cpus` for 1 to 8 vCPUs, `--memory-mib` for 2048 to 16384 MiB of RAM
+and `--disk-mib` for a 4096 to 65536 MiB temporary disk. The OS, runtime
+and installed files share that space. The worker test checks for at least
+4096 MiB of available host memory beyond the request before booting.
+Allow additional room for other applications, the host driver and the
+encoder. These options leave networking off by default.
 
 This gives the VM outbound IPv4 through its own network namespace. The
 launcher stages enabled public Mozilla roots from Ubuntu's
