@@ -143,7 +143,7 @@ Install `libsdl2-dev` and `libglfw3-dev` to compile the two native probes. To tr
 .venv/bin/python -m tools.window_browser --hardware
 ```
 
-The separate reports are in `.build/windows-preview` and `.build/windows-gpu`. These are small compatibility probes. For a real project, run `certify` against the exact build you plan to share.
+The separate reports are in `.build/windows-preview` and `.build/windows-gpu`. The [recorded results](evidence/windows/frameworks.json) include the build hashes and reference pixels for all 11 checks on both backends. These are small compatibility probes. For a real project, run `certify` against the exact build you plan to share.
 
 The browser check uses a six-button Pygame build and a one-seat studio. It verifies custom letter keys, number shortcuts, Space, Enter, note entry, the returned picture and the stream verdict. Run it with `--engine chromium`, `--engine firefox` or `--engine webkit` after installing Playwright browsers.
 

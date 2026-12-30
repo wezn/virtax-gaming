@@ -9,6 +9,7 @@ from PIL import Image, features
 
 from serve import cases
 from serve.game import PPM_HEADER, ROOT
+from tools.window_test import expected as window_frame
 
 DOCS = ROOT / "docs"
 DATA = DOCS / "evidence"
@@ -30,6 +31,28 @@ def test_example_files_match_their_manifests():
         if base == DOCS:
             for folder in ("stream", "practice", "discovery", "windows"):
                 assert {p.relative_to(DOCS).as_posix() for p in (DATA / folder).iterdir()} <= recorded
+
+
+def test_window_frameworks_match_the_same_independent_monitor_frames():
+    report = read("windows/frameworks.json")
+    assert (report["width"], report["height"]) == (1280, 720)
+    assert set(report["checks"]) == set(
+        "glfw godot3 love phaser phaser-webgl pygame sdl2 three wasm web webgl".split()
+    )
+    assert len({sample["game_sha256"] for sample in report["checks"].values()}) == 11
+    assert report["frames"] == {
+        "start": window_frame(0, 0),
+        "left": window_frame(-1, 0),
+        "up": window_frame(0, -1),
+        "right": window_frame(1, 0),
+        "down": window_frame(0, 1),
+        "returned": window_frame(1, 1),
+        "continued": window_frame(0, 1),
+    }
+    for sample in report["checks"].values():
+        assert len(bytes.fromhex(sample["game_sha256"])) == 32
+        assert sample["preview_exact_frames"] == sample["virtax_exact_frames"] == 7
+        assert sample["snapshot_replay"] and sample["continued"] and sample["source_unchanged"]
 
 
 def test_window_motion_reports_and_browser_fallback():

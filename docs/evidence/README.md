@@ -4,6 +4,12 @@
 
 These are individual runs from 29–30 December 2026. The host was ARM64 Linux 6.17.0-1031-nvidia with an NVIDIA GB10 and driver 580.173.02. The GPU guest renderer reported `virgl (NVIDIA GB10/PCIe)`. The player, studio and stream view ran in separate browser contexts on the same host. Timings include local scheduling and recording overhead. Network distance, desktop composition, the OBS encoder and physical display latency are outside this measurement.
 
+## Window game compatibility
+
+The [framework results](windows/frameworks.json) cover 11 small programs and rendering configurations. Each used the same build in software preview and on the Virtax GB10 worker. All 77 monitor checks per backend matched an independently drawn 1280 × 720 reference. Each run also replayed from the shared position, continued after handback and left the source unchanged.
+
+The checks cover Pygame, LÖVE, Godot 3, SDL2, GLFW, Canvas 2D, WebGL 2, Phaser with each renderer, Three.js and WebAssembly. The reported renderer identifies the monitor. A program inside the guest can use a software renderer. [Repeat the checks](../windows.md#reproduce-the-framework-checks) and certify your own build before sharing it.
+
 ## Window game motion
 
 The [Beacon Bay recording](windows/beacon-bay.webp) shows two turns and two undos on Virtax. The animated WebP preserves all 53 sampled frames at 1280 × 720. Each decoded frame matched the guest monitor, and the last frame matched the opening. This clip measures the monitor output. The separate browser runs below check what the player sees.
