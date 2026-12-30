@@ -138,6 +138,17 @@ description. The separate DXGI local budget query still returned 93409 MiB.
 This option cannot enforce a physical allocation limit. Standalone apps
 need `--dxvk` to use it. The default leaves DXVK's memory settings unchanged.
 
+For applications with many CPU-mapped GPU buffers, use `--hostmem-mib` to
+select a Venus host-visible window of 1024 (default), 2048, 4096 or 8192 MiB
+before boot. This controls the PCI address range and the combined size of
+live Venus blobs. Guest RAM, DXGI reporting and device-local allocation
+are separate. The launcher checks the window assigned by Linux. To test a
+copy with 1152 MiB mapped at once, run the following from the Virtax checkout.
+
+```bash
+make -C worker/gpu/virgl test-venus-vm HOSTMEM_MIB=2048
+```
+
 The default test starts a single local browser at 1080p60, checks key transitions,
 pointer lock, raw motion, a score change, reset and both audio channels, then
 removes the VM and private link. Each run writes its measurements to

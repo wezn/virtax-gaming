@@ -91,6 +91,7 @@ def test_default_guest_is_an_offline_range():
     assert not args.app and not args.serve and not args.internet_via and not args.dxvk
     assert not args.check_textures and args.dxgi_memory_mib is None
     assert args.fps == 60 and args.rounds == 12
+    assert args.hostmem_mib == 1024
     assert (args.cpus, args.memory_mib, args.disk_mib) == (2, 2048, 4096)
     for invalid in [
         ["--internet-via", "slirp"],
@@ -103,6 +104,9 @@ def test_default_guest_is_an_offline_range():
         ["--memory-mib", "0"],
         ["--memory-mib", "2047"],
         ["--memory-mib", "16385"],
+        ["--hostmem-mib", "0"],
+        ["--hostmem-mib", "1536"],
+        ["--hostmem-mib", "16384"],
         ["--disk-mib", "4095"],
         ["--disk-mib", "65537"],
         ["--dxgi-memory-mib", "0"],
@@ -193,6 +197,18 @@ def test_larger_guest_does_not_enable_network_or_dxvk(tmp_path):
     )
     assert (args.cpus, args.memory_mib, args.disk_mib) == (4, 10240, 65536)
     assert not args.internet_via and not args.dxvk
+
+
+@pytest.mark.parametrize("size", [1024, 2048, 4096, 8192])
+def test_gpu_window_goes_to_the_private_worker_only(size, tmp_path):
+    args = venus.arguments(["--hostmem-mib", str(size)])
+    assert not args.internet_via and not args.dxvk and args.dxgi_memory_mib is None
+    vx = Mock(LIB=tmp_path)
+    assert venus.guest(vx, args) is vx.guest.return_value
+    settings = vx.guest.call_args.kwargs
+    assert settings["hostmem_mib"] == size
+    assert settings["memory"] == 2048 and settings["disk"] == 4096
+    assert settings["internet_via"] is None
 
 
 async def test_guest_failure_ends_the_private_server(monkeypatch):

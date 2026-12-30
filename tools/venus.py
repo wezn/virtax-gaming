@@ -242,6 +242,13 @@ def arguments(argv=None):
         help="guest RAM in MiB (default 2048 for the range, 4096 for a standalone app)",
     )
     parser.add_argument(
+        "--hostmem-mib",
+        type=int,
+        choices=(1024, 2048, 4096, 8192),
+        default=1024,
+        help="Venus host-visible GPU window in MiB (default 1024)",
+    )
+    parser.add_argument(
         "--disk-mib",
         type=int,
         help="temporary disk in MiB (default 4096 for the range, 8192 for a standalone app)",
@@ -295,6 +302,25 @@ def arguments(argv=None):
     return args
 
 
+def guest(vx, args):
+    """Create a private worker with just the selected runtime dependencies."""
+    extra = [Path("/usr/bin/zstd"), *(vx.LIB / f"lib{name}" for name in LIBS)]
+    if args.app:
+        extra.append(Path("/usr/bin/xwininfo"))
+    if args.internet_via:
+        extra.extend(vx.LIB / f"lib{name}" for name in ("gnutls.so.30", "resolv.so.2", "nss_dns.so.2"))
+    return vx.guest(
+        args.home or vx.PROFILE,
+        args.vmm or vx.VMM,
+        cpus=args.cpus,
+        memory=args.memory_mib,
+        hostmem_mib=args.hostmem_mib,
+        disk=args.disk_mib,
+        extra=extra,
+        internet_via=args.internet_via,
+    )
+
+
 def main():
     args = arguments()
     if not (LAB / "runtime.tar.zst").is_file():
@@ -308,25 +334,12 @@ def main():
     os.umask(0o077)
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGHUP, interrupted)
-    extra = [Path("/usr/bin/zstd"), *(vx.LIB / f"lib{name}" for name in LIBS)]
-    if args.app:
-        extra.append(Path("/usr/bin/xwininfo"))
-    if args.internet_via:
-        extra.extend(vx.LIB / f"lib{name}" for name in ("gnutls.so.30", "resolv.so.2", "nss_dns.so.2"))
     with (LAB / "lock").open("a") as lock, socket.socket() as listener:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(("127.0.0.1", args.port))
         listener.listen()
-        with vx.guest(
-            args.home or vx.PROFILE,
-            args.vmm or vx.VMM,
-            cpus=args.cpus,
-            memory=args.memory_mib,
-            disk=args.disk_mib,
-            extra=extra,
-            internet_via=args.internet_via,
-        ) as worker:
+        with guest(vx, args) as worker:
             boot(worker, vx.VM, args)
             asyncio.run(run(worker, vx.VM, args, listener))
 
