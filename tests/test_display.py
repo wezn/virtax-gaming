@@ -10,6 +10,33 @@ from PIL import Image
 from serve import game
 
 
+@pytest.mark.parametrize("webp", [False, True])
+def test_motion_encoders_keep_every_colour_and_defer_legacy_work(monkeypatch, webp):
+    if webp and not game.WEBP:
+        pytest.skip("Optional WebP encoder unavailable")
+    monkeypatch.setattr(game, "WEBP", webp)
+    image = Image.new("RGB", (1280, 720))
+    baseline = image.copy()
+    colour = Image.linear_gradient("L").resize((47, 67))
+    crop = Image.merge("RGB", (colour, colour.transpose(Image.Transpose.FLIP_TOP_BOTTOM), colour))
+    image.paste(crop, (101, 137))
+    raw = game.PPM_HEADER + image.tobytes()
+    frame, _ = game.encode(raw, hashlib.sha256(raw).hexdigest(), ("start", baseline))
+    assert frame.region.scale == 1 and (frame.region.x, frame.region.y) == (101, 137)
+    assert not frame.poster and "jpeg" not in vars(frame)
+    if webp:
+        assert frame.lossless[8:16] == b"WEBPVP8L"
+    else:
+        assert frame.lossless is frame.png_patch
+    for data in (frame.lossless, frame.png_patch):
+        with Image.open(io.BytesIO(data)) as result:
+            assert result.tobytes() == crop.tobytes()
+    assert frame.png_patch.startswith(b"\x89PNG")
+    assert "jpeg" not in vars(frame)
+    assert frame.jpeg == frame.complete.jpeg == game.thumbnail(image)
+    assert frame.complete.lossless.startswith(b"\x89PNG")
+
+
 @pytest.mark.parametrize("detail", ["sparse", "red", "green", "blue", "dense"])
 def test_native_patch_preserves_single_pixels_even_inside_a_large_region(detail):
     base = Image.new("RGB", (1280, 720), (65, 129, 189))

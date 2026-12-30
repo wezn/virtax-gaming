@@ -553,7 +553,7 @@ class Gateway:
         asyncio.get_running_loop().call_later(0.1, self.stop.set)
         return web.json_response({"ok": True})
 
-    async def push(self, ws, ticket, event, wall, *, lossless=False):
+    async def push(self, ws, ticket, event, wall, *, lossless=False, webp=False):
         fingerprints = {}
         bases = {}
         previous = ""
@@ -585,7 +585,11 @@ class Gateway:
                     for n in changes:
                         frame = frames[n]
                         if not lossless or not frame.lossless:
-                            images[n] = frame.jpeg
+                            images[n] = (
+                                await asyncio.to_thread(lambda frame=frame: frame.jpeg)
+                                if frame.region
+                                else frame.jpeg
+                            )
                             bases.pop(n, None)
                             continue
                         area = frame.region
@@ -599,7 +603,11 @@ class Gateway:
                                 "scale": area.scale,
                                 "previous": area.base != bases.get(n),
                             }
-                            images[n] = frame.lossless
+                            images[n] = (
+                                await asyncio.to_thread(lambda frame=frame: frame.png_patch)
+                                if not webp and frame.lossless.startswith(b"RIFF")
+                                else frame.lossless
+                            )
                             bases[n] = area.base
                         else:
                             # A reconnect or a scene cut can land halfway through
@@ -677,7 +685,14 @@ class Gateway:
 
             tasks = [
                 asyncio.create_task(
-                    self.push(ws, ticket, event, wall, lossless=req.query.get("frames") == "png")
+                    self.push(
+                        ws,
+                        ticket,
+                        event,
+                        wall,
+                        lossless=req.query.get("frames") == "png",
+                        webp=req.query.get("webp") == "1",
+                    )
                 ),
                 asyncio.create_task(reader()),
             ]

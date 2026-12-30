@@ -7,7 +7,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from serve.game import ROOT
+from serve.game import ROOT, WEBP
 from tools.prove import ensure, save
 from tools.walkthrough import action, studio
 
@@ -74,11 +74,14 @@ def exercise(browser, link, cli, studio_page, index, mobile, out):
     )
     page.set_default_timeout(30000)
     errors, sizes, hashes = [], [], []
+    formats = []
     page.on("pageerror", lambda err: errors.append(err.name))
 
     def packet(msg):
         if isinstance(msg, bytes):
-            ensure(msg[:9] == b"\0\x89PNG\r\n\x1a\n", "Unexpected viewer image")
+            webp = msg.startswith(b"\0RIFF") and msg[9:17] == b"WEBPVP8L"
+            ensure(webp or msg[:9] == b"\0\x89PNG\r\n\x1a\n", "Unexpected viewer image")
+            formats.append("webp" if webp else "png")
             sizes.append(len(msg) - 1)
         elif 0 in (data := json.loads(msg)).get("updates", []):
             hashes.append(data["room"]["game"]["sha"])
@@ -154,7 +157,35 @@ def exercise(browser, link, cli, studio_page, index, mobile, out):
         arg=[index + 1, record["sha"]],
     )
     print(label, checked, "moving pictures verified, delayed studio caught up.", flush=True)
-    return {"moves": result, "verified_poses": checked, "delayed_studio_matched": True}
+    report = {"moves": result, "verified_poses": checked, "delayed_studio_matched": True}
+    if WEBP:
+        ensure("webp" in formats, "No lossless WebP crops received")
+        report["webp_crops"] = formats.count("webp")
+        # A browser can advertise the codec but reject a particular image.
+        # Corrupt one delivery, then check that the next move uses PNGs.
+        page.evaluate("""() => {
+          const create = URL.createObjectURL.bind(URL)
+          URL.createObjectURL = blob => {
+            if (blob.type !== 'image/webp') return create(blob)
+            URL.createObjectURL = create
+            return create(new Blob([], { type: blob.type }))
+          }
+          window.lastPaint = document.querySelector('[data-frame="0"]').dataset.painted
+        }""")
+        with page.expect_websocket() as connection:
+            action(page, "move", key="ArrowLeft")
+        ensure(connection.value.url.endswith("?frames=png"), "Did not fall back to PNG")
+        page.wait_for_function("""() => !document.querySelector('main').inert &&
+            document.querySelector('[data-frame="0"]')?.dataset.painted !== lastPaint""")
+        page.wait_for_selector('[data-do="move"]:enabled')
+        ensure(verify()["tick"] == record["tick"] + 1, "Input lost or repeated during fallback")
+        formats.clear()
+        action(page, "move", key="ArrowLeft")
+        page.wait_for_selector('[data-do="move"]:enabled')
+        ensure(set(formats) == {"png"} and not errors, "Fallback did not stay on PNG")
+        ensure(verify()["tick"] == record["tick"] + 2, "PNG input lost after reconnect")
+        report["png_fallback"] = True
+    return report
 
 
 def run(out, hardware, engine):

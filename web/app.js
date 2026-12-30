@@ -176,14 +176,20 @@ function clocks() {
 setInterval(clocks, 1000)
 popup.addEventListener('close', clocks)
 
+let allowWebP = true
 async function decodePicture(bytes) {
-  const type = bytes[0] === 0x89 ? 'image/png' : 'image/jpeg'
+  const type = bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0x52 ? 'image/webp' : 'image/jpeg'
   const url = URL.createObjectURL(new Blob([bytes], { type }))
   const image = new Image()
   try {
     image.src = url
     await image.decode()
     return image
+  } catch (err) {
+    // Reconnect on a full PNG if this browser cannot decode lossless WebP.
+    // Don't retry the input or build another crop on a missing picture.
+    if (type === 'image/webp') allowWebP = false
+    throw err
   } finally {
     URL.revokeObjectURL(url)
   }
@@ -694,7 +700,7 @@ function sameScene(a, b) {
 function connect() {
   if (finished) return
   socket = new WebSocket(
-    `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/${broadcast ? 'wall' : 'live'}?frames=png`,
+    `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/${broadcast ? 'wall' : 'live'}?frames=png${allowWebP ? '&webp=1' : ''}`,
   )
   const current = socket
   socket.binaryType = 'arraybuffer'

@@ -12,7 +12,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, features
 
 from .bundle import STATE, check_reply
 
@@ -24,6 +24,7 @@ PPM_HEADER = b"P6\n1280 720\n255\n"
 PPM_SIZE = len(PPM_HEADER) + 1280 * 720 * 3
 DISPLAY_WAIT = 2.0
 SAMPLE_INTERVAL = 1 / 60
+WEBP = features.check("webp")
 POWERS = tuple(range(10, 101, 5))
 COMMANDS = ("status", "pulse", "dash", "jump", "patch", "reset-field")
 # No implementation-specific process IDs in a portable test. Hardware restore also checks those below.
@@ -57,6 +58,22 @@ def png(image: Image.Image) -> bytes:
         return buf.getvalue()
 
 
+def crop_bytes(image: Image.Image) -> bytes:
+    # The speed preset keeps a small sprite update well below one refresh.
+    # Large effects and transparent masks use the faster PNG path.
+    if WEBP and image.mode == "RGB" and 512 <= image.width * image.height <= 96 * 1024:
+        with io.BytesIO() as buf:
+            image.save(buf, format="WEBP", lossless=True, method=0)
+            return buf.getvalue()
+    return png(image)
+
+
+def thumbnail(image: Image.Image) -> bytes:
+    with image.resize((640, 360), Image.Resampling.NEAREST) as small, io.BytesIO() as buf:
+        small.save(buf, format="JPEG", quality=90, subsampling=0)
+        return buf.getvalue()
+
+
 @dataclass(frozen=True)
 class Region:
     """A crop relative to the last verified turn, never a transient animation pose."""
@@ -71,11 +88,23 @@ class Region:
 @dataclass(frozen=True)
 class Frame:
     sha: str
-    jpeg: bytes = field(repr=False)
+    poster: bytes = field(repr=False, compare=False)
     # Saved games and older clients only need the compact JPEG. Live browsers
     # receive every native pixel, including during an animation.
     lossless: bytes = field(default=b"", repr=False, compare=False)
     region: Region | None = field(default=None, repr=False, compare=False)
+
+    @cached_property
+    def jpeg(self):
+        # Most animation poses never need a poster or a legacy socket.
+        return thumbnail(self.region.full) if self.region else self.poster
+
+    @cached_property
+    def png_patch(self):
+        if self.lossless.startswith(b"RIFF"):
+            with Image.open(io.BytesIO(self.lossless)) as image:
+                return png(image)
+        return self.lossless
 
     @cached_property
     def complete(self):
@@ -101,17 +130,14 @@ def patch(image: Image.Image, difference: Image.Image) -> tuple[bytes, int]:
         small = image.resize((w // 2, h // 2), Image.Resampling.NEAREST)
         restored = small.resize(image.size, Image.Resampling.NEAREST)
         if not ImageChops.difference(image, restored).getbbox(alpha_only=False):
-            return png(small), 2
-    return png(image), 1
+            return crop_bytes(small), 2
+    return crop_bytes(image), 1
 
 
 def encode(raw: bytes, sha: str, base: tuple[str, Image.Image] | None):
     if len(raw) != PPM_SIZE or not raw.startswith(PPM_HEADER):
         raise ValueError("Unexpected monitor frame")
     image = Image.frombytes("RGB", (1280, 720), memoryview(raw)[len(PPM_HEADER) :])
-    with image.resize((640, 360), Image.Resampling.NEAREST) as small, io.BytesIO() as buf:
-        small.save(buf, format="JPEG", quality=90, subsampling=0)
-        jpeg = buf.getvalue()
     if base:
         with ImageChops.difference(image, base[1]) as difference:
             # A blocked move may animate back to the starting pixels. A
@@ -120,8 +146,8 @@ def encode(raw: bytes, sha: str, base: tuple[str, Image.Image] | None):
             with image.crop(rect) as changed, difference.crop(rect) as delta:
                 payload, scale = patch(changed, delta)
             region = Region(base[0], rect[0], rect[1], scale, image)
-            return Frame(sha, jpeg, payload, region), image
-    return Frame(sha, jpeg, png(image)), image
+            return Frame(sha, b"", payload, region), image
+    return Frame(sha, thumbnail(image), png(image)), image
 
 
 @dataclass(frozen=True)
@@ -205,15 +231,23 @@ class Game:
             if final is None
             else await self.final_screen(final, sampled)
         )
-        sha = hashlib.sha256(raw).hexdigest()
-        changed = self.frame is None or sha != self.frame.sha
-        if changed:
-            self.frame, self._pixels = await asyncio.to_thread(encode, raw, sha, self._still)
+
+        def sample(previous, still):
+            # One monitor read is 2.6 MiB. Keep both hashing and compression
+            # off the event loop when several players move at once.
+            sha = hashlib.sha256(raw).hexdigest()
+            if previous is None or sha != previous.sha:
+                return encode(raw, sha, still)
+            return None
+
+        change = await asyncio.to_thread(sample, self.frame, self._still)
+        if change:
+            self.frame, self._pixels = change
             self.frames += 1
         if final is not None:
             # A transient pose must never become the next move's reference.
-            self._still = (sha, self._pixels)
-        if changed:
+            self._still = (self.frame.sha, self._pixels)
+        if change:
             self.changed()
         return raw
 
