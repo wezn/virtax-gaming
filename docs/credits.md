@@ -8,7 +8,7 @@ The silent walkthrough in the source checkout uses browser footage of Neon Quay 
 
 ## Virtualization and system software
 
-The hardware path depends on the [ARM64 and GPU extension](https://github.com/wezn/virtax-arm64/tree/4790010a339853b9d7a2ed148396d0b271344266) of [Virtax by boxd](https://github.com/boxd-sh/virtax/tree/ead3836fb93e17db9a0b2ba5b8d986d5e0d5b7b4). The installation uses Linux/KVM, Ubuntu, the NVIDIA driver, VirGL, Mesa, EGL, GBM, OpenGL and DRM. The host worker, driver, guest image, offline package archive, VM captures and renderer binaries remain outside this application repository. Consult the associated repositories and packages for their terms.
+The hardware path depends on the [ARM64 and GPU extension](https://github.com/wezn/virtax-arm64/tree/2bc04c1145fc9ce7146a85f3152a1876c90c3cce) of [Virtax by boxd](https://github.com/boxd-sh/virtax/tree/ead3836fb93e17db9a0b2ba5b8d986d5e0d5b7b4). The installation uses Linux/KVM, Ubuntu, the NVIDIA driver, VirGL, Mesa, EGL, GBM, OpenGL and DRM. The host worker, driver, guest image, offline package archive, VM captures and renderer binaries remain outside this application repository. Consult the associated repositories and packages for their terms.
 
 The Python application uses aiohttp, Pillow, [Prometheus client](https://prometheus.github.io/client_python/) for metrics and [Segno](https://segno.readthedocs.io/) for local QR generation. Development and testing use pytest, pytest-asyncio, Ruff, clang-format, Playwright, Chromium and [ZXing-C++](https://github.com/zxing-cpp/zxing-cpp) to verify scannable broadcast frames. See [pyproject.toml](../pyproject.toml) and [uv.lock](../uv.lock). Additional tools for reproducing the HTTPS check and the film include Caddy, OpenSSL and FFmpeg.
 

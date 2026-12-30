@@ -1,6 +1,6 @@
 # From checkout to a playtest
 
-Play This Moment is a separate application. Its runtime depends on a specific ARM64 build of [the Virtax GPU worker](https://github.com/wezn/virtax-arm64/tree/4790010a339853b9d7a2ed148396d0b271344266). The software path also runs on Linux machines without KVM.
+Play This Moment is a separate application. Its runtime depends on a specific ARM64 build of [the Virtax GPU worker](https://github.com/wezn/virtax-arm64/tree/2bc04c1145fc9ce7146a85f3152a1876c90c3cce). The software path also runs on Linux machines without KVM.
 
 ## 1. Build the games
 
@@ -49,7 +49,7 @@ For an existing Pygame, LÖVE, Godot 3, Godot 4 Linux or Web export, HTML5 or na
 
 **Already have the GPU worker?** Set `VIRTAX_SRC` to the pinned fork, skip installation and run the commands under **Launch on Virtax**. The app never reinstalls the worker or restarts an existing service.
 
-The verified host ran Ubuntu 24.04 on an NVIDIA GB10, ARM64 Linux 6.17.0-1031-nvidia with KVM, GPU driver 580.173.02 and the CUDA 13 toolkit. Use a dedicated development host. You need access to KVM, TUN/TAP, vhost-net and the matching `virtio_gpu` module, with a user systemd session. Follow the fork’s [worker setup](https://github.com/wezn/virtax-arm64/blob/4790010a339853b9d7a2ed148396d0b271344266/worker/local/README.md), [GPU build prerequisites](https://github.com/wezn/virtax-arm64/blob/4790010a339853b9d7a2ed148396d0b271344266/worker/gpu/BUILD.md#build) and [VirGL build notes](https://github.com/wezn/virtax-arm64/blob/4790010a339853b9d7a2ed148396d0b271344266/worker/gpu/virgl/README.md#build-and-install). The build also needs the repo's Rust toolchain, GCC/G++, pkg-config, curl, unzip and zstd. The upstream tools script stages pinned Go, bpf-linker, Node and Bun under the worker checkout.
+The verified host ran Ubuntu 24.04 on an NVIDIA GB10, ARM64 Linux 6.17.0-1031-nvidia with KVM, GPU driver 580.173.02 and the CUDA 13 toolkit. Use a dedicated development host. You need access to KVM, TUN/TAP, vhost-net and the matching `virtio_gpu` module, with a user systemd session. Follow the fork’s [worker setup](https://github.com/wezn/virtax-arm64/blob/2bc04c1145fc9ce7146a85f3152a1876c90c3cce/worker/local/README.md), [GPU build prerequisites](https://github.com/wezn/virtax-arm64/blob/2bc04c1145fc9ce7146a85f3152a1876c90c3cce/worker/gpu/BUILD.md#build) and [VirGL build notes](https://github.com/wezn/virtax-arm64/blob/2bc04c1145fc9ce7146a85f3152a1876c90c3cce/worker/gpu/virgl/README.md#build-and-install). The build also needs the repo's Rust toolchain, GCC/G++, pkg-config, curl, unzip and zstd. The upstream tools script stages pinned Go, bpf-linker, Node and Bun under the worker checkout.
 
 For a new compatible host, arrange the two checkouts as siblings and build the worker first.
 
@@ -59,7 +59,7 @@ git clone https://github.com/wezn/virtax-arm64.git ../virtax-gpu
 export VIRTAX_SRC="$(realpath ../virtax-gpu)"
 (
   cd "$VIRTAX_SRC"
-  git checkout 4790010a339853b9d7a2ed148396d0b271344266
+  git checkout 2bc04c1145fc9ce7146a85f3152a1876c90c3cce
   worker/local/prepare-tools
   worker/local/build
   worker/local/install --gpu --virgl --prebuilt
@@ -68,6 +68,8 @@ export VIRTAX_SRC="$(realpath ../virtax-gpu)"
 ```
 
 The worker installer is a separate host administration step. Review the fork’s instructions before running it. Only an operator should install or upgrade the worker. The server and game commands below run without sudo.
+
+The [display update](https://github.com/wezn/virtax-arm64/pull/29) lets a monitor-only guest start and fork without reserving an idle CUDA context for each copy. The worker still needs an NVIDIA device and driver. A game that opens a compute session needs enough GPU memory at that point. Install the keeper and backend from the same revision. Existing checkpoints keep their format.
 
 ### Launch on Virtax
 

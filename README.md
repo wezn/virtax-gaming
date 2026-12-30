@@ -97,7 +97,7 @@ Can chat light all three towers in five moves? Each switch flips its own tower a
 
 [Watch the 2m 41s GPU demo (reveals the gate solution)](docs/demo.mp4) · [Read the transcript](docs/transcript.md) · [How the GPU fork works](docs/architecture.md) · [Measured runs](docs/evidence/README.md)
 
-Use the [pinned ARM64 GPU fork](https://github.com/wezn/virtax-arm64/tree/4790010a339853b9d7a2ed148396d0b271344266). The [host guide](docs/setup.md#2-prepare-the-real-worker) walks through the required KVM, NVIDIA and VirGL setup. On a prepared worker, run the following in this checkout.
+Use the [pinned ARM64 GPU fork](https://github.com/wezn/virtax-arm64/tree/2bc04c1145fc9ce7146a85f3152a1876c90c3cce). The [host guide](docs/setup.md#2-prepare-the-real-worker) walks through the required KVM, NVIDIA and VirGL setup. On a prepared worker, run the following in this checkout.
 
 ```sh
 export VIRTAX_SRC="$(realpath ../virtax-gpu)"
@@ -184,8 +184,8 @@ In a [66-minute GPU rehearsal](docs/evidence/README.md#stream-rehearsal) one stu
 
 ## What we built during the Virtax holiday hackathon
 
-- **This repository, 28–29 December 2026.** The application, room and queue service, capability gateway, browser studio, read-only stream view, three original games and their artwork, game kit, private archive library, regression runner, tests and recordings.
-- **Our worker extension, 26 December 2026.** The [separate ARM64/GPU fork](https://github.com/wezn/virtax-arm64/compare/ead3836fb93e17db9a0b2ba5b8d986d5e0d5b7b4...4790010a339853b9d7a2ed148396d0b271344266) provides the local worker, GPU backend, virtio-gpu display, VirGL restore and VM archives. This application uses its installed interfaces. The games use OpenGL. They do not require game-specific CUDA calls.
+- **This repository, 28–30 December 2026.** The application, room and queue service, capability gateway, browser studio, read-only stream view, original games and their artwork, game kit, private archive library, regression runner, tests and recordings.
+- **Our worker extension, 26–30 December 2026.** The [separate ARM64/GPU fork](https://github.com/wezn/virtax-arm64/compare/ead3836fb93e17db9a0b2ba5b8d986d5e0d5b7b4...2bc04c1145fc9ce7146a85f3152a1876c90c3cce) provides the local worker, GPU backend, virtio-gpu display, VirGL restore and VM archives. This application uses its installed interfaces. The games use OpenGL. They do not require game-specific CUDA calls.
 - **Prior and third-party work.** [Upstream Virtax](https://github.com/boxd-sh/virtax/tree/ead3836fb93e17db9a0b2ba5b8d986d5e0d5b7b4), Linux/KVM, Mesa, VirGL, NVIDIA’s driver, Ubuntu and the other dependencies retain their respective terms. See [credits](docs/credits.md).
 
 One studio hosts one creator and one to eight active players, with discrete moves at known presentation boundaries. The defaults are three active players and twelve waiting. It does not support arbitrary desktop streaming, unmodified commercial games or a public multi-tenant service. [Scope and trade-offs](docs/scope.md) · [Entry notes](docs/entry.md)
