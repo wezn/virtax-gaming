@@ -150,25 +150,33 @@ def encode(raw: bytes, sha: str, base: tuple[str, Image.Image] | None):
         raise ValueError("Unexpected monitor frame")
     image = Image.frombytes("RGB", (1280, 720), memoryview(raw)[len(PPM_HEADER) :])
     if base:
-        offset = None
-        difference = ImageChops.difference(image, base[1])
-        rect = difference.getbbox()
-        if rect and (rect[2] - rect[0]) * (rect[3] - rect[1]) > 1280 * 720 // 2:
-            guess = pan.predict(image, base[1], raw, len(PPM_HEADER), difference)
-            if guess:
-                difference.close()
-                offset, difference = guess
-                rect = difference.getbbox()
-        with difference:
-            # A blocked move may animate back to the starting pixels. A
-            # one-pixel crop restores the base without resending the board.
-            rect = rect or (0, 0, 1, 1)
-            gap = pan.gap(difference, rect) if offset else None
-            with pan.crop(image, rect, gap) as changed, pan.crop(difference, rect, gap) as delta:
-                payload, scale = patch(changed, delta, strips=bool(gap))
-            region = Region(base[0], rect[0], rect[1], scale, image, offset, gap)
-            return Frame(sha, b"", payload, region), image
+        return delta_frame(image, sha, base, ppm=raw), image
     return Frame(sha, thumbnail(image), png(image)), image
+
+
+def delta_frame(image: Image.Image, sha: str, base: tuple[str, Image.Image], *, ppm: bytes | None = None):
+    """Encode a picture against a known reference without changing the game's shared frame."""
+    offset = None
+    difference = ImageChops.difference(image, base[1])
+    rect = difference.getbbox()
+    if rect and (rect[2] - rect[0]) * (rect[3] - rect[1]) > 1280 * 720 // 2:
+        # Reconnecting sockets already have a decoded image. Only serialize
+        # one again when searching for a camera movement.
+        pixels, header = (ppm, len(PPM_HEADER)) if ppm is not None else (image.tobytes(), 0)
+        guess = pan.predict(image, base[1], pixels, header, difference)
+        if guess:
+            difference.close()
+            offset, difference = guess
+            rect = difference.getbbox()
+    with difference:
+        # A blocked move may animate back to the starting pixels. A
+        # one-pixel crop restores the base without resending the board.
+        rect = rect or (0, 0, 1, 1)
+        gap = pan.gap(difference, rect) if offset else None
+        with pan.crop(image, rect, gap) as changed, pan.crop(difference, rect, gap) as delta:
+            payload, scale = patch(changed, delta, strips=bool(gap))
+        region = Region(base[0], rect[0], rect[1], scale, image, offset, gap)
+        return Frame(sha, b"", payload, region)
 
 
 @dataclass(frozen=True)

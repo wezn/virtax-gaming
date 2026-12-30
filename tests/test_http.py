@@ -83,12 +83,95 @@ async def test_pan_requires_a_capable_receiver_and_a_matching_reference(kit, mon
         region, crop = await receive(current)
         assert region["pan"] == [-13, 0] and region["gap"][0] == 0
         assert crop == kit.source.frame.png_patch
-        # Even a capable client cannot use a delta if it joined mid-move.
+        # A viewer joining mid-move needs the full current picture first.
         async with site.ws_connect(path + "&pan=1") as late:
             for info, data in (await receive(older), await receive(late, initial=True)):
                 assert info is None
                 with Image.open(io.BytesIO(data)) as img:
                     assert img.tobytes() == scrolled.tobytes()
+
+            # The late viewer has seen only the 13-pixel position. Subsequent
+            # poses must be relative to that picture even if a pose is skipped.
+            for shift in (18, 27):
+                pose = ImageChops.offset(base, -shift, 0)
+                pose.paste((255, 255, 0), (608, 355, 620, 374))
+                page = PPM_HEADER + pose.tobytes()
+                await kit.source.refresh()
+                normal, _ = await receive(current)
+                assert normal["pan"] == [-shift, 0]
+                info, patch = await receive(late)
+                assert info and info["pan"] == [13 - shift, 0] and not info["previous"]
+                assert len(patch) < 80000
+                assert (await receive(older))[0] is None
+
+            # The next move can once again use the shared, verified landing.
+            await kit.source.refresh(final={"display_crc32": zlib.crc32(pose.tobytes())})
+            pose.putpixel((993, 375), (1, 2, 3))
+            page = PPM_HEADER + pose.tobytes()
+            await kit.source.refresh()
+            for ws in (late, current):
+                info, patch = await receive(ws)
+                assert info == {"x": 993, "y": 375, "scale": 1, "previous": True}
+                with Image.open(io.BytesIO(patch)) as image:
+                    assert image.size == (1, 1) and image.getpixel((0, 0)) == (1, 2, 3)
+
+
+async def test_late_sprite_updates_restore_the_join_picture_and_reset_after_a_missed_turn(kit, monkeypatch):
+    source = kit.source
+    board = Image.new("RGB", (1280, 720), (15, 20, 80))
+    page = board.copy()
+
+    async def read(_):
+        return PPM_HEADER + page.tobytes()
+
+    async def send(*, final=False):
+        marker = {"display_crc32": zlib.crc32(page.tobytes())} if final else None
+        await source.refresh(final=marker)
+
+    async def check(ws, reference=None):
+        async with asyncio.timeout(3):
+            state = await ws.receive_json()
+            packet = await ws.receive_bytes()
+        assert state["updates"] == [0] and packet[0] == 0
+        with Image.open(io.BytesIO(packet[1:])) as picture:
+            if reference is None:
+                assert "regions" not in state and picture.size == board.size
+                assert picture.tobytes() == page.tobytes()
+            else:
+                info = state["regions"]["0"]
+                assert not info["previous"] and "pan" not in info and info["scale"] == 1
+                assert picture.width < 120 and picture.height < 80
+                view = reference.copy()
+                view.paste(picture, (info["x"], info["y"]))
+                assert view.tobytes() == page.tobytes()
+
+    monkeypatch.setattr(kit.engine, "screen", read)
+    await send(final=True)
+    async with client(kit, private=True) as site, site.ws_connect("/api/live?frames=png&pan=1") as ws:
+        page.paste((155, 90, 60), (51, 100, 78, 121))
+        await send()
+        await ws.send_str(kit.secret)
+        await check(ws)
+        first = page.copy()
+        for x in (80, 104, 51):
+            page = board.copy()
+            page.paste((155, 90, 60), (x, 100, x + 27, 121))
+            await send()
+            await check(ws, first)
+
+        # A different shared start which this socket never saw invalidates
+        # the temporary reference. Send the current view in full exactly once.
+        with monkeypatch.context() as delay:
+            delay.setattr(source, "changed", lambda: None)
+            page = Image.new("RGB", board.size, (10, 11, 12))
+            await send(final=True)
+        page.putpixel((8, 8), (7, 9, 100))
+        await send()
+        await check(ws)
+        second = page.copy()
+        page.putpixel((9, 9), (43, 65, 87))
+        await send()
+        await check(ws, second)
 
 
 async def test_native_stream_keeps_a_verified_base_through_skips_reconnects_and_landing(kit, monkeypatch):

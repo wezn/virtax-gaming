@@ -14,7 +14,7 @@ from prometheus_client import CONTENT_TYPE_LATEST
 from . import cases, checks, ci, history, library, lobby, replay, results, sources, viewer
 from .admission import Window
 from .delivery import request_key
-from .game import ROOT
+from .game import ROOT, delta_frame
 from .room import Player, Refused, Studio, secret_equal
 
 log = logging.getLogger(__name__)
@@ -555,6 +555,8 @@ class Gateway:
 
     async def push(self, ws, ticket, event, wall, *, lossless=False, webp=False, pan=False):
         fingerprints = {}
+        # Each channel has a reference hash. Only a connection that missed a
+        # turn's start needs to keep the pixels of its own full opening too.
         bases = {}
         previous = ""
         while not ws.closed:
@@ -593,10 +595,25 @@ class Gateway:
                             bases.pop(n, None)
                             continue
                         area = frame.region
+                        reference, opening = bases.get(n, (None, None))
+                        if (
+                            opening
+                            and area
+                            and area.base == opening.base
+                            and area.base != reference
+                            and (area.base, True) != fingerprints.get(n)
+                        ):
+                            # This socket opened partway into the same move.
+                            # Compare against the full picture it received once,
+                            # never a possibly skipped pose or a private earlier view.
+                            frame = await asyncio.to_thread(
+                                delta_frame, area.full, frame.sha, (reference, opening.full)
+                            )
+                            area = frame.region
                         if (
                             area
                             and (not area.pan or pan)
-                            and (area.base == bases.get(n) or (area.base, True) == fingerprints.get(n))
+                            and (area.base == reference or (area.base, True) == fingerprints.get(n))
                         ):
                             # Promote the last packet only when the next crop
                             # names it as the verified base. A landing sampled
@@ -605,7 +622,7 @@ class Gateway:
                                 "x": area.x,
                                 "y": area.y,
                                 "scale": area.scale,
-                                "previous": area.base != bases.get(n),
+                                "previous": area.base != reference,
                             }
                             if area.pan:
                                 regions[n]["pan"] = area.pan
@@ -616,7 +633,8 @@ class Gateway:
                                 if not webp and frame.lossless.startswith(b"RIFF")
                                 else frame.lossless
                             )
-                            bases[n] = area.base
+                            if area.base != reference:
+                                bases[n] = (area.base, None)
                         else:
                             # A reconnect or a scene cut can land halfway through
                             # a move. Never apply a crop to an unrelated picture.
@@ -625,7 +643,7 @@ class Gateway:
                                 if area
                                 else frame.lossless
                             )
-                            bases[n] = frame.sha
+                            bases[n] = (frame.sha, area if pan else None)
                     message = data | {"server_time": round(time.time() * 1000), "updates": changes}
                     if regions:
                         message["regions"] = regions
@@ -636,7 +654,7 @@ class Gateway:
                         self.ops.frames.labels(data["role"]).inc()
                         self.ops.sent.labels(data["role"]).inc(len(image))
                 fingerprints = keys
-                bases = {n: sha for n, sha in bases.items() if n in keys}
+                bases = {n: base for n, base in bases.items() if n in keys}
                 # A socket is useful only after the first complete picture.
                 # Rotation can interrupt a write. Never count a retired key.
                 if (

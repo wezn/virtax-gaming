@@ -41,6 +41,8 @@ When a camera scrolls, matching rows of pixels can suggest a whole-pixel offset.
 
 The browser keeps a reference picture and the latest packet per monitor. A region carries its top-left position, integer scale and a flag telling the browser when to use the previous packet as the new reference. That only happens when the next update depends on the verified landing. A slow decoder can skip intermediate poses and still rebuild a landing it never displayed. A reconnect or scene change with no matching reference gets a complete picture. The live canvas stays at native resolution while CSS fits it to the window.
 
+If the connection opens during a move, the first PNG can show a different position from the shared reference. For a browser with pan support, the server remembers that opening per channel. It computes the remaining updates in the same move from those exact pixels, skipping intermediate poses as needed. Other viewers keep using the shared updates. The temporary reference is replaced when the socket can use the next verified landing or needs a fresh picture. Removing the channel or closing the socket also releases it.
+
 Sockets without the parameter retain the original 640 × 360 JPEG format. Saved thumbnails and lobby posters also use JPEG. A playable restore reads and checks the guest display again.
 
 ## Why the graphics state changes the answer
