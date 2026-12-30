@@ -1,5 +1,5 @@
 import os
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -74,6 +74,10 @@ def test_private_screen_rejects_unsafe_or_reused_displays(tmp_path):
         "-noreset",
     ]
     assert gamecast.private_screen(123, args, tmp_path) == (":71", str(cookie), (1600, 900))
+    qhd = [*args[:4], "2560x1440x24", "-auth", str(cookie), "-nolisten", "tcp", "-noreset"]
+    assert gamecast.private_screen(123, qhd, tmp_path) == (":71", str(cookie), (2560, 1440))
+    with pytest.raises(ValueError, match="dedicated"):
+        gamecast.private_screen(123, [*args[:4], "2560x1440x16", *args[5:]], tmp_path)
     with pytest.raises(ValueError, match="changed"):
         gamecast.private_screen(124, args, tmp_path)
     with pytest.raises(ValueError, match="private Xvfb"):
@@ -92,6 +96,7 @@ async def test_attach_opens_only_after_auth_and_uses_native_size(monkeypatch):
     monkeypatch.setattr(gamecast, "xvfb_target", lambda pid: (":71", "/test-auth", (1600, 900)))
     controls = Mock()
     controls.return_value.held = set()
+    controls.return_value.size = (1600, 900)
     audio = AsyncMock()
     video = AsyncMock()
     monkeypatch.setattr(gamecast, "Controls", controls)
@@ -119,16 +124,63 @@ async def test_attach_opens_only_after_auth_and_uses_native_size(monkeypatch):
     audio.assert_not_called()
 
 
-def test_attached_input_bounds():
+@pytest.mark.parametrize("width,height", [(1600, 900), (1920, 1080), (2560, 1440)])
+def test_attached_input_bounds(width, height):
     controls = gamecast.Controls.__new__(gamecast.Controls)
     controls.x = Mock()
     controls.test = Mock()
     controls.display = object()
-    controls.size = (1600, 900)
-    controls.event(["point", 1599, 899])
-    controls.event(["point", 1600, 899])
-    controls.event(["point", 1599, 900])
-    controls.test.XTestFakeMotionEvent.assert_called_once_with(controls.display, 0, 1599, 899, 0)
+    controls.size = (width, height)
+    controls.event(["point", width - 1, height - 1])
+    controls.event(["point", width, height - 1])
+    controls.event(["point", width - 1, height])
+    controls.test.XTestFakeMotionEvent.assert_called_once_with(
+        controls.display, 0, width - 1, height - 1, 0
+    )
+
+
+async def test_windows_uses_native_qhd_with_audio(monkeypatch):
+    controls = Mock(size=(2560, 1440))
+    monkeypatch.setattr(gamecast, "Controls", lambda: controls)
+    audio, video = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(gamecast, "audio", audio)
+    monkeypatch.setattr(gamecast, "video", video)
+    ws = MagicMock()
+    await gamecast.windows(ws, 60)
+    video.assert_awaited_once_with(ws, 60, set(), (2560, 1440))
+    audio.assert_awaited_once_with(ws)
+    controls.close.assert_called_once()
+
+
+@pytest.mark.parametrize("observed,expected", [((1280, 720), None), ((1920, 1080), (2560, 1440))])
+async def test_windows_refuses_unknown_or_changed_dimensions(monkeypatch, observed, expected):
+    controls = Mock(size=observed)
+    monkeypatch.setattr(gamecast, "Controls", lambda: controls)
+    audio, video = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(gamecast, "audio", audio)
+    monkeypatch.setattr(gamecast, "video", video)
+    ws = AsyncMock()
+    await gamecast.windows(ws, 60, size=expected)
+    ws.close.assert_awaited_once_with(code=1011, message=b"Unexpected display size")
+    controls.close.assert_called_once()
+    audio.assert_not_called()
+    video.assert_not_called()
+
+
+@pytest.mark.parametrize("size,rate", [((1600, 900), "18M"), ((1920, 1080), "18M"), ((2560, 1440), "32M")])
+async def test_host_capture_has_native_size_and_color_metadata(monkeypatch, size, rate):
+    process = MagicMock()
+    monkeypatch.setenv("DISPLAY", ":94")
+    monkeypatch.setattr(gamecast, "process", process)
+    monkeypatch.setattr(gamecast, "send_ivf", AsyncMock())
+    await gamecast.video(Mock(), 60, set(), size)
+    args = process.call_args.args
+    assert args[args.index("-video_size") + 1] == f"{size[0]}x{size[1]}"
+    assert args[args.index("-colorspace") + 1] == "smpte170m"
+    assert args[args.index("-color_range") + 1] == "tv"
+    assert args[args.index("-b:v") + 1] == rate
+    if size == (2560, 1440):
+        assert args[args.index("-tile-rows") + 1] == args[args.index("-tile-columns") + 1] == "2"
 
 
 async def test_one_authenticated_player_and_reconnect():

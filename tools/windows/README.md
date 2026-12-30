@@ -28,7 +28,9 @@ Check the DXVK logs for the selected device as well as the successful exit. The 
 
 On the GB10, the official Battle.net installer ran in a dedicated Wine 11.0 WoW64 prefix on an isolated X display. The embedded browser repeatedly exited before login under stock Wine. A separate copy of the prefix with Wine **11.0 Staging**, Box64 v0.4.4 and browser hardware acceleration off reached the Battle.net login form. The launcher language was English (UK). The Windows test above also passed with DXVK 3.2.1 in that Staging prefix.
 
-The test used the x64 DXVK libraries for the game and left the 32-bit launcher separate. No Blizzard software, Wine prefix, credentials or remote display links are included here. Reaching the login form is not proof that Overwatch can install, launch, join a match or run in a Virtax VM.
+The installed game exited in its loader with Box64. Launching the x64 client through FEX with the same Wine Staging prefix and DXVK 3.2.1 reached the Overwatch menu at 2560×1440 with stereo audio. The launcher stayed on Box64, so its Play button still uses the original path. The game needs write access to its data archives.
+
+The host test used a local FEX 2612.1 build with a partial instruction fetch fix related to [FEX issue 6141](https://github.com/FEX-Emu/FEX/issues/6141) and the FEX disk cache disabled. Shader compilation caused long pauses during startup. This trial covers the host menu only. Online matches and running Overwatch inside a Virtax VM remain unverified. No Blizzard software, Wine prefix, credentials or remote display links are included here.
 
 ## Vector Range streaming lab
 
@@ -60,9 +62,49 @@ Once ready, the launcher writes a private URL to `.build/stream-lab/link`. Keep 
 systemctl --user stop ptm-range
 ```
 
-The test checks for a stereo hit, positive raw mouse movement and 24 Space transitions. Timings start at a Chromium key event and end at the first canvas draw with the matching marker. FPS counts decoded draws. This excludes physical input, display scanout and the remote player's network. The range is a lightweight shader workload. These measurements cannot predict Overwatch frame rates.
+While aim is locked, the player forwards raw pointer updates when available and ignores the corresponding frame-aligned mouse events. Browsers without raw updates use ordinary mouse movement. Press Escape to return to absolute menu coordinates.
 
-The relay captures 1920×1080 BGR0 through X11, hands it to NVENC at an 18 Mbps video target and sends AV1 plus 48 kHz stereo PCM over one WebSocket. PCM adds about 1.54 Mbps. Slow clients can stall the stream. The relay disconnects when too many frames await acknowledgement. Check the unit journal if NVENC cannot allocate a CUDA context.
+The test checks for a stereo hit, positive mouse movement, duplicate input and 24 Space transitions. Timings start at a Chromium key event and end at the first canvas draw with the matching marker. FPS counts decoded draws. This excludes physical input, display scanout and the remote player's network. The range is a lightweight shader workload. These measurements cannot predict Overwatch frame rates.
+
+The relay defaults to 1920×1080 BGR0 through X11 and an 18 Mbps NVENC video target. It sends AV1 plus 48 kHz stereo PCM over one WebSocket. PCM adds about 1.54 Mbps. Slow clients can stall the stream. The relay disconnects when too many frames await acknowledgement. Check the unit journal if NVENC cannot allocate a CUDA context.
+
+### Prepare a separate 1440p desktop
+
+To leave an existing game on another X display running, start an empty desktop
+on the lab display. It needs ImageMagick `display` and the DejaVu fonts.
+It shares `:94` with the range and standalone app, so run only one of those
+three labs at a time. A running attached player on another display can stay open.
+
+```bash
+systemd-run --user --unit=ptm-qhd --collect --working-directory="$PWD" \
+  --property=RuntimeMaxSec=15min --property=UMask=0077 \
+  /bin/bash "$PWD/tools/windows/range.sh" --qhd --desktop --port 7928 --fps 60
+```
+
+Open the private URL in `.build/gamecast-desktop/link` over localhost.
+**Desktop ready** and alternating one-pixel lines identify the new display.
+The player sizes the canvas from the decoded video. The 2560×1440 stream uses
+four AV1 tiles, a 32 Mbps video target and a private stereo sink. The browser
+may scale the picture to fit the window.
+
+This starts no Wine processes and moves no windows. For a later switch, let
+the download finish and quit the old launcher cleanly. Wait for the old Wine
+server to release the prefix before relaunching with that same prefix on the
+prepared display. Keep the old viewer open until the new one works. A launcher
+may ask for sign-in again. Closing a player tab only disconnects that viewer.
+
+To test rendering on an **offline range** separately, run the two commands
+below after the desktop unit has ended. The test sends keys and clicks, so
+use only the range link. It checks both decoded video and canvas dimensions,
+then measures fresh frames, colors, input and audio.
+
+```bash
+systemd-run --user --unit=ptm-qhd-range --collect --working-directory="$PWD" \
+  --property=RuntimeMaxSec=15min --property=UMask=0077 \
+  /bin/bash "$PWD/tools/windows/range.sh" --qhd --frame-ids --fps 60
+# Once .build/stream-lab/link is ready
+.venv/bin/python -m tools.gamecast_test --expect-size 2560x1440 --frame-ids --rounds 30
+```
 
 ## Windows applications in Gamecast
 
@@ -88,7 +130,7 @@ launches Wine, imports a profile, changes the display mode or moves the game
 into a VM. The original desktop keeps its own expiry time.
 
 Identify the PID of the game session's Xvfb from its launcher. The relay accepts
-an owned, single-screen 1600×900 or 1920×1080 Xvfb with 24-bit depth, a private
+an owned, single-screen 1600×900, 1920×1080 or 2560×1440 Xvfb with 24-bit depth, a private
 Xauthority file, TCP disabled and `-noreset`. Set `xvfb_pid` to that PID, then
 run this from the repository root.
 

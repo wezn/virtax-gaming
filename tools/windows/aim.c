@@ -69,7 +69,7 @@ static const char source[] =
     "cbuffer Data:register(b0){float4 pos;float4 fx;float4 stats;};"
     "float4 vert(uint id:SV_VertexID):SV_POSITION {return float4(id==2?3:-1,id==1?3:-1,0,1);}"
     "float4 frag(float4 p:SV_POSITION):SV_TARGET{"
-    "float2 q=p.xy-float2(960,540);float2 u=q+pos.xy;"
+    "float2 q=p.xy-stats.zw;float2 u=q+pos.xy;"
     "float2 grid=abs(frac(u/96+.5)-.5)*96;"
     "float d=length(u-pos.zw);float r=length(q);"
     "float3 aqua=float3(.2,1,.85);float3 hot=float3(1,.35,.16);"
@@ -77,7 +77,7 @@ static const char source[] =
     "c+=float3(.02,.06,.075)*saturate(1.4-min(grid.x,grid.y));"
     "c+=aqua*.32*saturate(1.6-length(grid));"
     "c+=float3(.02,.095,.13)*saturate(1-abs(frac((r-fx.x*165)/520)-.5)*12);"
-    "float2 v=q-clamp(pos.zw-pos.xy,float2(-880,-465),float2(880,465));"
+    "float2 limit=stats.zw-float2(80,75);float2 v=q-clamp(pos.zw-pos.xy,-limit,limit);"
     "if(d>50 && length(v)<12)c=hot;"
     "c+=hot*.27*saturate(1-d/110);"
     "if(d<45)c=hot*(.75+.25*saturate(1-d/45));"
@@ -85,7 +85,7 @@ static const char source[] =
     "if(abs(d-52)<1.5)c=hot;"
     "if(abs(r-16)<1.4||r<2.5||(r<27&&r>10&&min(abs(q.x),abs(q.y))<1.5))c=1;"
     "if(abs(r-34)<3)c+=fx.z;"
-    "if(abs(q.y+465)<5&&abs(q.x)<295&&frac((q.x+295)/59)<.88)c=(q.x+295)/"
+    "if(abs(q.y+limit.y)<5&&abs(q.x)<295&&frac((q.x+295)/59)<.88)c=(q.x+295)/"
     "59<stats.x?aqua:float3(.13,.23,.29);"
     "c+=aqua*fx.w*.45*saturate(r/850);"
     "if(p.x<32&&p.y<32)c=fx.y;"
@@ -123,15 +123,18 @@ void start(void) {
         .lpfnWndProc = events, .lpszClassName = "VectorRange", .hInstance = GetModuleHandleA(NULL)};
     if (!RegisterClassA(&wc))
         ExitProcess(1);
-    HWND h = CreateWindowA("VectorRange", "Vector Range", WS_VISIBLE | WS_POPUP, 0, 0, 1920, 1080, NULL,
-                           NULL, wc.hInstance, NULL);
+    int width = GetSystemMetrics(SM_CXSCREEN), height = GetSystemMetrics(SM_CYSCREEN);
+    state[10] = width * .5f;
+    state[11] = height * .5f;
+    HWND h = CreateWindowA("VectorRange", "Vector Range", WS_VISIBLE | WS_POPUP, 0, 0, width, height,
+                           NULL, NULL, wc.hInstance, NULL);
     RAWINPUTDEVICE raw = {1, 2, 0, h};
     if (!h || !RegisterRawInputDevices(&raw, 1, sizeof raw))
         ExitProcess(2);
     SetForegroundWindow(h);
     ShowCursor(FALSE);
     DXGI_SWAP_CHAIN_DESC desc = {
-        .BufferDesc = {.Width = 1920, .Height = 1080, .Format = DXGI_FORMAT_R8G8B8A8_UNORM},
+        .BufferDesc = {.Width = width, .Height = height, .Format = DXGI_FORMAT_R8G8B8A8_UNORM},
         .BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT,
         .BufferCount = 2,
         .OutputWindow = h,
@@ -157,7 +160,7 @@ void start(void) {
     ID3D11Buffer *buf;
     D3D11_BUFFER_DESC bd = {.ByteWidth = sizeof state, .BindFlags = D3D11_BIND_CONSTANT_BUFFER};
     CHECK(ID3D11Device_CreateBuffer(dev, &bd, NULL, &buf));
-    D3D11_VIEWPORT vp = {0, 0, 1920, 1080, 0, 1};
+    D3D11_VIEWPORT vp = {0, 0, (float)width, (float)height, 0, 1};
     ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
     ID3D11DeviceContext_VSSetShader(ctx, vs, NULL, 0);
     ID3D11DeviceContext_PSSetShader(ctx, ps, NULL, 0);

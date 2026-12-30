@@ -20,6 +20,8 @@ from serve.virtax import Virtax
 from tools import slipstream
 from tools.slipstream import process
 
+SCREEN_SIZES = ((1600, 900), (1920, 1080), (2560, 1440))
+
 KEYS = {f"Key{k}": k.lower() for k in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
 KEYS.update({f"Digit{i}": str(i) for i in range(10)})
 KEYS.update({f"Arrow{k}": k for k in ("Up", "Down", "Left", "Right")})
@@ -88,6 +90,7 @@ class Controls(Input):
         self.display = ct.c_void_p(self.x.XOpenDisplay(None))
         if not self.display:
             raise RuntimeError("Cannot connect to lab display")
+        self.size = self.x.XDisplayWidth(self.display, 0), self.x.XDisplayHeight(self.display, 0)
         self.keys = {
             name: self.x.XKeysymToKeycode(self.display, self.x.XStringToKeysym(sym.encode()))
             for name, sym in KEYS.items()
@@ -114,17 +117,25 @@ class Controls(Input):
 
 async def video(ws, fps, pending, size):
     width, height = size
+    # NVENC's BGR0 conversion uses the limited-range BT.601 matrix. Mark
+    # desktop primaries and transfer separately so HD clients don't infer 709.
     args = f"""ffmpeg -nostdin -loglevel error -f x11grab -draw_mouse 0
         -video_size {width}x{height} -framerate {fps} -probesize 32 -analyzeduration 0
-        -i {os.environ["DISPLAY"]}"""
-    async with process(*args.split(), *av1(fps, "bgr0")) as proc:
+        -i {os.environ["DISPLAY"]} -colorspace smpte170m -color_range tv
+        -color_primaries bt709 -color_trc iec61966-2-1"""
+    async with process(*args.split(), *av1(fps, "bgr0", size=size)) as proc:
         await send_ivf(ws, fps, pending, proc.stdout)
 
 
-def av1(fps, pixel_format):
+def av1(fps, pixel_format, *, size=Input.size):
+    # Keep approximately the same bits per pixel and VBV duration at 1440p.
+    if size == (2560, 1440):
+        rate = "-b:v 32M -maxrate 40M -bufsize 1100k -tile-rows 2 -tile-columns 2"
+    else:
+        rate = "-b:v 18M -maxrate 22M -bufsize 600k"
     return f"""-fps_mode passthrough -pix_fmt {pixel_format} -c:v av1_nvenc -preset p2
         -tune ull -zerolatency 1 -delay 0 -bf 0 -rc-lookahead 0 -g {fps * 2}
-        -b:v 18M -maxrate 22M -bufsize 600k -flush_packets 1 -f ivf pipe:1""".split()
+        {rate} -flush_packets 1 -f ivf pipe:1""".split()
 
 
 async def send_ivf(ws, fps, pending, reader, credits=None):
@@ -177,11 +188,14 @@ async def receive(ws, controls, pending):
                 controls.event(data)
 
 
-async def windows(ws, fps, *, size=Input.size, sound=True):
+async def windows(ws, fps, *, size=None, sound=True):
     controls = Controls()
-    controls.size = size
+    if controls.size not in SCREEN_SIZES or (size and controls.size != size):
+        controls.close()
+        await ws.close(code=1011, message=b"Unexpected display size")
+        return
     pending = set()
-    sources = [receive(ws, controls, pending), video(ws, fps, pending, size)]
+    sources = [receive(ws, controls, pending), video(ws, fps, pending, controls.size)]
     if sound:
         sources.append(audio(ws))
     await stream(controls, *sources)
@@ -221,8 +235,9 @@ def private_screen(pid, args, lock_dir):
             pass
         case _:
             raise ValueError("Expected a private Xvfb with -auth, -nolisten tcp and -noreset")
-    if not re.fullmatch(r":[1-9][0-9]*", display) or mode not in {"1600x900x24", "1920x1080x24"}:
-        raise ValueError("Expected a dedicated 900p or 1080p game display")
+    modes = {f"{w}x{h}x24": (w, h) for w, h in SCREEN_SIZES}
+    if not re.fullmatch(r":[1-9][0-9]*", display) or mode not in modes:
+        raise ValueError("Expected a dedicated 900p, 1080p or 1440p game display")
     if int((lock_dir / f".X{display[1:]}-lock").read_text()) != pid:
         raise ValueError("X display has changed")
     cookie = Path(auth)
@@ -235,8 +250,7 @@ def private_screen(pid, args, lock_dir):
         and info.st_size
     ):
         raise ValueError("Expected a private Xauthority file")
-    width, height, _ = map(int, mode.split("x"))
-    return display, auth, (width, height)
+    return display, auth, modes[mode]
 
 
 def attached_app(port, token, fps, pid):

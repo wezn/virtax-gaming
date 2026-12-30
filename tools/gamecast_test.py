@@ -44,13 +44,35 @@ def frame_stats(ids, elapsed):
     }
 
 
+def check_locked_aim(page):
+    """Check the browser's raw and compatibility events without moving the range target."""
+    packets = page.evaluate("""() => {
+      const sent = [], original = ws.send
+      ws.send = data => sent.push(JSON.parse(data))
+      try {
+        for (const dx of [1, 2]) {
+          canvas.dispatchEvent(new PointerEvent('pointerrawupdate', {
+            bubbles:true, pointerType:'mouse', movementX:dx, movementY:-1
+          }))
+        }
+        // The browser's frame-aligned event includes both earlier samples.
+        canvas.dispatchEvent(new MouseEvent('mousemove', {bubbles:true, movementX:3, movementY:-2}))
+        return sent
+      } finally { ws.send = original }
+    }""")
+    assert packets == [["move", 1, -1], ["move", 2, -1]], packets
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", choices=("windows", "flight"), default="windows")
     parser.add_argument("--link", type=Path)
     parser.add_argument("--report", type=Path, help="save Windows canvas and input measurements as JSON")
     parser.add_argument("--rounds", type=int, default=12, help="Windows Space press and release pairs")
-    parser.add_argument("--frame-ids", action="store_true", help="check the Venus range draw counter")
+    parser.add_argument("--frame-ids", action="store_true", help="check the range draw counter and colors")
+    parser.add_argument(
+        "--expect-size", choices=("1600x900", "1920x1080", "2560x1440"), help="require this decoded size"
+    )
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("choose at least one key pair")
@@ -74,6 +96,7 @@ def main():
             return
         page.add_init_script("""{
           window.times = []
+          window.decodedSizes = new Set()
           window.peaks = [0,0]
           window.played = 0
           window.samples = []
@@ -93,6 +116,7 @@ def main():
           const draw = CanvasRenderingContext2D.prototype.drawImage
           CanvasRenderingContext2D.prototype.drawImage = function(...args) {
             draw.apply(this,args)
+            decodedSizes.add(args[0].displayWidth + 'x' + args[0].displayHeight)
             const now = performance.now()
             times.push(now)
             const stamp = args[0].timestamp
@@ -126,6 +150,10 @@ def main():
         page.goto((args.link or Path(".build/stream-lab/link")).read_text().strip())
         page.wait_for_function("times.length >= 45 || ws.readyState === WebSocket.CLOSED", timeout=12000)
         assert page.evaluate("ws.readyState === WebSocket.OPEN"), page.locator("output").text_content()
+        if args.expect_size:
+            decoded = page.evaluate("[...decodedSizes]")
+            canvas = page.evaluate("canvas.width + 'x' + canvas.height")
+            assert decoded == [args.expect_size] and canvas == args.expect_size, (decoded, canvas)
         first_draw = round(page.evaluate("times[0]"), 2)
         print("first canvas draw ms", first_draw, flush=True)
         page.mouse.click(450, 300)
@@ -145,13 +173,13 @@ def main():
         page.wait_for_function("!window.probe")
         # Confirm the first score segment is empty after reset. The next
         # successful shot must light it up and reach both audio channels.
-        page.wait_for_function("ctx.getImageData(680,74,1,1).data[1] < 140")
+        page.wait_for_function("ctx.getImageData(canvas.width/2-280,74,1,1).data[1] < 140")
         page.wait_for_function("audio?.state === 'running' && played >= 10")
         page.wait_for_timeout(150)
         page.evaluate("peaks.fill(0)")
         page.mouse.down()
         page.mouse.up()
-        page.wait_for_function("ctx.getImageData(680,74,1,1).data[1] > 180")
+        page.wait_for_function("ctx.getImageData(canvas.width/2-280,74,1,1).data[1] > 180")
         page.wait_for_function("Math.min(...peaks) > .01")
         print("audio", page.evaluate("peaks"))
         page.evaluate("window.probe={x:48,white:true}")
@@ -161,9 +189,10 @@ def main():
             page.wait_for_timeout(15)
         assert page.evaluate("moves.some(dx => dx > 0)"), "Browser emitted no positive motion"
         page.wait_for_function("!window.probe")
+        check_locked_aim(page)
         page.keyboard.press("r")
         page.wait_for_function("ctx.getImageData(48,12,1,1).data[0] < 100")
-        page.wait_for_function("ctx.getImageData(680,74,1,1).data[1] < 140")
+        page.wait_for_function("ctx.getImageData(canvas.width/2-280,74,1,1).data[1] < 140")
         assert min(page.evaluate("peaks")) > 0.01, "Missing stereo hit sound"
         page.evaluate("enabled => { times.length=0; window.checkIds=enabled }", args.frame_ids)
         for i in range(args.rounds * 2):

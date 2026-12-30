@@ -34,7 +34,7 @@ let count = 0, start = performance.now(), audio, next = 0
 const decoder = new VideoDecoder({
   output(frame) {
     try {
-      if (desktop && button.disabled) {
+      if (!flight && button.disabled) {
         canvas.width = frame.displayWidth
         canvas.height = frame.displayHeight
         button.disabled = false
@@ -67,7 +67,7 @@ ws.onmessage = ({data}) => {
       canvas.height = 720
       button.textContent = 'Start flight · WASD to steer · Space to boost · R to restart'
     }
-    button.disabled = desktop
+    button.disabled = !flight
     return
   }
   if (flight) {
@@ -125,7 +125,9 @@ function enableAudio() {
   audio.resume()
 }
 const locked = () => document.pointerLockElement === canvas
+let rawAim = false
 document.onpointerlockchange = () => {
+  rawAim = false
   button.hidden = locked() || ws.readyState === WebSocket.CLOSED
   send('release')
 }
@@ -138,9 +140,21 @@ function point(e) {
   send('point', Math.floor((e.clientX-rect.left)*canvas.width/rect.width),
                 Math.floor((e.clientY-rect.top)*canvas.height/rect.height))
 }
+function aim(e) {
+  if (e.movementX || e.movementY) send('move',e.movementX,e.movementY)
+}
+// Raw updates can arrive between frames. Use only one source per lock:
+// the subsequent mousemove already includes the same motion.
+document.addEventListener('pointerrawupdate', e => {
+  if (locked() && e.pointerType === 'mouse') {
+    rawAim = true
+    aim(e)
+  }
+})
 document.onmousemove = e => {
-  if (locked()) send('move',e.movementX,e.movementY)
-  else if (!flight && !button.disabled && e.target === canvas &&
+  if (locked()) {
+    if (!rawAim) aim(e)
+  } else if (!flight && !button.disabled && e.target === canvas &&
            (!desktop || document.activeElement === canvas)) point(e)
 }
 canvas.onwheel = e => {
