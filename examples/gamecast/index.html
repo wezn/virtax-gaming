@@ -1,0 +1,94 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Vector Range · Gamecast lab</title>
+<style>
+  body { margin:0; background:#060d16; color:#d5f8f6; font:16px system-ui; display:grid; place-items:center; height:100vh }
+  canvas { width:min(100vw,177.777vh); aspect-ratio:16/9 }
+  button,output { position:fixed; background:#091928eb; padding:16px 22px; border-radius:10px; color:inherit; font:inherit }
+  output { bottom:12px; right:12px; pointer-events:none; font:13px monospace }
+  button { border:1px solid #62efdd; cursor:pointer }
+</style>
+<canvas width="1920" height="1080"></canvas>
+<button>Click to aim · Fire to hit · R to reset · Esc to release</button>
+<output>Connecting…</output>
+<script>
+const canvas = document.querySelector('canvas'), button = document.querySelector('button')
+const statusBox = document.querySelector('output')
+const ctx = canvas.getContext('2d', {alpha:false, desynchronized:true})
+const ws = new WebSocket('ws://' + location.host + '/stream')
+ws.binaryType = 'arraybuffer'
+ws.onopen = () => ws.send(location.hash.slice(1))
+function send(...data) {
+  if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data))
+}
+let count = 0, start = performance.now(), audio, next = 0
+const decoder = new VideoDecoder({
+  output(frame) {
+    try {
+      ctx.drawImage(frame, 0, 0)
+      send('ack', frame.timestamp)
+    } finally { frame.close() }
+    count++
+    const elapsed = performance.now() - start
+    if (elapsed >= 1000) {
+      statusBox.value = '1080p · AV1 · ' + Math.round(1000*count/elapsed) + ' fps'
+      count = 0
+      start = performance.now()
+    }
+  },
+  error(e) { statusBox.value = e.message; ws.close() }
+})
+decoder.configure({codec:'av01.0.12M.08', optimizeForLatency:true})
+ws.onmessage = ({data}) => {
+  const view = new DataView(data)
+  if (view.getUint8(0) === 1) {
+    const timestamp = view.getUint32(1,true)
+    decoder.decode(new EncodedVideoChunk({
+      type:timestamp === 1 ? 'key' : 'delta', timestamp, data:new Uint8Array(data,5)
+    }))
+  } else if (audio?.state === 'running' && next < audio.currentTime + .08) {
+    const pcm = new Int16Array(data,2)
+    const buffer = audio.createBuffer(2,480,48000)
+    for (let ch=0; ch<2; ch++) {
+      const samples = buffer.getChannelData(ch)
+      for (let i=0; i<480; i++) samples[i] = pcm[i*2+ch]/32768
+    }
+    const source = audio.createBufferSource()
+    source.buffer = buffer
+    source.connect(audio.destination)
+    next = Math.max(next,audio.currentTime+.01)
+    source.start(next)
+    next += .01
+  }
+}
+ws.onclose = e => {
+  if (decoder.state !== 'closed') decoder.close()
+  audio?.close()
+  document.exitPointerLock()
+  button.hidden = true
+  statusBox.value = e.reason || 'Disconnected · Reload to reconnect'
+}
+button.onclick = async () => {
+  audio ??= new AudioContext({latencyHint:'interactive'})
+  audio.resume()
+  try { await canvas.requestPointerLock({unadjustedMovement:true}) }
+  catch { await canvas.requestPointerLock() }
+}
+const locked = () => document.pointerLockElement === canvas
+document.onpointerlockchange = () => {
+  button.hidden = locked() || ws.readyState === WebSocket.CLOSED
+  send('release')
+}
+window.onblur = () => send('release')
+document.onmousemove = e => { if (locked()) send('move',e.movementX,e.movementY) }
+document.onmousedown = document.onmouseup = e => {
+  if (locked()) send('button',e.button,e.type === 'mousedown')
+}
+document.oncontextmenu = e => e.preventDefault()
+document.onkeydown = document.onkeyup = e => {
+  if (locked() && !e.repeat && !e.metaKey && !e.altKey && e.code !== 'Escape') {
+    e.preventDefault()
+    send('key',e.code,e.type === 'keydown')
+  }
+}
+</script>

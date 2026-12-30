@@ -67,7 +67,7 @@ static LRESULT CALLBACK events(HWND h, UINT msg, WPARAM w, LPARAM l) {
 }
 static const char source[] =
     "cbuffer Data:register(b0){float4 pos;float4 fx;float4 stats;};"
-    "float4 vert(uint id:SV_VertexID):SV_POSITION {return float4(id==1?3:-1,id==2?3:-1,0,1);}"
+    "float4 vert(uint id:SV_VertexID):SV_POSITION {return float4(id==2?3:-1,id==1?3:-1,0,1);}"
     "float4 frag(float4 p:SV_POSITION):SV_TARGET{"
     "float2 q=p.xy-float2(960,540);float2 u=q+pos.xy;"
     "float2 grid=abs(frac(u/96+.5)-.5)*96;"
