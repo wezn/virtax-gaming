@@ -48,6 +48,7 @@ def files(root):
         "docs/setup.md",
         "docs/stream.md",
         "docs/windows.md",
+        "docs/evidence/windows/frameworks.json",
         "sdk/README.md",
         *sources(),
         "docs/credits.md",
