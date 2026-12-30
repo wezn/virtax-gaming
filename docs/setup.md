@@ -77,7 +77,9 @@ export VIRTAX_SRC="$(realpath ../virtax-gpu)"
 ./ptm run
 ```
 
-`setup` prepares the Python environment and both native games, then asks the fork's pinned staging script for Ubuntu's signed ARM64 Mesa package set. This requires network access on the host for the first download. The cached guest archive is about 79 MiB. The worker also needs the Ubuntu 24.04 image available locally or access to the registry on first use. The guest installs Mesa from the staged archive with internet disabled. `doctor` checks the files and the worker's advertised capabilities. `./ptm prove` verifies an actual hardware run.
+`setup` prepares the Python environment and both native games, then asks the fork’s pinned staging script for Ubuntu's signed ARM64 Mesa package set. This requires network access on the host for the first download. The cached guest archive is about 79 MiB. The worker also needs the Ubuntu 24.04 image available locally or access to the registry on first use. The guest installs Mesa from the staged archive with internet disabled. `doctor` checks the files and the worker's advertised capabilities. `./ptm prove` verifies an actual hardware run.
+
+For Linux game windows, run `./ptm setup --windows` on the worker. This adds an optional 59 MiB package archive beside the Mesa stage. The host resolves the dependency list against the same signed Ubuntu snapshot. The guest installs only its selected profile and common display dependencies. The native kit continues to use the original Mesa archive alone. Run `.venv/bin/python -m tools.stage --verify --windows` to check both cached archives offline.
 
 The app requests two vCPUs, 768 MiB RAM and a 1.5 GiB disk per VM. A complete test may temporarily run the source, three seats, a takeover and two test copies together. Allow additional space for the initial snapshot, the room capture, the returned runs and transient replacements. Start with several tens of GiB free. The UI estimates disk use before keeping a pair.
 

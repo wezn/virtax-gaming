@@ -22,8 +22,9 @@ GUIDE
     exit 0 ;;
 esac
 if [ "${1-}" = setup ]; then
+    shift
     make setup
-    exec .venv/bin/python -m tools.stage
+    exec .venv/bin/python -m tools.stage "$@"
 fi
 if { [ "$1" = play ] || [ "$1" = preview ]; } && [ ! -x .venv/bin/python ]; then
     if ! command -v uv >/dev/null || ! command -v make >/dev/null; then

@@ -331,9 +331,7 @@ class Archive:
     def bundle(self):
         game = self.meta["game"]
         if game:
-            return Bundle(
-                self.path, game["title"], game["challenge"], tuple(game["controls"]), (), game.get("replay")
-            )
+            return Bundle.description(self.path, game | {"controls": list(game["controls"])})
         return None
 
     async def point(self, engine, which):

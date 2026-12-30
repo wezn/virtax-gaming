@@ -21,7 +21,7 @@ from pathlib import Path
 
 import aiohttp
 
-from tools.stage import verify_stage
+from tools.stage import WINDOW_COMMON, WINDOW_RUNTIMES, verify_stage, verify_windows
 
 from . import recovery
 from .bundle import variant_args
@@ -44,9 +44,20 @@ INSTALL = """cd /opt/virtax-mesa
 tar -xf packages.tar --no-same-owner
 rm packages.tar
 sha256sum --quiet -c SHA256SUMS
+if [ "$#" -gt 0 ]; then
+    tar -xf windows.tar --no-same-owner
+    rm windows.tar
+    # The minimal image excludes manuals. LÖVE registers its packaged manual
+    # with update-alternatives, which needs the file and parent directory.
+    mkdir -p /usr/share/man/man6
+    echo 'path-include=/usr/share/man/man6/love*' > /etc/dpkg/dpkg.cfg.d/zz-ptm
+fi
 export APT_CONFIG=$PWD/apt.conf DEBIAN_FRONTEND=noninteractive
 apt-get -q update
-apt-get -q -o DPkg::Options::=--force-unsafe-io install --yes libegl1 libgbm1 libgl1-mesa-dri libopengl0
+apt-get -q -o DPkg::Options::=--force-unsafe-io install --yes libegl1 libgbm1 libgl1-mesa-dri libopengl0 "$@" >install.log 2>&1 || {
+    tail -40 install.log >&2
+    exit 1
+}
 cd /opt/quay
 tar -xf game.tar --no-same-owner
 chmod 755 game
@@ -263,6 +274,11 @@ class Virtax:
         import tempfile
 
         t = time.monotonic()
+        runtime = self.bundle.window if self.bundle else None
+        # Only the operator's approved build can select a fixed runtime.
+        # Verify the package layer before creating any VM resources.
+        windows = await asyncio.to_thread(verify_windows) if runtime else None
+        packages = (*WINDOW_COMMON, *WINDOW_RUNTIMES[runtime]) if runtime else ()
         vm = self.reserve("s")
         try:
             await self.api(
@@ -282,6 +298,8 @@ class Virtax:
             log.info("Booted %s, staging Mesa", vm)
             await self.script(vm, "mkdir -p /opt/virtax-mesa /opt/quay")
             await self.send(vm, self.stage, "/opt/virtax-mesa/packages.tar")
+            if windows:
+                await self.send(vm, windows, "/opt/virtax-mesa/windows.tar")
             with tempfile.TemporaryDirectory() as temp:
                 path = Path(temp) / "game.tar"
                 root, files = (self.bundle.root, self.bundle.files) if self.bundle else (BUILD, ASSETS)
@@ -290,7 +308,7 @@ class Virtax:
                         dest = "game" if not self.bundle and item == "quay" else item
                         archive.add(root / item, arcname=dest, recursive=False)
                 await self.send(vm, path, "/opt/quay/game.tar")
-            await self.script(vm, INSTALL, timeout=120)
+            await self.script(vm, INSTALL, *packages, timeout=120)
             game = await Game(self, vm).initialize()
             if not game.state["renderer"].startswith("virgl"):
                 raise RuntimeError("The guest is not rendering via VirGL")

@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from tools.stage import WINDOW_RUNTIMES
+
 STATE = ("tick", "field", "score", "outcome")
 REPLAY = "variant-v1"
 MAX_SOURCE = 12
@@ -37,6 +39,7 @@ class Bundle:
     files: tuple[str, ...]
     replay: str | None = None
     turn_limit: int | None = None
+    window: str | None = None
 
     def accepts(self, n):
         return type(n) is int and 1 <= n <= len(self.controls)
@@ -48,6 +51,7 @@ class Bundle:
             "controls": self.controls,
             "replay": self.replay,
             "turn_limit": self.turn_limit,
+            **({"window": self.window} if self.window else {}),
             "source_limit": MAX_SOURCE,
             "path_limit": MAX_PATH,
             "review_limit": MAX_REVIEW,
@@ -82,7 +86,13 @@ class Bundle:
             raise ValueError("Expected a positive integer turn_limit")
         if len({key.lower() for key in controls}) != len(controls):
             raise ValueError("Use distinct control names")
-        return cls(root, title, challenge, controls, (), data.get("replay"), turns)
+        window = data.get("window")
+        if window is not None:
+            if not isinstance(window, str) or window not in WINDOW_RUNTIMES:
+                raise ValueError("Unknown game window runtime")
+            if data.get("replay") or turns is not None:
+                raise ValueError("Window capture cannot report a game variant or a turn limit")
+        return cls(root, title, challenge, controls, (), data.get("replay"), turns, window)
 
     @classmethod
     def read(cls, folder):
