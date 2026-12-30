@@ -28,7 +28,21 @@ Xext.so.6 Xfixes.so.3 Xxf86vm.so.1 Xss.so.1 Xau.so.6 Xft.so.2 fontconfig.so.1
 X11-xcb.so.1 xcb-shm.so.0 freetype.so.6 png16.so.16 Xtst.so.6 xkbcommon.so.0
 udev.so.1 nss_files.so.2 yuv.so.0 Xdamage.so.1""".split()
 
-START = """cd /opt/venus
+# A freshly booted guest has its own cumulative kernel counters. Wine can
+# terminate a setup client itself, so exit status 137 alone is ambiguous.
+OOM_COUNT = """awk '$1 == "oom_kill" {print $2}' /proc/vmstat"""
+INITIALIZE = f"""status=0
+./app --init || status=$?
+kills=$({OOM_COUNT})
+if test "$kills" -gt 0; then
+    echo 'Guest ran out of RAM during Wine setup. Increase --memory-mib.' >&2
+    exit 1
+fi
+exit "$status"
+"""
+
+START = (
+    """cd /opt/venus
 LD_LIBRARY_PATH=$PWD ./zstd -dc runtime.tar.zst | tar xf - --no-same-owner
 rm runtime.tar.zst
 test -x relay
@@ -42,7 +56,9 @@ for i in $(seq 1 80); do
 done
 test -e display-ready
 export DISPLAY=:1 LD_LIBRARY_PATH=$PWD/audio:$PWD VK_DRIVER_FILES=$PWD/virtio_icd.json
-./app --init"""
+"""
+    + INITIALIZE
+)
 
 PLAY = """cd /opt/venus
 touch initialized
@@ -174,15 +190,28 @@ async def play(worker, vm, ws, fps):
 
 
 async def supervise(worker, vm):
+    kills = 0
     while True:
         await asyncio.sleep(5)
-        await asyncio.to_thread(
+        result = await asyncio.to_thread(
             worker.script,
             vm,
-            "test ! -e /opt/venus/failed || { tail -10 /opt/venus/app.log >&2; exit 1; }",
+            "test ! -e /opt/venus/failed || { tail -10 /opt/venus/app.log >&2; exit 1; }\n" + OOM_COUNT,
             "Windows session",
             timeout=5,
         )
+        if not result.strip().isdecimal():
+            continue
+        count = int(result)
+        if count > kills:
+            kills = count
+            noun = "process" if count == 1 else "processes"
+            print(
+                f"The guest kernel has killed {count} {noun} due to low memory. "
+                "The player is still open. Increase --memory-mib on the next launch.",
+                file=sys.stderr,
+                flush=True,
+            )
 
 
 async def run(worker, vm, args, listener):

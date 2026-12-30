@@ -1,5 +1,6 @@
 import asyncio
 import struct
+import subprocess
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -218,3 +219,32 @@ async def test_guest_failure_ends_the_private_server(monkeypatch):
     with pytest.raises(RuntimeError, match="guest stopped"):
         await venus.supervise(worker, "test")
     worker.script.assert_called_once()
+
+
+@pytest.mark.parametrize(("status", "kills", "expected"), [(0, 0, 0), (7, 0, 7), (0, 1, 1), (137, 2, 1)])
+def test_fresh_prefix_cannot_hide_a_guest_memory_failure(tmp_path, status, kills, expected):
+    app = tmp_path / "app"
+    app.write_text(f'#!/bin/sh\ntest "$1" = --init || exit 42\nexit {status}\n')
+    app.chmod(0o700)
+    (tmp_path / "vmstat").write_text(f"pgfault 70127\noom_kill {kills}\nnuma_hit 32000\n")
+    result = subprocess.run(
+        ["sh", "-euc", venus.INITIALIZE.replace("/proc/vmstat", "vmstat")],
+        cwd=tmp_path,
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == expected
+    assert ("--memory-mib" in result.stderr) is bool(kills)
+
+
+async def test_memory_warnings_leave_the_player_running(monkeypatch, capsys):
+    monkeypatch.setattr(venus.asyncio, "sleep", AsyncMock())
+    worker = Mock()
+    worker.script.side_effect = ["0\n", "1\n", "", "1\n", "3\n", RuntimeError("guest stopped")]
+    with pytest.raises(RuntimeError, match="guest stopped"):
+        await venus.supervise(worker, "test")
+    assert worker.script.call_count == 6
+    warning = capsys.readouterr().err
+    assert warning.count("--memory-mib") == 2
+    assert "killed 1 process due to low memory" in warning
+    assert "killed 3 processes" in warning

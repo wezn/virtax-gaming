@@ -116,7 +116,10 @@ profile paths. It starts a private worker with its own catalog and sockets.
 Neither the installed worker nor its VMM binary is replaced. A failed
 first Wine setup client can leave the server writing registry files. The
 launcher waits for the server and requires a successful second Windows
-client in that case. DXVK must select NVIDIA-backed Venus, and all 691,200
+client in that case. The guest kernel's `oom_kill` counter is checked before
+launch. An out-of-memory kill during setup fails the test. Once the player
+is running, the launcher warns on each increase and leaves the session open
+as long as the relay is healthy. DXVK must select NVIDIA-backed Venus, and all 691,200
 pixels in the three staging reads must match before the range starts.
 
 For a larger check, run the following command. It uploads 18 different
@@ -211,6 +214,26 @@ installer starts. It must still select NVIDIA-backed Venus and verify
 every pixel. Omit the flag to leave the application's Wine DLLs unchanged.
 The guest uses XComposite to retain the contents of covered windows, even
 when no player is connected.
+
+To exercise the standalone path without an installer, account or network,
+extract only Vector Range from the local runtime archive. The uploaded
+copy runs in a separate directory without the package's adjacent DXVK DLLs.
+
+```bash
+set -o pipefail
+lab=.build/venus-gamecast
+zstd -dc "$lab/runtime.tar.zst" | tar -xOf - game/aim.exe >"$lab/OfflineRange.exe"
+.venv/bin/python -m tools.venus --serve --app "$lab/OfflineRange.exe" --dxvk \
+  --hostmem-mib 2048 --memory-mib 4096 --dxgi-memory-mib 4096 --check-textures --fps 120
+```
+
+Once the private player is ready, run the following in another terminal
+with no player connected. Stop the first command with Ctrl-C after the check.
+
+```bash
+.venv/bin/python -m tools.gamecast_test --link .build/venus-gamecast/link \
+  --rounds 72 --frame-ids --report .build/venus-gamecast/standalone.json
+```
 
 To allow an installer to download files, explicitly select a trusted
 Virtax slirp directory. It must contain
