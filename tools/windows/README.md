@@ -23,3 +23,9 @@ WINEDLLOVERRIDES='dxgi,d3d11=n' box64 "$WINE" check.exe
 ```
 
 Check the DXVK logs for the selected device as well as the successful exit. The tested GB10 host used Ubuntu ARM64, Box64 v0.4.4, Wine 11.0 x86-64 WoW64, DXVK 3.2.1 and NVIDIA 580.173.02. All three 640 × 360 readbacks matched. This checks the host graphics path only. The current Virtax VirGL display exposes OpenGL, and the same DXVK path needs a Vulkan-capable guest. Passing this check does not establish compatibility with a specific game or its online services.
+
+## Overwatch launcher trial
+
+On the GB10, the official Battle.net installer ran in a dedicated Wine 11.0 WoW64 prefix on an isolated X display. The embedded browser repeatedly exited before login under stock Wine. A separate copy of the prefix with Wine **11.0 Staging**, Box64 v0.4.4 and browser hardware acceleration off reached the Battle.net login form. The launcher language was English (UK). The Windows test above also passed with DXVK 3.2.1 in that Staging prefix.
+
+The test used the x64 DXVK libraries for the game and left the 32-bit launcher separate. No Blizzard software, Wine prefix, credentials or remote display links are included here. Reaching the login form is not proof that Overwatch can install, launch, join a match or run in a Virtax VM.
