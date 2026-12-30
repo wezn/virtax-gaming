@@ -14,7 +14,7 @@ Follow [setup](setup.md) and add the Ubuntu packages `libx11-dev` and `libxtst6`
 | `love` | `main.lua` at the root | LÖVE 11.5 |
 | `godot3` | `project.godot` at the root | Godot 3.5 runner with GLES2 |
 | `godot4` | Linux ARM64 export and matching `.pck` | Bundled engine, X11 and OpenGL Compatibility |
-| `web` | `index.html` at the root | WebKitGTK 4.1 with Canvas 2D or opt-in WebGL |
+| `web` | `index.html`, a single HTML page or `--entry path/to/game.html` | WebKitGTK 4.1 with Canvas 2D or opt-in WebGL |
 | `native` | One executable or `--entry my-game` | SDL2, SDL2_image, SDL2_ttf, SDL2_mixer and GLFW 3 |
 
 The builder infers the profile from the entry. Specify `--runtime` to disambiguate. Supply a clean folder containing only the game and its assets. Keep the entire bundle under 96 MiB. Nested asset paths are preserved. Links, special files and hidden files are refused. Version-control directories and Python bytecode caches are skipped. Keep credentials out of the folder. There is no shell command field or viewer upload.
@@ -56,7 +56,7 @@ For a scripted test, `120x80` means 120 pixels from the left and 80 pixels from 
 
 ## Bring a browser game
 
-Use the static output directory from your build, with `index.html` at the top. Keep the JavaScript, fonts and assets local. The game runs in a 1280 × 720 WebKitGTK window inside the guest. The viewer receives the virtual monitor and sends button presses. Game scripts stay in the box.
+Use the static output directory from your build. The launcher picks `index.html` or a single top-level HTML page. For a nested game or multiple pages, choose one with `--entry "play/My Game.html"`. Relative URLs resolve from that page. Keep the JavaScript, fonts and assets local. The game runs in a 1280 × 720 WebKitGTK window inside the guest. The viewer receives the virtual monitor and sends button presses. Game scripts stay in the box.
 
 The launcher uses an ephemeral profile and a private `ptm://game/` origin for the build. It supports inline scripts, ES modules, relative asset requests and WebAssembly. There is no development server. Use keyboard or click events. The profile disables media capture, mutes the window and blocks navigation outside the game. Remote scripts, logins, server APIs, controller input and browser storage shared with the player are outside this profile.
 

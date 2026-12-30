@@ -16,6 +16,7 @@ from .bundle import ARROWS, MAX_BYTES, Bundle, window_key
 from .game import ROOT
 
 ENTRIES = {"pygame": "main.py", "love": "main.lua", "godot3": "project.godot", "web": "index.html"}
+HTML = (".html", ".htm")
 SKIP = {"__pycache__", ".git", ".hg", ".svn"}
 WINDOWS_ERROR = "Windows executable. Export for Linux ARM64 or use an offline web build."
 
@@ -26,9 +27,7 @@ def arguments(parser, user_path):
     parser.add_argument(
         "--runtime", choices=tuple(WINDOW_RUNTIMES), help="Default is inferred from the entry"
     )
-    parser.add_argument(
-        "--entry", help="Relative executable or Python script, inferred for one Linux binary"
-    )
+    parser.add_argument("--entry", help="Relative path to a Linux executable, Python script or HTML page")
     parser.add_argument("--title", help="Default is the folder name")
     parser.add_argument("--challenge", default="Explore the game and send back your run.")
     parser.add_argument(
@@ -94,14 +93,35 @@ def godot4_pack(path):
     return data[:4] == b"GDPC" and data[8:] == b"\x04\0\0\0"
 
 
+def web_entry(root):
+    default = ENTRIES["web"]
+    if (root / default).is_file():
+        return default
+    pages = [
+        path.name
+        for path in root.iterdir()
+        if path.suffix.lower() in HTML
+        and not path.name.startswith(".")
+        and not path.is_symlink()
+        and path.is_file()
+    ]
+    if len(pages) > 1:
+        raise ValueError("Multiple HTML pages found. Select the game with --entry FILENAME")
+    return pages[0] if pages else None
+
+
 def profile(root, entry):
     if entry is not None:
+        if Path(entry).suffix.lower() in HTML:
+            return "web"
         fallback = "pygame" if entry.endswith(".py") else "native"
         return next((k for k, file in ENTRIES.items() if Path(entry) == Path(file)), fallback)
     candidates = [name for name, filename in ENTRIES.items() if (root / filename).is_file()]
     if len(candidates) > 1:
         raise ValueError("Multiple game profiles found. Choose one with --runtime")
-    return candidates[0] if candidates else "native"
+    if candidates:
+        return candidates[0]
+    return "web" if web_entry(root) else "native"
 
 
 def launch(root, runtime, entry):
@@ -112,7 +132,7 @@ def launch(root, runtime, entry):
         raise ValueError("Unknown game window runtime")
     filename = entry
     if filename is None:
-        filename = ENTRIES.get(runtime) or native_entry(root)
+        filename = web_entry(root) if runtime == "web" else ENTRIES.get(runtime) or native_entry(root)
     if not filename or len(filename.encode()) > 512 or not filename.isprintable():
         raise ValueError("Supply a relative --entry filename")
     path = Path(filename)
@@ -124,7 +144,7 @@ def launch(root, runtime, entry):
         or not (root / path).is_file()
     ):
         raise ValueError("The entry must be a regular file inside the game folder")
-    if runtime in ("love", "godot3", "web") and str(path) != ENTRIES[runtime]:
+    if runtime in ("love", "godot3") and str(path) != ENTRIES[runtime]:
         raise ValueError(f"Use the folder containing {ENTRIES[runtime]}")
     relative = "./" + path.as_posix()
     if runtime in ("native", "godot4"):
@@ -159,7 +179,12 @@ def launch(root, runtime, entry):
     if runtime == "love":
         return runtime, ["love", "."]
     if runtime == "web":
-        return runtime, ["/usr/bin/python3", "-I", "../web.py"]
+        if path.suffix.lower() not in HTML:
+            raise ValueError("Select an HTML page with --entry")
+        command = ["/usr/bin/python3", "-I", "../web.py"]
+        if path.as_posix() != ENTRIES["web"]:
+            command.extend(["--entry", relative])
+        return runtime, command
     if re.search(rb"(?m)^\s*config_version\s*=\s*5\s*$", header(root / path, 8192)):
         raise ValueError(
             "Godot 4 project. Wrap its exported Linux ARM64 folder. The project.godot runner is for Godot 3."
@@ -265,7 +290,7 @@ def build(args):
         raise ValueError("Use at least 50 ms of stillness within the time left after release")
     if args.webgl:
         if runtime != "web":
-            raise ValueError("--webgl requires an HTML5 build with index.html")
+            raise ValueError("--webgl requires an HTML5 build")
         command.append("--webgl")
     labels, keys = ([], []) if args.tap and not args.controls else controls(args.controls)
     manifest = {

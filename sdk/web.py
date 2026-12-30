@@ -1,10 +1,11 @@
 """Run a trusted offline HTML5 build on the game's private Linux display."""
 
+import argparse
 import mimetypes
 import os
 import sys
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 ORIGIN = "ptm://game/"
 POLICY = (
@@ -30,8 +31,18 @@ def asset(root, url):
     return None
 
 
+def entry_uri(entry):
+    # Encode literal #, ? and % in the trusted filename, leaving relative URLs
+    # in the document to resolve against the page's actual subdirectory.
+    return ORIGIN + quote(Path(entry).as_posix())
+
+
 def main():
-    webgl = sys.argv[1:] == ["--webgl"]
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--entry", default="index.html")
+    parser.add_argument("--webgl", action="store_true")
+    args = parser.parse_args()
+    webgl = args.webgl
     if webgl:
         # WebKit needs its own driver choice. Keep software preview on the CPU
         # and leave Xvfb and the adapter's presentation context untouched.
@@ -49,14 +60,17 @@ def main():
 
     def serve(request, *_):
         path = asset(root, request.get_uri())
-        try:
-            data = path.read_bytes() if path else b""
-        except OSError:
-            path = None
-            data = b""
+        # Keep large Wasm modules and game packs out of Python and avoid a
+        # second full copy in GLib. WebKit reads each file as a stream.
+        stream, size = Gio.MemoryInputStream.new(), 0
+        if path:
+            try:
+                size = path.stat().st_size
+                stream = Gio.File.new_for_path(str(path)).read()
+            except (GLib.Error, OSError):
+                path, size = None, 0
         mime = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
-        stream = Gio.MemoryInputStream.new_from_bytes(GLib.Bytes.new(data))
-        response = WebKit2.URISchemeResponse.new(stream, len(data))
+        response = WebKit2.URISchemeResponse.new(stream, size)
         response.set_status(200 if path else 404, None)
         response.set_content_type(mime)
         headers = Soup.MessageHeaders.new(Soup.MessageHeadersType.RESPONSE)
@@ -109,7 +123,7 @@ def main():
     view.connect("load-changed", loaded)
     view.connect("web-process-terminated", terminated)
     window.connect("destroy", Gtk.main_quit)
-    view.load_uri(ORIGIN + "index.html")
+    view.load_uri(entry_uri(args.entry))
     Gtk.main()
 
 

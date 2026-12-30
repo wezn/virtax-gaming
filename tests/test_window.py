@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from sdk.web import ORIGIN, asset
+from sdk.web import ORIGIN, asset, entry_uri
 from serve import cases, results, sources, window
 from serve.bundle import Bundle, check_reply
 from serve.game import Frame, Point
@@ -134,6 +134,37 @@ def test_html5_launcher_serves_only_the_trusted_game(tmp_path, monkeypatch):
         "https://game/index.html",
     ):
         assert asset(folder, uri) is None
+
+
+def test_named_html_export_and_nested_pages_keep_their_own_origin(tmp_path, monkeypatch):
+    monkeypatch.setattr(window, "compile_adapter", stub_adapter)
+    page = "Board #1?.html"
+    args = options(tmp_path, "--entry", f"site/{page}", "--webgl")
+    root = args.directory
+    (root / "main.py").unlink()
+    (root / page).touch()
+    assert window.launch(root, None, None) == (
+        "web",
+        ["/usr/bin/python3", "-I", "../web.py", "--entry", f"./{page}"],
+    )
+    (root / "another.htm").touch()
+    with pytest.raises(ValueError, match="--entry"):
+        window.launch(root, None, None)
+    (root / "index.html").touch()
+    assert window.launch(root, None, None)[1][-1] == "../web.py"
+    (root / "site").mkdir()
+    nested = root / "site" / page
+    nested.touch()
+    build = window.build(args)
+    assert build.window == "web"
+    assert (build.root / "window.cfg").read_text().endswith(f"--entry\n./site/{page}\n--webgl\n")
+    uri = entry_uri(f"./site/{page}")
+    assert uri == ORIGIN + "site/Board%20%231%3F.html"
+    assert asset(root, uri) == nested
+    assert asset(root, entry_uri("../index.html")) is None
+    (root / "text").touch()
+    with pytest.raises(ValueError, match="HTML page"):
+        window.launch(root, "web", "text")
 
 
 @pytest.mark.parametrize(
