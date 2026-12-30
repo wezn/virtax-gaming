@@ -345,10 +345,19 @@ void moment_start(uint32_t variant) {
         fatal("cannot register cleanup");
     start_display();
     FILE *cfg = fopen("window.cfg", "r");
-    if (!cfg ||
-        fscanf(cfg, "%u %u %u %u %u", &count, &press_ms, &step_ms, &startup_ms, &settle_ms) != 5 ||
-        count > 6 || !press_ms || press_ms >= step_ms || step_ms > 2000 || startup_ms > 5000 ||
-        (settle_ms && (settle_ms < 50 || settle_ms > step_ms - press_ms)))
+    if (!cfg || fscanf(cfg, "%u %u %u %u", &count, &press_ms, &step_ms, &startup_ms) != 4 ||
+        count > 6 || !press_ms || press_ms >= step_ms || step_ms > 2000 || startup_ms > 5000)
+        fatal("invalid game window timing");
+    // Older builders end the line here. Never parse a numeric key on the
+    // following line as the optional quiet interval.
+    int separator = fgetc(cfg);
+    if (separator == ' ') {
+        if (fscanf(cfg, "%u", &settle_ms) != 1 ||
+            (settle_ms && (settle_ms < 50 || settle_ms > step_ms - press_ms)))
+            fatal("invalid game window settle time");
+        separator = fgetc(cfg);
+    }
+    if (separator != '\n')
         fatal("invalid game window timing");
 #ifndef MOMENT_TAPS
     if (!count)
@@ -360,7 +369,7 @@ void moment_start(uint32_t variant) {
             !(controls[i] = XKeysymToKeycode(display, XStringToKeysym(name))))
             fatal("unavailable X11 key");
     }
-    if (fgetc(cfg) != '\n')
+    if (count && fgetc(cfg) != '\n')
         fatal("invalid game window configuration");
     char lines[12][1024], *args[13] = {0};
     int n = 0;

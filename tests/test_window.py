@@ -39,7 +39,7 @@ def test_tap_only_or_mixed_control_wrappers(tmp_path, monkeypatch):
     game = window.build(options(tmp_path, "--tap"))
     assert game.tap and not game.controls and not game.keys
     assert game.public()["tap"] is True and not game.accepts(1)
-    assert (game.root / "window.cfg").read_text().startswith("0 45 260 550 0\npython3\n")
+    assert (game.root / "window.cfg").read_text().startswith("0 45 260 550\npython3\n")
     assert Archive(tmp_path, {"game": game.public()}).bundle().tap
     args = options(tmp_path, "--tap", "--control", "Move=a")
     args.output = tmp_path / "mixed"
@@ -148,7 +148,7 @@ def test_webgl_is_opt_in_and_preserves_explicit_timing(tmp_path, monkeypatch, fl
     game = window.build(args)
     assert game.window == "web" and game.tap
     assert (game.root / "window.cfg").read_text() == (
-        f"0 45 {timing} 0\n/usr/bin/python3\n-I\n../web.py\n--webgl\n"
+        f"0 45 {timing}\n/usr/bin/python3\n-I\n../web.py\n--webgl\n"
     )
 
 

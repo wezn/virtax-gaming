@@ -212,11 +212,10 @@ def build(args):
         if runtime == "web":
             shutil.copyfile(ROOT / "sdk/web.py", build / "web.py")
         (build / "moment.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        (build / "window.cfg").write_text(
-            f"{len(keys)} {args.press_ms} {step} {startup} {args.settle_ms}\n"
-            + "\n".join([*keys, *command])
-            + "\n"
-        )
+        timing = f"{len(keys)} {args.press_ms} {step} {startup}"
+        if args.settle_ms:
+            timing += f" {args.settle_ms}"
+        (build / "window.cfg").write_text("\n".join([timing, *keys, *command]) + "\n")
         compile_adapter(build / "game", tap=args.tap)
         Bundle.read(build)
         path.mkdir(mode=0o700)
