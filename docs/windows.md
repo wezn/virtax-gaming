@@ -21,12 +21,14 @@ The studio makes a private temporary build from the folder at startup and remove
 | Profile | Entry in the game folder | Guest runtime |
 | --- | --- | --- |
 | `pygame` | `main.py` or `--entry path/to/game.py` | System Python 3 and Pygame |
-| `love` | `main.lua` at the root | LÖVE 11.5 |
+| `love` | `main.lua` at the root, a single `.love` archive or `--entry build/game.love` | LÖVE 11.5 |
 | `godot3` | `project.godot` at the root | Godot 3.5 runner with GLES2 |
 | `godot4` | Linux ARM64 export and matching `.pck` | Bundled engine, X11 and OpenGL Compatibility |
 | `web` | `index.html`, a single HTML page or `--entry path/to/game.html` | WebKitGTK 4.1 with Canvas 2D or opt-in WebGL |
 | `godot4-web` | Godot 4 single-threaded Web export | WebKitGTK with WebGL and 1 GiB guest memory |
 | `native` | One executable or `--entry my-game` | SDL2, SDL2_image, SDL2_ttf, SDL2_mixer and GLFW 3 |
+
+For a packaged LÖVE game, run `./ptm run --window "../Downloads/Board Game.love"`. Only the selected archive is bundled. The same file works with `preview --window` and `wrap-game`. The archive should contain `main.lua` at its root. When opening a folder instead, `main.lua` takes priority over an archive. Choose a specific release with `--entry` if the folder contains several.
 
 The builder infers the profile from the entry. Specify `--runtime` to disambiguate. Supply a clean folder containing only the game and its assets. Keep the entire bundle under 96 MiB. Nested asset paths are preserved. Links, special files and hidden files are refused. Version-control directories and Python bytecode caches are skipped. Keep credentials out of the folder. There is no shell command field or viewer upload.
 
@@ -201,7 +203,7 @@ For local play through the browser, use `./ptm preview --game .build/bankshot`. 
 
 The [framework test](../tools/window_test.py) renders one square with identical coordinates in Pygame, LÖVE, Godot 3, HTML5 Canvas, WebGL 2, SDL2 and GLFW. Optional profiles cover Godot 4 Linux and Web exports, Phaser 3 in both Canvas and WebGL, Three.js and WebAssembly. Each program uses its own event loop. The test computes the expected RGB image independently, then checks all 921,600 pixels at the start, after each of four independent moves, at handback and after a move in the restored game. It also requires a successful replay and unchanged source.
 
-Install `libsdl2-dev` and `libglfw3-dev` to compile the two native probes. To try just one framework, append `--frameworks pygame`. The local command needs the corresponding host runtimes. On Ubuntu these include `python3-pygame`, `love` and `godot3-runner`.
+Install `libsdl2-dev` and `libglfw3-dev` to compile the two native probes. To try just one framework, append `--frameworks pygame`. Use `--frameworks love love-archive` to test the same game as source and as a packaged release. The local command needs the corresponding host runtimes. On Ubuntu these include `python3-pygame`, `love` and `godot3-runner`.
 
 ```sh
 .venv/bin/python -m tools.window_test

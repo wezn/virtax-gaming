@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import zipfile
 from pathlib import Path
 
 from PIL import Image
@@ -26,7 +27,7 @@ PHASER = ("phaser", "phaser-webgl")
 THREE = ("three.module.js", "three.core.js")
 GODOT4 = {"godot4": "linux", "godot4-web": "web"}
 DELTAS = ((-1, 0), (0, -1), (1, 0), (0, 1))
-ALL_FRAMEWORKS = (*FRAMEWORKS, *PHASER, "three", "wasm", *GODOT4)
+ALL_FRAMEWORKS = (*FRAMEWORKS, *PHASER, "three", "wasm", "love-archive", *GODOT4)
 
 
 def expected(x, y):
@@ -63,6 +64,13 @@ def validate(name, report, frames):
 def prepare(name, work, *, phaser_js=None, three_build=None, godot4_exports=None):
     root = SOURCES / name
     extra = []
+    if name == "love-archive":
+        root = work / name
+        root.mkdir()
+        with zipfile.ZipFile(root / "Board Game.love", "w") as archive:
+            for filename in ("conf.lua", "main.lua"):
+                # Fixed timestamps keep separate probe builds byte-identical.
+                archive.writestr(zipfile.ZipInfo(filename), (SOURCES / "love" / filename).read_bytes())
     if name in LIBS:
         root = work / name
         root.mkdir()

@@ -59,7 +59,7 @@ EXAMPLES = {
 
 
 def arguments(parser, user_path):
-    parser.add_argument("directory", type=user_path, help="Trusted game folder with its assets")
+    parser.add_argument("directory", type=user_path, help="Trusted game folder or .love archive")
     parser.add_argument("output", type=user_path, help="New bundle outside the game folder")
     settings(parser)
     parser.set_defaults(**DEFAULTS)
@@ -70,7 +70,10 @@ def studio_arguments(parser, user_path):
     game.add_argument("--game", type=user_path, help="Trusted local moment.game/v1 directory")
     game.add_argument("--example", choices=("neon-quay", "startrail", *EXAMPLES), help="Bundled game")
     game.add_argument(
-        "--window", type=user_path, metavar="FOLDER", help="Wrap and open a trusted Linux or HTML5 folder"
+        "--window",
+        type=user_path,
+        metavar="FOLDER",
+        help="Open a trusted Linux or HTML5 folder or .love archive",
     )
     # Distinguish an absent option from an explicit value, even when the value
     # is the default. Never silently drop settings for an already built game.
@@ -81,7 +84,9 @@ def settings(parser):
     parser.add_argument(
         "--runtime", choices=tuple(WINDOW_RUNTIMES), help="Default is inferred from the entry"
     )
-    parser.add_argument("--entry", help="Relative path to a Linux executable, Python script or HTML page")
+    parser.add_argument(
+        "--entry", help="Relative path to a Linux executable, Python script, .love archive or HTML page"
+    )
     parser.add_argument("--title", help="Default is the folder name")
     parser.add_argument("--challenge", help="What the player should try")
     parser.add_argument(
@@ -174,27 +179,31 @@ def godot4_pack(path):
     return data[:4] == b"GDPC" and data[8:] == b"\x04\0\0\0"
 
 
-def web_entry(root):
-    default = ENTRIES["web"]
+def package_entry(root, runtime):
+    default = ENTRIES[runtime]
+    extensions = HTML if runtime == "web" else (".love",)
     if (root / default).is_file():
         return default
-    pages = [
+    choices = [
         path.name
         for path in root.iterdir()
-        if path.suffix.lower() in HTML
+        if path.suffix.lower() in extensions
         and not path.name.startswith(".")
         and not path.is_symlink()
         and path.is_file()
     ]
-    if len(pages) > 1:
-        raise ValueError("Multiple HTML pages found. Select the game with --entry FILENAME")
-    return pages[0] if pages else None
+    if len(choices) > 1:
+        kind = "HTML pages" if runtime == "web" else "LÖVE archives"
+        raise ValueError(f"Multiple {kind} found. Select the game with --entry FILENAME")
+    return choices[0] if choices else None
 
 
 def profile(root, entry):
     if entry is not None:
         if Path(entry).suffix.lower() in HTML:
             return "web"
+        if Path(entry).suffix.lower() == ".love":
+            return "love"
         fallback = "pygame" if entry.endswith(".py") else "native"
         return next((k for k, file in ENTRIES.items() if Path(entry) == Path(file)), fallback)
     candidates = [name for name, filename in ENTRIES.items() if (root / filename).is_file()]
@@ -202,7 +211,10 @@ def profile(root, entry):
         raise ValueError("Multiple game profiles found. Choose one with --runtime")
     if candidates:
         return candidates[0]
-    return "web" if web_entry(root) else "native"
+    matches = [name for name in ("web", "love") if package_entry(root, name)]
+    if len(matches) > 1:
+        raise ValueError("Multiple game profiles found. Choose one with --runtime")
+    return matches[0] if matches else "native"
 
 
 def launch(root, runtime, entry):
@@ -213,9 +225,10 @@ def launch(root, runtime, entry):
         raise ValueError("Unknown game window runtime")
     filename = entry
     if filename is None:
-        filename = (
-            web_entry(root) if runtime in WEB_RUNTIMES else ENTRIES.get(runtime) or native_entry(root)
-        )
+        if runtime in WEB_RUNTIMES or runtime == "love":
+            filename = package_entry(root, "love" if runtime == "love" else "web")
+        else:
+            filename = ENTRIES.get(runtime) or native_entry(root)
     if not filename or len(filename.encode()) > 512 or not filename.isprintable():
         raise ValueError("Supply a relative --entry filename")
     path = Path(filename)
@@ -227,7 +240,7 @@ def launch(root, runtime, entry):
         or not (root / path).is_file()
     ):
         raise ValueError("The entry must be a regular file inside the game folder")
-    if runtime in ("love", "godot3") and str(path) != ENTRIES[runtime]:
+    if runtime == "godot3" and str(path) != ENTRIES[runtime]:
         raise ValueError(f"Use the folder containing {ENTRIES[runtime]}")
     relative = "./" + path.as_posix()
     if runtime in ("native", "godot4"):
@@ -260,7 +273,11 @@ def launch(root, runtime, entry):
     if runtime == "pygame":
         return runtime, ["python3", "-s", relative]
     if runtime == "love":
-        return runtime, ["love", "."]
+        if str(path) == ENTRIES["love"]:
+            return runtime, ["love", "."]
+        if path.suffix.lower() != ".love" or header(root / path, 4) != b"PK\x03\x04":
+            raise ValueError("Use the folder containing main.lua or select a .love ZIP archive")
+        return runtime, ["love", relative]
     if runtime in WEB_RUNTIMES:
         if path.suffix.lower() not in HTML:
             raise ValueError("Select an HTML page with --entry")
@@ -302,12 +319,13 @@ def controls(spec):
     return labels, keys
 
 
-def payload(root, target):
+def payload(root, target, *, single=None):
     # The archive preserves relative asset paths and is only unpacked inside
     # a fresh game directory. Exclude VCS data and reject external references.
     size = 0
     with tarfile.open(target, "w") as tar:
-        for folder, dirs, files in os.walk(root, onerror=raise_error):
+        entries = [(root, [], [single])] if single else os.walk(root, onerror=raise_error)
+        for folder, dirs, files in entries:
             dirs[:] = sorted(d for d in dirs if d not in SKIP)
             for name in [*dirs, *sorted(files)]:
                 if tar.offset >= MAX_BYTES:
@@ -373,11 +391,17 @@ def build(args):
 
     root = args.directory.resolve()
     path = args.output
-    if not root.is_dir() or path.resolve().is_relative_to(root):
+    single = None
+    title = root.name
+    if args.directory.suffix.lower() == ".love" and args.directory.is_file():
+        if args.directory.is_symlink() or args.entry is not None or args.runtime not in (None, "love"):
+            raise ValueError("Select a regular .love archive without --entry or a different runtime")
+        single, title, root = root.name, root.stem, root.parent
+    elif not root.is_dir() or path.resolve().is_relative_to(root):
         raise ValueError("Choose a game directory and an output folder outside it")
     if path.exists() or path.is_symlink() or not path.parent.is_dir():
         raise ValueError("Choose a new output directory under an existing parent")
-    runtime, command = launch(root, args.runtime, args.entry)
+    runtime, command = launch(root, args.runtime, single or args.entry)
     graphics = args.webgl or runtime in ("godot4", "godot4-web")
     step = args.step_ms
     if step is None:
@@ -395,7 +419,7 @@ def build(args):
     labels, keys = ([], []) if tap and not args.controls else controls(args.controls)
     manifest = {
         "format": "moment.game/v1",
-        "title": args.title if args.title is not None else root.name,
+        "title": args.title if args.title is not None else title,
         "controls": labels,
         "challenge": args.challenge,
         "window": runtime,
@@ -411,7 +435,7 @@ def build(args):
     Bundle.description(path, manifest)
     with tempfile.TemporaryDirectory(dir=path.parent, prefix=".ptm-window-") as work:
         build = Path(work)
-        payload(root, build / "app.tar")
+        payload(root, build / "app.tar", single=single)
         if runtime in WEB_RUNTIMES:
             shutil.copyfile(ROOT / "sdk/web.py", build / "web.py")
         (build / "moment.json").write_text(json.dumps(manifest, indent=2) + "\n")

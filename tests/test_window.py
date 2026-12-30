@@ -550,3 +550,54 @@ def test_optional_packages_require_the_same_index_dependencies_and_bytes(tmp_pat
     tar.write_bytes(b"modified")
     with pytest.raises(RuntimeError, match=f"setup --{layer}"):
         verify_windows(tmp_path, layer=layer)
+
+
+def test_love_archive_selection(tmp_path):
+    import zipfile
+
+    with zipfile.ZipFile(tmp_path / "My Game.love", "w") as archive:
+        archive.writestr("main.lua", "function love.draw() end")
+    expected = ("love", ["love", "./My Game.love"])
+    assert window.launch(tmp_path, None, None) == expected
+    (tmp_path / "old.love").write_bytes(b"wrong")
+    with pytest.raises(ValueError, match="Multiple LÖVE"):
+        window.launch(tmp_path, None, None)
+    assert window.launch(tmp_path, None, "My Game.love") == expected
+    with pytest.raises(ValueError, match="ZIP archive"):
+        window.launch(tmp_path, "love", "old.love")
+    (tmp_path / "main.lua").touch()
+    assert window.launch(tmp_path, None, None) == ("love", ["love", "."])
+    (tmp_path / "main.lua").unlink()
+    (tmp_path / "old.love").unlink()
+    (tmp_path / "board.html").touch()
+    with pytest.raises(ValueError, match="Multiple game profiles"):
+        window.launch(tmp_path, None, None)
+    assert window.launch(tmp_path, "love", None) == expected
+    (tmp_path / "build").mkdir()
+    (tmp_path / "My Game.love").rename(tmp_path / "build/game.love")
+    assert window.launch(tmp_path, None, "build/game.love") == ("love", ["love", "./build/game.love"])
+
+
+def test_standalone_love_never_packages_siblings(tmp_path, monkeypatch):
+    import zipfile
+
+    args = options(tmp_path)
+    args.directory = tmp_path / "Board Game.love"
+    with zipfile.ZipFile(args.directory, "w") as archive:
+        archive.writestr("main.lua", "function love.draw() end")
+    (tmp_path / "private.txt").write_text("unrelated")
+    monkeypatch.setattr(window, "compile_adapter", stub_adapter)
+    game = window.build(args)
+    assert game.title == "Board Game" and game.window == "love"
+    with tarfile.open(game.root / "app.tar") as archive:
+        assert archive.getnames() == ["Board Game.love"]
+        assert archive.extractfile("Board Game.love").read() == args.directory.read_bytes()
+    args.entry = "private.txt"
+    with pytest.raises(ValueError, match="without --entry"):
+        window.build(args)
+    args.entry = None
+    link = tmp_path / "link.love"
+    link.symlink_to(args.directory)
+    args.directory = link
+    with pytest.raises(ValueError, match=r"regular \.love"):
+        window.build(args)
