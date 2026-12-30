@@ -8,6 +8,16 @@ Use a **trusted, offline, single-window game** that you have permission to run a
 
 Follow [setup](setup.md) and add the Ubuntu packages `libx11-dev` and `libxtst6` on the machine building the adapter. On the worker, run `./ptm setup --windows` for Linux games, `./ptm setup --web` for HTML5, or `./ptm setup --windows --web` for both. Each guest receives just its selected package layer.
 
+In a source checkout, open a game folder with one command. The default controls are the four arrows. Use `--tap` for clicks or `--drag` for swipes and taps.
+
+```sh
+./ptm run --window ../my-game
+```
+
+For example, use `./ptm run --window ../puzzle/dist --drag --control Undo=u` for an HTML5 puzzle. To try it locally, use `./ptm preview --window ../puzzle/dist --drag --control Undo=u` with the host runtime installed. Preview runs the game under your user account.
+
+The studio makes a private temporary build from the folder at startup and removes it on normal shutdown. Editing your project leaves that build unchanged. A protected room requires the same build to resume. For a lasting copy, use `wrap-game` and `--game` as shown below. Both paths accept the same window settings.
+
 | Profile | Entry in the game folder | Guest runtime |
 | --- | --- | --- |
 | `pygame` | `main.py` or `--entry path/to/game.py` | System Python 3 and Pygame |
@@ -139,7 +149,7 @@ For an optional local check install `xvfb`, `xkb-data` and the selected runtime 
 
 Open [Beacon Bay](../examples/beacon-bay/index.html) in a browser to play locally. Tap a dial to rotate it clockwise. Light flows from the star through matching channels. When all three lighthouses shine, choose **Next bay**. You can solve all three bays within one 16-move player turn. A click on **Undo** or **Next bay** also uses a move.
 
-To run the same files inside a Virtax box, use these commands from a prepared checkout.
+Run `./ptm run --example beacon-bay` on a prepared worker or `./ptm preview --example beacon-bay` with WebKitGTK installed locally. To keep and certify the same build, use these commands.
 
 ```sh
 ./ptm setup --web
@@ -154,7 +164,7 @@ The test taps land on actual dials. The default probe at the center of the windo
 
 ## Play Bankshot
 
-[Bankshot](../examples/bankshot/main.py) is a standalone Pygame game. It has no studio imports, network connection or save hooks. Play it directly in a desktop session with `python3 examples/bankshot/main.py` after installing Pygame. To play it on Virtax, use these commands from a prepared checkout.
+[Bankshot](../examples/bankshot/main.py) is a standalone Pygame game. It has no studio imports, network connection or save hooks. Play it directly in a desktop session with `python3 examples/bankshot/main.py` after installing Pygame. Run `./ptm run --example bankshot` on a prepared worker or `./ptm preview --example bankshot` with Pygame installed locally. To keep and certify the same build, use these commands.
 
 ```sh
 ./ptm wrap-game examples/bankshot .build/bankshot --title Bankshot \

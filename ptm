@@ -12,6 +12,8 @@ Play This Moment
 
   ./ptm play       Explore a fresh Startrail board on this computer.
   ./ptm preview    Open Neon Quay or preview your own game.
+  ./ptm preview --example bankshot     Play the Pygame example with swipe controls.
+  ./ptm run --window ../my-game        Open a game folder on a prepared Virtax worker.
   ./ptm wrap-game  Package a trusted Linux or offline HTML5 game.
   ./ptm link       Get the private link for a running studio.
   ./ptm setup      Prepare a Virtax GPU worker.

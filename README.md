@@ -68,15 +68,15 @@ For a different challenge, launch `./ptm preview`. In **Neon Quay**, the develop
 
 **Already have a game?** A Virtax fork captures the running box, including the game’s memory. For games controlled by keys, [clicks and taps](docs/windows.md#click-or-tap-the-game), or [drags](docs/windows.md#drag-a-piece-or-aim-a-shot), [wrap the existing window](docs/windows.md) to supply the controls and monitor without adding a save system. We’ve tested Pygame, LÖVE 11.5, Godot 3.5, [Godot 4.5.1 Linux exports](docs/windows.md#bring-a-linux-export), SDL2 and GLFW 3 on the ARM64 worker. The [offline browser profile](docs/windows.md#bring-a-browser-game) also runs Canvas, WebGL 2, single-threaded Godot 4.5.1 Web exports, Phaser 3.90, Three.js r180 and a compiled WebAssembly example.
 
-**Try [Beacon Bay](docs/windows.md#play-beacon-bay).** Tap the dials to carry light from the star to three lighthouses. Play this standalone Canvas game in a browser or share a live turn from Virtax. [Watch four seconds of lossless 720p motion](docs/evidence/windows/beacon-bay.webp) or [inspect the measurements](docs/evidence/README.md#window-game-motion).
+**Try [Beacon Bay](docs/windows.md#play-beacon-bay)** with `./ptm run --example beacon-bay`. Tap the dials to carry light from the star to three lighthouses. Play this standalone Canvas game in a browser or share a live turn from Virtax. [Watch four seconds of lossless 720p motion](docs/evidence/windows/beacon-bay.webp) or [inspect the measurements](docs/evidence/README.md#window-game-motion).
 
-**Try [Bankshot](docs/windows.md#play-bankshot).** Swipe to set the angle and power of your shot, tap a target or use the arrows. Your last shot carries momentum into your next one. Collect three gold rings in as few shots as possible in this Pygame example.
+**Try [Bankshot](docs/windows.md#play-bankshot)** with `./ptm run --example bankshot`. Swipe to set the angle and power of your shot, tap a target or use the arrows. Your last shot carries momentum into your next one. Collect three gold rings in as few shots as possible in this Pygame example.
+
+After [installing the window dependencies](docs/windows.md#wrap-a-game), open a folder directly on Virtax. Use `preview` in place of `run` for local play with the matching runtime installed.
 
 ```sh
 ./ptm setup --windows --web
-./ptm wrap-game ../my-game ../my-build
-./ptm certify ../my-build --require-change --screens ../my-check
-./ptm run --game ../my-build
+./ptm run --window ../my-game
 ```
 
 Use a trusted, offline game with a fixed X11 window up to 1280 × 720. Native builds need compatible Linux ARM64 libraries. Use `--entry` to choose between multiple executables. The window draws inside the guest and VirGL presents its pixels. Godot 4 Web exports enable WebGL automatically. For other WebGL games add `--webgl`. For direct GPU rendering and access to the game’s internal score and outcome, use the [OpenGL kit](sdk/README.md).

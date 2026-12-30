@@ -9,7 +9,6 @@ from pathlib import Path
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
-from serve import window
 from serve.game import PPM_HEADER
 from tools.motion_test import READBACK, WATCH
 from tools.prove import ensure
@@ -193,18 +192,14 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as root, sync_playwright() as pw:
         work = Path(root)
-        wrapper = argparse.ArgumentParser()
-        window.arguments(wrapper, Path)
         fixture = SOURCES / ("web" if args.web else "taps")
         options = [] if args.web else ["--control", "Left=a"]
         if args.drag:
             options.extend(["--drag", "--press-ms", "110", "--step-ms", "380"])
-        game = window.build(wrapper.parse_args([str(fixture), str(work / "game"), "--tap", *options]))
         with studio(
             work / "studio.log",
             not args.hardware,
-            game=game.root,
-            options=("--seats", "1"),
+            options=("--seats", "1", "--window", str(fixture), "--tap", *options),
             state_dir=work / "state",
         ) as (cli, _):
             browser = getattr(pw, args.engine).launch()
@@ -212,7 +207,9 @@ def main():
                 exercise(browser, cli, args.web, args.drag)
             finally:
                 browser.close()
-    print(f"{args.engine} {game.window} passed desktop, touch, expanded player, takeover and replay")
+    print(
+        f"{args.engine} {'web' if args.web else 'pygame'} passed desktop, touch, expanded player, takeover and replay"
+    )
 
 
 if __name__ == "__main__":

@@ -802,6 +802,10 @@ async def run(args):
                             "This is a saved start. Use ptm use-start ID in a matching GPU studio."
                         )
                     await service(args, saved)
+            elif args.mode in ("preview", "run"):
+                with window.studio_game(args) as game:
+                    args.game = game
+                    await service(args)
             else:
                 await service(args)
     elif args.mode in ("check", "suite", "certify"):
@@ -1044,7 +1048,7 @@ def main():
             if name == "play":
                 sub.set_defaults(game=ROOT / ".build/startrail")
             else:
-                sub.add_argument("--game", type=user_path, help="Trusted local moment.game/v1 directory")
+                window.studio_arguments(sub, user_path)
             sub.add_argument(
                 "--also-game",
                 type=user_path,

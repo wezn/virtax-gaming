@@ -1,5 +1,7 @@
 """Package a trusted game directory for an isolated Linux game window."""
 
+import argparse
+import contextlib
 import os
 import platform
 import re
@@ -19,17 +21,69 @@ ENTRIES = {"pygame": "main.py", "love": "main.lua", "godot3": "project.godot", "
 HTML = (".html", ".htm")
 SKIP = {"__pycache__", ".git", ".hg", ".svn"}
 WINDOWS_ERROR = "Windows executable. Export for Linux ARM64 or use an offline web build."
+DEFAULTS = {
+    "runtime": None,
+    "entry": None,
+    "title": None,
+    "challenge": "Explore the game and send back your run.",
+    "webgl": False,
+    "tap": False,
+    "drag": False,
+    "controls": None,
+    "press_ms": 45,
+    "step_ms": None,
+    "settle_ms": 0,
+    "startup_ms": None,
+}
+EXAMPLES = {
+    "bankshot": {
+        "title": "Bankshot",
+        "challenge": "Collect all three gold rings. Swipe to set shot power, tap to aim, or use the arrows.",
+        "drag": True,
+        "controls": [f"{key}={key}" for key in ARROWS],
+        "press_ms": 100,
+        "step_ms": 620,
+        "settle_ms": 90,
+        "startup_ms": 880,
+    },
+    "beacon-bay": {
+        "title": "Beacon Bay",
+        "challenge": "Turn the dials to light all three lighthouses. Tap a dial to rotate it clockwise.",
+        "tap": True,
+        "press_ms": 12,
+        "step_ms": 950,
+        "settle_ms": 84,
+        "startup_ms": 950,
+    },
+}
 
 
 def arguments(parser, user_path):
     parser.add_argument("directory", type=user_path, help="Trusted game folder with its assets")
     parser.add_argument("output", type=user_path, help="New bundle outside the game folder")
+    settings(parser)
+    parser.set_defaults(**DEFAULTS)
+
+
+def studio_arguments(parser, user_path):
+    game = parser.add_mutually_exclusive_group()
+    game.add_argument("--game", type=user_path, help="Trusted local moment.game/v1 directory")
+    game.add_argument("--example", choices=("neon-quay", "startrail", *EXAMPLES), help="Bundled game")
+    game.add_argument(
+        "--window", type=user_path, metavar="FOLDER", help="Wrap and open a trusted Linux or HTML5 folder"
+    )
+    # Distinguish an absent option from an explicit value, even when the value
+    # is the default. Never silently drop settings for an already built game.
+    settings(parser.add_argument_group("Settings for --window", argument_default=argparse.SUPPRESS))
+
+
+def settings(parser):
     parser.add_argument(
         "--runtime", choices=tuple(WINDOW_RUNTIMES), help="Default is inferred from the entry"
     )
     parser.add_argument("--entry", help="Relative path to a Linux executable, Python script or HTML page")
     parser.add_argument("--title", help="Default is the folder name")
-    parser.add_argument("--challenge", default="Explore the game and send back your run.")
+    parser.add_argument("--challenge", help="What the player should try")
     parser.add_argument(
         "--webgl",
         action="store_true",
@@ -52,19 +106,39 @@ def arguments(parser, user_path):
         metavar="LABEL=KEY",
         help="Repeat for up to six buttons. Defaults to four arrows unless --tap or --drag is used.",
     )
-    parser.add_argument("--press-ms", type=int, default=45, help="Time to hold a key or mouse button")
+    parser.add_argument("--press-ms", type=int, help="Time to hold a key or mouse button (default 45 ms)")
     parser.add_argument(
         "--step-ms", type=int, help="Time per move (260 ms, 360 for WebGL or Godot 4, 500 for Godot Web)"
     )
     parser.add_argument(
         "--settle-ms",
         type=int,
-        default=0,
         help="End a move early after a visible response stays still this long (off by default)",
     )
     parser.add_argument(
         "--startup-ms", type=int, help="Time after opening (550 ms, 2100 for WebGL or Godot 4)"
     )
+
+
+@contextlib.contextmanager
+def studio_game(args):
+    """Keep the exact same private build available for the lifetime of the studio."""
+    options = {key: value for key, value in vars(args).items() if key in DEFAULTS}
+    if options and not args.window:
+        raise ValueError("Window settings require --window FOLDER")
+    if args.example in EXAMPLES:
+        directory = ROOT / "examples" / args.example
+        options = EXAMPLES[args.example]
+    elif args.window:
+        directory = args.window
+    else:
+        yield ROOT / ".build/startrail" if args.example == "startrail" else args.game
+        return
+    with tempfile.TemporaryDirectory(prefix="ptm-window-") as tmp:
+        request = argparse.Namespace(directory=directory, output=Path(tmp) / "game", **(DEFAULTS | options))
+        game = build(request)
+        print(f"Prepared {game.title} ({game.window}) for this studio.", flush=True)
+        yield game.root
 
 
 def header(path, size):

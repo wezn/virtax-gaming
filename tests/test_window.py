@@ -12,7 +12,7 @@ import pytest
 from sdk.web import ORIGIN, asset, entry_uri
 from serve import cases, results, sources, window
 from serve.bundle import Bundle, check_reply
-from serve.game import Frame, Point
+from serve.game import ROOT, Frame, Point, build_id
 from serve.library import Archive, describe, point_from
 from serve.verification import route
 from tools.stage import LAYERS, WEB_RUNTIMES, WINDOW_RUNTIMES, verify_windows
@@ -32,6 +32,70 @@ def options(tmp_path, *args):
 def stub_adapter(filename, *, tap=False):
     filename.write_bytes(b"adapter")
     filename.chmod(0o700)
+
+
+def studio_options(*args):
+    parser = argparse.ArgumentParser()
+    window.studio_arguments(parser, Path)
+    return parser.parse_args(args)
+
+
+def test_studio_wraps_the_same_private_build_for_the_session(tmp_path, monkeypatch):
+    monkeypatch.setattr(window, "compile_adapter", stub_adapter)
+    flags = ("--control", "Left=a", "--drag", "--press-ms", "100", "--step-ms", "620", "--settle-ms", "90")
+    request = options(tmp_path, *flags)
+    persistent = window.build(request)
+    direct = studio_options("--window", str(request.directory), *flags)
+    with window.studio_game(direct) as path:
+        game = Bundle.read(path)
+        assert game.drag and game.tap and game.keys == ("a",)
+        assert build_id(game) == build_id(persistent)
+        assert not path.is_relative_to(request.directory)
+        (request.directory / "main.py").write_text("print('a new version')\n")
+        assert build_id(game) == build_id(persistent)
+    assert not path.exists() and persistent.root.is_dir()
+    assert {p.name for p in request.directory.iterdir()} == {"main.py"}
+
+
+@pytest.mark.parametrize("name", ["bankshot", "beacon-bay"])
+def test_window_examples_use_their_own_controls_and_cleanup_on_error(monkeypatch, name):
+    monkeypatch.setattr(window, "compile_adapter", stub_adapter)
+    with pytest.raises(RuntimeError, match="studio failed"):
+        with window.studio_game(studio_options("--example", name)) as path:
+            game = Bundle.read(path)
+            assert game.tap
+            if name == "bankshot":
+                assert game.window == "pygame" and game.drag
+                assert game.keys == ("Left", "Up", "Right", "Down")
+            else:
+                assert game.window == "web" and not game.keys and not game.drag
+            raise RuntimeError("studio failed")
+    assert not path.exists()
+
+
+def test_studio_examples_and_explicit_builds_are_unambiguous(tmp_path):
+    for args, expected in (
+        ([], None),
+        (["--example", "neon-quay"], None),
+        (["--example", "startrail"], ROOT / ".build/startrail"),
+        (["--game", str(tmp_path)], tmp_path),
+    ):
+        with window.studio_game(studio_options(*args)) as result:
+            assert result == expected
+    for flags in (
+        ["--example", "bankshot", "--tap"],
+        ["--game", str(tmp_path), "--press-ms", "45"],
+        ["--drag"],
+    ):
+        with (
+            pytest.raises(ValueError, match="require --window"),
+            window.studio_game(studio_options(*flags)),
+        ):
+            pytest.fail("A window option was ignored")
+    with pytest.raises(SystemExit):
+        studio_options("--game", str(tmp_path), "--window", str(tmp_path))
+    with pytest.raises(SystemExit):
+        studio_options("--example", "startrail", "--window", str(tmp_path))
 
 
 def test_tap_only_or_mixed_control_wrappers(tmp_path, monkeypatch):

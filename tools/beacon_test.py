@@ -7,8 +7,6 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from serve import window
-from serve.game import ROOT
 from tools.motion_test import READBACK, WATCH
 from tools.prove import ensure
 from tools.tap_test import tap_at
@@ -20,30 +18,6 @@ TOWERS = """channel => {
   const ctx = document.querySelector('[data-frame="' + channel + '"]').getContext('2d')
   return [175, 355, 535].map(y => ctx.getImageData(1116, y, 1, 1).data[0] > 240)
 }"""
-
-
-def build(path):
-    parser = argparse.ArgumentParser()
-    window.arguments(parser, Path)
-    return window.build(
-        parser.parse_args(
-            [
-                str(ROOT / "examples/beacon-bay"),
-                str(path),
-                "--tap",
-                "--title",
-                "Beacon Bay",
-                "--press-ms",
-                "12",
-                "--step-ms",
-                "950",
-                "--settle-ms",
-                "84",
-                "--startup-ms",
-                "950",
-            ]
-        )
-    )
 
 
 def exercise(browser, cli):
@@ -122,12 +96,10 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as root, sync_playwright() as pw:
         work = Path(root)
-        game = build(work / "game")
         with studio(
             work / "studio.log",
             not args.hardware,
-            game=game.root,
-            options=("--seats", "1"),
+            options=("--seats", "1", "--example", "beacon-bay"),
             state_dir=work / "state",
         ) as (cli, _):
             browser = getattr(pw, args.engine).launch()
