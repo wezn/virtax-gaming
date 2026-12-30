@@ -1,5 +1,6 @@
-"""Exercise the isolated Vector Range lab with headless Chromium."""
+"""Exercise a Gamecast source with headless Chromium."""
 
+import argparse
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -8,11 +9,27 @@ from tools.slipstream_test import distribution
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--source", choices=("windows", "flight"), default="windows")
+    args = parser.parse_args()
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page()
         page.set_default_timeout(4000)
         page.on("pageerror", lambda e: print(e.message))
+        if args.source == "flight":
+            page.goto(Path(".build/slipstream/link").read_text().strip())
+            page.wait_for_function("flight && sequence > 12", timeout=12000)
+            page.locator("button").click()
+            page.wait_for_function("applied === input && applied >= 2")
+            page.keyboard.down("w")
+            page.wait_for_function("applied === input && applied >= 3")
+            page.evaluate("window.dispatchEvent(new Event('blur'))")
+            page.wait_for_function("applied === input && applied >= 4 && held.size === 0")
+            page.wait_for_function("sequence > 100")
+            print(page.locator("output").text_content(), "guest acknowledged", page.evaluate("applied"))
+            browser.close()
+            return
         page.add_init_script("""{
           window.times = []
           window.peaks = [0,0]

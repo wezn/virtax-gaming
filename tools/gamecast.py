@@ -1,4 +1,4 @@
-"""Authenticated single-player streaming experiment for an isolated Xvfb display."""
+"""Serve a dedicated Virtax flight VM or the isolated Windows range through Gamecast."""
 
 import argparse
 import asyncio
@@ -10,9 +10,11 @@ from pathlib import Path
 
 from aiohttp import web
 
+from serve.gamecast import application
+from serve.virtax import Virtax
+from tools import slipstream
 from tools.slipstream import process
 
-PAGE = Path(__file__).resolve().parents[1] / "examples/gamecast/index.html"
 KEYS = {f"Key{k}": k.lower() for k in "WASDREQF"}
 KEYS.update(Space="space", ShiftLeft="Shift_L", ControlLeft="Control_L")
 
@@ -108,64 +110,70 @@ async def receive(ws, controls, pending):
                 controls.event(data)
 
 
+async def windows(ws, fps):
+    controls = Controls()
+    pending = set()
+    tasks = [
+        asyncio.create_task(coro)
+        for coro in (receive(ws, controls, pending), video(ws, fps, pending), audio(ws))
+    ]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for task in done:
+            task.result()
+    finally:
+        controls.close()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 def app(port, token, fps):
-    busy = False
+    return application(port, token, "windows", lambda ws: windows(ws, fps))
 
-    async def route(request):
-        nonlocal busy
-        host = request.host.lower()
-        if host not in {f"localhost:{port}", f"127.0.0.1:{port}"}:
-            raise web.HTTPForbidden()
-        if request.path == "/":
-            return web.FileResponse(PAGE, headers={"Content-Security-Policy": "frame-ancestors 'none'"})
-        if request.headers.get("Origin") != f"http://{host}":
-            raise web.HTTPForbidden()
-        ws = web.WebSocketResponse(max_msg_size=256, compress=False, heartbeat=10)
-        await ws.prepare(request)
-        first = await ws.receive(timeout=5)
-        if first.type != web.WSMsgType.TEXT or not secrets.compare_digest(
-            first.data.encode(), token.encode()
-        ):
-            await ws.close(code=1008)
-            return ws
-        if busy:
-            await ws.close(code=1013, message=b"Lab in use")
-            return ws
-        controls = Controls()
-        busy = True
-        pending = set()
-        tasks = [
-            asyncio.create_task(coro)
-            for coro in (receive(ws, controls, pending), video(ws, fps, pending), audio(ws))
-        ]
-        try:
-            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for task in done:
-                task.result()
-        finally:
-            controls.close()
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            busy = False
-        return ws
 
-    server = web.Application()
-    server.router.add_get("/", route)
-    server.router.add_get("/stream", route)
+def flight_app(port, token):
+    async def start(server):
+        nonlocal engine, vm
+        async with Virtax() as engine:
+            vm = await slipstream.boot(engine)
+            yield
+
+    async def play(ws):
+        await slipstream.relay(engine, vm, ws)
+
+    engine = vm = None
+    server = application(port, token, "flight", play)
+    server.cleanup_ctx.append(start)
     return server
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source", choices=("windows", "flight"), default="windows")
     parser.add_argument("--port", type=int, default=7920)
     parser.add_argument("--fps", type=int, choices=(60, 120), default=60)
     args = parser.parse_args()
-    if os.getenv("DISPLAY") != ":94" or os.getenv("PULSE_SINK") != "lab":
-        parser.error("Run inside the isolated :94 lab with its own lab sink")
     secret = secrets.token_urlsafe(32)
-    with open(
-        os.open(Path(os.environ["LAB"]) / "link", os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600), "w"
-    ) as f:
-        print(f"http://localhost:{args.port}/#{secret}", file=f)
-    web.run_app(app(args.port, secret, args.fps), host="127.0.0.1", port=args.port, access_log=None)
+    if args.source == "flight":
+        if args.fps != 60:
+            parser.error("The Virtax flight guest renders at 60 Hz")
+        directory = slipstream.GAME
+        server = flight_app(args.port, secret)
+    else:
+        if os.getenv("DISPLAY") != ":94" or os.getenv("PULSE_SINK") != "lab":
+            parser.error("Run inside the isolated :94 lab with its own lab sink")
+        directory = Path(os.environ["LAB"])
+        server = app(args.port, secret, args.fps)
+
+    def write_link():
+        link = directory / "link"
+        with open(os.open(link, os.O_CREAT | os.O_TRUNC | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "w") as f:
+            os.fchmod(f.fileno(), 0o600)
+            print(f"http://localhost:{args.port}/#{secret}", file=f)
+
+    async def publish(app):
+        await asyncio.to_thread(write_link)
+
+    server.on_startup.append(publish)
+    web.run_app(server, host="127.0.0.1", port=args.port, access_log=None, shutdown_timeout=2)
