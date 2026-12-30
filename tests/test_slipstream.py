@@ -38,3 +38,32 @@ async def test_monitor_reads_into_one_buffer(tmp_path, fault):
         else:
             await read_monitor(path, target)
             assert target == picture
+
+
+async def test_local_hosts_and_matching_websocket_origins(monkeypatch):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from tools import slipstream
+
+    async def echo(engine, vm, ws):
+        await ws.send_str("ready")
+
+    monkeypatch.setattr(slipstream, "relay", echo)
+    async with TestClient(TestServer(slipstream.application(None, None, 7911))) as client:
+        for host in ("localhost:7911", "127.0.0.1:7911"):
+            headers = {"Host": host}
+            async with client.get("/", headers=headers) as page:
+                assert page.status == 200
+            async with client.ws_connect("/play", headers=headers, origin=f"http://{host}") as ws:
+                assert await ws.receive_str() == "ready"
+                await ws.receive()
+            for origin in ("http://example.com", "http://localhost:7910"):
+                async with client.get("/play", headers={**headers, "Origin": origin}) as response:
+                    assert response.status == 403
+        for host in ("example.com:7911", "localhost:7910", "localhost.example.com:7911"):
+            async with client.get("/", headers={"Host": host}) as page:
+                assert page.status == 403
+        async with client.get(
+            "/play", headers={"Host": "localhost:7911", "Origin": "http://127.0.0.1:7911"}
+        ) as response:
+            assert response.status == 403

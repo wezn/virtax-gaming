@@ -264,17 +264,18 @@ async def pump(engine, vm, ws, writer, link, video):
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def serve(engine, vm, port):
-    address = f"127.0.0.1:{port}"
+def application(engine, vm, port):
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     lock = asyncio.Lock()
 
     async def index(request):
-        if request.host != address:
+        if request.host.lower() not in hosts:
             raise web.HTTPForbidden()
         return web.FileResponse(PAGE, headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"})
 
     async def play(request):
-        if request.host != address or request.headers.get("Origin") != "http://" + address:
+        host = request.host.lower()
+        if host not in hosts or request.headers.get("Origin") != "http://" + host:
             raise web.HTTPForbidden()
         if lock.locked():
             raise web.HTTPConflict()
@@ -293,14 +294,18 @@ async def serve(engine, vm, port):
     app = web.Application()
     app.router.add_get("/", index)
     app.router.add_get("/play", play)
-    runner = web.AppRunner(app, shutdown_timeout=2)
+    return app
+
+
+async def serve(engine, vm, port):
+    runner = web.AppRunner(application(engine, vm, port), shutdown_timeout=2)
     await runner.setup()
     stop = asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(sig, stop.set)
     try:
         await web.TCPSite(runner, "127.0.0.1", port).start()
-        log.info("Fly at http://%s", address)
+        log.info("Fly at http://localhost:%s", port)
         await stop.wait()
     finally:
         await runner.cleanup()

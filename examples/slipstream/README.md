@@ -13,7 +13,7 @@ make -C examples/slipstream
 .venv/bin/python -m tools.slipstream
 ```
 
-Open <http://127.0.0.1:7910> on the same computer after the renderer starts. Use **R** to start or restart, **WASD** or **arrows** to steer and **Space** to boost. Releasing a key stops acceleration in that direction. The craft keeps flying forward. Hold boost to shorten the time between gates. The course ends after 24 gates. Score counts successful crossings. The finish timer measures elapsed browser time from the first playing frame to the finish frame.
+Open <http://localhost:7910> or <http://127.0.0.1:7910> on the same computer after the renderer starts. Use **R** to start or restart, **WASD** or **arrows** to steer and **Space** to boost. Releasing a key stops acceleration in that direction. The craft keeps flying forward. Hold boost to shorten the time between gates. The course ends after 24 gates. Score counts successful crossings. The finish timer measures elapsed browser time from the first playing frame to the finish frame.
 
 One local browser has control at a time. Each connection lasts up to 15 minutes. Reloading starts a new flight. Stop the server with Ctrl-C to release its VM. Use `--port` to select a different loopback port. Use `--probe` in place of serving to run 180 guest frames with scripted inputs and inspect the graphics journal.
 
