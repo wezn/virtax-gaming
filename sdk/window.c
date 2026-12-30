@@ -105,6 +105,38 @@ static _Noreturn void display_error(const char *why) {
     fatal(why);
 }
 
+// Xvfb writes its display number and newline separately. The first wakeup
+// only promises one byte, especially when the guest and server share a CPU.
+static void read_display(int fd, char *line, size_t capacity) {
+    struct pollfd ready = {.fd = fd, .events = POLLIN};
+    int64_t deadline = clock_us() + 4000000;
+    size_t used = 0;
+    while (used < capacity - 1) {
+        int64_t left = deadline - clock_us();
+        if (left <= 0)
+            display_error("Xvfb startup timed out");
+        int rc = poll(&ready, 1, (int)((left + 999) / 1000));
+        if (rc < 0 && errno == EINTR)
+            continue;
+        if (rc <= 0)
+            display_error(rc ? "cannot poll Xvfb" : "Xvfb startup timed out");
+        char byte;
+        ssize_t n = read(fd, &byte, 1);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n != 1)
+            display_error("Xvfb stopped before reporting a display");
+        if (byte == '\n' && used) {
+            line[used] = '\0';
+            return;
+        }
+        if (byte < '0' || byte > '9')
+            display_error("invalid Xvfb display number");
+        line[used++] = byte;
+    }
+    display_error("oversize Xvfb display number");
+}
+
 static void start_display(void) {
     // A wildcard display number lets Xvfb choose an unused socket. Only the
     // server and game in this private work directory receive the cookie.
@@ -157,15 +189,9 @@ static void start_display(void) {
     server = spawn(args, false, log);
     close(log);
     close(pipefd[1]);
-    struct pollfd ready = {.fd = pipefd[0], .events = POLLIN};
-    if (poll(&ready, 1, 4000) <= 0)
-        display_error("Xvfb startup timed out");
-    char number[16] = {0};
-    ssize_t bytes = read(pipefd[0], number, sizeof(number) - 1);
+    char number[16];
+    read_display(pipefd[0], number, sizeof(number));
     close(pipefd[0]);
-    if (bytes < 2 || number[bytes - 1] != '\n' || strspn(number, "0123456789") != (size_t)bytes - 1)
-        display_error("Xvfb did not start");
-    number[bytes - 1] = '\0';
     snprintf(address, sizeof(address), ":%s", number);
     setenv("DISPLAY", address, 1);
     display = XOpenDisplay(address);
