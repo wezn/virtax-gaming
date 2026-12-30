@@ -153,7 +153,7 @@ function detail(r, justSaved, cleared, state, catalogue) {
     const move =
       item.power != null
         ? item.power + '% power · ' + (item.outcome === 'escaped' ? 'Bypass' : 'Blocked')
-        : 'Score ' + item.score + ' · ' + n(item.moves.length, 'move')
+        : (item.score == null ? '' : 'Score ' + item.score + ' · ') + n(item.moves.length, 'move')
     return `<article class="resultRow">
       <div class="line"><strong>${e(item.author)}</strong><span>${e(move)}</span><span class="tag push">${test} ${item.test}</span></div>
       ${item.note ? `<p class="resultNote">${e(item.note)}</p>` : ''}

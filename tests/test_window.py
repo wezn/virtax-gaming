@@ -40,6 +40,8 @@ def test_wrap_keeps_relative_assets_and_builds_a_fixed_argv(tmp_path, monkeypatc
     bundle = window.build(args)
     assert bundle.window == "pygame"
     assert bundle.controls == ("Move", "Hop")
+    assert bundle.public()["keys"] == ("a", "space")
+    assert Archive(tmp_path, {"game": bundle.public()}).bundle().keys == bundle.keys
     assert bundle.files == ("game", "moment.json", "app.tar", "window.cfg")
     with tarfile.open(bundle.root / "app.tar") as tar:
         assert tar.getnames() == ["art", "main.py", "art/a b.py"]
@@ -133,6 +135,11 @@ def test_window_profile_is_optional_closed_and_survives_a_save(tmp_path):
         {"window": ["pygame"]},
         {"window": "pygame", "turn_limit": 1},
         {"window": "native", "replay": "variant-v1"},
+        {"keys": ["a", "d"]},
+        {"window": "native", "keys": ["a", "a"]},
+        {"window": "native", "keys": ["Left"]},
+        {"window": "native", "keys": ["<b>", "d"]},
+        {"window": "native", "keys": [[], "d"]},
     ]:
         with pytest.raises(ValueError, match=r"[Ww]indow"):
             Bundle.description(tmp_path, GAME | fields)

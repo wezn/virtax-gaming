@@ -126,6 +126,31 @@ function starProgress(score) {
   return `<div class="starProgress">${stars}<span>${score === 3 ? 'Portal open' : score + ' of 3 stars'}</span></div>`
 }
 
+const directions = new Map([
+  ['arrowleft', '←'],
+  ['arrowup', '↑'],
+  ['arrowright', '→'],
+  ['arrowdown', '↓'],
+])
+const windowNames = { pygame: 'Pygame', love: 'LÖVE', godot3: 'Godot 3', native: 'Linux' }
+
+// Browser navigation keys stay available. Every button retains its number,
+// including when the guest key is Tab, Escape or a modifier.
+export function hotkey(pack, n) {
+  const key = pack.keys?.[n]
+  const arrow = 'arrow' + (key ?? pack.controls[n]).toLowerCase()
+  if (directions.has(arrow)) return arrow
+  if (key === 'space') return ' '
+  if (key === 'Return') return 'enter'
+  if (key && /^[a-z07-9]$/.test(key)) return key
+  return String(n + 1)
+}
+
+export function keyLabel(pack, n) {
+  const key = hotkey(pack, n)
+  return directions.get(key) || (key === ' ' ? 'Space' : key === 'enter' ? 'Enter' : key.toUpperCase())
+}
+
 function pads(pack, g, busy, limit) {
   const locked = g.broken || g.outcome !== 'ready' || g.tick >= limit
   const status = g.broken
@@ -137,12 +162,11 @@ function pads(pack, g, busy, limit) {
         : g.tick >= limit
           ? 'Move limit reached'
           : 'Move ' + g.tick
-  const arrows = { left: '←', right: '→', up: '↑', down: '↓' }
   const keys = pack.controls
     .map((key, n) =>
       cmd(
         'move',
-        `<kbd>${arrows[key.toLowerCase()] || n + 1}</kbd>${e(key)}`,
+        `<kbd>${keyLabel(pack, n)}</kbd>${e(key)}`,
         '',
         'sub',
         busy || locked,
@@ -151,7 +175,7 @@ function pads(pack, g, busy, limit) {
     )
     .join('')
   return `<div class="controller gamepad">
-   <div class="padInfo"><strong>${status}</strong>${pack.explore ? starProgress(g.score) : `<div class="small">Score ${g.score}</div>`}</div>
+   <div class="padInfo"><strong>${status}</strong>${pack.explore ? starProgress(g.score) : `<div class="small">${pack.window ? windowNames[pack.window] : 'Score ' + g.score}</div>`}</div>
    <div class="buttons">${keys}</div>
  </div>`
 }
@@ -164,7 +188,7 @@ function dataStrip(g, hardware) {
  </div>`
 }
 
-function reportList(room, busy) {
+function reportList(room, busy, pack) {
   const reports = room?.reports || []
   return `<section class="panel returns">
   <div class="panelHead"><h2>${i('flag')}Returned runs</h2><span class="count">${reports.length}</span>
@@ -186,7 +210,7 @@ function reportList(room, busy) {
               r,
             ) => `<div class="returnedItem"><button type="button" class="return" data-do="take" data-id="${r.id}" ${lock(busy)}>
    <div class="line"><strong>${e(r.author)}</strong><span class="mono">${r.route.length ? moveCount(r.route.length) : r.power + '%'}</span>
-    <span class="push small">${r.kept ? 'Saved' : r.route.length ? 'Score ' + r.score : r.results.patched?.passed ? 'Tested' : r.outcome === 'escaped' ? 'Bypass' : 'Blocked'}</span>
+    <span class="push small">${r.kept ? 'Saved' : pack?.window ? 'Take over' : r.route.length ? 'Score ' + r.score : r.results.patched?.passed ? 'Tested' : r.outcome === 'escaped' ? 'Bypass' : 'Blocked'}</span>
     ${i('arrow', 16)}</div>
    ${r.note ? `<p>${e(r.note)}</p>` : ''}</button>
    ${tool('dismiss-confirm', 'Remove ' + e(r.author) + '’s run from room', 'trash', busy, `data-id="${r.id}"`)}</div>`,
@@ -199,7 +223,7 @@ function reportList(room, busy) {
 }
 
 const moveCount = (n) => n + (n === 1 ? ' move' : ' moves')
-function seatRow(n, s, shared, busy) {
+function seatRow(n, s, shared, busy, pack) {
   const active = s?.name
   let status = shared ? 'Ready for a player' : 'Waiting for a link'
   const game = s?.game
@@ -212,7 +236,8 @@ function seatRow(n, s, shared, busy) {
           ? 'Trying again'
           : game.power + '% · ' + (game.outcome === 'escaped' ? 'Escaped' : 'Blocked')
   if (active && game.score != null && !s.reported)
-    status = game.outcome === 'won' ? 'Won' : `Move ${game.tick} · Score ${game.score}`
+    status =
+      game.outcome === 'won' ? 'Won' : `Move ${game.tick}${pack?.window ? '' : ' · Score ' + game.score}`
   if (s?.offered) status = 'Waiting to start'
   if (s?.op)
     status =
@@ -315,7 +340,7 @@ function roomPanel(s, prompt, invite) {
     <p class="guide">${invite.guide}</p>
     ${invite.options}
   </div>`
-      : `<div class="seats">${Array.from({ length: s.capacity }, (_, n) => seatRow(n + 1, r.seats[n], live, s.busy)).join('')}</div>`
+      : `<div class="seats">${Array.from({ length: s.capacity }, (_, n) => seatRow(n + 1, r.seats[n], live, s.busy, s.game)).join('')}</div>`
   }
   <div class="roomFoot">
   ${r?.recovered && r.access.paused ? '<p class="resumeNotice" role="status">Recovered from the shared start. Previous play links have expired. Choose Room controls to reopen.</p>' : ''}
@@ -334,7 +359,7 @@ function roomPanel(s, prompt, invite) {
   }
   </div>
  </section>
- ${reportList(r, s.busy)}
+ ${reportList(r, s.busy, s.game)}
  </aside>`
 }
 
@@ -490,7 +515,9 @@ function reviewMoves(s, compare) {
   const trial = res.diverged
     ? 'Route diverged. The returned copy is still playable.'
     : res.original?.passed
-      ? 'Same score, game state and monitor pixels.'
+      ? s.game.window
+        ? 'The replay matched every monitor pixel.'
+        : 'Same score, game state and monitor pixels.'
       : 'Replaying the route…'
   const buttons = pads(s.game, g, b, report.handoff.tick + s.game.review_limit)
   const side = replay
@@ -520,7 +547,7 @@ function reviewMoves(s, compare) {
    </div>
    <aside>
     <section class="panel details">
-     <div class="panelHead"><h2>${i('flag')}Player report</h2>${label('Score ' + report.score)}</div>
+     <div class="panelHead"><h2>${i('flag')}Player report</h2>${label(s.game.window ? moveCount(report.route.length) : 'Score ' + report.score)}</div>
      ${report.note ? `<p class="quote">“${e(report.note)}”</p>` : ''}
      <dl><div><dt>At capture</dt><dd>Move ${s.room.tick}</dd></div>
       <div><dt>Returned</dt><dd>Move ${report.handoff.tick}</dd></div>
@@ -777,7 +804,8 @@ export function details(s) {
   const r = s.room
   const rows = [
     ['Backend', s.engine],
-    ['Renderer', s.source.renderer],
+    [s.game?.window ? 'Monitor renderer' : 'Renderer', s.source.renderer],
+    ...(s.game?.window ? [['Game window', windowNames[s.game.window] + ' · X11 software rendering']] : []),
     ['Source', s.source.name],
     ['Process nonce', s.source.process],
     ['Current field', s.source.field],
@@ -796,7 +824,7 @@ export function details(s) {
   return dialogHTML(
     'Session details',
     `<dl class="facts">${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${e(v)}</dd></div>`).join('')}</dl>
-  <p>${s.hardware ? 'Each restore checks the process, simulation tick, game fingerprint and every monitor pixel before admitting a player.' : 'Software preview reconstructs each start by replaying inputs in an independent native process. No VM is captured.'}</p>`,
+  <p>${s.hardware ? (s.game?.window ? 'Each restore checks the adapter process, move count and every monitor pixel. Hidden game variables are not inspected.' : 'Each restore checks the process, simulation tick, game fingerprint and every monitor pixel before admitting a player.') : 'Software preview reconstructs each start by replaying inputs in an independent native process. No VM is captured.'}</p>`,
   )
 }
 
@@ -831,7 +859,9 @@ function onStream(s) {
               ? 'Run over'
               : data.passed
                 ? 'Matched'
-                : 'Score ' + data.score
+                : s.game?.window
+                  ? 'Move ' + data.tick
+                  : 'Score ' + data.score
     const caption = run
       ? `${kit ? 'Move' : 'Tick'} ${data.tick}`
       : waiting
@@ -854,7 +884,9 @@ function onStream(s) {
     : !right.tested
       ? 'Replaying from the shared moment…'
       : kit
-        ? 'The score, board and pixels match'
+        ? s.game.window
+          ? 'The returned and replayed pixels match'
+          : 'The score, board and pixels match'
         : tide
           ? left.outcome === right.outcome
             ? 'The outcome stayed the same'
@@ -903,7 +935,7 @@ export function wall(s) {
   const tile = (n, name, g, op, channel = n) => {
     const waiting = !name
     const outcome = {
-      ready: g.score == null ? 'Ready' : 'Score ' + g.score,
+      ready: s.game?.window ? 'Move ' + g.tick : g.score == null ? 'Ready' : 'Score ' + g.score,
       escaped: 'Bypass',
       blocked: 'Blocked',
       won: 'Won',

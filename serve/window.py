@@ -1,7 +1,6 @@
 """Package a trusted game directory for an isolated Linux game window."""
 
 import os
-import re
 import shlex
 import subprocess
 import tarfile
@@ -10,12 +9,10 @@ from pathlib import Path
 
 from tools.stage import WINDOW_RUNTIMES
 
-from .bundle import MAX_BYTES, Bundle
+from .bundle import ARROWS, MAX_BYTES, Bundle, window_key
 from .game import ROOT
 
 ENTRIES = {"pygame": "main.py", "love": "main.lua", "godot3": "project.godot"}
-ARROWS = ("Left", "Up", "Right", "Down")
-KEYS = {*ARROWS, "space", "Return", "Tab", "Escape", "BackSpace", "Shift_L", "Control_L"}
 SKIP = {"__pycache__", ".git", ".hg", ".svn"}
 
 
@@ -80,7 +77,7 @@ def controls(spec):
     labels, keys = [], []
     for item in spec or [f"{key}={key}" for key in ARROWS]:
         label, _, key = item.partition("=")
-        if key not in KEYS and not re.fullmatch("[a-z0-9]", key):
+        if not window_key(key):
             raise ValueError("Use LABEL=KEY with an arrow, a lowercase letter, a digit or a named key")
         if key in keys:
             raise ValueError("Choose a different key for each control")
@@ -172,6 +169,7 @@ def build(args):
         "controls": labels,
         "challenge": args.challenge,
         "window": runtime,
+        "keys": keys,
         "assets": ["app.tar", "window.cfg"],
     }
     Bundle.description(path, manifest)

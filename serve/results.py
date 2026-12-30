@@ -103,6 +103,7 @@ def batch(game, start, reports, *, engine, prompt, joined, runs):
     return {
         "title": game.title if game else "Neon Quay",
         "controls": list(game.controls) if game else [],
+        **({"window": game.window} if game and game.window else {}),
         "prompt": prompt,
         "engine": engine,
         "joined": joined,
@@ -371,7 +372,7 @@ def view(meta, *, detail=False):
                 test=unique.index(pack_json(case)) + 1,
                 outcome=observed["outcome"],
                 power=observed.get("power"),
-                score=observed.get("score"),
+                score=None if data.get("window") else observed.get("score"),
                 moves=[data["controls"][step["button"] - 1] for step in case.get("steps", [])],
             )
             result["items"].append(item)

@@ -15,6 +15,8 @@ MAX_PATH = 16
 MAX_PLAY = 32
 MAX_REVIEW = 12
 MAX_BYTES = 96 << 20
+ARROWS = ("Left", "Up", "Right", "Down")
+KEYS = {*ARROWS, "space", "Return", "Tab", "Escape", "BackSpace", "Shift_L", "Control_L"}
 RESERVED = {
     "game",
     "moment.json",
@@ -30,6 +32,10 @@ RESERVED = {
 }
 
 
+def window_key(key):
+    return isinstance(key, str) and (key in KEYS or re.fullmatch("[a-z0-9]", key) is not None)
+
+
 @dataclass(frozen=True)
 class Bundle:
     root: Path
@@ -40,6 +46,7 @@ class Bundle:
     replay: str | None = None
     turn_limit: int | None = None
     window: str | None = None
+    keys: tuple[str, ...] = ()
 
     def accepts(self, n):
         return type(n) is int and 1 <= n <= len(self.controls)
@@ -52,6 +59,7 @@ class Bundle:
             "replay": self.replay,
             "turn_limit": self.turn_limit,
             **({"window": self.window} if self.window else {}),
+            **({"keys": self.keys} if self.keys else {}),
             "source_limit": MAX_SOURCE,
             "path_limit": MAX_PATH,
             "review_limit": MAX_REVIEW,
@@ -92,7 +100,16 @@ class Bundle:
                 raise ValueError("Unknown game window runtime")
             if data.get("replay") or turns is not None:
                 raise ValueError("Window capture cannot report a game variant or a turn limit")
-        return cls(root, title, challenge, controls, (), data.get("replay"), turns, window)
+        keys = data.get("keys", ())
+        if "keys" in data and (
+            not window
+            or not isinstance(keys, (list, tuple))
+            or len(keys) != len(controls)
+            or not all(map(window_key, keys))
+            or len(set(keys)) != len(keys)
+        ):
+            raise ValueError("Use a distinct window key for each control")
+        return cls(root, title, challenge, controls, (), data.get("replay"), turns, window, tuple(keys))
 
     @classmethod
     def read(cls, folder):

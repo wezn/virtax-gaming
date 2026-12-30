@@ -25,6 +25,8 @@ The builder infers the profile from the entry. Specify `--runtime` to disambigua
 
 Choose a new output folder for each build. By default the four buttons send Left, Up, Right and Down. To use your own, supply one to six distinct `--control LABEL=KEY` arguments. For example, `--control Left=a --control Right=d --control Jump=space`. Keys can be the four arrows, a lowercase letter, a digit, `space`, `Return`, `Tab`, `Escape`, `BackSpace`, `Shift_L` or `Control_L`.
 
+The browser shows the usable shortcut on each button. Arrow keys, letters, Space and Enter can control the game directly. A mapped letter takes priority over the studio shortcut while the buttons are visible. The number row always selects buttons 1–6 in order. Use the buttons or their numbers for guest navigation keys and modifiers so Tab and Escape keep working in the browser. Press `?` to check the layout.
+
 ## What one turn means
 
 After the window appears, the game runs for `--startup-ms` (550 by default). Increase this for a splash screen. Each input presses a key for `--press-ms` (45 by default) and runs the game for `--step-ms` (260 including the press). The adapter samples frames while the game runs and stops the process group between inputs. Choose a step long enough to finish a move and accept the next key. The game can still see elapsed wall time on resume.
@@ -44,6 +46,9 @@ Install `libsdl2-dev` and `libglfw3-dev` to compile the two native probes. To tr
 ```sh
 .venv/bin/python -m tools.window_test
 .venv/bin/python -m tools.window_test --hardware
+.venv/bin/python -m tools.window_browser --hardware
 ```
 
 The separate reports are in `.build/windows-preview` and `.build/windows-gpu`. These are small compatibility probes. For a real project, run `certify` against the exact build you plan to share.
+
+The browser check uses a six-button Pygame build and a one-seat studio. It verifies custom letter keys, number shortcuts, Space, Enter, note entry, the returned picture and the stream verdict. Run it with `--engine chromium`, `--engine firefox` or `--engine webkit` after installing Playwright browsers.

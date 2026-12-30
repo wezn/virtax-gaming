@@ -64,6 +64,19 @@ For a different challenge, launch `./ptm preview`. In **Neon Quay**, the develop
 ./ptm check docs/evidence/neon/download.json --preview
 ```
 
+## Bring an existing game
+
+**Already have a Linux game?** A Virtax fork captures the running box, including the game’s memory. For a keyboard-driven game, [wrap the existing window](docs/windows.md) to supply the controls and monitor without adding a save system. We’ve tested Pygame, LÖVE 11.5, Godot 3.5, SDL2 and GLFW 3 on the ARM64 worker.
+
+```sh
+./ptm setup --windows
+./ptm wrap-game ../my-game ../my-build
+./ptm certify ../my-build
+./ptm run --game ../my-build
+```
+
+Use a trusted, offline game with a fixed X11 window up to 1280 × 720. Native builds need `--entry` and compatible Linux ARM64 libraries. The window runs in software inside the guest and VirGL presents its pixels. For direct GPU rendering and access to the game’s internal score and outcome, use the [OpenGL kit](sdk/README.md).
+
 ## Start your own game
 
 Create a standalone [Signal Cove project](sdk/README.md#start-a-project) after setup. It includes the game source, a shader, runtime, Makefile and replay test. Use a new directory.

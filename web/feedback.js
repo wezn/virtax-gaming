@@ -6,7 +6,7 @@ const count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's')
 const date = (ms) => e(new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }))
 const route = (g) =>
   g.power == null
-    ? count(g.moves.length, 'move') + ' · Score ' + g.score
+    ? count(g.moves.length, 'move') + (g.score == null ? '' : ' · Score ' + g.score)
     : g.power + '% dash · ' + (g.outcome === 'escaped' ? 'Bypass' : 'Blocked')
 const tag = (g) => `${e(g.title)} · Tick ${g.tick} · ${e(g.build.slice(0, 10))}`
 

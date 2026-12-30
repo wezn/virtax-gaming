@@ -295,11 +295,11 @@ async def test_collections_are_private_and_deduplicate_only_the_executable_test(
         assert not results.catalogue()["sets"] and output.is_file()
 
 
-@pytest.mark.parametrize("portable", [False, True])
-async def test_game_kit_saved_tests_include_variant_only_for_compatible_games(tmp_path, portable):
+@pytest.mark.parametrize(("portable", "window"), [(False, None), (False, "native"), (True, None)])
+async def test_game_kit_saved_tests_include_variant_only_for_compatible_games(tmp_path, portable, window):
     game = Bundle.read(STAR)
     if not portable:
-        game = replace(game, replay=None)
+        game = replace(game, replay=None, window=window, turn_limit=None)
     async with Preview(fast=True, bundle=game) as engine:
         studio = Studio(engine)
         await studio.boot()
@@ -315,6 +315,7 @@ async def test_game_kit_saved_tests_include_variant_only_for_compatible_games(tm
     bundle = results.read(result["id"])
     info = results.view(bundle, detail=True)
     assert info["items"][0]["moves"] == [game.controls[1], game.controls[3]]
+    assert (info["items"][0]["score"] is None) == bool(window)
     assert info["runnable"] == portable
     path = tmp_path / "suite.zip"
     path.write_bytes(results.archive(bundle))

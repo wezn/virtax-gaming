@@ -6,6 +6,8 @@ import {
   wall,
   dialogHTML,
   details,
+  hotkey,
+  keyLabel,
   cmd,
   i,
   escapeHTML as e,
@@ -1127,18 +1129,25 @@ async function savedRuns(op, id) {
 }
 
 function help() {
-  if (state?.game)
+  if (state?.game) {
+    const pack = state.game
+    const shortcuts = pack.controls.map((_, n) => hotkey(pack, n))
+    const buttons = pack.controls.map((key, n) => {
+      const shortcut = shortcuts[n] === String(n + 1) ? '' : `<kbd>${keyLabel(pack, n)}</kbd> or `
+      return `<div><dt>${e(key)}</dt><dd>${shortcut}<kbd>${n + 1}</kbd></dd></div>`
+    })
     return modal(
       dialogHTML(
         'Playing ' + e(state.game.title),
         `<p>${e(state.game.challenge)}</p><dl>
-    ${state.game.controls.map((key, n) => `<div><dt>${e(key)}</dt><dd>${state.game.explore ? `<kbd>${['←', '↑', '→', '↓'][n]}</kbd> or ` : ''}<kbd>${n + 1}</kbd></dd></div>`).join('')}
+    ${buttons.join('')}
     ${state.game.explore ? '<div><dt>Undo move</dt><dd><kbd>Z</kbd></dd></div>' : ''}
-    ${playing || !state.focus ? `<div><dt>${playing ? 'Try again' : 'Restart'}</dt><dd><kbd>R</kbd></dd></div>` : ''}
-    <div><dt>Fullscreen</dt><dd><kbd>F</kbd></dd></div></dl>
-    <p>${playing ? 'Send a run at any time after your first move.' : 'Share your current move with S. A player’s route can be replayed while the room is open.'}</p>`,
+    ${(playing || !state.focus) && !shortcuts.includes('r') ? `<div><dt>${playing ? 'Try again' : 'Restart'}</dt><dd><kbd>R</kbd></dd></div>` : ''}
+    ${shortcuts.includes('f') ? '' : '<div><dt>Fullscreen</dt><dd><kbd>F</kbd></dd></div>'}</dl>
+    <p>${playing ? 'Send a run at any time after your first move.' : `Share your current move${shortcuts.includes('s') ? '' : ' with S'}. A player’s route can be replayed while the room is open.`}</p>`,
       ),
     )
+  }
   modal(
     dialogHTML(
       'Playing Neon Quay',
@@ -1737,24 +1746,26 @@ document.addEventListener('keydown', (ev) => {
     ev.key === 'ArrowRight' ? input.stepUp() : input.stepDown()
     return updatePower(input)
   }
+  if (ev.isComposing || ev.target.closest('input, textarea, select, [contenteditable]')) return
   if (
-    ev.repeat ||
-    (ev.code === 'Space' && ev.target.closest('button') && ev.target.matches(':focus-visible'))
+    (ev.key === 'Enter' || ev.code === 'Space') &&
+    ev.target.closest('button, a') &&
+    ev.target.matches(':focus-visible')
   )
     return
   if (state?.game) {
-    let n = Number(ev.key)
-    if (ev.key.startsWith('Arrow'))
-      n = 1 + state.game.controls.findIndex((c) => c.toLowerCase() === ev.key.slice(5).toLowerCase())
-    if (n > 0) {
-      const btn = main.querySelector(`[data-button="${n}"]:not(:disabled)`)
-      if (btn) {
-        ev.preventDefault()
-        btn.click()
-        return
-      }
+    const key = ev.key.toLowerCase()
+    const n = /^[1-6]$/.test(key)
+      ? Number(key)
+      : 1 + state.game.controls.findIndex((_, i) => hotkey(state.game, i) === key)
+    if (n && main.querySelector('.gamepad')) {
+      // A held or busy game key must never fall through to e.g. Share or Restart.
+      ev.preventDefault()
+      if (!ev.repeat) main.querySelector(`[data-button="${n}"]:enabled`)?.click()
+      return
     }
   }
+  if (ev.repeat) return
   const action = {
     ' ': state?.focus ? 'jump' : 'dash',
     f: 'expand',
