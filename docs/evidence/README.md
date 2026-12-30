@@ -27,6 +27,20 @@ The first three samples used 16.7% fewer image bytes in total. The [scrolling pr
 
 On the Virtax worker, Chromium, Firefox and WebKit each ran a desktop and a phone-sized playtest. All 159 moving pictures sampled for a full browser readback matched the guest. All six runs recovered from a failed WebP decode, continued scrolling over PNG and caught up after the studio deliberately skipped updates. Follow the [motion check instructions](../operations.md) to repeat the browser tests.
 
+## Reconnecting during a camera move
+
+The [camera measurements](windows/camera.json) compare two ways to send the same recorded 1280 × 720 pictures. In `f89a487` the camera scrolls from a fixed reference throughout a move. In `a2f6518` it can use up to eight newer references. For the 78 Star Chart frames above, image bytes fell a further 42.6%, from 1,373,551 to 788,181. For three longer pans, 226 frames went from 9,203,397 to 2,384,469 bytes, a 74.1% reduction. Both paths reconstructed the original pixels. A second simulated viewer received only every third update and the final frame over PNG. All 111 of those checks matched.
+
+In a separate Chromium trial over loopback HTTPS with 40 ms of added delay each way and 10 Mbps per direction per connection, the browser went offline after the first new picture of each move. The table counts full images on the replacement socket and measures time from input to playable controls. The guest took about two seconds per move. Each row is a single live run, so sampling and scheduling differ.
+
+| Viewer behavior | Full images per reconnect | Right | Down | Left |
+| --- | ---: | ---: | ---: | ---: |
+| Repeated full images | 10 | 6.41 s | 5.90 s | 6.90 s |
+| Reuse the first received image | 1 | 2.12 s | 3.88 s | 2.19 s |
+| Also advance the camera reference | 1 | 2.17 s | 2.14 s | 2.14 s |
+
+All 119 sampled moving frames in the updated desktop and phone-sized tests across Chromium, Firefox and WebKit matched the guest. All six tests exercised a delayed studio and PNG fallback. These measurements cover the viewer connection. A successful display alone does not establish that the guest can still be captured after a long animation.
+
 ## Startrail motion on Virtax
 
 The [motion measurements](discovery/motion.json) pair six inputs on the same Startrail board. The original build sent three 640 × 360 JPEGs per move. The updated build produced eight or nine lossless updates per move at 1280 × 720. The combined image payload fell from 1,542,827 to 323,971 bytes, a 79% reduction. This excludes the opening image, state messages and network overhead. Each landing matched the original monitor hash, tick, field, score and outcome.

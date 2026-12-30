@@ -74,6 +74,33 @@ def test_window_motion_reports_and_browser_fallback():
     assert count == 159
 
 
+def test_camera_references_preserve_the_original_frames_and_bound_reconnects():
+    camera = read("windows/camera.json")
+    chart = camera["samples"]["scroll-a"]
+    previous = read("windows/motion.json")["samples"]["Star Chart"]
+    assert chart["sequence_sha256"] == previous["sequence_sha256"]
+    assert chart["before_bytes"] == previous["after_bytes"]
+    for sample in camera["samples"].values():
+        for field in ("frames", "before_bytes", "after_bytes", "promotions", "delayed_checks"):
+            assert sum(move[field] for move in sample["moves"]) == sample[field]
+        for move in sample["moves"]:
+            assert 0 < move["promotions"] <= camera["max_references"]
+            assert 1 < move["delayed_checks"] < move["frames"]
+            assert move["after_bytes"] < move["before_bytes"]
+    checked = 0
+    for browser in camera["browsers"].values():
+        for kind in ("desktop", "mobile"):
+            run = browser[kind]
+            assert run["camera_references"] and run["png_fallback"] and run["delayed_studio_matched"]
+            checked += run["verified_poses"]
+    assert checked == 119
+    runs = camera["constrained"]["runs"]
+    for first, last in zip(runs["before_f89a487"], runs[camera["revision"]], strict=True):
+        assert first["tick"] == last["tick"] and first["full"] > last["full"] == 1
+        assert last["pan"] == last["frames"] - 1 and last["painted"] > 1
+        assert last["bytes"] < first["bytes"]
+
+
 @pytest.mark.skipif(not features.check("webp"), reason="Optional WebP decoder unavailable")
 def test_beacon_recording_matches_the_original_monitor_sequence():
     clip = read("windows/motion.json")["recording"]
