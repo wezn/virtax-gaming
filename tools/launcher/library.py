@@ -4,6 +4,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, replace
+from functools import cache
 from pathlib import Path
 
 from tools.launcher import manifests
@@ -33,6 +34,10 @@ def write(path, data):
     tmp.write_text(json.dumps(data))
     tmp.chmod(0o600)
     os.replace(tmp, path)
+
+
+def executable(path):
+    return os.path.isfile(path) and os.access(path, os.X_OK)
 
 
 def name(value):
@@ -92,7 +97,7 @@ class App:
             raise ValueError("Missing command or action")
         return replace(app, name=name(app.name), command=tuple(app.command), action=tuple(app.action))
 
-    def public(self):
+    def public(self, available=executable):
         # Never pass host paths, arguments or environment variables to the browser.
         entry = {
             k: getattr(self, k)
@@ -111,8 +116,17 @@ class App:
         }
         if not self.command:
             entry["vmOnly"] = True
+        elif not available(self.command[0]):
+            entry["needsInstall"] = True
         if self.portable:
             entry["portable"] = True
+            exe = self.portable.executable
+            if (
+                not exe.is_file()
+                or exe.is_symlink()
+                or any(not (exe.parent / file).exists() for file in self.portable.include)
+            ):
+                entry["needsFiles"] = True
         return entry
 
 
@@ -230,12 +244,23 @@ class Library:
         self.state = state
 
     def load(self):
-        settings = read(self.config)
-        if not settings:
-            raise ValueError("Configure library.json on the host and try again.")
+        # A first visit can explain setup without creating or rewriting the host catalog.
+        try:
+            settings = read(self.config, {"apps": []})
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"Check library.json on the host at line {exc.lineno}, column {exc.colno}."
+            ) from exc
+        except (OSError, UnicodeError) as exc:
+            raise ValueError("Check that library.json on the host is readable UTF-8.") from exc
+        if not isinstance(settings, dict) or not isinstance(settings.get("apps"), list):
+            raise ValueError("Set apps to a list in library.json on the host.")
         apps = {}
         for item in settings["apps"]:
-            app = App.parse(item)
+            try:
+                app = App.parse(item)
+            except (KeyError, TypeError) as exc:
+                raise ValueError("Check the ID, name and command of each app in library.json.") from exc
             if app.id in apps:
                 raise ValueError("Duplicate program ID")
             apps[app.id] = app
@@ -249,7 +274,20 @@ class Library:
             if key in apps:
                 raise ValueError("Duplicate program ID")
             apps[key] = app
-        shelf = read(self.state, {"favorites": [], "recent": [], "shortcuts": {}})
+        try:
+            shelf = read(self.state, {"favorites": [], "recent": [], "shortcuts": {}})
+        except (OSError, ValueError) as exc:
+            raise ValueError("Check shelf.json on the host. Keep a backup before repairing it.") from exc
+        if (
+            not isinstance(shelf, dict)
+            or not all(
+                isinstance(shelf.get(field), list) and all(isinstance(key, str) for key in shelf[field])
+                for field in ("favorites", "recent")
+            )
+            or not isinstance(shelf.get("shortcuts"), dict)
+            or not isinstance(shelf.get("imports", {}), dict)
+        ):
+            raise ValueError("Check shelf.json on the host. Keep a backup before repairing it.")
         # Explicit host entries and named shortcuts win over automatic titles.
         if "steam" in apps:
             for number, title in shelf["shortcuts"].items():
@@ -271,9 +309,11 @@ class Library:
 
     def describe(self):
         settings, apps, shelf = self.load()
+        # Hundreds of shortcuts can share the same launcher. Refresh each path once per request.
+        available = cache(executable)
         return {
             "computer": settings.get("computer", "Host"),
-            "apps": [a.public() for a in apps.values()],
+            "apps": [a.public(available) for a in apps.values()],
             "discovery": bool(review_roots(settings)),
             "favorites": [i for i in shelf["favorites"] if i in apps],
             "recent": [i for i in shelf["recent"] if i in apps],

@@ -146,6 +146,7 @@ class Machine:
 
 class Studio:
     def __init__(self, directory, case, frame):
+        self.setup = {}
         self.frame = frame
         self.lock = asyncio.Lock()
         self.desktop = None
@@ -216,7 +217,11 @@ async def studio(case, frame):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
         token = secrets.token_urlsafe(32)
-        with patch.object(server, "bridge", fixture.bridge), patch.object(server, "DATA", Path(tmp)):
+        with (
+            patch.object(server, "bridge", fixture.bridge),
+            patch.object(server, "DATA", Path(tmp)),
+            patch.object(server, "prerequisites", lambda *_: fixture.setup, create=True),
+        ):
             app = server.application(
                 port, token, library=fixture.library, sessions=fixture, standby=fixture.machines.values()
             )

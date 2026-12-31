@@ -109,6 +109,11 @@ async def scenarios(browser, frame, out):
     async with studio("empty", frame) as (_, url), visit(browser, url, phone=True) as page:
         await shot(page, out, "empty")
         observations["empty"] = await page.locator("main h2:visible").first.inner_text()
+        if out and await page.locator("#setupHost").is_visible():
+            await page.locator("#setupHost").tap()
+            await shot(page, out, "setup-host")
+            await page.locator("#setupOther").tap()
+            await shot(page, out, "setup-vm")
     async with studio("large", frame) as (_, url), visit(browser, url) as page:
         await page.locator("nav [data-tab=favorites]").click()
         await tab_to(page, ".game[data-id=orbit] .favorite")

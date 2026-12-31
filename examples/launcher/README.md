@@ -176,6 +176,18 @@ link in `~/.local/state/virtax-gaming/launcher/link`. Keep the whole link
 secret. If the host is remote you can forward port 7928 over SSH, for example
 with `ssh -N -L 7928:127.0.0.1:7928 user@host`.
 
+The library can also start without a catalog. **Add your first game** explains
+both ways to play. Open **Library → Setup guide** to revisit the instructions.
+Use **Refresh library** after adding a host program. When adding or removing
+VMs, restart the launcher when idle to load the new VM list.
+
+**Needs setup** opens a specific repair step. After fixing the host, use
+**Refresh library** to check again. Opening the page only checks for local
+files, tools and devices. It never runs a discovered program, starts a VM or
+tests the encoder. A session that is already running can still be resumed.
+If the catalog or saved library is unreadable, back it up before repair.
+Opening the library won't reset it.
+
 ### Add a launcher or game
 
 Append an object to `apps`, then reload the library. Use a unique lowercase
