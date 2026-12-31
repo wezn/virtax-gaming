@@ -2,6 +2,13 @@
 
 If your private library already has the **VM games** tab, open it and choose **Keep ready** on either game. Once it says **Ready until**, follow the [two-minute tour](#a-two-minute-tour).
 
+**Start VM** boots a game on demand. **Keep ready** reserves a copy until the
+time on the card. A host shortcut for the same game may also appear in the
+library. Check **Host desktop** or **VM** on the card before starting.
+If you see **Needs setup**, select the card for a repair step. Opening the
+library runs no hardware tests. Use `./ptm vm-games --check` on an idle host
+for a fuller check, including video encoding.
+
 ## Run a separate demo
 
 On a [prepared GPU host](#prepare-a-host), run these commands from the Virtax Gaming checkout.
