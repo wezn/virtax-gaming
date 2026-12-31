@@ -25,12 +25,25 @@ TIMING = """{
 
 
 @asynccontextmanager
-async def visit(browser, url, *, vm=False, phone=False, pad=False):
+async def visit(browser, url, *, vm=False, phone=False, pad=False, simulate_link=False):
     page = await browser.new_page(
         viewport={"width": 390, "height": 844} if phone else {"width": 1440, "height": 900},
         has_touch=phone,
         is_mobile=phone,
     )
+    if simulate_link:
+        # Chromium page emulation only. No changes to host networking or other tabs.
+        cdp = await page.context.new_cdp_session(page)
+        await cdp.send("Network.enable")
+        await cdp.send(
+            "Network.emulateNetworkConditions",
+            {
+                "offline": False,
+                "latency": 80,
+                "downloadThroughput": 1_250_000,
+                "uploadThroughput": 1_250_000,
+            },
+        )
     errors = []
     page.set_default_timeout(5000)
     page.on("pageerror", lambda error: errors.append(error.name))
@@ -72,10 +85,10 @@ async def tab_to(page, selector):
     raise AssertionError("Keyboard could not reach " + selector)
 
 
-async def keyboard(browser, frame, case, *, layout_delay_ms=0):
+async def keyboard(browser, frame, case, *, layout_delay_ms=0, simulate_link=False):
     async with (
         studio(case, frame, layout_delay_ms=layout_delay_ms) as (host, url),
-        visit(browser, url) as page,
+        visit(browser, url, simulate_link=simulate_link) as page,
     ):
         if case == "large":
             await page.keyboard.press("/")
@@ -92,11 +105,12 @@ async def keyboard(browser, frame, case, *, layout_delay_ms=0):
             await page.keyboard.press("Enter")
         await expect(page.locator("canvas")).to_be_focused()
         assert host.streams[0][0] == ("orbit" if case == "large" else "range")
-        result = await page.evaluate("""() => ({
-          keys:journey.keys, ready:journey.ready, play:journey.play, picture:journey.picture,
-          scriptBytes:performance.getEntriesByType('resource')
-            .filter(r => r.name.endsWith('.js')).reduce((n,r) => n + r.decodedBodySize, 0)
-        })""")
+        result = await page.evaluate("""() => {
+          const scripts = performance.getEntriesByType('resource').filter(r => r.name.endsWith('.js'))
+          return {...journey, scripts:scripts.length,
+            scriptBytes:scripts.reduce((n,r) => n + r.decodedBodySize, 0),
+            encodedScriptBytes:scripts.reduce((n,r) => n + r.encodedBodySize, 0)}
+        }""")
         result["missedEnter"] = missed
         async with page.expect_response("**/api/library"):
             await page.locator("#leave").click()
@@ -200,10 +214,18 @@ async def run(args):
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(args=SOFTWARE)
         report = {"chromium": browser.version, "simulated": True, "layoutDelayMs": args.layout_delay_ms}
+        if args.simulate_link:
+            report["simulatedBrowserLink"] = {"latencyMs": 80, "mbps": 10}
         for case in ("large", "paused"):
             await keyboard(browser, frame, case)  # Warm the decoder and host keyboard catalog.
             runs = [
-                await keyboard(browser, frame, case, layout_delay_ms=args.layout_delay_ms)
+                await keyboard(
+                    browser,
+                    frame,
+                    case,
+                    layout_delay_ms=args.layout_delay_ms,
+                    simulate_link=args.simulate_link,
+                )
                 for _ in range(args.runs)
             ]
             report[case] = {
@@ -223,6 +245,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, help="Save synthetic PNGs and individual measurements")
     parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument(
+        "--simulate-link",
+        action="store_true",
+        help="Apply 80 ms latency and 10 Mbps in Chromium to the measured journeys",
+    )
     parser.add_argument("--layout-delay-ms", type=int, default=0, help="Simulate slow keyboard discovery")
     options = parser.parse_args()
     if options.runs < 1 or not 0 <= options.layout_delay_ms <= 3000:

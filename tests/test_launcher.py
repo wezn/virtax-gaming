@@ -2,6 +2,7 @@
 
 import asyncio
 import fcntl
+import gzip
 import json
 import shutil
 import socket
@@ -278,6 +279,36 @@ def test_preferences_cannot_choose_a_program(library):
     write(library.state, {"favorites": [], "recent": [], "shortcuts": {"1;echo nope": "Game"}})
     with pytest.raises(ValueError, match="Steam App ID"):
         library.load()
+
+
+async def test_compress_only_whole_public_text_assets(library):
+    sessions = server.Sessions()
+    sessions.current = Mock(return_value=None)
+    app = server.application(7928, "test-key", OWNER, library=library, sessions=sessions)
+    accept = {**HOST, "Accept-Encoding": "deflate, GZip, br"}
+    async with TestClient(TestServer(app), auto_decompress=False) as client:
+        for filename in ("index.html", "launcher.css", "launcher.js", "virtax.svg"):
+            compressed = await client.get("/" + filename, headers=accept)
+            assert compressed.status == 200
+            assert compressed.headers["Content-Encoding"] == "gzip"
+            assert compressed.headers["Vary"] == "Accept-Encoding"
+            assert compressed.headers["Cache-Control"] == "private, no-store"
+            data = await compressed.read()
+            raw = (server.WEB / filename).read_bytes()
+            assert len(data) < len(raw)
+            assert gzip.decompress(data) == raw
+
+        for encodings in ("identity", "gzip;q=0, br", "xgzip"):
+            plain = await client.get("/launcher.js", headers={**HOST, "Accept-Encoding": encodings})
+            assert plain.headers["Vary"] == "Accept-Encoding"
+            assert "Content-Encoding" not in plain.headers
+            assert await plain.read() == (server.WEB / "launcher.js").read_bytes()
+        partial = await client.get("/launcher.js", headers={**accept, "Range": "bytes=0-9"})
+        assert partial.status == 206 and "Content-Encoding" not in partial.headers
+        assert await partial.read() == (server.WEB / "launcher.js").read_bytes()[:10]
+        for path in ("/manrope-latin-wght-normal.woff2", "/api/status", "/api/library"):
+            response = await client.get(path, headers={**AUTH, **accept})
+            assert response.status == 200 and "Content-Encoding" not in response.headers
 
 
 async def test_loopback_and_cross_origin_controls(library):
