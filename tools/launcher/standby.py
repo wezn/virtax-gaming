@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from aiohttp import ClientError, ClientSession, ClientTimeout, UnixConnector
 
 from serve.virtax import HOME, IMAGE
+from tools.launcher import admission
 from tools.launcher.community import configured
 from tools.launcher.library import CONFIG, ROOT, RUNTIME, read, windows_apps
 from tools.launcher.portable import Portable
@@ -34,10 +35,16 @@ def game_spec(key, config):
 class Standby:
     """Only the host selects the program, unit and working directory."""
 
-    def __init__(self, unit=None, *, game="range", config=CONFIG / "library.json", owner_pid=None):
+    def __init__(
+        self, unit=None, *, game="range", config=CONFIG / "library.json", owner_pid=None, player=None
+    ):
         if owner_pid is not None and not (unit and ("-test-" in unit or "-demo-" in unit)):
             raise ValueError("Only temporary units may follow the launching process")
+        if player is not None and unit != f"virtax-player-{player}-{game}":
+            raise ValueError("A player's VM needs its own unit")
         self.owner_pid = owner_pid
+        # The internal player ID from tools.launcher.accounts, never a provider identity.
+        self.player = player
         self.config = config
         self.spec = game_spec(game, config)
         self.game = game
@@ -46,7 +53,13 @@ class Standby:
         self.socket = self.directory / "game.sock"
 
     def state(self):
-        return read(self.directory / "state.json", {"phase": "off", "ticket": "", "session": None})
+        state = read(self.directory / "state.json")
+        if state is None:
+            return {"phase": "off", "ticket": "", "session": None}
+        if state.get("player") != self.player:
+            # Never offer a machine that another identity started.
+            return {"phase": "unavailable", "ticket": "", "session": None}
+        return state
 
     async def enable(self, *, fps=60, codec="av1", quality="balanced", keep=True, capacity=False):
         if self.state()["phase"] != "off":
@@ -61,7 +74,12 @@ class Standby:
         worker = {"VIRTAX_SRC": CHECKOUT, "VIRTAX_MESA": STAGE}
         if self.game == "slipstream":
             shared = configured(read(self.config, {}))
+            if self.player and shared == "contribute":
+                # The host's choice is not an invited player's consent.
+                shared = "use"
             worker.update(VIRTAX_HOME=HOME, VIRTAX_IMAGE=IMAGE, VIRTAX_SHARED_SHADERS=shared)
+        if policy := admission.configured():
+            worker.update(policy.environment())
         limits = []
         if capacity:
             if not self.owner_pid or "-test-" not in self.unit or self.spec.portable:
@@ -91,6 +109,7 @@ class Standby:
             *(f"--setenv={name}={value}" for name, value in worker.items()),
             *([f"--setenv=VIRTAX_GAME_CATALOG={self.config}"] if self.spec.portable else []),
             *([f"--setenv=VIRTAX_GAME_TEMPORARY_OWNER={self.owner_pid}"] if self.owner_pid else []),
+            *([f"--setenv=VIRTAX_PLAYER_ID={self.player}"] if self.player else []),
             f"--working-directory={ROOT}",
             str(ROOT / ".venv/bin/python"),
             "-m",
@@ -106,7 +125,12 @@ class Standby:
         )
         if await child.wait() == 0:
             for _ in range(100):
-                if self.state()["ticket"] == ticket:
+                current = self.state()
+                if current["ticket"] == ticket:
+                    if current.get("full"):
+                        if keep:
+                            raise ValueError("Keep ready is full. Release an unused VM or try Play.")
+                        raise ValueError("The host's VM slots are full. Release an unused VM or try later.")
                     return
                 await asyncio.sleep(0.05)
         raise ValueError("Could not prepare a Virtax VM. Try again in a moment.")

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from aiohttp import web
 
+from tools.launcher import admission
 from tools.launcher.library import CONFIG, write
 from tools.launcher.quality import STREAMS, options
 from tools.launcher.standby import GAMES, game_spec
@@ -46,8 +47,13 @@ class VMService:
         keep=True,
         idle=IDLE_SECONDS,
         settings=None,
+        player=None,
+        limits=None,
     ):
         self.directory = directory
+        self.limits = limits
+        # The internal player ID that owns this machine, or None for the host owner.
+        self.player = player
         self.game = game
         self.keep = keep
         self.spec = spec or GAMES[game]
@@ -66,7 +72,7 @@ class VMService:
         self.next_encoder = None
         self.used = 0
 
-    def publish(self, phase):
+    def publish(self, phase, *, full=False):
         self.phase = phase
         if phase in ("paused", "playing"):
             self.used = time.monotonic_ns()
@@ -74,11 +80,13 @@ class VMService:
             self.directory / "state.json",
             {
                 "phase": phase,
+                **({"full": True} if full else {}),
                 "ticket": self.ticket,
                 "keep": self.keep,
                 "used": self.used,
                 "session": self.session,
                 "expires": round(time.time() + self.idle) if phase == "ready" else None,
+                **({"player": self.player} if self.player else {}),
             },
         )
 
@@ -328,12 +336,26 @@ class VMService:
             await self.viewer.close(code=1001, message=b"Session ended")
 
     async def run(self):
+        with admission.reserve(self.directory.parent, self.limits, keep=self.keep) as admitted:
+            await self.serve(admitted)
+
+    async def serve(self, admitted):
         runner = web.AppRunner(self.application(), access_log=None, shutdown_timeout=5)
         start = time.monotonic()
         await runner.setup()
         try:
             await web.UnixSite(runner, str(self.directory / "game.sock")).start()
             try:
+                if not admitted:
+                    # Give the library the same ticket back with a specific
+                    # refusal. No worker, encoder or player state was created.
+                    self.publish("failed", full=True)
+                    try:
+                        async with asyncio.timeout(2):
+                            await self.wake.wait()
+                    except TimeoutError:
+                        pass
+                    return
                 for phase, operation in (("booting", self.machine.open), ("shaders", self.machine.prepare)):
                     if self.stopping:
                         return
@@ -430,6 +452,8 @@ async def main():
         spec=spec,
         keep=mode == "keep",
         settings=settings,
+        player=os.environ.get("VIRTAX_PLAYER_ID") or None,
+        limits=admission.configured(),
     )
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         asyncio.get_running_loop().add_signal_handler(sig, room.stop)

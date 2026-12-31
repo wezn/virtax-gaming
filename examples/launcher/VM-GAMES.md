@@ -100,6 +100,8 @@ A game compiles some shaders only when their effect first appears, which can fre
 | `"use"` | Start from the newest shared start. Never record anything about your game. |
 | `"contribute"` | Also record which of the two known effects you had to compile. |
 
+Invited players on the [account server](ACCOUNTS.md) can use shared starts, but `"contribute"` never applies to them. It is the host owner's choice, not theirs.
+
 The guest can only name effects this host already knows. The launcher stores each one as an empty file, so 48 reports of the same effect are still one file. It takes no file, cache, picture, input or snapshot from a player's VM.
 
 Nothing is built while people play. When the host is idle, run the builder yourself or from your own scheduler.

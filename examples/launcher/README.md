@@ -395,6 +395,8 @@ forwards the identity to the private Unix socket. The loopback port always
 requires the private link. Keep Funnel off. To remove this route, run
 `sudo tailscale serve --https=8445 off` using the port you chose.
 
+For friends with their own accounts, see [Invite-only player accounts](ACCOUNTS.md). It is off by default and separate from this owner flow.
+
 ## Troubleshooting
 
 - **Can’t connect.** Check `systemctl --user status virtax-gaming`, the tailnet
