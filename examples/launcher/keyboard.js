@@ -1,3 +1,5 @@
+import {saved, remember} from './preferences.js'
+
 // DOM codes identify physical switches. The private desktop translates them
 // using XKB, so text, shortcuts, dead keys and game scancodes share one map.
 const $ = selector => document.querySelector(selector)
@@ -24,7 +26,13 @@ export function init(transmit, showTip) {
   tip = showTip
 }
 
-export function configure(available) {
+let catalog
+export function load(request) {
+  configure()
+  catalog = request.then(configure).catch(() => configure({}))
+}
+
+function configure(available) {
   layouts = available?.us ? available : fallback
   // A keycap can be outside the Unicode BMP. Keep one array element per switch.
   for (const layout of Object.values(layouts)) {
@@ -36,16 +44,21 @@ export function configure(available) {
     menu.disabled = layouts === fallback
   }
   restore()
+  $('#layoutHint').textContent = !available ? 'Getting keyboard layouts from the host…' : setting.disabled ?
+    'Using US keys. Install XKB and setxkbmap on the host for other layouts. Your saved choice is unchanged.' :
+    'For the host desktop. You can also switch layouts in the player.'
 }
 
 export function restore() {
-  const saved = localStorage.getItem('virtax-layout')
-  setting.value = select.value = Object.hasOwn(layouts, saved) ? saved : 'auto'
+  const layout = saved('layout')
+  setting.value = select.value = Object.hasOwn(layouts, layout) ? layout : 'auto'
 }
 
-export function save() {
+export function save(explicit = false) {
+  // Video edits must not overwrite a layout missing from this host.
+  if (setting.disabled || (!explicit && setting.value === select.value)) return
   select.value = setting.value
-  localStorage.setItem('virtax-layout', select.value)
+  remember('layout', select.value)
 }
 
 // Match locally. Only the layout ID and normal physical key events are sent.
@@ -65,6 +78,7 @@ function identify(map) {
 }
 
 export async function detect() {
+  await catalog
   candidates = []
   if (select.value !== 'auto' || !navigator.keyboard?.getLayoutMap) return
   try {
@@ -242,7 +256,7 @@ export function escape() {
 $('#esc').onclick = escape
 select.onchange = async () => {
   setting.value = select.value
-  save()
+  save(true)
   await detect()
   choose(select.value === 'auto' ? candidates[0] || 'us' : select.value)
   canvas.focus()

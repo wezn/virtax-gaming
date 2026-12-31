@@ -1,6 +1,7 @@
 import * as player from './player.js'
 import * as keyboard from './keyboard.js'
 import {browse} from './controls.js'
+import {saved, remember, temporary} from './preferences.js'
 
 const $ = selector => document.querySelector(selector)
 const $$ = selector => document.querySelectorAll(selector)
@@ -29,10 +30,11 @@ function fold(value) {
 const quality = $('#quality form')
 const fields = quality.elements
 const labels = {economy:'Economy', balanced:'Balanced', high:'High', ultra:'Ultra'}
-const saved = key => localStorage.getItem('virtax-' + key)
-function preferences(active) {
-  const setting = key => active?.virtual ? (saved(active.app + '-' + key) || saved(key)) : saved(key)
-  const height = active?.height || (saved('height') !== '720' && Object.hasOwn(data.rates, saved('height')) ? Number(saved('height')) : 1080)
+let editing
+function preferences(active, inherit = false) {
+  const setting = key => active?.virtual && !inherit ? (saved(active.app + '-' + key) || saved(key)) : saved(key)
+  const heightKey = saved('height')
+  const height = active?.height || (heightKey !== '720' && Object.hasOwn(data.rates, heightKey) ? Number(heightKey) : 1080)
   const rates = data.rates[height]
   let fps = Number(setting('fps')) || active?.fps
   if (!rates[fps]) fps = rates[60] ? 60 : 30
@@ -59,7 +61,7 @@ function showTiers(tier) {
 }
 function showFps(fps, tier) {
   const rates = data.rates[fields.height.value]
-  const limit = fields.height.disabled ? player.maxFps() : 120
+  const limit = editing.live ? player.maxFps() : 120
   const available = Object.keys(rates).map(Number).filter(n => n <= limit)
   fields.fps.replaceChildren(...available.map(n => new Option(n + ' fps', n)))
   fields.fps.value = available.includes(fps) ? fps : Math.min(60, available.at(-1))
@@ -72,28 +74,51 @@ function showMouseHint() {
     aim:'Click the game to aim without locking. Use Menu cursor to navigate launchers.'
   }[fields.mouse.value]
 }
-function openSettings(live) {
+function settingsHint(live, item, current) {
+  if (item) return 'This VM has a fixed resolution. Changes apply the next time you play it in this browser.'
+  if (!live) {
+    const host = session && !session.virtual && session.tunable ?
+      'Frame rate and quality apply on Resume. Resolution changes with the next desktop.' :
+      'Resolution applies to new host desktops.'
+    return data.standby ? host + ' VM games use their own resolution. Adjust each game on its card in VM games.' : host
+  }
+  if (player.usingCPU()) return 'Using CPU video at 30 fps. Apply these settings to retry the GPU.'
+  if (current.scaled) return 'Streaming at ' + current.scaled + 'p to fit your connection. Apply to retry full resolution.'
+  if (session.virtual) return 'Saved for this game in this browser. Your VM stays connected while video updates.'
+  return session.liveTune ? 'Frame rate and quality change while you play. Set resolution before starting the next desktop.' :
+    'Video changes briefly reconnect the stream. Set resolution before starting a new desktop.'
+}
+function showInheritance() {
+  fields.fps.disabled = fields.quality.disabled = fields.inherit.checked
+}
+fields.inherit.onchange = () => {
+  const {fps, quality} = vmOptions(editing.item, fields.inherit.checked)
+  showFps(fps, quality)
+  showInheritance()
+}
+function openSettings(live, item = null) {
   if (!data?.rates || (live && !session?.tunable)) return
-  const current = live ? player.currentVideo() : preferences()
-  fields.height.disabled = live
+  editing = {live, item, sid:live ? session.sid : null}
+  const current = live ? player.currentVideo() : item ? vmOptions(item) : preferences()
+  const scope = item ? item.name + ' · VM' : live && session.virtual ? session.name + ' · VM' :
+    live ? 'Host desktop · This browser' : 'Browser defaults'
+  $('#settingsScope').replaceChildren(icon(item || (live && session.virtual) ? 'game' : 'settings'), element('span', '', scope))
+  fields.height.disabled = live || !!item
   fields.height.value = current.height
-  $('#layoutSetting').hidden = live
+  $('#layoutSetting').hidden = live || !!item
   $('#mouseSetting').hidden = !live || (!!session?.virtual && !session.portable)
   fields.mouse.value = player.currentMouse()
   showMouseHint()
-  $('#applyHint').textContent = live && player.usingCPU() ? 'Using CPU video at 30 fps. Apply these settings to retry the GPU.' :
-    live && current.scaled ? 'Streaming at ' + current.scaled + 'p to fit your connection. Apply to retry full resolution.' :
-    live && session?.virtual ? 'Saved for this VM game only. Your game stays connected while video updates.' :
-    live && session?.liveTune ? 'Frame rate and quality change while you play. Set resolution before starting the next session.' :
-    live ? 'Video changes briefly reconnect the stream. Set resolution in the library before starting a new session.' :
-    session?.virtual ? 'VM games have a fixed resolution. Use the player gear to adjust a single game.' :
-    session?.tunable ? 'Frame rate and quality apply on Resume. Resolution changes with the next session.' :
-    'Video settings apply when you start a new session.'
-  $('#quality .accent').textContent = live ? 'Apply to stream' : 'Save settings'
+  $('#inheritSetting').hidden = !item
+  fields.inherit.checked = !!item && !saved(item.id + '-fps') && !saved(item.id + '-quality')
+  showInheritance()
+  $('#storageHint').hidden = !temporary()
+  $('#applyHint').textContent = settingsHint(live, item, current)
+  $('#quality .accent').textContent = live ? 'Apply to stream' : item ? 'Save for this game' : 'Save settings'
   showFps(current.fps, current.quality)
   $('#quality').showModal()
+  $('#quality').scrollTop = 0
 }
-keyboard.configure()
 fields.height.onchange = () => showFps(Number(fields.fps.value), fields.quality.value)
 fields.fps.onchange = () => showTiers(fields.quality.value)
 fields.quality.onchange = showRate
@@ -198,7 +223,11 @@ async function api(path, body, signal) {
   if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || 'Could not reach the game host.')
   return r.json()
 }
-const keyboards = api('keyboards').then(keyboard.configure).catch(() => keyboard.configure())
+// Only the host keyboard needs this catalog. Let the library and VMs
+// open independently, even when the host cannot supply any layouts.
+const layouts = new AbortController()
+const layoutTimeout = setTimeout(() => layouts.abort(), 4000)
+keyboard.load(api('keyboards', undefined, layouts.signal).finally(() => clearTimeout(layoutTimeout)))
 function confirmAction(title, detail, label, {keep = false, positive = false} = {}) {
   const dialog = $('#confirm')
   $('#keepNext').hidden = !keep
@@ -449,8 +478,8 @@ $('#refresh').onclick = () => refresh()
 function reservation(vm) {
   return vm && (vm.phase === 'ready' || stages[vm.phase]) ? vm.ticket : ''
 }
-function vmOptions(item) {
-  return preferences({app:item.id, height:machine(item).height, virtual:true, portable:item.portable, tunable:true})
+function vmOptions(item, inherit = false) {
+  return preferences({app:item.id, height:machine(item).height, virtual:true, portable:item.portable, tunable:true}, inherit)
 }
 function prepareVM(item, settings, codec, keep) {
   return api('standby', {id:item.id, enabled:true, keep, codec, fps:settings.fps, quality:settings.quality})
@@ -825,6 +854,14 @@ function card(item) {
     const keep = element('button', 'standby')
     keep.append(icon('bolt'))
     if (view === 'vm') {
+      const settings = element('button', 'icon game-settings')
+      settings.title = 'Stream settings for ' + item.name
+      settings.setAttribute('aria-label', settings.title)
+      settings.setAttribute('aria-haspopup', 'dialog')
+      settings.setAttribute('aria-controls', 'quality')
+      settings.append(icon('settings'))
+      settings.onclick = () => openSettings(false, item)
+      holder.append(settings)
       keep.append(element('span'))
       const label = element('span', 'vm-play')
       label.append(icon('play'), element('span', '', resumable(item) ? 'Resume' : 'Play'))
@@ -916,7 +953,7 @@ function render() {
   const query = fold($('#query').value)
   const home = view === 'home' && !query, saved = view === 'favorites' && !query
   const focused = document.activeElement.closest('#games .game, #launchers .platform')
-  const control = ['card','favorite','remove','standby'].find(name => document.activeElement.classList.contains(name))
+  const control = ['card','favorite','remove','standby','game-settings'].find(name => document.activeElement.classList.contains(name))
   for (const link of $$('nav button')) {
     if (link.dataset.tab === view && (!query || view === 'vm')) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
@@ -1000,7 +1037,7 @@ async function load() {
   const retry = document.activeElement.closest('#notice')
   const current = ++version
   try {
-    const [result] = await Promise.all([api('library'), keyboards])
+    const result = await api('library')
     if (version !== current) return
     update(result)
     if (retry) (session ? $('#resume') : $('nav [aria-current]'))?.focus()
@@ -1111,7 +1148,8 @@ for (const close of $$('.close')) close.onclick = () => close.closest('dialog').
 $('#settings').onclick = () => openSettings(false)
 $('#tune').onclick = () => openSettings(true)
 quality.onsubmit = () => {
-  const live = fields.height.disabled
+  const {live, item, sid} = editing
+  if (live && sid !== session?.sid) return toast('The session changed. Open stream settings again.')
   const fps = Number(fields.fps.value), tier = fields.quality.value
   if (live && (!session?.virtual || session.portable) && fields.mouse.value !== player.currentMouse()) {
     player.setMouse(fields.mouse.value)
@@ -1119,13 +1157,15 @@ quality.onsubmit = () => {
     const current = player.currentVideo()
     if (current.fps === fps && current.quality === tier) return
   }
-  const prefix = live && session?.virtual ? 'virtax-' + session.app + '-' : 'virtax-'
-  for (const key of ['height', 'fps', 'quality']) {
-    if (!fields[key].disabled) localStorage.setItem(prefix + key, fields[key].value)
-  }
-  if (live) return player.tune(fps, tier)
-  keyboard.save()
-  toast(session?.tunable && !session.virtual ? 'Saved for Resume' : 'Stream settings saved')
+  const game = item?.id || (live && session?.virtual ? session.app : null)
+  const prefix = game ? game + '-' : ''
+  if (!fields.height.disabled) remember('height', fields.height.value)
+  for (const key of ['fps', 'quality']) remember(prefix + key, fields.inherit.checked ? null : fields[key].value)
+  if (live) player.tune(fps, tier)
+  else if (!item) keyboard.save()
+  if (temporary()) return toast('Changes apply in this tab until you reload.')
+  if (!live) toast(item ? 'Settings saved for ' + item.name :
+    session?.tunable && !session.virtual ? 'Saved for Resume' : 'Stream settings saved')
 }
 const discovery = $('#discovery')
 const filter = $('#discovery input[type=search]')

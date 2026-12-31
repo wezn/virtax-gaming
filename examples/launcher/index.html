@@ -81,7 +81,7 @@
         <input type="search" id="query" aria-label="Search your library" aria-keyshortcuts="/ Control+k Meta+k" aria-controls="launchers games" placeholder="Search games" autocomplete="off" maxlength="80"><kbd>/</kbd>
       </label>
       <span id="online"><i></i><span>Connecting</span></span>
-      <button class="icon settings" title="Stream settings" aria-label="Stream settings" id="settings"><svg><use href="#i-settings"/></svg></button>
+      <button class="icon settings" title="Stream settings" aria-label="Stream settings" aria-haspopup="dialog" aria-controls="quality" id="settings"><svg><use href="#i-settings"/></svg></button>
     </div></header>
     <main class="wrap">
       <div id="notice" role="status">Opening your library…</div>
@@ -300,16 +300,19 @@
     <label><input type="checkbox" id="showTouch">Show touch controls</label>
     <button class="accent close">Back to game</button>
   </dialog>
-  <dialog id="quality" aria-labelledby="qualityTitle">
+  <dialog id="quality" aria-labelledby="qualityTitle" aria-describedby="settingsScope applyHint">
     <form method="dialog">
       <div class="heading"><h2 id="qualityTitle">Stream settings</h2><button type="button" class="icon close" aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
+      <div id="settingsScope"></div>
+      <p id="applyHint"></p>
+      <p id="storageHint" role="status" hidden>Browser storage is unavailable. Changes last until you reload this tab.</p>
+      <label id="inheritSetting" hidden><input type="checkbox" name="inherit">Use browser frame rate and quality</label>
       <div class="dimensions">
-        <label>Resolution<select name="height"><option value="720" hidden disabled>1280 × 720</option><option value="900">1600 × 900</option><option value="1080" selected>1920 × 1080</option><option value="1440">2560 × 1440</option><option value="2160">3840 × 2160</option></select></label>
-        <label>Frame rate<select name="fps"></select></label>
+        <label>Resolution<select name="height" aria-describedby="applyHint"><option value="720" hidden disabled>1280 × 720</option><option value="900">1600 × 900</option><option value="1080" selected>1920 × 1080</option><option value="1440">2560 × 1440</option><option value="2160">3840 × 2160</option></select></label>
+        <label>Frame rate<select name="fps" aria-describedby="rateHint"></select></label>
       </div>
       <label id="videoQuality">Video quality<select name="quality" aria-describedby="rateHint"></select></label>
-      <p id="rateHint"></p>
-      <p id="applyHint"></p>
+      <p id="rateHint" aria-live="polite" aria-atomic="true"></p>
       <div id="mouseSetting" hidden>
         <label>Unlocked mouse<select name="mouse" aria-describedby="mouseHint">
           <option value="auto">Automatic</option>
@@ -319,8 +322,8 @@
         <p id="mouseHint"></p>
       </div>
       <div id="layoutSetting">
-        <label>Keyboard layout<select name="layout"></select></label>
-        <p>Saved in this browser. Use the keyboard icon to switch layouts while playing.</p>
+        <label>Keyboard layout<select name="layout" aria-describedby="layoutHint"></select></label>
+        <p id="layoutHint"></p>
       </div>
       <button class="accent">Save settings</button>
     </form>

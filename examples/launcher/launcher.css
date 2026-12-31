@@ -247,12 +247,22 @@ dialog .row{flex-wrap:wrap;justify-content:flex-end;margin-top:24px}
 dialog .accent{width:100%;margin-top:10px}
 #confirmAction{width:auto;margin-top:0}
 dialog .heading .icon{margin-right:-8px}
+#quality{width:min(464px,94vw)}
+#quality .heading{margin-bottom:10px}
+#settingsScope{display:flex;align-items:center;gap:7px;color:var(--mint);font-weight:750;font-size:14px;overflow-wrap:anywhere}
+#settingsScope svg{width:16px;height:16px}
+#quality #applyHint{margin:5px 0 18px}
+#quality #storageHint{color:#ffc58e}
+#quality #inheritSetting{display:flex;align-items:center;gap:10px;min-height:36px;cursor:pointer}
+#inheritSetting input{margin:0;flex:none;width:20px;height:20px;accent-color:var(--mint)}
 #quality .dimensions{display:grid;grid-template-columns:1.2fr 1fr;gap:14px}
 #quality .dimensions label{margin:0;min-width:0}
 #quality select{font-variant-numeric:tabular-nums}
-#quality select:disabled{opacity:.7}
+#quality select:disabled{opacity:.88;color:#c1cad7}
 #quality #videoQuality{margin-bottom:0}
-#quality #rateHint{margin-top:7px;color:var(--mint)}
+#quality #rateHint{margin-top:7px;color:#b5e2d7;min-height:3.2em}
+#layoutSetting label{margin-bottom:6px}
+#quality #layoutHint{margin-top:5px}
 #layoutSetting,#mouseSetting{border-top:var(--line);margin-top:16px}
 @media(max-height:710px),(max-width:420px){
   #quality{padding:16px 18px}
@@ -515,6 +525,7 @@ canvas{width:min(100cqw,177.77778cqh);aspect-ratio:16/9;outline:none;touch-actio
   #hero:has(#keep:not([hidden])) #play{min-width:90px;padding:0 13px}
   #keep{padding:0 9px;font-size:12px}
   #quality .dimensions{gap:8px}
+  #quality .dimensions label{font-size:13px}
   #quality .dimensions select{padding:9px 4px}
   .bar button{padding:0 5px}
   .platform{height:92px;flex-direction:column;justify-content:center;gap:6px;text-align:center}
@@ -546,7 +557,12 @@ button.pad-focus:focus{outline:3px solid var(--mint);outline-offset:4px}
 .vm-games .caption small{color:#a8dfcf;font-size:14px}
 .machine-info{color:#96a1b3;font-weight:550;font-size:13px}
 .vm-games .game .standby{bottom:30px;right:4%;padding:0 15px;width:auto;height:43px;border-radius:10px;font-size:14px}
-.vm-games .game>.icon{opacity:1;width:38px;height:38px;right:3%;top:4%}
+.vm-games .game>.icon{opacity:1;width:42px;height:42px;right:3%;top:4%;background:#0d1220bf}
+.vm-games .game>.game-settings{left:3%;right:auto}
+.vm-games .game>.icon:hover{background:#222939}
+@media(max-width:365px){
+  #quality .dimensions{grid-template-columns:1fr}
+}
 @media(max-width:990px){
   .top:has(#vmTab:not([hidden])) #online span{display:none}
   .vm-games .game:has(.standby) .caption{padding:15px 4% 77px}

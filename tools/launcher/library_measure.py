@@ -39,7 +39,13 @@ async def visit(browser, url, *, vm=False, phone=False, pad=False):
         await page.add_init_script(PAD)
     try:
         await page.goto(url.replace("/#", "/?view=vm#") if vm else url)
-        await page.locator("#notice").wait_for(state="hidden")
+        # Align keyboard dispatch to the next animation frame. Playwright's
+        # locator retry backoff would add hundreds of ms to a slow start.
+        async with asyncio.timeout(5):
+            await page.evaluate("""async () => {
+              do { await new Promise(requestAnimationFrame) }
+              while (!document.querySelector('#notice')?.hidden)
+            }""")
         yield page
     finally:
         await page.close()
@@ -66,8 +72,11 @@ async def tab_to(page, selector):
     raise AssertionError("Keyboard could not reach " + selector)
 
 
-async def keyboard(browser, frame, case):
-    async with studio(case, frame) as (host, url), visit(browser, url) as page:
+async def keyboard(browser, frame, case, *, layout_delay_ms=0):
+    async with (
+        studio(case, frame, layout_delay_ms=layout_delay_ms) as (host, url),
+        visit(browser, url) as page,
+    ):
         if case == "large":
             await page.keyboard.press("/")
             await page.keyboard.type("orbit")
@@ -84,7 +93,9 @@ async def keyboard(browser, frame, case):
         await expect(page.locator("canvas")).to_be_focused()
         assert host.streams[0][0] == ("orbit" if case == "large" else "range")
         result = await page.evaluate("""() => ({
-          keys:journey.keys, ready:journey.ready, play:journey.play, picture:journey.picture
+          keys:journey.keys, ready:journey.ready, play:journey.play, picture:journey.picture,
+          scriptBytes:performance.getEntriesByType('resource')
+            .filter(r => r.name.endsWith('.js')).reduce((n,r) => n + r.decodedBodySize, 0)
         })""")
         result["missedEnter"] = missed
         async with page.expect_response("**/api/library"):
@@ -100,6 +111,14 @@ async def scenarios(browser, frame, out):
         for case in ("large", "paused"):
             async with studio(case, frame) as (_, url), visit(browser, url) as page:
                 await shot(page, out, case)
+        async with studio("other", frame) as (_, url), visit(browser, url, vm=True, phone=True) as page:
+            await page.locator("#settings").tap()
+            await shot(page, out, "settings")
+            await page.locator("#quality .close").tap()
+            gear = page.locator(".game[data-id=slipstream] .game-settings")
+            if await gear.is_visible():
+                await gear.tap()
+                await shot(page, out, "settings-vm")
         async with studio("discovery", frame) as (_, url), visit(browser, url, phone=True) as page:
             await page.locator('nav [data-tab="library"]').tap()
             if await page.locator("#find").is_visible():
@@ -132,9 +151,9 @@ async def scenarios(browser, frame, out):
         )
         await page.locator(".game[data-id=broken] .card").click()
         await expect(page.locator("#player")).to_be_hidden()
-        await page.wait_for_function(
-            "document.querySelector('#toast:not([hidden]), dialog[open], [role=alert]:not(:empty)')"
-        )
+        await page.locator(
+            "#toast:not([hidden]), dialog[open], [role=alert]:not(:empty):visible"
+        ).first.wait_for()
         observations["missingErrors"] = errors
         assert not host.streams
         await shot(page, out, "missing")
@@ -176,10 +195,13 @@ async def run(args):
     frame = av1_card()
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(args=SOFTWARE)
-        report = {"chromium": browser.version, "simulated": True}
+        report = {"chromium": browser.version, "simulated": True, "layoutDelayMs": args.layout_delay_ms}
         for case in ("large", "paused"):
             await keyboard(browser, frame, case)  # Warm the decoder and host keyboard catalog.
-            runs = [await keyboard(browser, frame, case) for _ in range(args.runs)]
+            runs = [
+                await keyboard(browser, frame, case, layout_delay_ms=args.layout_delay_ms)
+                for _ in range(args.runs)
+            ]
             report[case] = {
                 "medianMs": {
                     k: round(statistics.median(r[k] for r in runs), 1) for k in ("ready", "play", "picture")
@@ -197,4 +219,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, help="Save synthetic PNGs and individual measurements")
     parser.add_argument("--runs", type=int, default=5)
-    asyncio.run(run(parser.parse_args()))
+    parser.add_argument("--layout-delay-ms", type=int, default=0, help="Simulate slow keyboard discovery")
+    options = parser.parse_args()
+    if options.runs < 1 or not 0 <= options.layout_delay_ms <= 3000:
+        parser.error("Use at least one run and between 0 and 3000 ms of keyboard delay.")
+    asyncio.run(run(options))

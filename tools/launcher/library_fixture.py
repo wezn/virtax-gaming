@@ -222,15 +222,24 @@ class Studio:
 
 
 @asynccontextmanager
-async def studio(case, frame):
+async def studio(case, frame, *, layout_delay_ms=0):
     with tempfile.TemporaryDirectory() as tmp, socket.socket() as sock:
         fixture = Studio(Path(tmp), case, frame)
+        catalog = server.catalog
+
+        def layouts():
+            # The server calls this on its normal keyboard worker thread.
+            if layout_delay_ms:
+                time.sleep(layout_delay_ms / 1000)
+            return catalog()
+
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
         token = secrets.token_urlsafe(32)
         with (
             patch.object(server, "bridge", fixture.bridge),
             patch.object(server, "DATA", Path(tmp)),
+            patch.object(server, "catalog", layouts),
             patch.object(server, "prerequisites", lambda *_: fixture.setup, create=True),
         ):
             app = server.application(
