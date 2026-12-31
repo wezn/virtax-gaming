@@ -105,6 +105,63 @@ async def discovery(browser, frame):
         assert not host.streams and not host.desktop and not host.library.describe()["recent"]
 
 
+async def setup(browser, frame):
+    async with studio("empty", frame) as (host, url), visit(browser, url, phone=True) as page:
+        await page.set_viewport_size({"width": 320, "height": 568})
+        await expect(page.get_by_role("heading", name="Add your first game")).to_be_visible()
+        await page.locator("#setupHost").tap()
+        dialog = page.get_by_role("dialog", name="Set up host games")
+        await expect(dialog).to_be_visible()
+        assert await dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
+        await page.locator("#setupOther").tap()
+        await expect(page.locator("#vmSteps")).to_be_visible()
+        await page.locator("#setup .close").tap()
+        write(host.library.config, {"apps": [game("chess", "Night Chess")]})
+        await page.locator("#refresh").tap()
+        await expect(page.locator("#welcome")).to_be_hidden()
+        await expect(page.locator(".card small")).to_have_text("Host desktop")
+        assert not host.streams
+
+    async with studio("missing", frame) as (host, url), visit(browser, url) as page:
+        broken = page.locator(".game[data-id=broken] .card")
+        await expect(broken).to_have_accessible_name(re.compile("Check setup.*Harbor.*Host"))
+        await broken.click()
+        await expect(page.locator("#setupDetail")).to_contain_text("executable")
+        settings = read(host.library.config)
+        settings["apps"][0]["command"] = ["/bin/true"]
+        write(host.library.config, settings)
+        await page.locator("#setupCheck").click()
+        await expect(broken).to_have_accessible_name(re.compile("Play Harbor"))
+        assert not host.streams
+        await page.locator("#vmTab").click()
+        await page.locator(".game[data-id=range] .card").click()
+        await expect(page.locator("#setupDetail")).to_contain_text("dismiss")
+        assert not host.desktop
+        await page.keyboard.press("Escape")
+        await page.locator(".game[data-id=range] .standby").click()
+        await expect(page.locator(".game[data-id=range] .vm-play")).to_have_text("Start VM")
+
+    async with studio("paused", frame) as (host, url):
+        host.setup = {"range": "windows", "desktop": "pulse"}
+        async with visit(browser, url) as page:
+            await page.locator(".game[data-id=chess] .card").click()
+            await expect(page.locator("#setupDetail")).to_contain_text("PulseAudio")
+            await page.keyboard.press("Escape")
+            await page.locator("#resume").click()
+            await expect(page.locator("canvas")).to_be_focused()
+            assert host.streams[0][0] == "range"
+
+    async with studio("dual", frame) as (host, url), visit(browser, url) as page:
+        await expect(page.locator("#via")).to_contain_text("Host desktop")
+        await page.locator("#vmTab").click()
+        card = page.locator(".game[data-id=range] .card")
+        await expect(card).to_have_accessible_name(re.compile("Start VM.*Starts on demand"))
+        await page.evaluate("delete window.VideoDecoder")
+        await card.click()
+        await expect(page.locator("#setupDetail")).to_contain_text("HTTPS or localhost")
+        assert not host.streams and not host.desktop and host.machines["range"].phase == "off"
+
+
 async def run():
     frame = av1_card()
     async with async_playwright() as pw:
@@ -115,9 +172,12 @@ async def run():
         observations = await scenarios(browser, frame, None)
         assert not any(value for key, value in observations.items() if key.startswith("lost")), observations
         assert observations["mountedCards"] <= 48
+        assert observations["empty"] == "Add your first game"
+        assert observations["missingErrors"] == []
         await search(browser, frame)
         await responsive(browser, frame)
         await discovery(browser, frame)
+        await setup(browser, frame)
         await browser.close()
     print("Offline library journeys passed in Chromium with a simulated desktop and VMs")
 

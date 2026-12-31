@@ -14,8 +14,9 @@ from aiohttp import ClientError, ClientSession, UnixConnector, WSMsgType, web
 
 from tools.launcher.audio import Audio
 from tools.launcher.keyboard import LAYOUTS, Keyboard, catalog
-from tools.launcher.library import CONFIG, DATA, PLAY, ROOT, RUNTIME, STATE, UNIT, Library, read
+from tools.launcher.library import CONFIG, DATA, PLAY, ROOT, RUNTIME, STATE, UNIT, Library, executable, read
 from tools.launcher.quality import AVC_HIGH, RATES, STREAMS, options
+from tools.launcher.requirements import prerequisites
 from tools.launcher.standby import Standby
 
 WEB = ROOT / "examples/launcher"
@@ -217,6 +218,7 @@ def trusted_owner(request, owner):
 
 def application(port, token, owner=None, *, library=None, sessions=None, standby=()):
     library = library or Library()
+    host_desktop = sessions is None
     sessions = sessions or Sessions()
     machines = {item.game: item for item in standby}
     viewer = None
@@ -320,8 +322,11 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
 
     async def info(request):
         rates = STREAMS if "slipstream" in machines else RATES
+        catalog = library.describe()
+        host = host_desktop and any(not app.get("vmOnly") for app in catalog["apps"])
+        issues = prerequisites(host, machines)
         return web.json_response(
-            {**library.describe(), **snapshot(), "rates": rates, "fastPlay": bool(machines)}
+            {**catalog, **snapshot(), "rates": rates, "fastPlay": bool(machines), "setup": issues}
         )
 
     async def status(request):
@@ -494,7 +499,7 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                     else:
                         if not apps[key].command or h not in RATES:
                             return error("This game or display requires a Virtax VM.")
-                        if not os.access(apps[key].command[0], os.X_OK):
+                        if not executable(apps[key].command[0]):
                             return error("This app is unavailable on the host.", 404)
                         await sessions.start(key, h, fps, apps[key].on_stop)
                     library.edit({"played": key})
@@ -641,7 +646,10 @@ def configured_games(settings, apps, *, config=CONFIG / "library.json"):
 
 
 def serve(port):
-    settings, apps, _ = Library().load()
+    try:
+        settings, apps, _ = Library().load()
+    except ValueError as exc:
+        raise SystemExit(f"Cannot open the game library. {exc}") from None
     standby = configured_games(settings, apps)
     owner = read(CONFIG / "owner.json")
     if owner and not (owner.get("host") and owner.get("login")):

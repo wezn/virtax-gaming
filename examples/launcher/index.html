@@ -85,6 +85,25 @@
     </div></header>
     <main class="wrap">
       <div id="notice" role="status">Opening your library…</div>
+      <section id="welcome" aria-labelledby="welcomeTitle" hidden>
+        <h2 id="welcomeTitle">Add your first game</h2>
+        <p>Choose where to run it. You can use both in the same library.</p>
+        <div class="paths">
+          <button id="setupHost">
+            <span class="scene palette-2"><svg aria-hidden="true"><use href="#i-alpine"/></svg></span>
+            <strong>Host desktop</strong>
+            <span>Open installed games and launchers. They keep running when you leave.</span>
+            <span class="step">Set up host games <svg><use href="#i-next"/></svg></span>
+          </button>
+          <button id="setupVM">
+            <span class="scene palette-3"><svg aria-hidden="true"><use href="#i-orbit"/></svg></span>
+            <strong>VM games</strong>
+            <span>Each game gets a virtual machine. Return to the library to pause it.</span>
+            <span class="step">Set up VM games <svg><use href="#i-next"/></svg></span>
+          </button>
+        </div>
+        <button class="subtle" id="refresh">Refresh library</button>
+      </section>
       <div id="now" hidden>
         <i></i><div><small>Session running</small><strong></strong></div>
         <button class="accent" id="resume"><svg><use href="#i-play"/></svg><span>Resume</span></button>
@@ -117,12 +136,13 @@
         <div class="heading">
           <h2 id="heading">My games</h2>
           <button id="all" data-tab="library">View all <svg><use href="#i-next"/></svg></button>
-          <div class="manage">
+          <div class="manage" hidden>
+            <button id="setupHelp" class="subtle">Setup guide</button>
             <button id="find" class="subtle" hidden><svg><use href="#i-search"/></svg>Find games</button>
             <button id="add" class="subtle" hidden><svg><use href="#i-add"/></svg>Add game</button>
           </div>
         </div>
-        <p id="vmHelp" hidden>Each game runs in its own Virtax VM. Return to <strong>Library</strong> to pause a game and play another. <strong>Keep ready</strong> loads a game in advance and prepares a fresh copy after you finish. Unused copies close after 30 minutes.</p>
+        <p id="vmHelp" hidden><strong>Start VM</strong> loads a fresh game. <strong>Keep ready</strong> preloads one for 30 minutes. Return to <strong>Library</strong> to pause. Ending a VM discards its progress.</p>
         <p id="padHint" hidden>Use the D-pad to choose a game and the bottom button to play. In a game, use the left bumper to switch or Back to return here.</p>
         <div id="games"></div>
         <button id="more" class="subtle" aria-controls="games" hidden></button>
@@ -291,6 +311,33 @@
       </div>
       <button class="accent">Save settings</button>
     </form>
+  </dialog>
+  <dialog id="setup" aria-labelledby="setupTitle" aria-describedby="setupDetail">
+    <div class="heading"><h2 id="setupTitle">Game setup</h2><button type="button" class="icon close" aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
+    <p id="setupDetail"></p>
+    <div id="hostSteps">
+      <p>On the host, add a trusted program to the <strong>apps</strong> list in <code>~/.config/virtax-gaming/library.json</code>. Use its full executable path. For a new library, try this example with GNOME Sudoku installed.</p>
+      <pre>{
+  "apps": [{
+    "id": "sudoku",
+    "name": "Sudoku",
+    "command": ["/usr/games/gnome-sudoku"]
+  }]
+}</pre>
+      <p>Keep your existing entries. For Steam or Prism, enable discovery on the host and use <strong>Library → Find games</strong>.</p>
+    </div>
+    <div id="vmSteps" hidden>
+      <p>On a prepared GPU host, run <code>./ptm vm-games --check</code> while idle. Fix any missing components listed there. See <code>examples/launcher/VM-GAMES.md</code> in the host checkout.</p>
+      <p>Add the VM options to <code>~/.config/virtax-gaming/library.json</code>. Keep existing apps. Here’s an example for a new library.</p>
+      <pre>{
+  "apps": [],
+  "virtax_range": true,
+  "virtax_slipstream": true
+}</pre>
+      <p>Restart the launcher when idle, then open <strong>VM games</strong>. Ending a temporary VM discards its progress.</p>
+    </div>
+    <button class="subtle" id="setupOther"></button>
+    <button class="accent" id="setupCheck">Refresh library</button>
   </dialog>
   <dialog id="discovery" aria-labelledby="findTitle" aria-describedby="reviewHint">
     <form>

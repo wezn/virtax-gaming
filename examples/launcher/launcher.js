@@ -146,8 +146,13 @@ async function api(path, body, signal) {
   const init = body === undefined ? {headers} : {
     method:'POST', headers:{...headers, 'Content-Type':'application/json'}, body:JSON.stringify(body)
   }
-  const r = await fetch('/api/' + path, {...init, signal})
-  if (r.status === 401 || r.status === 403) throw new Error('Open your private Virtax link to access the library.')
+  let r
+  try { r = await fetch('/api/' + path, {...init, signal}) }
+  catch (error) {
+    if (error.name === 'AbortError') throw error
+    throw new Error('Can’t reach the game host. Check your connection and that the launcher is running.')
+  }
+  if (r.status === 401 || r.status === 403) throw new Error('Access expired. Open your full private link, including the part after #, or sign in with the approved account.')
   if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || 'Could not reach the game host.')
   return r.json()
 }
@@ -286,7 +291,78 @@ function resumable(item) {
 function resume() {
   if (session) launch(app(session.app) || {id:session.app, name:session.name}, session)
 }
-function machine(item) { return data.standby?.[item.id] }
+function machine(item) {
+  return data?.standby && Object.hasOwn(data.standby, item.id) ? data.standby[item.id] : null
+}
+function usesVM(item) {
+  const vm = machine(item)
+  return !!(item.vmOnly || vm?.session || (vm && (view === 'vm' || reservation(vm))))
+}
+const fixes = {
+  browser:'Open the private link over HTTPS or localhost in a browser with WebCodecs and AV1 or H.264 decoding.',
+  install:'The program is missing or cannot run. Install it on the host, or correct its executable path and permissions.',
+  files:'Check the Windows executable and included files on the host. Use regular files with no links.',
+  restart:'The launcher hasn’t loaded this VM yet. Restart the launcher when idle to apply the catalog change.',
+  'systemd-run':'Install systemd on the host and start the launcher in a systemd user session.',
+  ffmpeg:'Install FFmpeg with NVIDIA AV1 and H.264 encoding on the host.',
+  display:'Install Xvfb, xauth, x11-utils, x11-xserver-utils, util-linux and dbus-run-session on the host.',
+  pulse:'Install PulseAudio and its command-line tools on the host.',
+  window:'Install Openbox on the host to manage the private game desktop.',
+  devices:'Enable KVM, TUN and vhost-net on the GPU host.',
+  worker:'Set VIRTAX_SRC to the matching Virtax GPU checkout on the host.',
+  mesa:'Run ./ptm setup on the host to prepare the offline Mesa packages.',
+  flight:'Build Slipstream with make -C examples/slipstream gamecast on the host.',
+  windows:'Build the Windows runtime on the host with tools/windows/venus-build.sh.',
+  failed:'The VM could not start. Check the host setup, dismiss the error on the game card and try again.'
+}
+function problem(item, virtual = usesVM(item)) {
+  if (!window.VideoDecoder) return 'browser'
+  if (virtual) {
+    const vm = machine(item)
+    if (!vm) return 'restart'
+    if (vm.session || reservation(vm)) return null
+    if (item.needsFiles) return 'files'
+    const reason = data.setup?.[item.portable ? 'portable' : item.id]
+    return reason || (vm.phase === 'failed' ? 'failed' : null)
+  }
+  if (same(item) && !session.virtual) return null
+  return item.needsInstall ? 'install' : data.setup?.desktop
+}
+function setup(virtual, item, reason) {
+  const dialog = $('#setup')
+  $('#setupTitle').textContent = item ? 'Set up ' + item.name : virtual ? 'Set up VM games' : 'Set up host games'
+  $('#setupDetail').textContent = fixes[reason] || (virtual ?
+    'A separate virtual machine runs each game. You can pause one game while playing another.' :
+    'Host games share one private desktop. Save your progress in the game before you end it.')
+  $('#hostSteps').hidden = virtual || !!reason
+  $('#vmSteps').hidden = !virtual || reason === 'browser' || reason === 'restart'
+  $('#setupOther').hidden = !!reason
+  $('#setupOther').textContent = virtual ? 'Set up host games' : 'Set up VM games'
+  $('#setupOther').onclick = () => setup(!virtual)
+  $('#setupCheck').onclick = () => {
+    dialog.close()
+    refresh(item?.id)
+  }
+  if (!dialog.open) dialog.showModal()
+  else {
+    dialog.scrollTop = 0
+    $('#setup .close').focus()
+  }
+}
+async function refresh(id) {
+  await load()
+  if (!$('#notice').hidden) return $('#notice button')?.focus()
+  if (id && app(id)) {
+    const current = app(id)
+    if (problem(current)) return setup(usesVM(current), current, problem(current))
+    toast('Setup checked. Select ' + current.name + ' to play.')
+  } else toast(data.apps.length ? 'Library updated' : 'No games configured yet. Check library.json on the host.')
+  if (document.activeElement === document.body) returnFocus(id || data.apps[0]?.id)
+}
+$('#setupHost').onclick = $('#setupHelp').onclick = () => setup(false)
+$('#setupVM').onclick = () => setup(true)
+$('#refresh').onclick = () => refresh()
+
 function reservation(vm) {
   return vm && (vm.phase === 'ready' || stages[vm.phase]) ? vm.ticket : ''
 }
@@ -327,7 +403,9 @@ async function launch(item, selected = null, switching = false) {
   if (busy) return
   let vm = machine(item)
   const resumeGame = selected || resumable(item)
-  const virtual = resumeGame ? resumeGame.virtual : item.vmOnly || (vm && (view === 'vm' || reservation(vm)))
+  const virtual = resumeGame ? resumeGame.virtual : usesVM(item)
+  const issue = resumeGame && window.VideoDecoder ? null : problem(item, virtual)
+  if (issue) return setup(virtual, item, issue)
   const moveFrom = resumeGame?.virtual && !switching && vm?.viewer
   if (moveFrom) {
     const detail = 'Your game and progress stay in the same VM. The other screen will return to the library.'
@@ -507,8 +585,8 @@ async function changeVM(item, vm) {
 }
 function standbyButton(button, item) {
   const vm = machine(item)
-  button.hidden = !vm
-  if (!vm) return
+  button.hidden = !vm || (vm.phase === 'off' && !!problem(item, true))
+  if (button.hidden) return
   const label = button.querySelector('span')
   button.classList.toggle('stop-vm', !!vm.session)
   button.querySelector('use').setAttribute('href', vm.session ? '#i-stop' : '#i-bolt')
@@ -538,16 +616,29 @@ function standbyButton(button, item) {
   if (label) label.textContent = text
   button.onclick = () => toggleVM(button, item)
 }
+function playLabel(item) {
+  if (problem(item)) return 'Check setup'
+  if (machine(item)?.viewer) return 'Move here'
+  if (resumable(item)) return 'Resume'
+  if (usesVM(item) && machine(item)?.phase === 'off') return 'Start VM'
+  return 'Play'
+}
 function source(item) {
   const vm = machine(item)
-  if (!vm) return item.via
-  const {phase} = vm
-  if (stages[phase]) return stages[phase] + '…'
-  if (phase === 'ready') return 'Virtax VM · Ready to play'
-  if (phase === 'failed') return item.vmOnly || view === 'vm' ? 'VM unavailable' : 'VM unavailable · Host play'
-  if (phase === 'releasing') return 'Releasing VM…'
-  if (phase === 'off' && !item.vmOnly && view !== 'vm') return 'Play on host'
-  return 'Virtax VM · ' + vm.height + 'p'
+  if (problem(item)) return (usesVM(item) ? 'VM' : 'Host') + ' · Needs setup'
+  const prior = resumable(item)
+  if (prior?.virtual) return vm?.viewer ? 'Playing on another screen' :
+    vm?.phase === 'paused' ? 'Paused in VM' : 'Playing in VM'
+  if (prior) return 'Running on host'
+  if (!usesVM(item)) return item.via && item.via !== 'Local' ? 'Host · ' + item.via : 'Host desktop'
+  if (stages[vm.phase]) return stages[vm.phase] + '…'
+  if (vm.phase === 'ready') {
+    if (!vm.expires) return 'VM · Ready to play'
+    const until = new Date(vm.expires * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})
+    return 'VM · Ready until ' + until
+  }
+  if (vm.phase === 'releasing') return 'Releasing VM…'
+  return 'VM · ' + vm.height + 'p · Starts on demand'
 }
 function coverArt(item) {
   if (item.id === 'range') return '/range.svg'
@@ -573,10 +664,12 @@ function fallback(item) {
 function platform(item) {
   const button = element('button', 'platform')
   button.dataset.id = item.id
-  button.setAttribute('aria-label', (same(item) ? 'Resume ' : 'Open ') + item.name)
+  const issue = problem(item)
+  button.classList.toggle('needs-setup', !!issue)
+  button.setAttribute('aria-label', (issue ? 'Check setup for ' : same(item) ? 'Resume ' : 'Open ') + item.name)
   const label = element('span', 'platform-label')
   label.append(element('strong', '', item.name))
-  if (item.via && item.via !== 'Local') label.append(element('small', '', item.via))
+  label.append(element('small', '', source(item)))
   button.title = item.name + ' · ' + item.via
   button.append(item.icon ? art(item.icon, () => icon('game')) : icon('game'), label, icon('open'))
   button.onclick = () => launch(item)
@@ -592,7 +685,9 @@ function card(item) {
   const cover = (view === 'vm' && previews.get(machine(item)?.session?.sid)) || coverArt(item)
   picture.append(cover ? art(cover, () => fallback(item)) : fallback(item))
   const caption = element('span', 'caption')
-  caption.append(element('strong', '', item.name), element('small', '', resumable(item) ? 'Resume game' : source(item)))
+  holder.classList.toggle('needs-setup', !!problem(item))
+  caption.append(element('strong', '', item.name), element('small', '', source(item)))
+  button.setAttribute('aria-label', playLabel(item) + ' ' + item.name + ' · ' + source(item))
   button.append(picture, caption)
   const save = element('button', 'icon favorite')
   save.append(icon('heart'))
@@ -629,7 +724,8 @@ function card(item) {
 function updatePlay() {
   const item = app($('#hero').dataset.game)
   if (item) {
-    $('#play span').textContent = machine(item)?.viewer ? 'Move here' : resumable(item) ? 'Resume' : 'Play'
+    $('#play span').textContent = playLabel(item)
+    $('#play').setAttribute('aria-label', playLabel(item) + ' ' + item.name)
     const label = $('#via span')
     if (label && label.textContent !== source(item)) label.textContent = source(item)
     standbyButton($('#keep'), item)
@@ -641,22 +737,19 @@ function updatePlay() {
     standbyButton(keep, game)
     const caption = keep.parentElement.querySelector('small')
     const prior = resumable(game)
-    const vm = machine(game)
     const preview = view === 'vm' && previews.get(prior?.sid)
     if (view === 'vm' && !game.portable) {
       const picture = keep.parentElement.querySelector('.artwork img')
       if (picture && preview && picture.src !== preview) picture.src = preview
       if (picture && !preview && picture.src.startsWith('blob:')) picture.src = coverArt(game)
     }
-    const activeVM = vm?.phase === 'playing'
-    caption.textContent = prior ? (prior.virtual ? (activeVM ? 'Playing in VM' : 'Paused in VM') : 'Resume on host') : source(game)
-    const action = keep.parentElement.querySelector('.vm-play span')
-    if (action) action.textContent = vm?.viewer ? 'Move here' : prior ? 'Resume' : 'Play'
-    const expires = vm?.expires
-    if (view === 'vm' && expires) {
-      const until = new Date(expires * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})
-      caption.textContent = 'Ready until ' + until
-    }
+    const holder = keep.parentElement
+    const status = source(game), label = playLabel(game)
+    holder.classList.toggle('needs-setup', !!problem(game))
+    caption.textContent = status
+    holder.querySelector('.card').setAttribute('aria-label', label + ' ' + game.name + ' · ' + status)
+    const action = holder.querySelector('.vm-play span')
+    if (action) action.textContent = label
   }
 }
 function slide(index) {
@@ -669,11 +762,11 @@ function slide(index) {
     hero.dataset.game = item.id
     $('#backdrop').replaceChildren(art(item.hero || coverArt(item)))
     $('#via').replaceChildren(item.icon ? art(item.icon) : art('/virtax.svg'), element('span', '', source(item)))
-    $('h1').textContent = item.name
-    $('#play').onclick = () => launch(item)
-    updatePlay()
   }
+  $('h1').textContent = item.name
+  $('#play').onclick = () => launch(item)
   favorite($('#save'), item)
+  updatePlay()
   $('.slider').hidden = picks.length < 2
   if (picks.length > 6) {
     $('#dots').textContent = (featured + 1) + ' / ' + picks.length
@@ -700,6 +793,8 @@ function render() {
     if (link.dataset.tab === view && (!query || view === 'vm')) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
   }
+  const welcome = !data.apps.length && !query && !saved && !session
+  $('#welcome').hidden = !welcome
   $('#hero').hidden = !home
   if (home) slide(featured)
   const vms = view === 'vm'
@@ -729,10 +824,11 @@ function render() {
     (data.recent.includes(b.id) ? data.recent.indexOf(b.id) : 99))
   $('#platforms').hidden = !launchers.length
   $('#launchers').replaceChildren(...launchers.map(platform))
-  $('#collection').hidden = !games.length && (home || saved || !!query)
+  $('#collection').hidden = welcome || (!games.length && (home || saved || !!query))
   $('#heading').textContent = vms ? 'VM games' : saved ? 'Favorites' : query ? 'Games' : home ? 'My games' : 'All games'
   $('#all').hidden = !home || games.length <= 4
   const manage = view === 'library' && !query
+  $('.manage').hidden = !manage
   $('#add').hidden = !manage || !app('steam')
   $('#find').hidden = !manage || !data.discovery
   $('#games').replaceChildren(...games.slice(0, home ? 4 : limit).map(card))
@@ -756,7 +852,7 @@ function render() {
     next?.focus({preventScroll:true})
   }
   updatePlay()
-  $('#empty').hidden = !!visible.length
+  $('#empty').hidden = welcome || !!visible.length
   $('#empty h2').textContent = saved ? 'No favorites yet' : vms ? 'No matching VM games' : 'No matches'
   $('#empty p').textContent = saved ? 'Tap the heart on a game to save it here.' :
     vms ? 'Try a different name, or search the full library.' : 'Try a different game or launcher.'
