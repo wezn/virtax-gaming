@@ -397,6 +397,10 @@ requires the private link. Keep Funnel off. To remove this route, run
   is running. Choose **Try again** or **Refresh library** to check the current
   session before launching anything else. Retrying reads the library without
   starting, moving or ending a game.
+- **The host didn’t confirm a request.** The action may have finished even
+  though the reply was lost. The library checks the host again without
+  repeating a launch or stop. If the game is already open, choose **Resume**.
+  For **Find games**, use **Check again** to repeat a scan without adding anything.
 
 ## Verify a checkout
 
