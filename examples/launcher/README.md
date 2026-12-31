@@ -220,6 +220,39 @@ The web client can select these IDs but cannot supply a shell command.
   filenames. A wide `hero` image puts the game in the featured carousel.
   Game clients, accounts, saves and commercial artwork stay on the host.
 
+### Preview games before adding them
+
+To choose which installed titles appear, put either or both approved directories
+under `discovery` in `library.json`. Keep the corresponding trusted `steam` or
+`prism` launcher in `apps`. These example directories are on the host.
+
+```json
+{
+  "apps": [
+    {"id": "steam", "name": "Steam", "kind": "launcher", "command": ["/usr/bin/steam"]},
+    {"id": "prism", "name": "Prism", "kind": "launcher", "command": ["/usr/bin/prismlauncher"]}
+  ],
+  "discovery": {
+    "steamapps": "/srv/games/steamapps",
+    "instances": "/srv/games/prism/instances"
+  }
+}
+```
+
+Reload, then choose **Library → Find games**. Review the names and select up to
+ten per batch. **Add selected** creates shortcuts. Only **Play** opens a game.
+If a selection changes during review, choose **Check again**. Removing a shortcut
+leaves installed files alone. A missing installation keeps its approved name and
+favorite for when it returns.
+
+The existing **top-level** `steamapps` and `instances` fields still add games
+automatically. To review a directory, put it only under `discovery`. Existing
+host entries and Steam shortcut names take priority. The private preview lists
+titles and IDs, never folders, executable paths, command lines or manifest contents.
+It reads Steam `appmanifest_*.acf` and Prism `instance.cfg` names in the approved
+folders, skips links and builds argument lists from trusted launcher settings.
+Use only installations and game profiles you trust.
+
 ### Optional Firefox window for Prism
 
 To open Microsoft's page directly in the game desktop, install a current

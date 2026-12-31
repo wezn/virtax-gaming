@@ -70,6 +70,41 @@ async def responsive(browser, frame):
         )
 
 
+async def discovery(browser, frame):
+    async with studio("discovery", frame) as (host, url), visit(browser, url, phone=True) as page:
+        await page.set_viewport_size({"width": 320, "height": 640})
+        await page.locator('nav [data-tab="library"]').tap()
+        find = page.get_by_role("button", name="Find games")
+        await find.tap()
+        dialog = page.get_by_role("dialog", name="Find games")
+        await expect(dialog.get_by_role("checkbox")).to_have_count(7)
+        assert await dialog.evaluate("e => e.scrollWidth <= e.clientWidth")
+        await dialog.get_by_role("checkbox", name="Sky Race Steam").tap()
+        await dialog.get_by_role("button", name="Close").tap()
+        assert not host.library.state.exists()
+        await find.tap()
+        add = dialog.get_by_role("button", name="Add selected")
+        await expect(add).to_be_disabled()
+        await dialog.get_by_role("searchbox").fill("cafe")
+        await expect(dialog.get_by_role("checkbox")).to_have_count(1)
+        await dialog.get_by_role("checkbox").tap()
+        await expect(add).to_be_enabled()
+        (host.library.config.parent / "steamapps/appmanifest_6.acf").unlink()
+        await add.tap()
+        await expect(dialog.get_by_role("alert")).to_contain_text("selection changed")
+        await dialog.get_by_role("button", name="Check again").tap()
+        await expect(dialog.get_by_role("checkbox")).to_have_count(6)
+        await dialog.get_by_role("checkbox", name="Emerald Isles Prism").tap()
+        await dialog.get_by_role("checkbox", name="Sky Race Steam").tap()
+        await add.tap()
+        await expect(dialog).to_be_hidden()
+        await page.reload()
+        await page.locator('nav [data-tab="library"]').tap()
+        for name in ("Emerald Isles", "Sky Race"):
+            await expect(page.locator(".card strong").filter(has_text=name)).to_have_count(1)
+        assert not host.streams and not host.desktop and not host.library.describe()["recent"]
+
+
 async def run():
     frame = av1_card()
     async with async_playwright() as pw:
@@ -82,6 +117,7 @@ async def run():
         assert observations["mountedCards"] <= 48
         await search(browser, frame)
         await responsive(browser, frame)
+        await discovery(browser, frame)
         await browser.close()
     print("Offline library journeys passed in Chromium with a simulated desktop and VMs")
 

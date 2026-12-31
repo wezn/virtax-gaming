@@ -100,6 +100,12 @@ async def scenarios(browser, frame, out):
         for case in ("large", "paused"):
             async with studio(case, frame) as (_, url), visit(browser, url) as page:
                 await shot(page, out, case)
+        async with studio("discovery", frame) as (_, url), visit(browser, url, phone=True) as page:
+            await page.locator('nav [data-tab="library"]').tap()
+            if await page.locator("#find").is_visible():
+                await page.locator("#find").tap()
+                await page.get_by_role("checkbox", name="Sky Race Steam").tap()
+                await shot(page, out, "discovery")
     async with studio("empty", frame) as (_, url), visit(browser, url, phone=True) as page:
         await shot(page, out, "empty")
         observations["empty"] = await page.locator("main h2:visible").first.inner_text()
