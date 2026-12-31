@@ -34,21 +34,25 @@ Three negative controls must stop at the window stage. One lacks an asset, one i
 
 ## Results
 
-Tested on 31 December 2026 on the NVIDIA GB10 with Box64 v0.4.4, Wine Staging 11.0 and DXVK 3.2.1. Each fixture ran once with 5 seconds of sustained play.
+Tested on 31 December 2026 on the NVIDIA GB10 with Box64 v0.4.4, Wine Staging 11.0 and DXVK 3.2.1. The Direct3D 8 to 11 fixtures ran twice with 8 seconds of sustained play. The others ran once with 5 seconds.
 
 | Fixture | Last stage | Result |
 | --- | --- | --- |
 | Direct3D 11, x64 | relaunch | Works |
-| Direct3D 11, x86 | window | No graphics device |
-| Direct3D 10, x64 | window | Wine does not implement `DXGID3D10CreateDevice` next to DXVK's DXGI |
-| Direct3D 9, x64 and x86 | window | `Direct3DCreate9` fails |
-| Direct3D 8, x86 | window | `Direct3DCreate8` fails |
+| Direct3D 11, x86 | relaunch | Works |
+| Direct3D 10, x64 | relaunch | Works |
+| Direct3D 9, x64 and x86 | relaunch | Works |
+| Direct3D 8, x86 | relaunch | Works |
 | DirectDraw 7, x86 | controls | Draws in software. No sound arrived |
 | OpenGL 3.3, x64 and x86 | window | No OpenGL pixel format |
 | Direct3D 12, x64 | window | `D3D12CreateDevice` fails |
 | Missing asset | boot | Stops as expected and names the file |
 | Missing DLL | boot | Stops as expected and names the DLL |
 | ARM64 program | boot | Stops as expected |
+
+DXVK draws every Direct3D 8 to 11 row. The offline builder installs its x64 and x86 DLLs once in the shared template, so an imported game needs none of its own. A DLL that a game ships next to its executable still wins.
+
+In all 12 runs the median frame took 8.3 to 8.4 ms at the fixture's 120 fps limit. One slow frame at the start is typical: 55 to 134 ms, or 565 to 611 ms for Direct3D 8. One of the 12 runs had a 99th percentile of 22 ms while other work ran on the host. The rest stayed between 8.8 and 10.1 ms.
 
 These programs draw simple scenes. A passing row shows that the graphics API, input, sound and lifecycle work together. It does not establish that a particular commercial game runs. Anti-cheat, online services, .NET and installers are outside this matrix.
 
