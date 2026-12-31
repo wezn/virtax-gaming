@@ -117,7 +117,10 @@
         <div class="heading">
           <h2 id="heading">My games</h2>
           <button id="all" data-tab="library">View all <svg><use href="#i-next"/></svg></button>
-          <button id="add" class="subtle" hidden><svg><use href="#i-add"/></svg>Add game</button>
+          <div class="manage">
+            <button id="find" class="subtle" hidden><svg><use href="#i-search"/></svg>Find games</button>
+            <button id="add" class="subtle" hidden><svg><use href="#i-add"/></svg>Add game</button>
+          </div>
         </div>
         <p id="vmHelp" hidden>Each game runs in its own Virtax VM. Return to <strong>Library</strong> to pause a game and play another. <strong>Keep ready</strong> loads a game in advance and prepares a fresh copy after you finish. Unused copies close after 30 minutes.</p>
         <p id="padHint" hidden>Use the D-pad to choose a game and the bottom button to play. In a game, use the left bumper to switch or Back to return here.</p>
@@ -289,10 +292,24 @@
       <button class="accent">Save settings</button>
     </form>
   </dialog>
+  <dialog id="discovery" aria-labelledby="findTitle" aria-describedby="reviewHint">
+    <form>
+      <div class="heading"><h2 id="findTitle">Find games</h2><button type="button" class="icon close" aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
+      <p id="reviewHint">Choose up to 10 games from the folders approved on the host. Adding a shortcut won’t start the game.</p>
+      <div id="foundStatus" role="status"></div>
+      <input type="search" aria-label="Filter games found" placeholder="Filter games" autocomplete="off" maxlength="80" hidden>
+      <div id="found" role="group" aria-label="New games"></div>
+      <div class="error" role="alert"></div>
+      <div class="row">
+        <button type="button" class="subtle" id="scan">Check again</button>
+        <button class="accent" disabled>Add selected</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="shortcut" aria-labelledby="pinTitle">
     <form method="dialog">
       <div class="heading"><h2 id="pinTitle">Add a Steam game</h2><button type="button" class="icon close" aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
-      <p>Installed Steam games and Prism instances appear automatically. Pin another Steam game by copying its App ID from the store URL.</p>
+      <p>Copy the numeric App ID from the Steam store URL. You can install the game in Steam when you open it.</p>
       <label>Game name<input name="title" autocomplete="off" placeholder="Portal 2" required maxlength="80"></label>
       <label>Steam App ID<input name="number" inputmode="numeric" placeholder="620" pattern="[1-9][0-9]{0,9}" maxlength="10" required></label>
       <div class="error" role="alert"></div>

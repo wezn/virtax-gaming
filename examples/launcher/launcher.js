@@ -618,7 +618,7 @@ function card(item) {
     remove.setAttribute('aria-label', 'Remove shortcut for ' + item.name)
     remove.append(icon('trash'))
     remove.onclick = async () => {
-      if (await confirmAction('Remove ' + item.name + '?', 'The game stays installed in Steam.', 'Remove shortcut')) {
+      if (await confirmAction('Remove ' + item.name + '?', 'Only the shortcut is removed. Your installed files stay on the host.', 'Remove shortcut')) {
         try { await edit({remove:item.id}) } catch (e) { toast(e.message) }
       }
     }
@@ -732,7 +732,9 @@ function render() {
   $('#collection').hidden = !games.length && (home || saved || !!query)
   $('#heading').textContent = vms ? 'VM games' : saved ? 'Favorites' : query ? 'Games' : home ? 'My games' : 'All games'
   $('#all').hidden = !home || games.length <= 4
-  $('#add').hidden = view !== 'library' || !!query || !app('steam')
+  const manage = view === 'library' && !query
+  $('#add').hidden = !manage || !app('steam')
+  $('#find').hidden = !manage || !data.discovery
   $('#games').replaceChildren(...games.slice(0, home ? 4 : limit).map(card))
   const more = $('#more')
   function showCount() {
@@ -875,6 +877,104 @@ quality.onsubmit = () => {
   if (live) return player.tune(fps, tier)
   keyboard.save()
   toast(session?.tunable && !session.virtual ? 'Saved for Resume' : 'Stream settings saved')
+}
+const discovery = $('#discovery')
+const filter = $('#discovery input[type=search]')
+const importButton = $('#discovery .accent')
+let scan
+function selectedGames() {
+  return [...$$('#found input:checked')]
+}
+function selectionChanged() {
+  const count = selectedGames().length
+  importButton.textContent = count ? 'Add selected (' + count + ')' : 'Add selected'
+  importButton.disabled = !count
+  for (const box of $$('#found input')) box.disabled = !box.checked && count >= 10
+}
+function filterFound() {
+  const query = fold(filter.value)
+  let shown = 0
+  for (const row of $$('#found label')) {
+    row.hidden = !row.querySelector('input').checked && !fold(row.textContent).includes(query)
+    if (!row.hidden) shown++
+  }
+  $('#foundStatus').textContent = shown ? shown + (shown === 1 ? ' new game' : ' new games') :
+    query ? 'No matching games. Try a different name.' : 'No new games in the approved folders.'
+}
+async function findGames() {
+  const controller = scan = new AbortController()
+  filter.hidden = true
+  filter.value = ''
+  $('#found').replaceChildren()
+  $('#discovery .error').textContent = ''
+  $('#foundStatus').textContent = 'Checking approved folders…'
+  $('#scan').disabled = true
+  selectionChanged()
+  try {
+    const {games, missing} = await api('discover', {}, controller.signal)
+    if (controller !== scan) return
+    $('#found').replaceChildren(...games.map(game => {
+      const row = element('label')
+      const box = element('input')
+      box.type = 'checkbox'
+      box.value = game.id
+      box.onchange = () => {
+        selectionChanged()
+        filterFound()
+      }
+      const title = element('span', '', game.name)
+      const via = element('small', '', game.id.startsWith('mc-') ? 'Prism' : 'Steam')
+      row.append(box, title, via)
+      return row
+    }))
+    filter.hidden = games.length <= 6
+    filterFound()
+    if (missing.length) {
+      const launchers = missing.map(id => id === 'steam' ? 'Steam' : 'Prism').join(' and ')
+      $('#discovery .error').textContent = 'Check the ' + launchers + ' launcher and folder settings on the host.'
+    }
+  } catch (error) {
+    if (controller === scan) $('#foundStatus').textContent = error.message
+  } finally {
+    if (controller === scan) $('#scan').disabled = false
+  }
+}
+$('#find').onclick = () => {
+  discovery.showModal()
+  findGames()
+}
+$('#scan').onclick = findGames
+filter.oninput = filterFound
+filter.onkeydown = e => {
+  if (e.key !== 'Enter' || e.isComposing) return
+  e.preventDefault()
+  $('#found label:not([hidden]) input:not(:disabled)')?.focus()
+}
+discovery.onclose = () => {
+  scan?.abort()
+  scan = null
+  $('#found').replaceChildren()
+}
+$('#discovery form').onsubmit = async e => {
+  e.preventDefault()
+  const chosen = selectedGames()
+  if (!chosen.length || importButton.disabled) return
+  const entries = Object.fromEntries(chosen.map(box => [box.value, box.nextElementSibling.textContent]))
+  importButton.disabled = $('#scan').disabled = true
+  for (const box of $$('#found input')) box.disabled = true
+  const current = scan
+  try {
+    await edit({import:entries})
+    if (current === scan) discovery.close()
+    toast(chosen.length === 1 ? 'Game added to your library' : chosen.length + ' games added to your library')
+  } catch (error) {
+    if (current === scan) {
+      $('#discovery .error').textContent = error.message
+      $('#scan').disabled = false
+      selectionChanged()
+      $('#scan').focus()
+    }
+  }
 }
 $('#add').onclick = () => {
   $('#shortcut .error').textContent = ''

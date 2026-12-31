@@ -121,8 +121,11 @@ h2{font-size:clamp(21px,1.63vw,26px);font-weight:800;line-height:1.35;letter-spa
 .heading #all svg{width:16px}
 #results{color:var(--mint);overflow-wrap:anywhere;font-size:14px}
 #more{display:flex;margin:32px auto 0}
-#add{height:36px;padding:0 14px}
-#add svg{width:16px}
+#collection>.heading,.manage{flex-wrap:wrap}
+.manage{display:flex;gap:8px}
+.manage:has(#find[hidden] + #add[hidden]){display:none}
+.manage button{height:40px;padding:0 14px}
+.manage svg{width:16px}
 #launchers,#games{display:grid;gap:var(--gap)}
 #launchers{grid-template-columns:repeat(auto-fit,minmax(min(22%,300px),1fr))}
 .platform{position:relative;overflow:hidden;justify-content:flex-start;text-align:left;gap:17px;
@@ -197,6 +200,25 @@ dialog .heading .icon{margin-right:-8px}
   #quality select{padding:9px 10px;margin-top:5px}
   #quality p{font-size:13px;line-height:1.4;margin:8px 0}
   #quality .accent{margin-top:5px;height:40px}
+}
+#discovery{width:min(500px,94vw)}
+#discovery .heading{margin-bottom:0}
+#discovery .row{gap:10px;margin-top:18px;justify-content:stretch}
+#discovery .row button{flex:1;width:auto;margin:0}
+#foundStatus{color:var(--mint);font-size:14px;font-weight:700}
+#found{overflow:auto;max-height:36dvh;margin-top:12px}
+#found label{display:flex;gap:12px;align-items:center;padding:12px 8px;margin:0;
+  border-top:var(--line);cursor:pointer}
+#found label:hover,#found label:focus-within{background:#ffffff08}
+#found label:has(:checked){background:#74f0c60c}
+#found label span{min-width:0;overflow-wrap:anywhere}
+#found small{margin-left:auto;color:#b7bfce}
+#found input{width:20px;height:20px;accent-color:var(--mint);margin:0;flex:none}
+#discovery .error:not(:empty){margin-top:12px}
+@media(max-width:480px){
+  #discovery{padding:18px}
+  #discovery .row button{padding:0 10px}
+  .manage button{padding:0 10px;gap:5px}
 }
 .error{color:#ff9dac;font-size:14px}
 #toast,#tip{position:fixed;bottom:26px;left:50%;transform:translateX(-50%);color:#eef4fb;background:#202635f2;border:var(--line);border-radius:12px;

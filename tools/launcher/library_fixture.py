@@ -152,6 +152,17 @@ class Studio:
         self.streams = []
         self.library = Library(directory / "library.json", directory / "shelf.json")
         settings = catalog(case)
+        if case == "discovery":
+            settings["apps"].append(game("prism", "Prism", kind="launcher"))
+            steam = directory / "steamapps"
+            steam.mkdir()
+            titles = ["Moon Harbor", "Sky Race", "Clockwork Bay", "Orchard", "Snowdrift", "Café Mistral"]
+            for number, title in enumerate(titles, 1):
+                (steam / f"appmanifest_{number}.acf").write_text(f'"name" "{title}"')
+            prism = directory / "instances"
+            (prism / "pack").mkdir(parents=True)
+            (prism / "pack/instance.cfg").write_text("name=Emerald Isles")
+            settings["discovery"] = {"steamapps": str(steam), "instances": str(prism)}
         write(self.library.config, {"computer": "Studio", **settings})
         if case == "large":
             write(self.library.state, {"recent": [], "favorites": ["orbit", "rally"], "shortcuts": {}})

@@ -131,8 +131,12 @@ if [[ -s "$lab/portable" ]]; then
     export VIRTAX_GAMECAST=1
     "$lab/relay" --game &
     relay=$!
-    box64 "$WINE" "./$program" >"$lab/program.log" 2>&1 &
-    wait -n "$audio" "$relay" "$!"
+    # Name a missing DLL or a wrong executable format in the private log.
+    WINEDEBUG=-all,err+module box64 "$WINE" "./$program" >"$lab/program.log" 2>&1 &
+    game=$!
+    status=0
+    wait -n -p ended "$audio" "$relay" "$game" || status=$?
+    if [[ $ended == "$game" ]]; then echo "Game exit status $status" >>"$lab/program.log"; fi
     exit 1
 elif [[ -e "$lab/range-copy" ]]; then
     # The detached template already passed the separate D3D probe. The
