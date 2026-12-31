@@ -194,7 +194,9 @@ async def trial(browser, url, vm, relay, args):
         if errors or len(relay.inputs) != args.samples:
             raise RuntimeError("Script error or incorrect relay input count")
         if stats["changes"] or stats["sockets"] != 1:
-            raise RuntimeError("Stream changed during trial")
+            raise RuntimeError(
+                f"Unmatched stream with {stats['sockets']} sockets and {stats['changes']} mode changes"
+            )
         visible = [r for r in rows if "draw" in r]
         if len(visible) < 2 or "draw" not in rows[-1]:
             raise RuntimeError("Missing final response")
