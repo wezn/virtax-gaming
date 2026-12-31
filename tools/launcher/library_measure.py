@@ -119,9 +119,13 @@ async def keyboard(browser, frame, case, *, layout_delay_ms=0, simulate_link=Fal
             encodedScriptBytes:scripts.reduce((n,r) => n + r.encodedBodySize, 0)}
         }""")
         result["missedEnter"] = missed
-        async with page.expect_response("**/api/library"):
+        async with page.expect_response("**/api/library") as reply:
             await page.locator("#leave").click()
         await expect(page.locator("#now")).to_be_visible()
+        # A large shelf can still be in flight after Chromium sees headers.
+        # Separate the focus during that transition from the settled page.
+        result["lostWhileReturning"] = await focus_lost(page)
+        assert await (await reply.value).finished() is None
         result["lostOnReturn"] = await focus_lost(page)
         return result
 
