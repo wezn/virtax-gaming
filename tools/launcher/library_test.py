@@ -8,7 +8,7 @@ from playwright.async_api import async_playwright, expect
 from tools.launcher import library_navigation_test as navigation
 from tools.launcher import library_preferences_test as settings
 from tools.launcher.library import read, write
-from tools.launcher.library_fixture import SOFTWARE, av1_card, game, studio
+from tools.launcher.library_fixture import PAD, SOFTWARE, av1_card, game, press, studio
 from tools.launcher.library_measure import keyboard, scenarios, visit
 
 
@@ -329,9 +329,15 @@ async def switch(browser, frame):
 
 async def connection(browser, frame):
     async with studio("large", frame) as (_, url), visit(browser, url, phone=True) as page:
+        await page.locator("#settings").tap()
+        await expect(page.locator("#quality")).to_be_visible()
         await page.route("**/api/status", lambda route: route.fulfill(status=401))
         await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
         await expect(page.locator("#notice")).to_contain_text("Access expired")
+        await expect(page.locator("#quality")).to_be_hidden()
+        await expect(page.locator("#notice button")).to_be_focused()
+        await page.keyboard.press("/")
+        await expect(page.locator("#notice button")).to_be_focused()
         await expect(page.locator(".card").first).to_be_hidden()
         await page.route("**/api/library", lambda route: route.abort())
         await page.locator("#notice button").click()
@@ -340,6 +346,60 @@ async def connection(browser, frame):
         await page.locator("#notice button").click()
         await expect(page.locator("nav [aria-current]")).to_be_focused()
         await expect(page.locator(".card").first).to_be_visible()
+
+
+async def reopen(browser, frame):
+    async with studio("paused", frame) as (host, url):
+        page = await browser.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(error.name))
+        await page.add_init_script(PAD)
+        await page.goto(url.partition("#")[0])
+        retry = page.locator("#notice button")
+        await expect(retry).to_be_focused()
+        await expect(retry).to_have_accessible_description(re.compile("Access expired"))
+        await press(page, 5)  # No tabs are available on the error screen.
+        await press(page, 3)
+        await expect(retry).to_be_focused()
+        await expect(page.locator("dialog[open]")).to_have_count(0)
+        await page.goto(url)  # This only changes the fragment in the same tab.
+        await expect(page.locator("#resume")).to_be_focused()
+        await expect(page.locator("#notice")).to_be_hidden()
+        assert not host.streams and host.machines["range"].phase == "paused"
+        assert not errors
+        await page.close()
+
+
+async def stalled_library(browser, frame):
+    async with studio("large", frame) as (host, url):
+        page = await browser.new_page()
+        await page.clock.install()
+        pending, release = asyncio.Event(), asyncio.Event()
+
+        async def hold(route):
+            pending.set()
+            await release.wait()
+            await route.abort()
+
+        await page.route("**/api/library", hold, times=1)
+        await page.goto(url)
+        try:
+            await asyncio.wait_for(pending.wait(), timeout=3)
+            await page.clock.fast_forward(15000)
+            retry = page.locator("#notice button")
+            await expect(retry).to_be_focused()
+            await expect(retry).to_have_accessible_description(re.compile("took too long"))
+        finally:
+            release.set()
+        await page.route("**/api/library", lambda route: route.fulfill(body="private error page"), times=1)
+        await page.keyboard.press("Enter")
+        await expect(retry).to_have_accessible_description(re.compile("Unexpected reply"))
+        await expect(page.locator("#notice")).not_to_contain_text("private error page")
+        await page.keyboard.press("Enter")
+        await expect(page.locator("nav [aria-current]")).to_be_focused()
+        await expect(page.locator(".card").first).to_be_visible()
+        assert not host.streams and not host.desktop
+        await page.close()
 
 
 async def run():
@@ -365,6 +425,8 @@ async def run():
         await background_host(browser, frame)
         await switch(browser, frame)
         await connection(browser, frame)
+        await reopen(browser, frame)
+        await stalled_library(browser, frame)
         await settings.migration(browser, frame)
         await settings.unavailable(browser, frame)
         await settings.slow_keyboards(browser, frame)

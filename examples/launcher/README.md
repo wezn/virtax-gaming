@@ -388,8 +388,15 @@ requires the private link. Keep Funnel off. To remove this route, run
 - **Stream stalls.** Try **Balanced** or **Economy** from the player gear.
   Lowering the frame rate also reduces decoding work. If necessary choose a
   lower resolution before starting a new session.
-- **Lost link.** Read the local link file again. To revoke it, stop the library,
-  move that file aside and start the library to issue a new one.
+- **Access expired.** Reopen the entire bookmark from
+  `~/.local/state/virtax-gaming/launcher/link`, including the part after
+  `#`, or sign in to the approved account. Keep the bookmark private.
+  To revoke it, stop the library, move the local link file aside and start
+  the library to issue a new one.
+- **Host took too long to respond.** Check the connection and that the launcher
+  is running. Choose **Try again** or **Refresh library** to check the current
+  session before launching anything else. Retrying reads the library without
+  starting, moving or ending a game.
 
 ## Verify a checkout
 
