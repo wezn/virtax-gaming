@@ -5,6 +5,7 @@ import re
 
 from playwright.async_api import async_playwright, expect
 
+from tools.launcher import library_navigation_test as navigation
 from tools.launcher import library_preferences_test as settings
 from tools.launcher.library import read, write
 from tools.launcher.library_fixture import SOFTWARE, av1_card, game, studio
@@ -353,6 +354,7 @@ async def run():
         assert observations["mountedCards"] <= 48
         assert observations["empty"] == "Add your first game"
         assert observations["missingErrors"] == []
+        assert observations["padResumeFromHome"]
         await search(browser, frame)
         await responsive(browser, frame)
         await discovery(browser, frame)
@@ -366,6 +368,11 @@ async def run():
         await settings.migration(browser, frame)
         await settings.unavailable(browser, frame)
         await settings.slow_keyboards(browser, frame)
+        await navigation.keyboard_only(browser, frame)
+        await navigation.touch_only(browser, frame)
+        await navigation.controller_only(browser, frame)
+        await navigation.controller_safety(browser, frame)
+        await navigation.accessibility(browser, frame)
         await browser.close()
     print("Offline library journeys passed in Chromium with a simulated desktop and VMs")
 

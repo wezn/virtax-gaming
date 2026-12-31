@@ -78,13 +78,15 @@
         <button data-tab="favorites">Favorites</button>
       </nav>
       <label class="search"><svg><use href="#i-search"/></svg>
-        <input type="search" id="query" aria-label="Search your library" aria-keyshortcuts="/ Control+k Meta+k" aria-controls="launchers games" placeholder="Search games" autocomplete="off" maxlength="80"><kbd>/</kbd>
+        <input type="search" id="query" aria-label="Search your library" aria-keyshortcuts="/ Control+k Meta+k" aria-controls="launchers games" placeholder="Search" autocomplete="off" maxlength="80"><kbd>/</kbd>
       </label>
       <span id="online"><i></i><span>Connecting</span></span>
       <button class="icon settings" title="Stream settings" aria-label="Stream settings" aria-haspopup="dialog" aria-controls="quality" id="settings"><svg><use href="#i-settings"/></svg></button>
     </div></header>
     <main class="wrap">
+      <div id="viewTitle" role="heading" aria-level="1">Virtax Gaming</div>
       <div id="notice" role="status">Opening your library…</div>
+      <p id="padHint" hidden>D-pad to browse · Bottom button to select · Bumpers to change tabs · Left button to favorite · Top button for settings · Back to return</p>
       <section id="welcome" aria-labelledby="welcomeTitle" hidden>
         <h2 id="welcomeTitle">Add your first game</h2>
         <p>Choose where to run it. You can use both in the same library.</p>
@@ -114,7 +116,7 @@
         <span id="sessionArt" aria-hidden="true"></span>
         <div class="sessionCopy">
           <small></small>
-          <strong id="sessionTitle"></strong>
+          <strong id="sessionTitle" role="heading" aria-level="2"></strong>
           <p id="sessionHint"></p>
         </div>
         <div class="sessionActions">
@@ -156,7 +158,6 @@
           </div>
         </div>
         <p id="vmHelp" hidden><strong>Start VM</strong> loads a fresh game. <strong>Keep ready</strong> preloads one for 30 minutes. Return to <strong>Library</strong> to pause. Ending a VM discards its progress.</p>
-        <p id="padHint" hidden>Use the D-pad to choose a game and the bottom button to play. In a game, use the left bumper to switch or Back to return here.</p>
         <div id="games"></div>
         <button id="more" class="subtle" aria-controls="games" hidden></button>
       </section>
@@ -165,9 +166,9 @@
   </div>
   <section id="player" aria-label="Game stream" hidden>
     <button id="showBar" aria-label="Show game toolbar"><span></span></button>
-    <div class="bar">
-      <button id="leave" title="Return to library and keep playing later" aria-label="Return to library"><svg><use href="#i-back"/></svg><span>Library</span></button>
-      <strong id="playing"></strong>
+    <div class="bar" role="group" aria-label="Game toolbar">
+      <button id="leave" title="Return to library · Ctrl+Shift+L focuses this button" aria-keyshortcuts="Control+Shift+L" aria-label="Return to library"><svg><use href="#i-back"/></svg><span>Library</span></button>
+      <strong id="playing" role="heading" aria-level="1"></strong>
       <button id="metrics" aria-label="Stream performance" aria-controls="performance" aria-expanded="false" title="Stream performance" hidden>
         <svg><use href="#i-signal"/></svg><span id="stats"></span>
       </button>
@@ -195,7 +196,8 @@
       <a class="accent" href="https://www.microsoft.com/link" target="_blank" rel="noopener noreferrer">Open Microsoft<svg aria-hidden="true"><use href="#i-open"/></svg></a>
       <button title="Dismiss sign-in help" aria-label="Dismiss sign-in help"><svg><use href="#i-x"/></svg></button>
     </div>
-    <div id="screen"><canvas width="1920" height="1080" tabindex="0" aria-label="Game desktop"></canvas>
+    <span id="toolbarKeys" hidden>Press Ctrl+Shift+L to focus Library. Press Enter to return, or use the shortcut again to focus the game. Release a locked mouse with Escape first.</span>
+    <div id="screen"><canvas width="1920" height="1080" tabindex="0" aria-label="Game desktop" aria-describedby="toolbarKeys"></canvas>
       <div id="flight" hidden>
         <div class="instruments">
           <div><strong id="speed">0</strong> km/h</div>
@@ -284,6 +286,11 @@
       <div id="gameChoices"></div>
     </dialog>
   </section>
+  <dialog id="padRequired" aria-labelledby="padTitle" aria-describedby="padMessage">
+    <div class="heading"><h2 id="padTitle">Use a keyboard or mouse</h2></div>
+    <p id="padMessage">This game or launcher needs another input device. For controller play, look for Vector Range or Slipstream in VM games.</p>
+    <button type="button" class="accent close">Back to library</button>
+  </dialog>
   <dialog id="guide" aria-labelledby="guideTitle">
     <div class="heading"><h2 id="guideTitle">Game controls</h2><button type="button" class="icon close" aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
     <div id="flyGuide">
@@ -296,6 +303,7 @@
       <h3>Controller</h3><p>Aim with the right stick. Fire with the right trigger or bottom button. Press the top button to reset.</p>
       <h3>Touch</h3><p>Drag across the game to aim. Tap the picture or Fire to shoot.</p>
     </div>
+    <p>Use <strong>Ctrl+Shift+L</strong> for the game toolbar, then Enter to return to the library.</p>
     <p id="padGuide" hidden>Press the left bumper to switch games, or Back to return to your library.</p>
     <label><input type="checkbox" id="showTouch">Show touch controls</label>
     <button class="accent close">Back to game</button>

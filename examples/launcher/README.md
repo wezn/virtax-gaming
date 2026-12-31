@@ -8,7 +8,23 @@ Press **/** or **Ctrl+K** (**⌘K** on Mac) to search by title or launcher.
 **Enter** opens a unique exact title or the only match. For several matches,
 **↓** focuses the first result. **Esc** clears the search. Search includes
 games beyond **Show more games**. A paused VM opens with **Resume** focused
-so you can press **Enter** to continue.
+so you can press **Enter** to continue. On a focused card use the arrows
+to move across or down the grid, and **Home** or **End** to reach the first
+or last displayed game.
+
+**While playing**, use **Ctrl+Shift+L** to focus **Library**, including in
+fullscreen. Press **Enter** to return to the library, **Tab** to reach the
+other toolbar buttons, or **Ctrl+Shift+L** again to refocus the game. Release
+a locked mouse with **Esc** first. On a phone, tap the handle at the top of
+the fullscreen game to reveal the toolbar.
+
+**With a standard controller**, use the bumpers to change tabs. The D-pad
+or left stick follows the grid. The bottom face button selects, the right
+one goes back, the left one toggles a card's favorite and the top one opens
+settings. Use left and right to change a focused menu value. Controller play
+is supported in the two [built-in VM games](VM-GAMES.md#a-two-minute-tour).
+The controller won't start host programs or select an action that discards
+a game.
 
 **[VM games](VM-GAMES.md)** lets you preload games in separate Virtax machines.
 Return to the library to pause one, switch games or move play to another

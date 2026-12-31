@@ -111,6 +111,10 @@ async def scenarios(browser, frame, out):
         for case in ("large", "paused"):
             async with studio(case, frame) as (_, url), visit(browser, url) as page:
                 await shot(page, out, case)
+        async with studio("other", frame) as (_, url), visit(browser, url, vm=True, pad=True) as page:
+            await page.set_viewport_size({"width": 1920, "height": 1080})
+            await press(page, 15)
+            await shot(page, out, "controller")
         async with studio("other", frame) as (_, url), visit(browser, url, vm=True, phone=True) as page:
             await page.locator("#settings").tap()
             await shot(page, out, "settings")

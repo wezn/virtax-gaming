@@ -151,6 +151,7 @@ class Studio:
         self.lock = asyncio.Lock()
         self.desktop = None
         self.streams = []
+        self.primary_presses = 0
         self.library = Library(directory / "library.json", directory / "shelf.json")
         settings = catalog(case)
         if case == "discovery":
@@ -211,8 +212,13 @@ class Studio:
         sender = asyncio.create_task(frames())
         try:
             async for msg in ws:
-                if msg.type == web.WSMsgType.TEXT and msg.json()[0] == "ping":
+                if msg.type != web.WSMsgType.TEXT:
+                    continue
+                event = msg.json()
+                if event[0] == "ping":
                     await ws.send_bytes(b"\x06")
+                elif event[:3] == ["button", 0, True]:
+                    self.primary_presses += 1
         finally:
             sender.cancel()
             with suppress(asyncio.CancelledError, ConnectionError):
