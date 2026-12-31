@@ -104,6 +104,9 @@ class WindowsMachine:
         self.markers = markers
         self.program = program
         self.memory = 4096 if program else 2048
+        # A game's own threads share the VM with DXVK, X and the capture. With
+        # two CPUs they delay each other in busy scenes.
+        self.cpus = 4 if program else 2
         self.archive = None
         self.volume = None
         self.data = None
@@ -133,7 +136,7 @@ class WindowsMachine:
             "graphics": "Direct3D 11 · DXVK · Venus" if not self.program else "Wine · DXVK · Venus",
             "start": start,
             "memoryMiB": self.memory,
-            "cpus": 2,
+            "cpus": self.cpus,
         }
 
     def open(self):
@@ -269,7 +272,7 @@ class WindowsMachine:
                 "disk": vm,
                 **({"data": self.data} if self.data else {}),
                 "network": "graphics",
-                "cpus": 2,
+                "cpus": self.cpus,
                 "memory_mib": self.memory,
                 "command": [
                     "/bin/sh",

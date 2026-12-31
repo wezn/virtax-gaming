@@ -1,0 +1,353 @@
+"""Score synthetic players by default. --hardware runs one bounded, exclusive GB10 trial."""
+
+import argparse
+import asyncio
+import hashlib
+import json
+import os
+import secrets
+import signal
+import subprocess
+import sys
+import time
+from contextlib import AsyncExitStack
+from dataclasses import asdict
+from pathlib import Path
+
+from tools.launcher import capacity_host as host
+from tools.launcher import vm_demo
+from tools.launcher.capacity import (
+    MAX_PLAYERS,
+    PROFILES,
+    WINDOW_MS,
+    cohort,
+    curve,
+    schedule,
+    score,
+    simulate,
+)
+
+
+def arguments(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", choices=PROFILES, default="range60")
+    parser.add_argument("--players", type=int, choices=range(1, MAX_PLAYERS + 1), default=1)
+    parser.add_argument("--hardware", action="store_true", help="Use real VMs on an idle host")
+    parser.add_argument("--lock", type=Path, help="Existing hardware coordination file")
+    parser.add_argument(
+        "--worker-pss", action="store_true", help="Use sudo -n cat for restricted test worker counters"
+    )
+    parser.add_argument("--wait", type=int, default=0, help="Queue for the lock for at most 900 seconds")
+    parser.add_argument("--curve", type=Path, nargs="+", help="Read reports from one matched series")
+    parser.add_argument("--out", type=Path, help="Create a new JSON report")
+    args = parser.parse_args(argv)
+    if args.curve and (args.hardware or args.players != 1):
+        parser.error("Read a curve separately from running a trial")
+    if args.hardware and (not args.lock or not args.out):
+        parser.error("Hardware trials require --lock and --out")
+    if not 0 <= args.wait <= 900:
+        parser.error("Invalid lock timeout")
+    if not args.hardware and (args.lock or args.wait or args.worker_pss):
+        parser.error("A dry run never acquires a hardware lock")
+    return args
+
+
+def dry_run(profile, count):
+    players = [score(profile, i, simulate(profile, i)) for i in range(count)]
+    return {"source": "simulation", "capacity": None, **cohort(profile, players)}
+
+
+async def viewer(browser, url, vm, profile):
+    page = await browser.new_page(viewport={"width": 1456, "height": 864})
+    page.set_default_timeout(10000)
+    errors = []
+    page.on("pageerror", lambda _: errors.append(True))
+    await page.add_init_script(path=Path(__file__).with_suffix(".js"))
+    await page.add_init_script(f"""
+        localStorage.setItem("virtax-fps", "{profile.fps}")
+        localStorage.setItem("virtax-quality", "{profile.quality}")
+    """)
+    await page.goto(url)
+    await page.evaluate("game => capacityGame(game)", vm.game)
+    await page.locator("#vmTab").click()
+    card = page.locator(f'.game[data-id="{vm.game}"]')
+    await card.locator("small", has_text="Ready until").wait_for()
+    await card.locator(".card").click()
+    await page.locator("#stats", has_text="AV1").wait_for()
+    await page.wait_for_function("capacityLamp() === false")
+    return page, errors
+
+
+async def challenge(pages):
+    """Only the addressed game may react. Release every control before the timed run."""
+    for owner, page in enumerate(pages):
+        for down in (True, False):
+            await page.evaluate("down => capacityKey(down)", down)
+            await page.wait_for_function("down => capacityLamp() === down", arg=down, timeout=1500)
+            await asyncio.sleep(0.1)
+            lamps = await asyncio.gather(*(p.evaluate("capacityLamp()") for p in pages))
+            if lamps != [i == owner and down for i in range(len(pages))]:
+                raise host.Refused("input crossed sessions")
+
+
+async def play(profile, rooms, browser, monitor):
+    playing = []
+    for url, vm in rooms:
+        await asyncio.to_thread(monitor.sample, admit=True)
+        playing.append(await viewer(browser, url, vm, profile))
+    pages = [page for page, _ in playing]
+    await challenge(pages)
+    cdp = await browser.new_browser_cdp_session()
+    processes = (await cdp.send("SystemInfo.getProcessInfo"))["processInfo"]
+    if not processes or not {p["id"] for p in processes} <= host.members(monitor.scope):
+        raise host.Refused("viewer escaped its resource limits")
+    await cdp.detach()
+    sessions = [vm.state()["session"]["sid"] for _, vm in rooms]
+    if len(set(sessions)) != len(rooms):
+        raise host.Refused("duplicate session")
+    before = await asyncio.to_thread(host.snapshot, monitor, profile, "playing")
+    first = len(monitor.samples)
+    epoch = time.time() * 1000 + 1500
+    data = await asyncio.gather(
+        *(
+            page.evaluate(
+                "args => measureCapacity(args)",
+                {
+                    "epoch": epoch,
+                    "duration": WINDOW_MS,
+                    "schedule": schedule(i),
+                },
+            )
+            for i, page in enumerate(pages)
+        )
+    )
+    samples = monitor.samples[first:]
+    after = await asyncio.to_thread(host.snapshot, monitor, profile, "playing")
+    results = []
+    for i, ((_, vm), (_, errors), trace) in enumerate(zip(rooms, playing, data, strict=True)):
+        state = vm.state()
+        if state["phase"] != "playing" or state["session"]["sid"] != sessions[i]:
+            raise host.Refused("VM changed during measurement")
+        trace["errors"] += len(errors)
+        result = score(profile, i, trace)
+        for field in ("motion", "buttons", "audioPackets", "errors"):
+            result[field] = trace[field]
+        results.append(result)
+    # Simulate abrupt viewer loss. No End, release or pause command.
+    for page in reversed(pages):
+        await page.close()
+    await asyncio.gather(*(vm_demo.wait_for(vm, "paused", 10) for _, vm in rooms))
+    paused = await resting(monitor, profile, "paused")
+    return {
+        **cohort(profile, results),
+        "playing": after,
+        "cost": host.interval(before, after, samples),
+        "paused": paused,
+    }
+
+
+async def resting(monitor, profile, phase):
+    before = await asyncio.to_thread(host.snapshot, monitor, profile, phase)
+    first = len(monitor.samples)
+    await asyncio.sleep(2)
+    samples = monitor.samples[first:]
+    after = await asyncio.to_thread(host.snapshot, monitor, profile, phase)
+    return {**after, "cost": host.interval(before, after, samples)}
+
+
+async def measure(stack, monitor, profile, rooms):
+    from playwright.async_api import async_playwright
+
+    from tools.launcher.vm_idle_test import encoder_group
+
+    for _, vm in rooms:
+        await asyncio.to_thread(monitor.sample, admit=True)
+        await vm.enable(**profile.settings(), capacity=True, keep=False)
+        group = (await encoder_group(vm)).parent
+        if group in monitor.groups or group.name != vm.unit + ".service":
+            raise host.Refused("expected separate test units")
+        monitor.groups.append(group)
+        await vm_demo.wait_for(vm, "ready", 90)
+        await asyncio.sleep(0.6)
+    preloaded = await resting(monitor, profile, "preloaded")
+    playwright = await stack.enter_async_context(async_playwright())
+    # Chromium normally asks the user's systemd manager to move it out
+    # of our scope. Keep its descendants charged to the test, including
+    # software decoding, and give the browser no desktop session bus.
+    browser = await playwright.chromium.launch(
+        env={
+            "PATH": os.environ["PATH"],
+            "LANG": "C.UTF-8",
+            "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null",
+        }
+    )
+    stack.push_async_callback(browser.close)
+    result = await play(profile, rooms, browser, monitor)
+    return {"source": "hardware", "chromium": browser.version, "preloaded": preloaded, **result}
+
+
+async def guarded(task, monitor):
+    try:
+        async with asyncio.timeout(140):
+            while not task.done():
+                done, _ = await asyncio.wait([task], timeout=0.5)
+                if not done:
+                    await asyncio.to_thread(monitor.sample)
+            return await task
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def cleanup_one(vm):
+    # The normal path retires via the service API. Also cover cancellation
+    # between systemd-run and the first state file. Only random test units
+    # from this process are eligible for fallback cleanup.
+    if vm.owner_pid != os.getpid() or "-test-" not in vm.unit:
+        raise host.Refused("unexpected cleanup target")
+    unit = vm.unit + ".service"
+    command = ["systemctl", "--user"]
+    for action in ("show", "stop", "show"):
+        args = [action, unit]
+        if action == "show":
+            args += ["--property=ActiveState", "--value"]
+        child = await asyncio.create_subprocess_exec(
+            *command,
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        async with asyncio.timeout(45):
+            out, _ = await child.communicate()
+        if action == "show" and out.strip() in (b"inactive", b"failed"):
+            break
+    else:
+        raise host.Refused("test unit still active")
+    if vm.directory.exists():
+        raise host.Refused("test runtime directory remains")
+
+
+async def cleanup(units):
+    results = await asyncio.gather(*(cleanup_one(vm) for vm in units), return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+
+
+def comparison(chromium, driver):
+    """Fingerprint the actual launcher and test protocol, including uncommitted edits."""
+    from tools.stage import PIN, ROOT
+
+    basis = hashlib.sha256()
+    files = [ROOT / "tools" / name for name in ("gamecast.py", "venus.py", "slipstream.py")]
+    for folder in ("tools/launcher", "examples/launcher", "examples/slipstream"):
+        files.extend((ROOT / folder).glob("*"))
+    for path in sorted(files):
+        if path.suffix in {".js", ".py", ".html", ".c", ".frag"}:
+            basis.update(str(path.relative_to(ROOT)).encode())
+            basis.update(path.read_bytes())
+    return {"launcher": basis.hexdigest(), "chromium": chromium, "driver": driver, "worker_pin": PIN}
+
+
+async def trial(args, scope):
+    profile = PROFILES[args.profile]
+    rooms = []
+    initial = comparison(None, None)
+    monitor = host.Monitor(scope, set(), worker_pss=args.worker_pss)
+    for _ in range(3):
+        await asyncio.sleep(0.5)
+        await asyncio.to_thread(monitor.sample, idle=True)
+    idle = monitor.samples[-1]
+    # Each library gets its own authentication, socket, shelf and owner.
+    # Open them before enabling any worker so check_idle stays unconditional.
+    stack = AsyncExitStack()
+    try:
+        for _ in range(args.players):
+            _, url, units, _ = await stack.enter_async_context(vm_demo.isolated([profile.game]))
+            vm = units[profile.game]
+            rooms.append((url, vm))
+            monitor.units.add(vm.unit)
+        result = await guarded(asyncio.create_task(measure(stack, monitor, profile, rooms)), monitor)
+    finally:
+        try:
+            async with asyncio.timeout(60):
+                await stack.aclose()
+        finally:
+            await cleanup([vm for _, vm in rooms])
+    build = comparison(result.pop("chromium"), idle["driver"])
+    if initial["launcher"] != build["launcher"]:
+        raise host.Refused("launcher changed during trial")
+    return {"idle": idle, "build": build, **result}
+
+
+async def hardware(args, scope):
+    loop = asyncio.get_running_loop()
+    task = asyncio.current_task()
+
+    def cancel_once():
+        if not task.cancelling():
+            task.cancel()
+
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        loop.add_signal_handler(sig, cancel_once)
+    try:
+        with host.exclusive(args.lock, args.wait):
+            return await trial(args, scope)
+    except host.Refused as exc:
+        reason = str(exc)
+    except (Exception, asyncio.CancelledError) as exc:
+        # Browser and service errors may contain URLs and credentials.
+        reason = type(exc).__name__
+    return {"source": "hardware", "capacity": None, "stopped": reason}
+
+
+def main():
+    args = arguments()
+    if args.hardware:
+        group = Path("/proc/self/cgroup").read_text().strip().split("::")[1]
+        scope = host.CGROUP / Path(group).relative_to("/")
+        if not (scope.name.startswith("virtax-capacity-") and scope.name.endswith(".scope")):
+            return subprocess.run(
+                [
+                    "systemd-run",
+                    "--user",
+                    "--scope",
+                    "--quiet",
+                    "--collect",
+                    "--unit=virtax-capacity-" + secrets.token_hex(6),
+                    "--property=MemoryHigh=6G",
+                    "--property=MemoryMax=8G",
+                    "--property=CPUQuota=1000%",
+                    "--property=TasksMax=2048",
+                    "--",
+                    sys.executable,
+                    "-m",
+                    "tools.launcher.vm_capacity",
+                    *sys.argv[1:],
+                ]
+            ).returncode
+    os.umask(0o077)
+    with args.out.open("x") if args.out else open(os.devnull, "w") as output:
+        if args.hardware:
+            result = asyncio.run(hardware(args, scope))
+            result.update(
+                profile=asdict(PROFILES[args.profile]), requested=args.players, trial=secrets.token_hex(10)
+            )
+        elif args.curve:
+            result = curve(PROFILES[args.profile], [json.loads(f.read_text()) for f in args.curve])
+        else:
+            result = dry_run(PROFILES[args.profile], args.players)
+        print(json.dumps(result, indent=2, allow_nan=False), file=output)
+    print(
+        json.dumps(
+            {k: v for k, v in result.items() if k not in ("idle", "preloaded", "paused", "playing", "cost")}
+        )
+    )
+    if args.curve:
+        return 0
+    return 2 if "stopped" in result else int(not result["passed"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

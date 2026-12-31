@@ -4,6 +4,8 @@ These tests used an NVIDIA GB10 running Ubuntu 24.04 on ARM64, with Chromium 161
 
 Use the [benchmark commands and timing definitions](VM-GAMES.md#measure-performance) to repeat the player tests on a prepared host. Time to first picture, time to first response and response during play measure different parts of the experience.
 
+The [library measurements](LIBRARY-TESTS.md) cover finding games, reaching the player and recovering sessions. They separate simulated browser timings from a real Slipstream smoke check.
+
 ## Startup and input latency
 
 Tested on 31 December 2026 with the [dedicated Range runtime](../../tools/windows/RANGE.md), balanced AV1 and a 120 fps target. Vector Range ran at 1080p and Slipstream at 720p. The targets apply to medians. Lower times are better. Each GPU load ran in both orders on each build. We reran the original build under the same test conditions. The earlier results at the end of this report used a different mix of background activity.

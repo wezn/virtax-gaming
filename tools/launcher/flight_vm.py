@@ -10,7 +10,7 @@ from functools import partial
 from serve.game import PPM_HEADER, PPM_SIZE
 from serve.virtax import Virtax
 from tools import gamecast, slipstream
-from tools.launcher import avc, community, flight_cache
+from tools.launcher import avc, community, flight_cache, flight_shared
 from tools.launcher.live_video import LiveVideo, after_opening
 from tools.launcher.quality import STREAMS, scaled_rate
 from tools.launcher.usage import READ_USAGE
@@ -103,7 +103,7 @@ class FlightState:
             numbers = [int(x) for x in row.split()]
             if self.on_found:
                 _, found, _, _ = numbers[10:]
-                if community.bits(found) & ~self.found:
+                if flight_shared.STORE.bits(found) & ~self.found:
                     self.found |= found
                     self.on_found(self.found)
             frame, ack, gates, _, speed, playing, keys, flash, hits, ms = numbers[:10]
@@ -279,7 +279,7 @@ class FlightMachine:
         if self.shared != "off":
             # The lease keeps this generation for new copies after End, even
             # if a builder publishes the next one during this session.
-            point = self.stack.enter_context(community.pinned())
+            point = self.stack.enter_context(flight_shared.STORE.pinned())
         else:
             point = await asyncio.to_thread(flight_cache.current)
         if point:
@@ -352,7 +352,7 @@ class FlightMachine:
             self.found |= new
             if self.shared == "contribute":
                 try:
-                    community.submit(new)
+                    flight_shared.STORE.submit(new)
                 except (OSError, ValueError):
                     logging.warning("Could not record a shader discovery", exc_info=True)
 

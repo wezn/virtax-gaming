@@ -115,6 +115,10 @@ if [[ -s "$lab/portable" ]]; then
     # Xvfb has no DRI3. Present through the Vulkan swapchain anyway, as DXVK
     # does. Mesa would otherwise pick a software path that shows no picture.
     export LIBGL_KOPPER_DRI2=1
+    # In 32-bit programs DXVK discards idle pipeline libraries to save address
+    # space, then stalls to build them again. Wine keeps them on its 64-bit
+    # side, so discarding them would save nothing here.
+    export DXVK_CONFIG="${DXVK_CONFIG:+$DXVK_CONFIG; }dxvk.trackPipelineLifetime = False"
     box64 "$WINE" d3d11.exe >probe.log 2>&1 || exit 1
     grep -F 'Found device: Virtio-GPU Venus (NVIDIA' probe.log
     grep -F 'three 640x360 frames verified and presented' probe.log

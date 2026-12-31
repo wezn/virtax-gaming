@@ -48,7 +48,7 @@ class Standby:
     def state(self):
         return read(self.directory / "state.json", {"phase": "off", "ticket": "", "session": None})
 
-    async def enable(self, *, fps=60, codec="av1", quality="balanced", keep=True):
+    async def enable(self, *, fps=60, codec="av1", quality="balanced", keep=True, capacity=False):
         if self.state()["phase"] != "off":
             raise ValueError("The VM is already starting or in use.")
         ticket = secrets.token_hex(8)
@@ -62,6 +62,18 @@ class Standby:
         if self.game == "slipstream":
             shared = configured(read(self.config, {}))
             worker.update(VIRTAX_HOME=HOME, VIRTAX_IMAGE=IMAGE, VIRTAX_SHARED_SHADERS=shared)
+        limits = []
+        if capacity:
+            if not self.owner_pid or "-test-" not in self.unit or self.spec.portable:
+                raise ValueError("Capacity trials require a disposable built-in game")
+            limits = [
+                "--property=MemoryHigh=6G",
+                "--property=MemoryMax=8G",
+                "--property=CPUQuota=600%",
+                "--property=RuntimeMaxSec=180",
+                "--property=StandardError=null",
+                "--setenv=VIRTAX_CAPACITY_TRIAL=1",
+            ]
         child = await asyncio.create_subprocess_exec(
             "systemd-run",
             "--user",
@@ -75,6 +87,7 @@ class Standby:
             "--property=KillMode=mixed",
             "--property=TimeoutStopSec=180",
             "--property=TasksMax=4096",
+            *limits,
             *(f"--setenv={name}={value}" for name, value in worker.items()),
             *([f"--setenv=VIRTAX_GAME_CATALOG={self.config}"] if self.spec.portable else []),
             *([f"--setenv=VIRTAX_GAME_TEMPORARY_OWNER={self.owner_pid}"] if self.owner_pid else []),

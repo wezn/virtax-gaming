@@ -415,7 +415,13 @@ async def main():
 
         machine = FlightMachine(keep=mode == "keep", shared=os.environ.get("VIRTAX_SHARED_SHADERS", "off"))
     else:
-        machine = WindowsMachine(program=spec.portable)
+        markers = bool(
+            game == "range"
+            and os.environ.get("VIRTAX_CAPACITY_TRIAL") == "1"
+            and os.environ.get("VIRTAX_GAME_TEMPORARY_OWNER")
+            and "-test-" in Path(os.environ["RUNTIME_DIRECTORY"]).name
+        )
+        machine = WindowsMachine(program=spec.portable, markers=markers)
     room = VMService(
         Path(os.environ["RUNTIME_DIRECTORY"]),
         ticket,

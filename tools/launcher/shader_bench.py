@@ -25,6 +25,7 @@ from pathlib import Path
 from serve.virtax import LAUNCH, Virtax
 from tools import slipstream
 from tools.launcher import community, flight_cache, vm_demo
+from tools.launcher.flight_shared import STORE, FlightStore, arguments
 from tools.launcher.worker import flight_worker
 
 HZ = 120
@@ -37,29 +38,36 @@ GUEST_CACHE = "/opt/quay/mesa-cache"
 
 
 @contextlib.contextmanager
-def turn(path, *, seconds=3600):
+def turn(path, *, seconds=7200):
     """Hold the host's shared trial lock through cleanup. Never replace the file."""
-    with contextlib.ExitStack() as stack:
-        if path:
-            lock = stack.enter_context(path.open("r+"))
-            start = time.monotonic()
-            while True:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    vm_demo.check_idle()
-                    if os.getloadavg()[0] < os.cpu_count() / 2:
-                        break
-                    fcntl.flock(lock, fcntl.LOCK_UN)
-                except BlockingIOError:
-                    pass
-                except RuntimeError:
-                    fcntl.flock(lock, fcntl.LOCK_UN)
-                if time.monotonic() - start > seconds:
-                    raise TimeoutError("The host stayed busy")
-                time.sleep(1)
-        else:
-            vm_demo.check_idle()
-        yield
+    start = time.monotonic()
+    while True:
+        lock = path.open("r+") if path else contextlib.nullcontext()
+        with lock:
+            if path:
+                # Wait in the kernel's queue with the other trials.
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                vm_demo.check_idle()
+                quiet = os.getloadavg()[0] < os.cpu_count() / 2
+            except RuntimeError:
+                quiet = False
+            if quiet:
+                yield
+                return
+        # Someone is playing or the host is busy. Let other trials go first.
+        if time.monotonic() - start > seconds:
+            raise TimeoutError("The host stayed busy")
+        time.sleep(5)
+
+
+def discard(path):
+    """Remove a temporary store, whose published folders are read-only."""
+    if path.exists():
+        for item in path.rglob("*"):
+            if item.is_dir():
+                item.chmod(0o700)
+        shutil.rmtree(path)
 
 
 def gpu_busy():
@@ -120,12 +128,12 @@ async def fly(engine, vm, seconds, *, started):
 def summarize(rows, control, clean):
     # The first interval includes the time before the viewer connected.
     frames = [row[13] / 1000 for row in rows[1:]]
-    compiled = {community.VARIANTS[row[10] - 1]: round(row[12] / 1000, 1) for row in rows if row[12]}
+    compiled = {STORE.variants[row[10] - 1]: round(row[12] / 1000, 1) for row in rows if row[12]}
     # The slowest frame around the first appearance of each variant.
     entry = {}
     for i, row in enumerate(rows):
         if row[10] and rows[i - 1][10] != row[10]:
-            entry[community.VARIANTS[row[10] - 1]] = round(max(r[13] for r in rows[i : i + 5]) / 1000, 1)
+            entry[STORE.variants[row[10] - 1]] = round(max(r[13] for r in rows[i : i + 5]) / 1000, 1)
     return {
         "zeroProgress": clean,
         "firstControlSeconds": round(control, 3),
@@ -159,16 +167,21 @@ class Disk:
 
     async def boot(self, engine, effects):
         vm = engine.reserve("s")
+        copy = [engine.home / "bin/vx", "disk", "copy", WARM_DISK, "--name", vm]
+        environment = {**os.environ, "VIRTAX_LOCAL_SOCKET": str(engine.home / "control.sock")}
+        async with slipstream.process(*copy, env=environment) as proc:
+            if await proc.wait():
+                raise RuntimeError("Could not copy the warmed disk")
         await engine.api(
             "machines",
             {
                 "name": vm,
-                "disk": WARM_DISK,
+                "disk": vm,
                 "network": engine.prefix,
                 "network_serial": engine.net_serial,
                 "cpus": 2,
                 "memory_mib": slipstream.LIBRARY_MEMORY,
-                "command": ["/bin/sh", "-ec", LAUNCH, "ptm", *community.arguments(effects)],
+                "command": ["/bin/sh", "-ec", LAUNCH, "ptm", *arguments(effects)],
             },
             timeout=600,
         )
@@ -183,7 +196,7 @@ async def build_disk(path):
     """Exercise the variants on a clean disk, stop the VM, then keep only the disk."""
     async with flight_worker(flight_cache.RENDERER) as home, Virtax(home) as engine:
         vm = engine.reserve("s")
-        extra = community.arguments(community.ALL)
+        extra = arguments(STORE.all)
         await engine.boot(vm, None, None, extra, memory_mib=slipstream.LIBRARY_MEMORY)
         for name in ("game", "flight.frag"):
             await engine.send(vm, slipstream.GAME / name, "/opt/quay/" + name)
@@ -212,20 +225,20 @@ sync"""
         return files
 
 
-async def build_point(path, effects):
+async def build_point(store, path, effects):
     """Use the library's own builder and checks, without publishing the result."""
-    expected = community.key(community.identity())
-    made = await community.produce(effects, expected)
-    await community.rehearse(made, expected)
+    expected = store.key()
+    made = await store.produce(effects, expected)
+    await store.rehearse(made, expected)
     os.replace(made, path)
-    return community.Generation.open(path, expected)
+    return store.open(path, expected)
 
 
 async def fill_driver(path):
     """Fill a driver cache with the same shaders in an unattended VM."""
     path.mkdir(mode=0o700)
     async with flight_worker(flight_cache.RENDERER, driver_cache=path) as home, Virtax(home) as engine:
-        await slipstream.boot(engine, library=True, effects=community.ALL)
+        await slipstream.boot(engine, library=True, effects=STORE.all)
     if not any(path.rglob("*.bin")):
         raise RuntimeError("The driver kept no shader cache")
 
@@ -237,7 +250,8 @@ class Assets:
     costs: dict
 
     @classmethod
-    async def prepare(cls, folder):
+    async def prepare(cls, store):
+        folder = store.root
         costs, points = {}, {}
 
         async def timed(name, work):
@@ -246,8 +260,8 @@ class Assets:
             costs[name] = {"seconds": round(time.monotonic() - start, 2)}
             return result
 
-        await timed("fork-startup", build_point(folder / "startup", 0))
-        await timed("fork-same", build_point(folder / "same", community.ALL))
+        await timed("fork-startup", build_point(store, folder / "startup", 0))
+        await timed("fork-same", build_point(store, folder / "same", store.all))
         await timed("disk", build_disk(folder / "disk"))
         await timed("driver", fill_driver(folder / "driver"))
         for name, path in (("fork-startup", "startup"), ("fork-same", "same"), ("disk", "disk")):
@@ -274,10 +288,10 @@ async def trial(arm, driver, assets):
                     vm = engine.reserve("s")
                     opening = await point.clone(engine, vm)
                 elif arm.startswith("disk"):
-                    vm = await point.boot(engine, community.ALL if arm.endswith("same") else 0)
+                    vm = await point.boot(engine, STORE.all if arm.endswith("same") else 0)
                     opening = await engine.screen(vm)
                 else:
-                    effects = community.ALL if arm.endswith("same") else 0
+                    effects = STORE.all if arm.endswith("same") else 0
                     vm = await slipstream.boot(engine, library=True, effects=effects)
                     opening = await engine.screen(vm)
                 result = await fly(engine, vm, COURSE, started=started)
@@ -320,7 +334,7 @@ def summary(rows):
             for name in ("compileMs", "entryMs"):
                 row[name] = {
                     v: round(statistics.median(found), 1)
-                    for v in community.VARIANTS
+                    for v in STORE.variants
                     if (found := [r[name][v] for r in good if v in r[name]])
                 }
             out[f"{arm}/{driver}"] = row
@@ -336,11 +350,11 @@ async def run(args):
 
     root = slipstream.GAME / "shader-bench"
     root.mkdir(mode=0o700, exist_ok=True)
-    community.ROOT = Path(tempfile.mkdtemp(dir=root))
+    store = FlightStore(Path(tempfile.mkdtemp(dir=root)))
     try:
-        community.prepare_root()
+        store.prepare_root()
         with turn(args.lock):
-            assets = await Assets.prepare(community.ROOT)
+            assets = await Assets.prepare(store)
         results["costs"] = assets.costs
         save()
         order = random.Random(args.seed)
@@ -364,10 +378,7 @@ async def run(args):
                         print(json.dumps(row), flush=True)
                         save()
     finally:
-        for path in community.ROOT.rglob("*"):
-            if path.is_dir():
-                path.chmod(0o700)
-        shutil.rmtree(community.ROOT)
+        discard(store.root)
     print(json.dumps(results["summary"], indent=1))
 
 

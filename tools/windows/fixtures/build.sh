@@ -53,6 +53,17 @@ fixture d3d12-x64 x64 d3d12 '' d3d12 dxgi d3dcompiler_47
 fixture opengl-x64 x64 opengl '' opengl32
 fixture opengl-x86 x86 opengl '' opengl32
 fixture ddraw-x86 x86 ddraw '' ddraw
+# A standalone, repeatable camera path for frame times. See tools/launcher/frames.py.
+for arch in x64 x86; do
+    triple=x86_64-w64-mingw32 link=()
+    if [[ $arch == x86 ]]; then triple=i686-w64-mingw32 link=(/safeseh:no); fi
+    clang "--target=${triple%-mingw32}-windows-gnu" -std=c11 -O2 -Wall -Wextra -Werror \
+        -Wno-unused-parameter -Wno-missing-field-initializers -Wno-missing-braces \
+        -isystem "$deps/usr/$triple/include" -c "$src/tour.c" -o "$tmp/tour.obj"
+    libs=()
+    for lib in kernel32 user32 d3d11 d3dcompiler_47 dxguid winmm msvcrt; do libs+=("$deps/usr/$triple/lib/lib$lib.a"); done
+    "$lld" /entry:start /subsystem:console /nodefaultlib "${link[@]}" "$tmp/tour.obj" "${libs[@]}" "/out:$tmp/tour-$arch.exe"
+done
 mkdir -p "$out/fixtures"
 mv "$tmp"/*.exe "$out/fixtures/"
 echo "Fixtures in $out/fixtures"
