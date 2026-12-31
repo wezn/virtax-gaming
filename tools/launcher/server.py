@@ -266,7 +266,15 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
             return web.FileResponse(ROOT / "web/fonts" / filename)
         if filename not in STATIC:
             raise web.HTTPNotFound()
-        return web.FileResponse(WEB / filename)
+        response = web.FileResponse(WEB / filename)
+        # Compress only whole, public launcher assets. Keep owner data and
+        # already compressed fonts and images out of this path.
+        if filename.endswith((".js", ".css", ".html", ".svg")):
+            response.headers["Vary"] = "Accept-Encoding"
+            encodings = (v.strip().lower() for v in request.headers.get("Accept-Encoding", "").split(","))
+            if request.method == "GET" and "Range" not in request.headers and "gzip" in encodings:
+                response.enable_compression(force=web.ContentCoding.gzip)
+        return response
 
     async def art(request):
         filename = request.match_info["file"]
