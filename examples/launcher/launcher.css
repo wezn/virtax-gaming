@@ -36,6 +36,7 @@ nav button[aria-current]::after{content:"";position:absolute;bottom:-1px;left:0;
 .search input::placeholder{color:var(--muted)}
 kbd{font:500 13px Manrope;border:1px solid #ffffff21;padding:0 6px;border-radius:5px;color:#adb3c1}
 .search:focus-within kbd,.search:has(input:not(:placeholder-shown)) kbd{display:none}
+#online span{max-width:14ch;overflow:hidden;text-overflow:ellipsis}
 #online{gap:9px;white-space:nowrap;color:#c8ceda;font-size:13px;font-weight:650}
 i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#ffb774}
 .live i,#now i{background:var(--mint);box-shadow:0 0 10px #6ff6bb44}
@@ -71,6 +72,7 @@ main{padding:clamp(20px,2.3vw,36px) 0 70px}
 .intro{margin:0 5.35% 1%;max-width:56%}
 #via{font-size:clamp(14px,1.12vw,18px);font-weight:700;gap:10px;color:#e4e9f0}
 #via img{height:1.7em;width:1.7em;object-fit:contain}
+h1{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 h1{margin:12px 0 clamp(24px,2.35vw,38px);font:800 clamp(52px,5.25vw,84px)/1.12 Manrope,sans-serif;letter-spacing:-.06em;overflow-wrap:anywhere}
 .row{gap:13px}
 .accent,.subtle,.danger{height:42px;padding:0 20px;letter-spacing:-.15px;font-size:14px}
@@ -102,7 +104,7 @@ h1{margin:12px 0 clamp(24px,2.35vw,38px);font:800 clamp(52px,5.25vw,84px)/1.12 M
 .game .standby svg{width:17px;height:17px}
 .game:has(.standby) .caption{padding-right:40px}
 .slider{position:absolute;inset:auto 2.4% 7% 5.4%;gap:10px}
-#dots{margin-right:auto;gap:7px}
+#dots{margin-right:auto;gap:7px;font-weight:700}
 #dots button{height:28px;width:9px}
 #dots button::before{content:"";border-radius:8px;background:#ffffff63;height:7px;width:100%}
 #dots button[aria-current]{width:27px}
@@ -117,6 +119,8 @@ h2{font-size:clamp(21px,1.63vw,26px);font-weight:800;line-height:1.35;letter-spa
 .heading #all{font-size:14px;color:#b4bccd;gap:5px;letter-spacing:-.15px}
 .heading #all:hover{color:var(--mint)}
 .heading #all svg{width:16px}
+#results{color:var(--mint);overflow-wrap:anywhere;font-size:14px}
+#more{display:flex;margin:32px auto 0}
 #add{height:36px;padding:0 14px}
 #add svg{width:16px}
 #launchers,#games{display:grid;gap:var(--gap)}
@@ -144,7 +148,10 @@ h2{font-size:clamp(21px,1.63vw,26px);font-weight:800;line-height:1.35;letter-spa
 .card:hover .artwork>img,.card:hover .fallback{transform:scale(1.045)}
 .card:hover .artwork{box-shadow:0 0 0 2px #ffffff70}
 .card .caption{margin:12px 2px 0;display:flex;flex-direction:column;gap:3px}
-.caption strong{font-size:16px;letter-spacing:-.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.caption strong{font-size:16px;letter-spacing:-.3px;overflow-wrap:anywhere;display:-webkit-box;
+  -webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.card:focus .caption strong,.card:hover .caption strong{display:block}
+.caption small,#via{overflow-wrap:anywhere}
 .caption small{font-size:13px;font-weight:550;color:var(--muted)}
 .game>.icon{position:absolute;top:10px;right:10px;width:34px;height:34px;opacity:0;background:#111727ae;border-radius:50%;border-color:#ffffff30}
 .game>.remove{left:10px;right:auto}
@@ -153,18 +160,26 @@ h2{font-size:clamp(21px,1.63vw,26px);font-weight:800;line-height:1.35;letter-spa
 .fallback{display:grid;place-items:center;background:radial-gradient(at 30% 10%,#374e71,#152236)}
 .artwork .fallback::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(140deg,#ffffff08 0 1px,transparent 1px 20px)}
 .artwork .fallback img,.artwork .fallback>svg{width:50%;height:70%;object-fit:contain;filter:drop-shadow(1px 10px 11px #10111855);transform:rotate(-9deg)}
+.fallback.scene{color:#c9e2ff;background:linear-gradient(158deg,#27468b,#6693cb 52%,#7bb4d4)}
+.scene.palette-1{color:#ffd396;background:linear-gradient(160deg,#27265f,#da6571 54%,#f89b59)}
+.scene.palette-2{color:#82f3d7;background:linear-gradient(140deg,#113147,#35798e 60%,#213950)}
+.scene.palette-3{color:#b3b4ff;background:linear-gradient(160deg,#342859,#9467cb 55%,#c87083)}
+.scene.palette-4{color:#ffc8ec;background:linear-gradient(160deg,#362c62,#9561be 54%,#ef968c)}
+.scene.palette-5{color:#b9eeff;background:linear-gradient(135deg,#243456,#528ea6 50%,#ffad84)}
+.artwork .scene>svg,#gameChoices .scene>svg{width:100%;height:100%;transform:none;filter:none;stroke:none}
+.artwork .scene::after{display:none}
 [data-id=mahjongg] .fallback{background:radial-gradient(at 30% 13%,#72d9b1,#13866b 56%,#084641)}
 [data-id=sudoku] .fallback{background:linear-gradient(135deg,#a191ff,#5544ae)}
 [data-id=mines] .fallback{background:linear-gradient(140deg,#ffb563,#b33935)}
 [data-id=solitaire] .fallback{background:linear-gradient(120deg,#296ea7,#192a64)}
 .cards{font:700 clamp(60px,7.2vw,120px)/1 serif;letter-spacing:-.45em;padding-right:.4em;text-shadow:2px 6px 14px #0006;transform:rotate(-8deg)}
 .cards em{color:#ff8797;font-style:normal}
-dialog{padding:27px;background:#191d26;border:1px solid #ffffff24;border-radius:21px;box-shadow:0 24px 70px #0008;width:min(420px,92vw)}
+dialog{overflow-wrap:anywhere;padding:27px;background:#191d26;border:1px solid #ffffff24;border-radius:21px;box-shadow:0 24px 70px #0008;width:min(420px,92vw)}
 dialog::backdrop{background:#05070cbf;backdrop-filter:blur(6px)}
 dialog label{display:block;font-size:14px;margin:17px 0;font-weight:700}
 dialog input,dialog select{margin-top:8px;padding:12px 14px;width:100%;background:#101319;border:1px solid #ffffff28;border-radius:9px}
 dialog p,#empty p,#connecting p{color:#b4bccd;margin:12px 0;line-height:1.6;font-size:14px}
-dialog .row{justify-content:flex-end;margin-top:24px}
+dialog .row{flex-wrap:wrap;justify-content:flex-end;margin-top:24px}
 dialog .accent{width:100%;margin-top:10px}
 #confirmAction{width:auto;margin-top:0}
 dialog .heading .icon{margin-right:-8px}
@@ -355,6 +370,7 @@ canvas{width:min(100cqw,177.77778cqh);aspect-ratio:16/9;outline:none;touch-actio
   #keep{height:43px;gap:5px;padding:0 10px}
   #hero:has(#keep:not([hidden])) .slider{top:15px;bottom:auto}
   #hero:has(#keep:not([hidden])) .intro{width:89%;max-width:none}
+  .search input,dialog input,dialog select{font-size:16px}
   .game .standby{width:30px;height:30px;bottom:6px}
   .game:has(.standby) .caption{padding-right:32px}
   .game:has(.standby) .caption small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -386,7 +402,7 @@ canvas{width:min(100cqw,177.77778cqh);aspect-ratio:16/9;outline:none;touch-actio
   text-align:left;padding:10px;min-width:0}
 #gameChoices button:hover,#gameChoices button:focus-visible{background:#1b302e;border-color:#74f0c67a}
 #gameChoices img,#gameChoices .fallback{width:30%;max-width:118px;aspect-ratio:16/9;border-radius:6px;object-fit:cover}
-#gameChoices .fallback{position:static;display:grid;place-items:center;background:#27313f}
+#gameChoices .fallback{position:static;display:grid;place-items:center;overflow:hidden}
 #gameChoices .choice{min-width:0;flex:1}
 #gameChoices strong,#gameChoices small{display:block;overflow:hidden;text-overflow:ellipsis}
 #gameChoices small{font-size:12px;color:var(--mint);margin-top:3px;font-weight:600}

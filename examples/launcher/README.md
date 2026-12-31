@@ -1,8 +1,14 @@
 # Personal game library
 
 Bookmark one page for the games you run on your own Linux computer. Open a
-launcher, pick a game, or resume the desktop you left running. Search with
-`/`, click a heart to save a favorite, and use the gear to adjust the stream.
+launcher, pick a game, or resume the desktop you left running. Click a heart
+to save a favorite and use the gear to adjust the stream.
+
+Press **/** or **Ctrl+K** (**⌘K** on Mac) to search by title or launcher.
+**Enter** opens a unique exact title or the only match. For several matches,
+**↓** focuses the first result. **Esc** clears the search. Search includes
+games beyond **Show more games**. A paused VM opens with **Resume** focused
+so you can press **Enter** to continue.
 
 **[VM games](VM-GAMES.md)** lets you preload games in separate Virtax machines.
 Return to the library to pause one, switch games or move play to another
@@ -295,6 +301,20 @@ requires the private link. Keep Funnel off. To remove this route, run
   move that file aside and start the library to issue a new one.
 
 ## Verify a checkout
+
+Run `.venv/bin/python -m tools.launcher.library_test` with Playwright Chromium and
+FFmpeg with libaom for the offline library tests. No GPU or game is required.
+Use `.venv/bin/python -m tools.launcher.library_measure --runs 9 --out .build/library`
+to capture synthetic screenshots and per-run JSON. To compare an older checkout,
+copy `tools/launcher/library_{fixture,measure}.py` there and run the same command
+with the same interpreter from that directory.
+
+The fixture uses a temporary catalog, simulated desktops and VMs, and a generated
+AV1 test card. Times start at navigation and end when cards are present, the
+player opens, and the test card is decoded. Each run uses a fresh browser context
+after one warm-up per journey. The script counts individual key presses including
+letters and a missed Enter. The scripts measure the local UI only. They exclude
+user feedback and actual game startup.
 
 Run the host-independent tests with
 `.venv/bin/python -m pytest tests/test_launcher.py tests/test_gamecast.py`.

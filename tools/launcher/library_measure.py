@@ -1,0 +1,189 @@
+"""Measure the same scripted keyboard journeys and failure states on two launcher builds."""
+
+import argparse
+import asyncio
+import json
+import statistics
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from playwright.async_api import async_playwright, expect
+
+from tools.launcher.library_fixture import PAD, SOFTWARE, av1_card, press, studio
+
+# Observe the page without instrumenting its application code. Times use one browser clock.
+TIMING = """{
+  const marks = window.journey = {keys:0}
+  addEventListener('keydown', () => marks.keys++, true)
+  new MutationObserver(() => {
+    const q = selector => document.querySelector(selector)
+    if (marks.ready == null && q('#notice')?.hidden && q('.card')) marks.ready = performance.now()
+    if (marks.play == null && q('#player')?.hidden === false) marks.play = performance.now()
+    if (marks.picture == null && q('#connecting')?.hidden) marks.picture = performance.now()
+  }).observe(document, {subtree:true, childList:true, attributes:true, attributeFilter:['hidden']})
+}"""
+
+
+@asynccontextmanager
+async def visit(browser, url, *, vm=False, phone=False, pad=False):
+    page = await browser.new_page(
+        viewport={"width": 390, "height": 844} if phone else {"width": 1440, "height": 900},
+        has_touch=phone,
+        is_mobile=phone,
+    )
+    errors = []
+    page.set_default_timeout(5000)
+    page.on("pageerror", lambda error: errors.append(error.name))
+    await page.add_init_script(TIMING)
+    if pad:
+        await page.add_init_script(PAD)
+    try:
+        await page.goto(url.replace("/#", "/?view=vm#") if vm else url)
+        await page.locator("#notice").wait_for(state="hidden")
+        yield page
+    finally:
+        await page.close()
+    assert not errors, errors
+
+
+async def shot(page, out, name):
+    if out:
+        await page.evaluate("document.fonts.ready")
+        await page.screenshot(path=out / (name + ".png"), animations="disabled")
+
+
+async def focus_lost(page):
+    # Count focus on the document body after a completed action, never transient blur events.
+    await page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    return await page.evaluate("document.activeElement === document.body")
+
+
+async def tab_to(page, selector):
+    for _ in range(20):
+        if await page.locator(selector).evaluate("el => el === document.activeElement"):
+            return
+        await page.keyboard.press("Tab")
+    raise AssertionError("Keyboard could not reach " + selector)
+
+
+async def keyboard(browser, frame, case):
+    async with studio(case, frame) as (host, url), visit(browser, url) as page:
+        if case == "large":
+            await page.keyboard.press("/")
+            await page.keyboard.type("orbit")
+            await page.keyboard.press("Enter")
+            # On builds that leave an exact title among multiple matches, Tab to it.
+            missed = await page.locator("#player").is_hidden()
+            if missed:
+                await tab_to(page, '.game[data-id="orbit"] .card')
+                await page.keyboard.press("Enter")
+        else:
+            missed = False
+            await tab_to(page, "#resume")
+            await page.keyboard.press("Enter")
+        await expect(page.locator("canvas")).to_be_focused()
+        assert host.streams[0][0] == ("orbit" if case == "large" else "range")
+        result = await page.evaluate("""() => ({
+          keys:journey.keys, ready:journey.ready, play:journey.play, picture:journey.picture
+        })""")
+        result["missedEnter"] = missed
+        async with page.expect_response("**/api/library"):
+            await page.locator("#leave").click()
+        await expect(page.locator("#now")).to_be_visible()
+        result["lostOnReturn"] = await focus_lost(page)
+        return result
+
+
+async def scenarios(browser, frame, out):
+    observations = {}
+    if out:
+        for case in ("large", "paused"):
+            async with studio(case, frame) as (_, url), visit(browser, url) as page:
+                await shot(page, out, case)
+    async with studio("empty", frame) as (_, url), visit(browser, url, phone=True) as page:
+        await shot(page, out, "empty")
+        observations["empty"] = await page.locator("main h2:visible").first.inner_text()
+    async with studio("large", frame) as (_, url), visit(browser, url) as page:
+        await page.locator("nav [data-tab=favorites]").click()
+        await tab_to(page, ".game[data-id=orbit] .favorite")
+        await page.keyboard.press("Enter")
+        await expect(page.locator(".game")).to_have_count(1)
+        observations["lostOnUnfavorite"] = await focus_lost(page)
+        async with page.expect_response("**/api/library"):
+            await page.locator("nav [data-tab=library]").click()
+        await expect(page.locator(".game").first).to_be_visible()
+        await shot(page, out, "library")
+        observations["mountedCards"] = await page.locator(".game").count()
+    async with studio("missing", frame) as (host, url), visit(browser, url) as page:
+        errors = []
+        page.on(
+            "response", lambda response: errors.append(response.status) if response.status >= 400 else None
+        )
+        await page.locator(".game[data-id=broken] .card").click()
+        await expect(page.locator("#player")).to_be_hidden()
+        await page.wait_for_function(
+            "document.querySelector('#toast:not([hidden]), dialog[open], [role=alert]:not(:empty)')"
+        )
+        observations["missingErrors"] = errors
+        assert not host.streams
+        await shot(page, out, "missing")
+    async with studio("slow", frame) as (host, url), visit(browser, url, vm=True) as page:
+        await page.locator(".game[data-id=range] .card").click()
+        await expect(page.locator("#loadInLibrary")).to_be_visible()
+        await shot(page, out, "slow")
+        async with page.expect_response("**/api/library"):
+            await page.locator("#loadInLibrary").click()
+        assert host.machines["range"].phase == "loading" and not host.streams
+        observations["lostOnBackground"] = await focus_lost(page)
+    async with studio("expired", frame) as (host, url), visit(browser, url, vm=True) as page:
+        host.machines["range"].set_phase("off")
+        async with page.expect_response("**/api/library"):
+            await page.locator(".game[data-id=range] .card").click()
+        await expect(page.locator("#player")).to_be_hidden()
+        assert not host.streams and not host.desktop
+        await shot(page, out, "expired")
+        observations["lostOnExpiry"] = await focus_lost(page)
+    async with studio("paused", frame) as (host, url), visit(browser, url, pad=True) as page:
+        await page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        await press(page, 0)
+        observations["padResumeFromHome"] = await page.locator("#player").is_visible()
+    async with studio("other", frame) as (host, url), visit(browser, url, vm=True) as first:
+        await first.locator(".game[data-id=range] .card").click()
+        await expect(first.locator("canvas")).to_be_focused()
+        async with visit(browser, url, phone=True) as page:
+            await expect(page.locator("#resume")).to_have_text("Move here")
+            await page.locator("#resume").tap()
+            await shot(page, out, "move")
+            await page.locator("#confirm .close").tap()
+            assert len(host.streams) == 1 and host.machines["range"].phase == "playing"
+    return observations
+
+
+async def run(args):
+    if args.out:
+        args.out.mkdir(parents=True, exist_ok=True)
+    frame = av1_card()
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(args=SOFTWARE)
+        report = {"chromium": browser.version, "simulated": True}
+        for case in ("large", "paused"):
+            await keyboard(browser, frame, case)  # Warm the decoder and host keyboard catalog.
+            runs = [await keyboard(browser, frame, case) for _ in range(args.runs)]
+            report[case] = {
+                "medianMs": {
+                    k: round(statistics.median(r[k] for r in runs), 1) for k in ("ready", "play", "picture")
+                },
+                "runs": runs,
+            }
+        report["scenarios"] = await scenarios(browser, frame, args.out)
+        await browser.close()
+    if args.out:
+        (args.out / "results.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, help="Save synthetic PNGs and individual measurements")
+    parser.add_argument("--runs", type=int, default=5)
+    asyncio.run(run(parser.parse_args()))
