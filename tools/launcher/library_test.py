@@ -650,6 +650,59 @@ async def stalled_library(browser, frame):
         await page.close()
 
 
+async def repair_art(browser, frame, case):
+    async with studio("bright", frame) as (host, url), visit(browser, url) as page:
+        image = page.locator("#backdrop img")
+        fallback = page.locator("#backdrop .scene svg")
+        await image.evaluate("img => img.decode()")
+        original = await image.get_attribute("src")
+        folder = host.library.config.parent / "art"
+        target = folder / "missing.svg"
+        fixed = (folder / "white.svg").read_bytes()
+        if case == "stalled":
+            await page.clock.install()
+            async with stall(page, "**/art/missing.svg") as expire:
+                await page.locator("#next").click()
+                await page.clock.fast_forward(450)
+                await expect(fallback).to_be_visible()
+                async with page.expect_event(
+                    "requestfailed", predicate=lambda r: r.url.endswith("missing.svg")
+                ):
+                    await expire()
+        elif case == "late":
+            release = asyncio.Event()
+
+            async def wait_for_art(route):
+                await release.wait()
+                await route.fulfill(content_type="image/svg+xml", body=fixed)
+
+            await page.route("**/art/missing.svg", wait_for_art)
+            try:
+                await page.locator("#next").click()
+                await expect(fallback).to_be_visible()
+            finally:
+                release.set()
+            await expect(image).to_have_attribute("src", re.compile("blob:.*"))
+            await image.evaluate("img => img.decode()")
+            return
+        else:
+            if case == "corrupt":
+                target.write_text("not an image")
+            await page.locator("#next").click()
+        await expect(fallback).to_be_visible()
+        target.write_bytes(fixed)
+        await page.locator("nav [data-tab=library]").click()
+        await page.locator("#setupHelp").click()
+        await page.locator("#setupCheck").click()
+        await expect(page.locator("#toast")).to_have_text("Library updated")
+        await page.locator("nav [data-tab=home]").click()
+        await expect(image).to_have_attribute("src", re.compile("blob:.*"))
+        await image.evaluate("img => img.decode()")
+        await page.locator("#prev").click()
+        await expect(image).to_have_attribute("src", original)
+        assert not host.streams and not host.desktop
+
+
 async def lost_replies(browser, frame):
     async with studio("other", frame) as (host, url), visit(browser, url) as page:
         await page.clock.install()
@@ -748,6 +801,8 @@ async def run():
         await connection(browser, frame)
         await reopen(browser, frame)
         await stalled_library(browser, frame)
+        for case in ("missing", "corrupt", "stalled", "late"):
+            await repair_art(browser, frame, case)
         await lost_replies(browser, frame)
         await settings.migration(browser, frame)
         await settings.unavailable(browser, frame)

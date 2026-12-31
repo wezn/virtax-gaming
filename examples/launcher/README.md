@@ -279,10 +279,13 @@ The web client can select these IDs but cannot supply a shell command.
   and `action_name` to its toolbar label. Set `auto_action` to `true` to start
   it alongside the launcher. An optional `on_stop` absolute executable path
   runs as the unit's stop hook.
-- **Artwork.** Put local JPG, PNG, WebP or SVG files under
-  `~/.local/share/virtax-gaming/art`. Set `icon`, `cover` or `hero` to their
-  filenames. A wide `hero` image puts the game in the featured carousel.
-  Game clients, accounts, saves and commercial artwork stay on the host.
+- **Artwork.** Use JPG, PNG, WebP or SVG files you have permission to display.
+  Copy them into `~/.local/share/virtax-gaming/art` and set `icon`, `cover` or
+  `hero` to the filenames. A wide `hero` puts the game in the featured carousel.
+  Only named images are sent to the signed-in or linked browser. Use regular
+  files in a real directory. Symbolic links, hard links and compressed copies
+  alongside the named image are ignored. Slow or missing covers get built-in
+  artwork. After repairing a file, reopen **Library** to retry failed images.
 
 ### Preview games before adding them
 
