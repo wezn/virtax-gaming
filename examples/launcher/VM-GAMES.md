@@ -141,6 +141,17 @@ See the [measurements on the development host](MEASUREMENTS.md) for results and 
 
 `--out` writes a JSON file with per-run results, the individual input timings and a summary. The 95th percentile uses the nearest rank. Compare like settings and check the recorded codec, height, reconnects and automatic changes before interpreting the timings.
 
+### Measure sustained play
+
+`vm_sustain` plays continuously in a private VM while the simulated link changes. It records every drawn frame, timed key presses, sound gaps and video changes. `--links rough` holds packets like busy Wi-Fi. `dip` and `cliff` reduce the speed to 12 and 2 Mbps for a few seconds at a time.
+
+```bash
+.venv/bin/python -m tools.launcher.vm_sustain --game range --links local rough dip cliff
+.venv/bin/python -m tools.launcher.stream_replay --links local rough dip cliff
+```
+
+`stream_replay` sends recorded clips through the same service and player. It needs FFmpeg with NVENC to record them on first use but no VM or prepared game. Use it to compare changes to the player and sender, then confirm them in a VM. See the [results and limitations](MEASUREMENTS.md#sustained-play-over-a-changing-link).
+
 ### Measure GPU contention
 
 Use an idle single-GPU test host. This optional test deliberately keeps a second CUDA context busy. It needs NVCC, `nvidia-smi` and a prepared Range VM image. Select the correct CUDA architecture for the device. These commands use a GB10.

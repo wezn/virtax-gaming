@@ -194,3 +194,66 @@ async def test_congestion_can_start_a_primer_but_only_the_drained_window_selects
     assert before.send.await_count == 1 + int(not matches)
     after.close.assert_awaited()
     assert live.starting is live.next is None
+
+
+async def test_the_next_encoder_starts_while_the_stalled_one_is_still_exiting():
+    clock = 0
+    window = gamecast.FrameWindow(lambda: clock)
+    primed, exited, resumed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    ws = SimpleNamespace(closed=False, send_bytes=AsyncMock())
+
+    async def prime(video, **settings):
+        # 12 Mbps still carries 120 fps at 720p. A 60 fps guess would be wasted.
+        assert settings == {"fps": 120, "codec": "av1", "quality": "economy", "scaled": 720}
+        assert not exited.is_set()
+        video.key = "720p"
+        primed.set()
+
+    async def sending(*args, **kw):
+        nonlocal clock
+        for seq in range(1, 9):
+            window.offer(seq, 30_000, 120)
+            clock += 0.02
+            window.discard(seq)
+        for seq in range(9, 14):
+            window.offer(seq, 30_000, 120)
+        raise gamecast.PlaybackStalled
+
+    async def switched(*args, **kw):
+        resumed.set()
+
+    before, after = encoder(sending), encoder(switched)
+    before.close.side_effect = exited.wait
+    live = LiveVideo(before, (), Mock(return_value=after), prime, "av1")
+    async with asyncio.timeout(2):
+        task = asyncio.create_task(
+            live.capture(ws, 120, window, (1920, 1080), quality="balanced", on_tune=None)
+        )
+        await primed.wait()
+        before.detach.assert_called_once()
+        for seq in range(9, 14):
+            clock += 0.02
+            window.discard(seq)
+            await asyncio.sleep(0)
+        await resumed.wait()
+        assert not exited.is_set()
+        exited.set()
+        await task
+    before.send.assert_awaited_once()
+
+
+async def test_a_reused_encoder_waits_for_its_own_exit():
+    window = gamecast.FrameWindow()
+    exited = asyncio.Event()
+    video = encoder(gamecast.PlaybackStalled)
+    video.close.side_effect = exited.wait
+    live = LiveVideo(video, (), lambda: None, AsyncMock(), "av1")
+    with pytest.raises(gamecast.PlaybackStalled):
+        await live.send("av1", Mock(), 60, window, (1920, 1080), bitrate=18)
+    video.send.side_effect = None
+    again = asyncio.create_task(live.send("av1", Mock(), 60, window, (1920, 1080), bitrate=10))
+    await asyncio.sleep(0.01)
+    assert video.send.await_count == 1
+    exited.set()
+    await asyncio.wait_for(again, 1)
+    assert video.send.await_count == 2

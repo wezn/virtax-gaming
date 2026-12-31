@@ -78,6 +78,51 @@ In four extra trials, a loopback relay limited each direction to 100 Mbps and ad
 
 All four sessions resumed and accepted five manual video changes each without a reconnect. These samples are separate from the local targets. The relay simulates bandwidth and delay. Real internet routes, wireless interference and physical devices can add more latency.
 
+### Sustained play over a changing link
+
+Wi-Fi can hold every packet for a moment and then deliver them all together. The player used to treat any hold of about 0.2 s as a slow link and restart with a smaller picture. It now waits for up to 0.7 s and looks at how the queued frames return. A fast burst keeps the same stream. A trickle still reduces quality at once.
+
+These runs last 45 seconds with constant steering, shooting and timed key presses, using AV1 at a 120 fps target. The first pair of columns uses a loopback link of 60 Mbps with a hold of 120 to 260 ms roughly every 8 seconds. Slipstream uses two other series of holds. Values are medians.
+
+| Longer Wi-Fi holds | Range before | Range after | Slipstream before | Slipstream after |
+| --- | ---: | ---: | ---: | ---: |
+| Runs | 3 | 6 | 2 | 2 |
+| Pictures per second | 82.0 | 117.7 | 85.8 | 117.9 |
+| Longest gap between pictures | 403 ms | 242 ms | 376 ms | 248 ms |
+| Frozen time per minute | 3.8 s | 1.3 s | 2.7 s | 1.1 s |
+| Video changes per run | 7 to 8 | 0 in 5 runs, 5 in 1 | 5 | 0 |
+| Video rate | 12.9 Mbps | 28.8 Mbps | 7.6 Mbps | 13.9 Mbps |
+| Input, median | 57 ms | 50 ms | 49 ms | 48 ms |
+| Input, 99th percentile | 535 ms | 175 ms | 409 ms | 174 ms |
+
+The remaining gap is the hold itself. No picture can arrive during it. One of the six Range runs started on a reduced stream and never had the full rate at a hold. That did not happen again in the next five runs and the cause is unknown. The Range runs were on different builds hours apart on a shared host, so treat the change in median input as noise.
+
+Real drops in speed gain less. Each row compares three Range runs per build.
+
+| Link | Frozen time per minute | Longest gap | Input, 99th percentile |
+| --- | ---: | ---: | ---: |
+| 80 Mbps, 12 Mbps for 4 of every 20 s | 1.44 → 1.16 s | 397 → 368 ms | 440 → 277 ms |
+| 80 Mbps, 2 Mbps for 6 of every 22 s | 2.70 → 2.82 s | 135 → 136 ms | 529 → 939 ms |
+| Unlimited loopback | 0 → 0 s | 17 → 24 ms | 41 → 42 ms |
+
+The fall to 2 Mbps is no better in a VM. Each one still leaves roughly a second of old video to drain. The last column there depends on one or two key presses per run which happened to fall in that second. Three earlier pairs of runs showed the same delay in both builds.
+
+The next encoder now starts while the stalled one exits. Uncompressed sound also gives way when it would use most of a collapsed link. The [replay](#repeat-the-sustained-tests) plays recorded video with a constant tone and tests sound without a VM. In three runs per build, falls to 2 Mbps previously disconnected the player four times per run and afterwards never did. Silence fell from 9.6 to 2.5 s per minute. On the drops to 12 Mbps there were half as many audible gaps, but total silence rose from 0.43 to 0.64 s per minute. After a hold, sound that has fallen behind the picture now catches up at 1.5% faster playback.
+
+H.264 replays were inconclusive. Both builds sometimes stopped for about 6 seconds, which may come from the recorded clips. The live H.264 network test passed. All links here are simulated on one machine. They do not reproduce packet loss, a radio or a phone's decoder.
+
+### Repeat the sustained tests
+
+```bash
+mkdir -p .build/measurements
+.venv/bin/python -m tools.launcher.vm_sustain --game range --links rough dip cliff local --runs 3 \
+    --out .build/measurements/sustain-range.json
+.venv/bin/python -m tools.launcher.vm_sustain --game slipstream --links rough --runs 3 \
+    --out .build/measurements/sustain-slipstream.json
+.venv/bin/python -m tools.launcher.stream_replay --links local wifi dip cliff --runs 3 \
+    --out .build/measurements/sustain-replay.json
+```
+
 ### Repeat the current comparison
 
 Use a [prepared, idle host](VM-GAMES.md#prepare-a-host). The [two contention commands](VM-GAMES.md#measure-gpu-contention) run the load sizes in opposite orders. Run these other measurements one at a time in the application checkout. Each command writes its individual timings and summary to a separate JSON file.
