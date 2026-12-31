@@ -690,6 +690,10 @@ async def recover_results(identifier, directory_hint=None):
 
 
 async def run(args):
+    if args.mode == "vm-games":
+        from tools.launcher import vm_demo
+
+        return await vm_demo.run(args)
     if args.mode == "wrap-game":
         return window.wrap(args)
     if args.mode == "new-game":
@@ -849,6 +853,7 @@ def main():
         *installed.items(),
         ("play", "Open a local studio with a fresh Startrail board"),
         ("run", "Start a Virtax GPU studio"),
+        ("vm-games", "Open a temporary private VM library on a prepared GPU host"),
         ("preview", "Start a software replay studio"),
         ("wrap-game", "Package a trusted Linux or offline HTML5 game"),
         ("runtime", "Prepare a clean Virtax game runtime for faster launches"),
@@ -909,9 +914,20 @@ def main():
         ("certify", "Test a trusted game through capture, handback and replay"),
         ("prove", "Exercise live GPU capture, branching and regression"),
     ]:
-        if installed and name in ("run", "play", "preview"):
+        if installed and name in ("run", "play", "preview", "vm-games"):
+            continue
+        # The standalone studio archive omits the private library and
+        # local VM builds. Only advertise commands available in this tree.
+        if name == "vm-games" and not (ROOT / "tools/launcher/vm_demo.py").is_file():
             continue
         sub = group.add_parser(name, help=help_text)
+        if name == "vm-games":
+            sub.add_argument("--port", type=port, default=7929, help="Loopback port (default 7929)")
+            sub.add_argument("--game", choices=("range", "slipstream"), help="Offer just this VM game")
+            sub.add_argument("--no-preload", action="store_true", help="Start machines on Play")
+            sub.add_argument(
+                "--check", action="store_true", help="Check the worker and video encoders and exit"
+            )
         if name == "wrap-game":
             window.arguments(sub, user_path)
         if name == "runtime":

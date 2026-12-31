@@ -7,6 +7,31 @@ cd "$(dirname "$0")/../.."
 root=$PWD
 out=$root/.build/venus-gamecast
 mkdir -p "$out/deps"
+if [[ $# == 2 && $1 == --gamecast-vmm ]]; then
+    # Opt in only for private game VMs. The installed worker stays unchanged.
+    [[ -f "$2" && -x "$2" ]] || { echo 'Expected a built virtax-vmm' >&2; exit 1; }
+    tmp=$(mktemp -d "$out/vmm-XXXXXXXX")
+    trap 'rm -rf "$tmp"' EXIT
+    install -m 700 "$2" "$tmp/virtax-vmm"
+    cat > "$tmp/gamecast-vmm" <<'EOF'
+#!/bin/sh
+export VIRTAX_GAMECAST=1
+exec "$(dirname "$0")/virtax-vmm" "$@"
+EOF
+    chmod 700 "$tmp/gamecast-vmm"
+    mv "$tmp/virtax-vmm" "$out/"
+    mv "$tmp/gamecast-vmm" "$out/"
+    exit 0
+fi
+arm=
+if [[ $# == 2 && $1 == --arm64-range ]]; then
+    arm=$(realpath "$2")
+    [[ -x "$arm/armwine/bin/wine" && -x "$arm/armwine/bin/wineserver" ]]
+    [[ -f "$arm/dxvk/d3d11.dll" && -f "$arm/dxvk/dxgi.dll" ]]
+elif [[ $# != 0 ]]; then
+    echo 'Usage: venus-build.sh [--gamecast-vmm BINARY | --arm64-range DEPS]' >&2
+    exit 1
+fi
 headers=$out/deps/usr/include/X11/extensions
 if [[ ! -f "$out/deps/.ready" || ! -f "$headers/Xdamage.h" || ! -f "$headers/Xcomposite.h" ]]; then
     (
@@ -28,7 +53,21 @@ for app in d3d11 aim; do
     "$ow/sys/usr/bin/lld-link-18" /entry:start /subsystem:console /nodefaultlib "$app.obj" \
         "$mingw"/lib/lib{kernel32,user32,d3d11,dxguid,d3dcompiler_47,winmm}.a "/out:game/$app.exe"
 done
-cp "$ow"/dxvk-3.2.1/x64/{dxgi,d3d11}.dll game/
+if [[ -n "$arm" ]]; then
+    # Keep this runtime and its prepared disk separate. The application
+    # and probe remain the same x86-64 Windows executables.
+    cp "$arm"/dxvk/{dxgi,d3d11}.dll game/
+else
+    # The portable fixture stays on the host until explicitly selected.
+    clang --target=x86_64-w64-windows-gnu -Dstart=launch_game -O2 -isystem "$mingw/include" \
+        -c "$root/tools/windows/aim.c" -o portable.obj
+    clang --target=x86_64-w64-windows-gnu -O2 -isystem "$mingw/include" \
+        -c "$root/tools/windows/portable_check.c" -o check.obj
+    "$ow/sys/usr/bin/lld-link-18" /entry:start /subsystem:console /nodefaultlib portable.obj check.obj \
+        "$mingw"/lib/lib{kernel32,user32,d3d11,dxguid,d3dcompiler_47,winmm}.a /out:portable-check.exe
+    mv portable-check.exe "$out/"
+    cp "$ow"/dxvk-3.2.1/x64/{dxgi,d3d11}.dll game/
+fi
 cc -std=c11 -O3 -Wall -Wextra -Werror -I"$out/deps/usr/include" "$root/tools/windows/venus.c" \
     -l:libX11.so.6 -l:libXext.so.6 -l:libXtst.so.6 -l:libXdamage.so.1 -l:libXcomposite.so.1 -l:libyuv.so.0 -o relay
 install -m 700 "$root/tools/windows/venus-guest.sh" app
@@ -48,7 +87,15 @@ awk '$2 == "=>" && $3 ~ /^\// {print $3}' dependencies | sort -u | while read -r
     case "${path##*/}" in libc.so.6|libpthread.so.0|libdl.so.2|libm.so.6) continue ;; esac
     cp -L "$path" audio/
 done
-tar -cf - game audio launch app relay fonts -C "$ow" \
-    wine-11.0-staging-amd64-wow64/{bin,lib,share} box64/x64lib build/box64 |
+if [[ -n "$arm" ]]; then
+    runtime=(--exclude='*.a' -C "$arm" armwine/bin/{wine,wineserver} armwine/lib/wine/{aarch64-unix,aarch64-windows} armwine/share/wine)
+    # The caller publishes the archive together with its matching host
+    # binaries. A failed build must not change the active guest.
+    out="$arm/range-arm64"
+    mkdir "$out"
+else
+    runtime=(-C "$ow" wine-11.0-staging-amd64-wow64/{bin,lib,share} box64/x64lib build/box64)
+fi
+tar -cf - game audio launch app relay fonts "${runtime[@]}" |
     zstd -q -T1 -3 -o runtime.tar.zst
 mv runtime.tar.zst "$out/runtime.tar.zst"

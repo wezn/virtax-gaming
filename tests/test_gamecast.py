@@ -1,3 +1,4 @@
+import ctypes as ct
 import os
 from unittest.mock import AsyncMock, MagicMock, Mock
 
@@ -46,14 +47,74 @@ def test_menu_bounds_and_scroll():
     controls.x = Mock()
     controls.test = Mock()
     controls.display = object()
+    controls.root = object()
     controls.held = set()
     controls.event(["point", -1, 0])
     controls.event(["point", 1920, 1080])
     controls.event(["point", 1919, 1079])
-    controls.test.XTestFakeMotionEvent.assert_called_once_with(controls.display, 0, 1919, 1079, 0)
+    controls.x.XWarpPointer.assert_called_once_with(
+        controls.display, 0, controls.root, 0, 0, 0, 0, 1919, 1079
+    )
+    controls.test.XTestFakeMotionEvent.assert_not_called()
+    controls.test.XTestFakeRelativeMotionEvent.assert_not_called()
+    controls.event(["move", -4, 3])
+    controls.test.XTestFakeRelativeMotionEvent.assert_called_once_with(controls.display, -4, 3, 0)
     controls.event(["wheel", -1])
     controls.test.XTestFakeButtonEvent.assert_called_with(controls.display, 4, False, 0)
     assert not controls.held
+
+
+def test_automatic_mouse_switches_between_menu_and_camera():
+    controls = gamecast.Controls.__new__(gamecast.Controls)
+    controls.display, controls.root = object(), object()
+    controls.x, controls.test, controls.fixes = Mock(), Mock(), Mock()
+    controls.cursor_serial = None
+    pixels = (ct.c_ulong * 2)(0, 0xFF000000)
+    image = gamecast.CursorImage(width=2, height=1, pixels=pixels, serial=1)
+    controls.fixes.XFixesGetCursorImage.return_value = ct.pointer(image)
+    controls.event(["point", 1475, 812, 1, 0])
+    controls.x.XWarpPointer.assert_called_once_with(
+        controls.display, 0, controls.root, 0, 0, 0, 0, 1475, 812
+    )
+    controls.test.XTestFakeRelativeMotionEvent.assert_not_called()
+
+    # A game hides the cursor and may warp it back to center after every frame.
+    image.serial = 2
+    pixels[1] = 0
+    controls.event(["point", 1400, 830, 0, 0])  # Released lock, re-entry or click.
+    controls.event(["point", 1476, 812, 1, -2])
+    controls.test.XTestFakeRelativeMotionEvent.assert_called_once_with(controls.display, 1, -2, 0)
+    assert controls.x.XWarpPointer.call_count == 1
+    assert controls.x.XFree.call_count == 3
+
+    # Explicit menu mode bypasses detection for software cursors. A missing
+    # XFixes image also falls back to a menu warp, never absolute XTest motion.
+    controls.event(["point", 77, 53])
+    controls.x.XWarpPointer.assert_called_with(controls.display, 0, controls.root, 0, 0, 0, 0, 77, 53)
+    controls.fixes.XFixesGetCursorImage.return_value = None
+    controls.event(["point", 81, 55, 4, 2])
+    controls.x.XWarpPointer.assert_called_with(controls.display, 0, controls.root, 0, 0, 0, 0, 81, 55)
+    assert controls.x.XFree.call_count == 3
+    controls.test.XTestFakeMotionEvent.assert_not_called()
+
+
+def test_invalid_automatic_mouse_events_are_ignored():
+    controls = gamecast.Controls.__new__(gamecast.Controls)
+    controls.motion, controls.cursor_hidden, controls.flush = Mock(), Mock(), Mock()
+    for point in (
+        [1920, 50, 1, 1],
+        [0, -1, 2, 2],
+        [1, 2, 3],
+        [1, 2, 3, 4, 5],
+        [1, 2, -257, 3],
+        [1, 2, 3, 2.5],
+        [1, 2, True, 4],
+        [1, 2, "4", 3],
+    ):
+        controls.event(["point", *point])
+    controls.cursor_hidden.assert_not_called()
+    controls.motion.assert_not_called()
+    controls.flush.assert_not_called()
 
 
 def test_private_screen_rejects_unsafe_or_reused_displays(tmp_path):
@@ -124,18 +185,19 @@ async def test_attach_opens_only_after_auth_and_uses_native_size(monkeypatch):
     audio.assert_not_called()
 
 
-@pytest.mark.parametrize("width,height", [(1600, 900), (1920, 1080), (2560, 1440)])
+@pytest.mark.parametrize("width,height", gamecast.SCREEN_SIZES)
 def test_attached_input_bounds(width, height):
     controls = gamecast.Controls.__new__(gamecast.Controls)
     controls.x = Mock()
     controls.test = Mock()
     controls.display = object()
+    controls.root = object()
     controls.size = (width, height)
     controls.event(["point", width - 1, height - 1])
     controls.event(["point", width, height - 1])
     controls.event(["point", width - 1, height])
-    controls.test.XTestFakeMotionEvent.assert_called_once_with(
-        controls.display, 0, width - 1, height - 1, 0
+    controls.x.XWarpPointer.assert_called_once_with(
+        controls.display, 0, controls.root, 0, 0, 0, 0, width - 1, height - 1
     )
 
 

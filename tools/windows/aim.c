@@ -1,8 +1,10 @@
-// Full-screen Windows input-to-photon test. No CRT or game installation needed.
+// Full-screen Windows game with a visible input marker. No CRT or game installation needed.
 #define COBJMACROS
+#include "range_surface.h"
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include <mmsystem.h>
+#include <stdbool.h>
 #include <windows.h>
 
 int _fltused;
@@ -18,6 +20,7 @@ static void report(const char *s) {
         }                                                                                              \
     } while (0)
 static float state[12];
+static bool closing;
 static unsigned seed = 177;
 static float offset(void) {
     seed = seed * 1664525 + 1013904223;
@@ -44,6 +47,43 @@ static void shoot(void) {
         PlaySoundA((const char *)&sound, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
     }
 }
+static void key(unsigned code, bool down) {
+    if (down && code == 'R')
+        state[0] = state[1] = state[2] = state[3] = state[8] = 0;
+    if (code == VK_SPACE)
+        state[5] = down;
+}
+
+// The headless relay already receives relative deltas. Feeding those
+// through the desktop loses raw motion on some Wine X11 drivers. Consume
+// moves, shots and resets in order before submitting the next render.
+static void controls(RangeInput *q) {
+    static bool pressed, reset;
+    RangeEvent event;
+    for (int i = 0; i < RangeCapacity && range_pop(q, &event); ++i) {
+        bool down = event.y == 1;
+        if (event.op == RangeMove) {
+            state[0] += event.x;
+            state[1] += event.y;
+        } else if (event.op == RangeButton && event.x == 1) {
+            if (down && !pressed)
+                shoot();
+            pressed = down;
+        } else if (event.op == RangeKey) {
+            if (event.x == 'r' || event.x == 'R') {
+                if (down && !reset)
+                    key('R', true);
+                reset = down;
+            } else if (event.x == VK_SPACE) {
+                key(VK_SPACE, down);
+            }
+        } else if (event.op == RangeRelease) {
+            pressed = reset = false;
+            key(VK_SPACE, false);
+        }
+    }
+}
+
 static LRESULT CALLBACK events(HWND h, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_INPUT) {
         RAWINPUT raw;
@@ -54,13 +94,16 @@ static LRESULT CALLBACK events(HWND h, UINT msg, WPARAM w, LPARAM l) {
             state[1] += raw.data.mouse.lLastY;
         }
     }
-    if (msg == WM_KEYDOWN && w == 'R') {
-        state[0] = state[1] = state[2] = state[3] = state[8] = 0;
-    }
-    if ((msg == WM_KEYDOWN || msg == WM_KEYUP) && w == VK_SPACE)
-        state[5] = msg == WM_KEYDOWN;
+    if (msg == WM_KEYDOWN || msg == WM_KEYUP)
+        key((unsigned)w, msg == WM_KEYDOWN);
     if (msg == WM_LBUTTONDOWN)
         shoot();
+    if (msg == WM_CLOSE) {
+        // Give DXVK the same chance to flush on a normal window close
+        // as it gets when the offline shader builder finishes.
+        closing = true;
+        return 0;
+    }
     if (msg == WM_DESTROY)
         ExitProcess(0);
     return DefWindowProcA(h, msg, w, l);
@@ -88,6 +131,11 @@ static const char source[] =
     "if(abs(q.y+limit.y)<5&&abs(q.x)<295&&frac((q.x+295)/59)<.88)c=(q.x+295)/"
     "59<stats.x?aqua:float3(.13,.23,.29);"
     "c+=aqua*fx.w*.45*saturate(r/850);"
+    // A pair of lights on the score bar gives immediate feedback on Space.
+    // The player can time an actual round trip without firing or losing aim.
+    "float lamp=length(float2(abs(q.x)-320,q.y+limit.y));"
+    "if(lamp<10)c=lamp>=8?aqua*.65:(fx.y>0?float3(1,1,1):float3(.03,.08,.11));"
+    "if(stats.y>=0){"
     "if(p.x<32&&p.y<32)c=fx.y;"
     "if(p.x>=32&&p.x<64&&p.y<32)c=pos.x>0?1:0;"
 #ifdef FRAME_MARKERS
@@ -99,7 +147,7 @@ static const char source[] =
     "c=i==0?float3(0,0,0):i==1?float3(1,1,1):i==2?float3(.5,.5,.5):"
     "i==3?float3(1,0,0):i==4?float3(0,1,0):i==5?float3(0,0,1):i==6?hot:aqua;}"
 #endif
-    "return float4(c,1);}";
+    "}return float4(c,1);}";
 static ID3DBlob *compile(const char *entry, const char *profile) {
     ID3DBlob *out = NULL, *err = NULL;
     HRESULT hr =
@@ -111,14 +159,66 @@ static ID3DBlob *compile(const char *entry, const char *profile) {
     }
     return out;
 }
-void start(void) {
+// On the private headless guest the encoder is the only display. Read the
+// finished D3D11 target once, without queueing a second GPU presentation
+// through the X server. The ordinary desktop still uses its swap chain.
+static RangeSurface *open_surface(void) {
+    HANDLE file = CreateFileA("Z:\\dev\\shm\\virtax-range.bgra", GENERIC_READ | GENERIC_WRITE,
+                              FILE_SHARE_READ, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        ExitProcess(3);
+    HANDLE mapping = CreateFileMappingA(file, NULL, PAGE_READWRITE, 0, sizeof(RangeSurface), NULL);
+    CloseHandle(file);
+    if (!mapping)
+        ExitProcess(4);
+    RangeSurface *surface = MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, sizeof(RangeSurface));
+    CloseHandle(mapping);
+    if (!surface)
+        ExitProcess(5);
+    return surface;
+}
+
+static void publish(ID3D11DeviceContext *ctx, ID3D11Texture2D *image, ID3D11Texture2D *readback,
+                    RangeSurface *surface, uint32_t serial) {
+    D3D11_MAPPED_SUBRESOURCE pixels;
+    ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)readback, (ID3D11Resource *)image);
+    CHECK(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)readback, 0, D3D11_MAP_READ, 0, &pixels));
+    BYTE *frame = surface->frames[range_slot(serial)];
+    const BYTE *data = pixels.pData;
+    if (pixels.RowPitch == RangeStride) {
+        __movsb(frame, data, RangeHeight * RangeStride);
+    } else {
+        for (int row = 0; row < RangeHeight; ++row)
+            __movsb(frame + row * RangeStride, data + row * pixels.RowPitch, RangeStride);
+    }
+    ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)readback, 0);
+    uint32_t consumed = __atomic_load_n(&surface->input.read, __ATOMIC_RELAXED);
+    __atomic_store_n(&surface->consumed[range_slot(serial)], consumed, __ATOMIC_RELAXED);
+    // A full barrier separates the completed copy from the next slot.
+    InterlockedExchange((LONG *)&surface->serial, (LONG)serial);
+}
+
+static DWORD WINAPI prepare_output(void *mapping) {
+    // Fault in all the shared pages while the GPU initializes. A first
+    // write fault on every page would stall the first four render ticks.
+    volatile BYTE *pages = mapping;
+    if (pages) {
+        for (SIZE_T i = 0; i < sizeof(RangeSurface); i += 4096)
+            pages[i] = 0;
+    }
     // Open the Wine audio device with silent samples before the first hit.
     PlaySoundA((const char *)&sound, NULL, SND_MEMORY | SND_SYNC | SND_NODEFAULT);
-    for (int i = 0; i < 2400; i++) {
-        int v = ((i * 17) % 1024 - 512) * (2400 - i) / 150;
-        sound.samples[i * 2] = v;
-        sound.samples[i * 2 + 1] = v / 2;
-    }
+    return 0;
+}
+
+void start(void) {
+    char flag[2];
+    bool direct =
+        GetEnvironmentVariableA("VIRTAX_RANGE_SURFACE", flag, sizeof flag) == 1 && flag[0] == '1';
+    RangeSurface *surface = direct ? open_surface() : NULL;
+    HANDLE output = direct ? CreateThread(NULL, 0, prepare_output, surface, 0, NULL) : NULL;
+    if (!output)
+        prepare_output(surface);
     WNDCLASSA wc = {
         .lpfnWndProc = events, .lpszClassName = "VectorRange", .hInstance = GetModuleHandleA(NULL)};
     if (!RegisterClassA(&wc))
@@ -129,26 +229,45 @@ void start(void) {
     HWND h = CreateWindowA("VectorRange", "Vector Range", WS_VISIBLE | WS_POPUP, 0, 0, width, height,
                            NULL, NULL, wc.hInstance, NULL);
     RAWINPUTDEVICE raw = {1, 2, 0, h};
-    if (!h || !RegisterRawInputDevices(&raw, 1, sizeof raw))
+    if (!h || (!direct && !RegisterRawInputDevices(&raw, 1, sizeof raw)))
         ExitProcess(2);
     SetForegroundWindow(h);
     ShowCursor(FALSE);
-    DXGI_SWAP_CHAIN_DESC desc = {
-        .BufferDesc = {.Width = width, .Height = height, .Format = DXGI_FORMAT_R8G8B8A8_UNORM},
-        .BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT,
-        .BufferCount = 2,
-        .OutputWindow = h,
-        .SampleDesc = {.Count = 1},
-        .Windowed = TRUE};
     ID3D11Device *dev;
     ID3D11DeviceContext *ctx;
-    IDXGISwapChain *swap;
+    IDXGISwapChain *swap = NULL;
     D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
-    CHECK(D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, &level, 1,
-                                        D3D11_SDK_VERSION, &desc, &swap, &dev, NULL, &ctx));
-    ID3D11Texture2D *image;
+    ID3D11Texture2D *image, *readback = NULL;
+    if (direct) {
+        if (width != RangeWidth || height != RangeHeight)
+            ExitProcess(6);
+        CHECK(D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, &level, 1, D3D11_SDK_VERSION,
+                                &dev, NULL, &ctx));
+        D3D11_TEXTURE2D_DESC desc = {.Width = width,
+                                     .Height = height,
+                                     .MipLevels = 1,
+                                     .ArraySize = 1,
+                                     .Format = DXGI_FORMAT_B8G8R8A8_UNORM,
+                                     .SampleDesc = {.Count = 1},
+                                     .BindFlags = D3D11_BIND_RENDER_TARGET};
+        CHECK(ID3D11Device_CreateTexture2D(dev, &desc, NULL, &image));
+        desc.BindFlags = 0;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        CHECK(ID3D11Device_CreateTexture2D(dev, &desc, NULL, &readback));
+    } else {
+        DXGI_SWAP_CHAIN_DESC desc = {
+            .BufferDesc = {.Width = width, .Height = height, .Format = DXGI_FORMAT_R8G8B8A8_UNORM},
+            .BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT,
+            .BufferCount = 2,
+            .OutputWindow = h,
+            .SampleDesc = {.Count = 1},
+            .Windowed = TRUE};
+        CHECK(D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, &level, 1,
+                                            D3D11_SDK_VERSION, &desc, &swap, &dev, NULL, &ctx));
+        CHECK(IDXGISwapChain_GetBuffer(swap, 0, &IID_ID3D11Texture2D, (void **)&image));
+    }
     ID3D11RenderTargetView *target;
-    CHECK(IDXGISwapChain_GetBuffer(swap, 0, &IID_ID3D11Texture2D, (void **)&image));
     CHECK(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)image, NULL, &target));
     ID3DBlob *a = compile("vert", "vs_5_0"), *b = compile("frag", "ps_5_0");
     ID3D11VertexShader *vs;
@@ -166,17 +285,43 @@ void start(void) {
     ID3D11DeviceContext_PSSetShader(ctx, ps, NULL, 0);
     ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &buf);
     ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    if (output) {
+        if (WaitForSingleObject(output, 5000) != WAIT_OBJECT_0)
+            ExitProcess(7);
+        CloseHandle(output);
+    }
+    for (int i = 0; i < 2400; i++) {
+        int v = ((i * 17) % 1024 - 512) * (2400 - i) / 150;
+        sound.samples[i * 2] = v;
+        sound.samples[i * 2 + 1] = v / 2;
+    }
     report("Ready\n");
     LARGE_INTEGER freq, t;
     QueryPerformanceFrequency(&freq);
     QueryPerformanceCounter(&t);
     LONGLONG start = t.QuadPart, next = start;
     timeBeginPeriod(1);
+    // A clean, offline template run exercises both shaders and exits before
+    // any player connects. Release the D3D objects so DXVK flushes its cache.
+    bool prepare = GetEnvironmentVariableA("VIRTAX_PREPARE", flag, sizeof flag) == 1 && flag[0] == '1';
+    // Keep the lab's timing and color strip out of the library stream.
+    if (GetEnvironmentVariableA("VIRTAX_PLAYER", flag, sizeof flag) == 1 && flag[0] == '1')
+        state[9] = -1;
+    unsigned frames = 0;
+    bool awaiting_input = direct;
     for (;;) {
         MSG msg;
         while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE))
             DispatchMessageA(&msg);
+        if (closing)
+            break;
         QueryPerformanceCounter(&t);
+        // Align the first interactive frame to the first queued control.
+        // Then stay on the 120 Hz clock even under continuous mouse motion.
+        if (awaiting_input && __atomic_load_n(&surface->input.written, __ATOMIC_ACQUIRE)) {
+            awaiting_input = false;
+            next = t.QuadPart;
+        }
         if (t.QuadPart < next) {
             Sleep(1);
             continue;
@@ -184,15 +329,44 @@ void start(void) {
         next += freq.QuadPart / 120;
         if (next < t.QuadPart)
             next = t.QuadPart;
+        if (direct)
+            controls(&surface->input);
         state[4] = (t.QuadPart - start) / (float)freq.QuadPart;
 #ifdef FRAME_MARKERS
-        state[9] = (float)(((unsigned)state[9] + 1) & 255);
+        if (state[9] >= 0)
+            state[9] = (float)(((unsigned)state[9] + 1) & 255);
 #endif
         state[6] *= .85f;
         state[7] *= .94f;
         ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)buf, 0, NULL, state, 0, 0);
         ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &target, NULL);
         ID3D11DeviceContext_Draw(ctx, 3, 0);
-        CHECK(IDXGISwapChain_Present(swap, 0, 0));
+        ++frames;
+        if (direct)
+            publish(ctx, image, readback, surface, frames);
+        else
+            CHECK(IDXGISwapChain_Present(swap, 0, 0));
+        if (prepare && frames == 30)
+            break;
     }
+    ID3D11DeviceContext_ClearState(ctx);
+    ID3D11DeviceContext_Flush(ctx);
+    ID3D11Buffer_Release(buf);
+    ID3D11PixelShader_Release(ps);
+    ID3D11VertexShader_Release(vs);
+    ID3D10Blob_Release(a);
+    ID3D10Blob_Release(b);
+    ID3D11RenderTargetView_Release(target);
+    ID3D11Texture2D_Release(image);
+    if (direct) {
+        ID3D11Texture2D_Release(readback);
+        UnmapViewOfFile(surface);
+    } else {
+        IDXGISwapChain_Release(swap);
+    }
+    ID3D11DeviceContext_Release(ctx);
+    ID3D11Device_Release(dev);
+    if (prepare)
+        report("Finished shader pass\n");
+    ExitProcess(0);
 }

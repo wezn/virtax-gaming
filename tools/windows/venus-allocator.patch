@@ -1,0 +1,105 @@
+--- a/src/venus/vkr_allocator.c
++++ b/src/venus/vkr_allocator.c
+@@ -26,4 +26,5 @@
+
+ #include <errno.h>
++#include <pthread.h>
+ #include <stdlib.h>
+ #include <string.h>
+@@ -89,4 +90,31 @@
+
+ static bool vkr_allocator_initialized;
++static pthread_t prepare_thread;
++static bool preparing;
++
++/* The proxy entry points are serialized. The async job owns only the
++ * allocator, until the first opaque-FD map or finalization joins it. */
++static void *
++prepare_mapping(UNUSED void *data)
++{
++   vkr_allocator_initialized = !vkr_allocator_init();
++   return NULL;
++}
++
++void
++vkr_allocator_prepare(void)
++{
++   if (!preparing && !vkr_allocator_initialized)
++      preparing = pthread_create(&prepare_thread, NULL, prepare_mapping, NULL) == 0;
++}
++
++static void
++finish_mapping(void)
++{
++   if (preparing) {
++      pthread_join(prepare_thread, NULL);
++      preparing = false;
++   }
++}
+
+ static void
+@@ -167,4 +195,5 @@
+ vkr_allocator_fini(void)
+ {
++   finish_mapping();
+    if (!vkr_allocator_initialized)
+       return;
+@@ -175,5 +204,6 @@
+    for (uint32_t i = 0; i < vkr_allocator.device_count; i++) {
+       struct vkr_dev_proc_table *vk = &vkr_allocator.proc_tables[i];
+-      vk->DestroyDevice(vkr_allocator.devices[i], NULL);
++      if (vk->DestroyDevice)
++         vk->DestroyDevice(vkr_allocator.devices[i], NULL);
+    }
+
+@@ -307,13 +337,16 @@
+
+ fail:
++   /* Early initialization is optional. Leave a clean allocator for a
++    * synchronous retry even if instance or device creation failed. */
+    for (uint32_t i = 0; i < vkr_allocator.device_count; ++i) {
+       struct vkr_dev_proc_table *dev_vk = &vkr_allocator.proc_tables[i];
+-      dev_vk->DestroyDevice(vkr_allocator.devices[i], NULL);
++      if (dev_vk->DestroyDevice)
++         dev_vk->DestroyDevice(vkr_allocator.devices[i], NULL);
+    }
+-   vk->DestroyInstance(vkr_allocator.instance, NULL);
+-
+-   memset(&vkr_allocator, 0, sizeof(vkr_allocator));
++   if (vk->DestroyInstance)
++      vk->DestroyInstance(vkr_allocator.instance, NULL);
+
+    vkr_library_unload(&vkr_allocator.vulkan_library);
++   memset(&vkr_allocator, 0, sizeof(vkr_allocator));
+
+    return -1;
+@@ -323,4 +356,5 @@
+ vkr_allocator_resource_map(struct virgl_resource *res, void **map, uint64_t *out_size)
+ {
++   finish_mapping();
+    if (!vkr_allocator_initialized) {
+       if (vkr_allocator_init())
+--- a/src/venus/vkr_allocator.h
++++ b/src/venus/vkr_allocator.h
+@@ -32,4 +32,7 @@
+ #ifdef ENABLE_VENUS
+
++void
++vkr_allocator_prepare(void);
++
+ int
+ vkr_allocator_init(void);
+--- a/src/virglrenderer.c
++++ b/src/virglrenderer.c
+@@ -935,6 +935,11 @@
+          goto fail;
+       }
+       state.proxy_initialized = true;
++#ifdef ENABLE_VENUS
++      const char *gamecast = getenv("VIRTAX_GAMECAST");
++      if (gamecast && !strcmp(gamecast, "1"))
++         vkr_allocator_prepare();
++#endif
+    }
+
+    if ((flags & VIRGL_RENDERER_ASYNC_FENCE_CB) &&

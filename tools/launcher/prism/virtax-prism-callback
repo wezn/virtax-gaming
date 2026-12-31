@@ -1,0 +1,41 @@
+#!/bin/sh
+# Only the private Firefox profile should know how to open this game's Prism.
+set -eu
+umask 077
+
+if [ "$1" = --register ]; then
+    launcher="$XDG_CONFIG_HOME/virtax-gaming/prism"
+    if [ ! -x "$launcher" ]; then launcher=$(command -v prismlauncher) || exit 1; fi
+    profile=$2
+    apps="$profile/data/applications"
+    mkdir -p "$profile/config" "$apps"
+    printf '%s\n' "$HOME" "$launcher" > "$profile/prism-target"
+    cat > "$apps/virtax-prism.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Prism Launcher
+Exec=virtax-prism-callback %u
+NoDisplay=true
+Terminal=false
+MimeType=x-scheme-handler/prismlauncher;
+DESKTOP
+    cat > "$profile/config/mimeapps.list" <<'MIME'
+[Default Applications]
+x-scheme-handler/prismlauncher=virtax-prism.desktop
+MIME
+    exit 0
+fi
+
+# Never let an external URI select a game, an executable or a launcher option.
+case "$1" in
+    prismlauncher://oauth/microsoft\?*) ;;
+    *) exit 1 ;;
+esac
+{
+    IFS= read -r original
+    IFS= read -r launcher
+} < "$HOME/prism-target"
+export HOME="$original" XDG_CONFIG_HOME="$original/.config" \
+    XDG_DATA_HOME="$original/.local/share" XDG_CACHE_HOME="$original/.cache"
+cd "$HOME"
+exec "$launcher" "$1" >/dev/null 2>&1

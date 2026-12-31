@@ -1,0 +1,155 @@
+# Play in a Virtax VM
+
+If your private library already has the **VM games** tab, open it and choose **Keep ready** on either game. Once it says **Ready until**, follow the [two-minute tour](#a-two-minute-tour).
+
+## Run a separate demo
+
+On a [prepared GPU host](#prepare-a-host), run these commands from the Virtax Gaming checkout.
+
+```bash
+./ptm vm-games --check
+./ptm vm-games
+```
+
+Open the **private link** in the file named by the second command. Keep the whole link private, including the part after `#`. The server listens on loopback port 7929. For a remote host, forward that port over SSH and open the link in a recent browser with WebCodecs on your computer. Keep the terminal open during play.
+
+The command preloads two games in parallel. It uses a temporary library with its own key, favorites and VMs. **Ctrl+C ends both sessions and discards their progress.** The personal library, desktop games and saved logins stay separate.
+
+- Use `./ptm vm-games --game slipstream` for just the Linux game or `--game range` for the Windows game.
+- Add `--no-preload` to start machines on Play, or `--port 7930` to use another local port.
+- Run `.venv/bin/python -m tools.launcher.vm_check --prepare` before a demo to build the Windows disk and an optional clean Linux checkpoint. Add `--game range` or `--game slipstream` to prepare just one.
+
+## A two-minute tour
+
+1. Open **Vector Range** once the card says **Ready until**. Click the orange target. Each hit lights a segment across the top.
+2. Click the frame rate in the toolbar. Under **About this VM**, check the graphics path, shader hits, startup time, guest CPU and memory. **Test response** measures ten input changes in the actual video. Turn on **Show live stats while playing** to keep the small readout in fullscreen.
+3. Open the player gear and select **120 fps** on a fast connection. The virtual monitor stays at 1080p. Try **Test response** again.
+4. Choose **Switch → Slipstream**. Start the flight, steer through a ring and hold Space to boost. Switch back to Vector Range. Your score is still there. Both games keep their own VM and only the one on screen receives input.
+5. Use **Library** to pause. Refresh the page and resume either game. With the same private library open on a second device, choose **Move here** and confirm. The previous screen goes back to the library. A stale confirmation cannot take over a newer connection.
+6. Choose **End session** when finished. This deletes that machine, including guest writes and unsaved progress. For a preloaded game, clear **Keep a fresh VM ready for 30 minutes** to release its resources immediately.
+
+| Game | Keyboard and mouse | Standard controller | Touch |
+| --- | --- | --- | --- |
+| Vector Range | Move to aim, click to fire, R to reset | Right stick, right trigger or bottom button, top button to reset | Drag to aim, tap or use Fire |
+| Slipstream | R to start, WASD or arrows to steer, Space to boost | Start, left stick or D-pad, right trigger or bottom button | Start flight, drag the stick, hold Boost |
+
+In **VM games** use the D-pad or left stick to highlight a card and the bottom button to play. In either built-in game, the left bumper opens **Switch** when another game is ready. The right face button cancels the switch. Back or View returns to the library. Release the controls between selections.
+
+Open the controller icon for the controls guide. Press Esc to release the mouse. In fullscreen, move to the top edge for the toolbar. A hidden tab pauses the VM and tries to resume it when visible. Closing a tab also leaves a played VM paused. Screenshots for the switcher stay in that tab and cover only the two built-in games.
+
+## What stays warm
+
+**Keep ready** loads the title, pauses it before player input and primes a compatible video encoder. This moves work before Play and reserves memory and GPU resources. An unused copy closes after 30 minutes. **Release VM** cancels it sooner. Play without preloading starts a one-off machine. You can leave the startup screen while the game finishes loading.
+
+A **paused game** keeps its current state in memory. The spare encoder is released after a minute. The 30-minute timer applies to unused machines. A played VM stays until you end it, its service stops or the host reboots. A host reboot loses VM progress. A private library restart can reconnect to its independent VM services. The temporary demo instead ties the machines to its own process.
+
+- **Vector Range** is a 1080p x64 Direct3D 11 program in an ARM64 Linux VM. It uses Wine, DXVK and Mesa Venus. The optional [Range runtime](../../tools/windows/RANGE.md) uses ARM64 Wine with FEX and ARM64X DXVK. The standard runtime uses Box64. An offline builder initializes Wine, checks the GPU and compiles both startup shaders. Later launches boot a new VM with a private copy-on-write disk over the clean, stopped builder image. The game checks both DXVK cache hits. A player disk never becomes the next template. Vulkan device state is initialized on every boot.
+- **Slipstream** is a 720p Linux OpenGL game using VirGL. A fresh worker compiles its shader and draws the first view. For repeat play it takes a graphics checkpoint before any input. After End it creates a new VM from that checkpoint and verifies the opening frame.
+
+The optional Slipstream preparation step also saves this clean start locally in `.build/slipstream/clean-start`. It uses about 0.8 GiB of disk space on the test host. A separate builder with no viewer creates it. The next worker gets private files and a new offline network. The launcher checks the game, host, driver, worker and file versions, then verifies the restored screen byte for byte against the opening frame's digest. A missing or incompatible checkpoint falls back to a fresh boot. Run `--prepare` again after a host reboot or build change. Played sessions never update this cache.
+
+The host encodes AV1 or H.264. A compatible decoder can run either title at up to 120 fps. Other H.264 decoders use up to 60 fps. If the link falls behind, the stream can lower bitrate and picture size while keeping motion smooth. It measures delivery of real video frames before trying a higher setting. **Restore my settings** retries your preferred setting immediately. These changes leave the guest display and control coordinates alone.
+
+## Add VM games to a personal library
+
+Follow the [private library setup](README.md#host-setup). Merge these two booleans into the top level of your existing `~/.config/virtax-gaming/library.json`. The complete example below also works for a new VM-only library.
+
+```json
+{
+  "apps": [],
+  "virtax_range": true,
+  "virtax_slipstream": true
+}
+```
+
+Restart the launcher when idle. Open **VM games** or add `?view=vm` before the link's `#`. If you have an existing host shortcut for Range, the VM tab starts the virtual version. Home still offers host play when there is no preloaded or active Range VM. Other desktop shortcuts keep their existing behavior. Use the [private HTTPS setup](README.md#optional-private-https-with-tailscale) for your own devices.
+
+### An offline Windows game
+
+For a trusted portable x64 game you have permission to run, add a top-level `virtax_windows` array to the personal library. Start with a small offline program that runs without installation or sign-in.
+
+```json
+{
+  "apps": [],
+  "virtax_windows": [
+    {
+      "id": "glider",
+      "name": "Glider",
+      "exe": "/opt/my-games/glider/Glider.exe",
+      "include": ["Data", "settings.ini"],
+      "shader_cache": false
+    }
+  ]
+}
+```
+
+Use a unique ID of up to 24 lowercase letters, digits, hyphens or underscores, starting with a letter or digit. The host copies the executable and only the named adjacent files and folders. Keep source files stable during preparation. The limit is 512 MiB and 8,192 entries. Hidden files, links, duplicates and mounted filesystems inside the tree are rejected. Keep credentials, personal saves and launchers out of these folders. Sessions have no guest internet and no persistent save directory. Compatibility depends on the program.
+
+Set `shader_cache` to `true` only if it is safe to launch the game unattended. On a cache miss a separate offline builder briefly starts it and attempts a clean exit. A recognized DXVK shader pair of up to 32 MiB can be reused on matching game and runtime versions. Other guest files are discarded. **About this VM** reports observed startup hits. Cache hits alone do not establish a speedup.
+
+## Prepare a host
+
+The tested development machine runs Ubuntu 24.04 ARM64 on an NVIDIA GB10 with KVM, a working GPU worker, a cached Ubuntu image, a user systemd manager and FFmpeg with NVIDIA AV1 and H.264 encoders. Use the [GPU setup](../../docs/setup.md#2-prepare-the-real-worker) and the [Windows runtime prerequisites](../../tools/windows/README.md#vector-range-inside-a-virtax-vulkan-vm). The Windows build expects local Wine, Box64, DXVK, MinGW and audio files. The Linux-only demo can skip the Windows build.
+
+Use the matching sibling Virtax GPU checkout with the Gamecast VMM and monitor changes. These commands stage the private helper binaries for this application. They leave installed worker binaries and existing checkpoints alone.
+
+```bash
+export VIRTAX_SRC="$(realpath ../virtax-gpu)"
+./ptm setup
+make -C examples/slipstream gamecast VIRTAX="$VIRTAX_SRC"
+(
+  cd "$VIRTAX_SRC"
+  VIRTAX_NO_HOST_MODULE=1 cargo build --locked --release -p virtax-vmm
+)
+bash tools/windows/venus-build.sh
+bash tools/windows/venus-build.sh --gamecast-vmm "$VIRTAX_SRC/target/release/virtax-vmm"
+.venv/bin/python -m tools.launcher.vm_check --probe --prepare
+```
+
+Check the output for **clean checkpoint ready**, **template ready** and **copy-on-write**. Without support for the private boot device, the runtime uses full disk copies. Updating the runtime, driver or VMM can require rebuilding the template. Run checks while idle. Close the standalone Venus lab before starting the library VM.
+
+For the faster built-in Range startup, follow [Build the dedicated Range runtime](../../tools/windows/RANGE.md) after these steps. It uses a separate clean disk. Portable titles and the standalone lab continue to use the standard runtime.
+
+## Verify on a prepared machine
+
+End personal sessions and release unused machines first. Install Playwright Chromium in the project environment. Each command uses disposable guests or its own temporary catalog.
+
+```bash
+.venv/bin/python -m tools.launcher.vm_disk_test
+.venv/bin/python -m tools.launcher.vm_test
+.venv/bin/python -m tools.launcher.vm_switch_test --both
+.venv/bin/python -m tools.launcher.vm_controls_test
+.venv/bin/python -m tools.launcher.vm_idle_test
+.venv/bin/python -m tools.launcher.vm_network_test --recover --roam
+.venv/bin/python -m tools.launcher.vm_portable_test
+.venv/bin/python -m tools.launcher.vm_bench --game range --fps 120 --runs 3 --resume --out timings.json
+```
+
+The idle test waits for the one-minute encoder timeout. Use `vm_idle_test --expiry` to also wait for the full 30-minute VM timeout. It verifies that a played game can still resume with its score.
+
+### Measure performance
+
+See the [measurements on the development host](MEASUREMENTS.md) for results and limitations. The benchmark runs in local Chromium. Use `--game slipstream` for the flight game, `--h264` for a browser without AV1, or `--mbps 100 --delay 40` for a simulated 100 Mbps link with 40 ms of extra delay in **each** direction.
+
+- **Play to picture** ends at the first video frame drawn to the game canvas. By default preparation runs before Play. Use `--once` to include VM startup with the host's existing caches.
+- **Play to response** includes the first press of Space. The benchmark waits for the opening frame with the indicator off, sends the press and watches for the Range lamp or Slipstream boost on a new frame. It then verifies the release.
+- **Input** measures a separate series of presses and releases during play. Use `--samples 72` for 36 of each per run. The report pools these timings across runs. Physical controller delay, display scanout and travel over a real network are outside this measurement.
+- **Resume** measures the click to the first new frame after briefly returning to the library. The test checks that the same game session resumed.
+- **Video changes** with `--switch` report the time from Apply to the new picture, the gap from the last old picture to the first new one, and the longest gap from Apply through at least 850 ms of the new stream. The old stream can continue while the new encoder starts.
+
+`--out` writes a JSON file with per-run results, the individual input timings and a summary. The 95th percentile uses the nearest rank. Compare like settings and check the recorded codec, height, reconnects and automatic changes before interpreting the timings.
+
+### Measure GPU contention
+
+Use an idle single-GPU test host. This optional test deliberately keeps a second CUDA context busy. It needs NVCC, `nvidia-smi` and a prepared Range VM image. Select the correct CUDA architecture for the device. These commands use a GB10.
+
+```bash
+mkdir -p .build/measurements
+nvcc -O3 -arch=sm_121 tools/windows/gpu_load.cu -o .build/measurements/gpu_load
+.venv/bin/python -m tools.launcher.vm_contention_test \
+  --binary .build/measurements/gpu_load --samples 88 --out .build/measurements/forward.json
+.venv/bin/python -m tools.launcher.vm_contention_test \
+  --binary .build/measurements/gpu_load --samples 88 --reverse --out .build/measurements/reverse.json
+```
+
+Each workload gets a new game and a new browser page. The job begins after the game is ready, runs throughout the player test and stops on exit or after 90 seconds. Compare kernels per second only for the same iteration count and batch size. Check the competing job's throughput alongside the game's input delay, frame rate, codec and resolution. A lower delay caused by starving the second job would be a poor trade.

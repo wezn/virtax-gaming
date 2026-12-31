@@ -1,23 +1,37 @@
 """A loopback-only application link for the Caddy rehearsal. No changes to host networking."""
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager, suppress
+from dataclasses import dataclass, field
 
 DELAY_MS = 40
 MBPS = 10
 
 
-async def transfer(reader, writer):
+@dataclass
+class Link:
+    """Time-varying conditions for one isolated browser and its own loopback relay."""
+
+    mbps: float = MBPS
+    delay_ms: float = DELAY_MS
+    disconnect: Callable[[], Awaitable[int]] | None = field(default=None, init=False, repr=False)
+
+
+async def transfer(reader, writer, *, mbps=None, delay_ms=None, profile=None):
     """Delay bytes in flight once, and serialize each direction at a fixed rate per connection."""
+    mbps = MBPS if mbps is None else mbps
+    delay_ms = DELAY_MS if delay_ms is None else delay_ms
     queue = asyncio.Queue(maxsize=32)
     clock = asyncio.get_running_loop().time
 
     async def receive():
         available = clock()
         while data := await reader.read(16 * 1024):
-            available = max(available, clock()) + len(data) * 8 / (MBPS * 1_000_000)
-            await queue.put((available + DELAY_MS / 1000, data))
+            speed, delay = (profile.mbps, profile.delay_ms) if profile else (mbps, delay_ms)
+            available = max(available, clock()) + len(data) * 8 / (speed * 1_000_000)
+            await queue.put((available + delay / 1000, data))
         await queue.put(None)
 
     async with asyncio.TaskGroup() as group:
@@ -29,13 +43,9 @@ async def transfer(reader, writer):
             await writer.drain()
 
 
-@contextmanager
-def viewer_link(viewer, *, constrained):
-    """Put the test relay between Caddy and the disposable viewer service only."""
-    if not constrained:
-        yield viewer, None
-        return
+def relay(viewer, *, mbps=None, delay_ms=None, profile=None):
     clients = set()
+    settings = {"mbps": mbps, "delay_ms": delay_ms, "profile": profile}
 
     async def forward(reader, downstream):
         client = asyncio.current_task()
@@ -45,8 +55,8 @@ def viewer_link(viewer, *, constrained):
         try:
             response, upstream = await asyncio.open_connection("127.0.0.1", viewer)
             tasks = [
-                asyncio.create_task(transfer(reader, upstream)),
-                asyncio.create_task(transfer(response, downstream)),
+                asyncio.create_task(transfer(reader, upstream, **settings)),
+                asyncio.create_task(transfer(response, downstream, **settings)),
             ]
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
@@ -71,6 +81,31 @@ def viewer_link(viewer, *, constrained):
         await asyncio.gather(*active, return_exceptions=True)
         return len(active)
 
+    return forward, disconnect
+
+
+@asynccontextmanager
+async def simulated_link(viewer, *, mbps=None, delay_ms=None, profile=None):
+    """Expose a bandwidth-limited port for an asynchronous test browser."""
+    forward, disconnect = relay(viewer, mbps=mbps, delay_ms=delay_ms, profile=profile)
+    if profile:
+        profile.disconnect = disconnect
+    try:
+        async with await asyncio.start_server(forward, "127.0.0.1", 0) as server:
+            yield server.sockets[0].getsockname()[1]
+    finally:
+        if profile:
+            profile.disconnect = None
+        await disconnect()
+
+
+@contextmanager
+def viewer_link(viewer, *, constrained):
+    """Put the test relay between Caddy and the disposable viewer service only."""
+    if not constrained:
+        yield viewer, None
+        return
+    forward, disconnect = relay(viewer)
     # Synchronous Playwright owns the calling thread during the exercise.
     with asyncio.Runner() as runner, ThreadPoolExecutor(max_workers=1) as pool:
         loop = runner.get_loop()

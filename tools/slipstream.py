@@ -19,15 +19,43 @@ GAME = ROOT / ".build/slipstream"
 PAGE = ROOT / "examples/slipstream/index.html"
 log = logging.getLogger("slipstream")
 
+# This one game uses only the Mesa libraries. Unpack the verified offline
+# packages inside its VM without changing the guest's system packages or
+# rebuilding apt indices. Keep libc and the loader from the boot image.
+LIBRARY_RUNTIME = """cd /opt/virtax-mesa
+tar -xf packages.tar --no-same-owner
+rm packages.tar
+sha256sum --quiet -c SHA256SUMS
+mkdir /opt/mesa
+find archive/pool -name '*.deb' ! -name 'libc6_*' -print0 |
+    xargs -0 -r -P 2 -n1 sh -ec 'dpkg-deb -x "$1" /opt/mesa' unpack
+cd /opt/quay
+mv game flight
+chmod 755 flight
+cat > game <<'EOF'
+#!/bin/sh
+export LD_LIBRARY_PATH=/opt/mesa/usr/lib/aarch64-linux-gnu
+export __EGL_VENDOR_LIBRARY_FILENAMES=/opt/mesa/usr/share/glvnd/egl_vendor.d/50_mesa.json
+export LIBGL_DRIVERS_PATH=$LD_LIBRARY_PATH/dri GBM_BACKENDS_PATH=$LD_LIBRARY_PATH/gbm
+exec ./flight "$@"
+EOF
+"""
 
-async def boot(engine):
+
+LIBRARY_MEMORY = 384
+
+
+async def boot(engine, *, library=False):
     vm = engine.reserve("s")
-    await engine.boot(vm, None, None, ())
+    if library:
+        await engine.boot(vm, None, None, ("--library",), memory_mib=LIBRARY_MEMORY)
+    else:
+        await engine.boot(vm, None, None, ())
     for name in ("game", "flight.frag"):
         await engine.send(vm, GAME / name, "/opt/quay/" + name)
     renderer = await engine.script(
         vm,
-        INSTALL_RUNTIME
+        (LIBRARY_RUNTIME if library else INSTALL_RUNTIME)
         + """
 cd /opt/quay
 chmod 755 game
@@ -43,6 +71,8 @@ exit 1
     renderer = renderer.splitlines()[-1]
     if not renderer.startswith("virgl"):
         raise RuntimeError(renderer)
+    if library and not renderer.endswith(" (library 2)"):
+        raise RuntimeError("Rebuild Slipstream before enabling it in the library")
     log.info("Guest renderer %s", renderer.strip())
     return vm
 

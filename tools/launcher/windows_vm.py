@@ -1,0 +1,335 @@
+"""Offline Windows game machines for the opt-in Virtax library entry.
+
+The worker has a private catalog. Its only reusable disk comes from a
+disconnected guest which has never accepted input. Every play gets its own
+disk and starts a new kernel, X server, audio server and Vulkan context.
+"""
+
+import asyncio
+import fcntl
+import logging
+import os
+import secrets
+import subprocess
+from contextlib import ExitStack
+
+from tools import venus
+from tools.launcher.portable_shaders import ShaderCache, Shaders
+from tools.launcher.range_cache import HELPERS, RENDERER, Template
+from tools.launcher.range_video import RangeVideo
+from tools.launcher.usage import READ_USAGE
+from tools.launcher.worker import gpu_tools
+
+PREPARE = """cd /opt/venus
+touch prepare-range initialized
+for i in $(seq 1 600); do
+    if test -e range-prepared; then sync; cat app.log; exit 0; fi
+    if test -e failed; then break; fi
+    sleep .1
+done
+tail -25 app.log >&2
+exit 1"""
+
+START_COPY = """cd /opt/venus
+test -e range-prepared
+test ! -e failed
+test ! -e game/aim.log
+mv prepare-range range-copy
+# Read the builder's Box64 translations. Avoid rewriting them on a disk
+# whose entire lifetime is this play session.
+export BOX64_DYNACACHE=2
+if test "${VIRTAX_PORTABLE:-}" = 1; then
+    until test -s portable; do sleep .05; done
+fi
+mkdir -p /tmp/.X11-unix
+if test -x armwine/bin/wine; then
+    exec ./app --range-player >app.log 2>&1
+fi
+exec ./run ./app >app.log 2>&1"""
+
+CHECK_COPY = """cd /opt/venus
+for i in $(seq 1 4000); do
+    if grep -qs '^Guest relay ready' app.log; then
+        if test -s portable; then
+            grep -q 'Found device: Virtio-GPU Venus (NVIDIA' game/probe.log
+            grep -q 'three 640x360 frames verified and presented' game/probe.log
+        else
+            grep -q 'Found device: Virtio-GPU Venus (NVIDIA' game/aim.log
+            grep -q 'Shader cache hit: vs[.]' game/aim.log
+            grep -q 'Shader cache hit: fs[.]' game/aim.log
+        fi
+        cat /proc/sys/kernel/random/boot_id
+        if grep -q '^Guest relay ready (vsock video)' app.log; then echo vsock; fi
+        exit 0
+    fi
+    if test -e failed; then break; fi
+    sleep .01
+done
+tail -25 app.log >&2
+exit 1"""
+
+SHADER_HITS = """cd /opt/venus
+for i in $(seq 1 25); do
+    if grep -qs 'Shader cache hit:' program.log; then sleep .15; break; fi
+    sleep .05
+done
+grep -c 'Shader cache hit:' program.log || true"""
+
+
+def runtime_path(program=None):
+    """Only the built-in range can use the optional ARM64 Wine image."""
+    dedicated = venus.LAB / "range-arm64" / "runtime.tar.zst"
+    if program is None and dedicated.is_file() and os.access(dedicated, os.R_OK):
+        host = dedicated.parent / "host"
+        # A copied or partly restored build may have lost executable bits.
+        # Select one complete set before opening a worker or its template.
+        if all(
+            (host / name).is_file()
+            and os.access(host / name, os.R_OK if name.endswith((".py", ".so.1")) else os.X_OK)
+            for name in (*HELPERS, *RENDERER)
+        ):
+            return dedicated
+    return venus.LAB / "runtime.tar.zst"
+
+
+class WindowsMachine:
+    """Synchronous worker operations. Call serially, away from the HTTP loop."""
+
+    def __init__(self, *, markers=False, program=None):
+        self.stack = ExitStack()
+        self.markers = markers
+        self.program = program
+        self.memory = 4096 if program else 2048
+        self.archive = None
+        self.shaders = None
+        self.hits = 0
+        self.worker = None
+        self.disk = None
+        self.vm = None
+        self.boot_id = None
+        self.cached = False
+        self.video = RangeVideo()
+
+    @property
+    def details(self):
+        disk = "Copy-on-write disk" if self.cached and self.template.private_boot else "Private disk copy"
+        start = f"{disk} · 2 shader hits"
+        if self.program:
+            start = f"{disk} · offline"
+            if self.hits:
+                start += f" · {self.hits} shader hit" + ("s" if self.hits != 1 else "")
+            elif self.program.shader_cache:
+                start += " · No startup hits observed" if self.shaders else " · No reusable shaders"
+        return {
+            "graphics": "Direct3D 11 · DXVK · Venus" if not self.program else "Wine · DXVK · Venus",
+            "start": start,
+            "memoryMiB": self.memory,
+            "cpus": 2,
+        }
+
+    def open(self):
+        if not venus.LAB.is_dir():
+            raise RuntimeError("Build the Venus runtime before enabling Keep ready")
+        lock = self.stack.enter_context((venus.LAB / "lock").open("a"))
+        # Each game has an independent worker. Exclude the standalone lab
+        # but serialize only the initial template read or rebuild.
+        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        runtime = runtime_path(self.program)
+        if not runtime.is_file():
+            raise RuntimeError("Build the Venus runtime before enabling Keep ready")
+        self.build_lock = self.stack.enter_context((venus.LAB / "template.lock").open("a"))
+        fcntl.flock(self.build_lock, fcntl.LOCK_EX)
+        args = venus.arguments([])
+        vx = gpu_tools("venus_vm")
+        self.template = Template(vx, runtime)
+        if self.template.valid():
+            self.worker = self.stack.enter_context(self.template.worker())
+            self.disk = vx.VM
+            self.cached = True
+            fcntl.flock(self.build_lock, fcntl.LOCK_UN)
+            return
+        args.vmm = self.template.vmm
+        self.worker = self.stack.enter_context(venus.guest(vx, args))
+        self.builder = vx.VM
+        self.worker.write(self.builder, runtime, "/opt/venus/runtime.tar.zst")
+        self.worker.script(self.builder, venus.START, "Wine initialization", timeout=120)
+
+    def prepare(self):
+        if not self.cached:
+            self.prepare_disk()
+        if self.program:
+            # Freeze the exact host-selected files for this reservation.
+            # Clean copies after End never include a previous game's saves.
+            self.archive = self.worker.home / "portable.tar"
+            self.program.pack(self.archive)
+            if self.program.shader_cache:
+                self.prepare_shaders()
+
+    def prepare_disk(self):
+        worker, vm = self.worker, self.builder
+        result = worker.script(vm, PREPARE, "shader preparation", timeout=80)
+        if (
+            "Finished shader pass" not in result
+            or "Found device: Virtio-GPU Venus (NVIDIA" not in result
+            or "three 640x360 frames verified and presented" not in result
+        ):
+            raise RuntimeError("The offline range did not pass the D3D and shader checks")
+        self._check_memory(vm)
+        disk = worker.record("machines", vm)["disk"]
+        worker.api(f"machines/{vm}/stop", {})
+        worker.api(f"machines/{vm}", delete=True)
+        if worker.record("disks", disk)["machine"]:
+            raise RuntimeError("The prepared disk is still in use")
+        self.disk = disk
+        if disk == vm:
+            try:
+                self.template.save(worker)
+            except (OSError, subprocess.SubprocessError):
+                logging.warning("Could not keep the offline template for next time", exc_info=True)
+        fcntl.flock(self.build_lock, fcntl.LOCK_UN)
+
+    def prepare_shaders(self):
+        cache = ShaderCache(
+            venus.LAB / "portable-shaders", self.program, self.archive, self.template.version
+        )
+        self.shaders = cache.load()
+        if self.shaders:
+            return
+        # An unattended launch in its own disposable VM. The game never
+        # sees a player, and this disk never supplies a player machine.
+        try:
+            self.start_copy(build=True)
+            self.shaders = Shaders.collect(self.worker, self.vm)
+        finally:
+            if self.vm:
+                self.discard()
+        if self.shaders:
+            try:
+                cache.save(self.shaders)
+            except OSError:
+                logging.warning("Could not keep startup shaders for next time", exc_info=True)
+
+    def start_copy(self, *, build=False):
+        if self.vm or not self.disk:
+            raise RuntimeError("Expected one detached template and no player")
+        worker = self.worker
+        vm = ("portable-" if self.program else "range-") + secrets.token_hex(6)
+        subprocess.run(
+            [worker.home / "bin/vx", "disk", "copy", self.disk, "--name", vm],
+            env={**os.environ, "VIRTAX_LOCAL_SOCKET": str(worker.home / "control.sock")},
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            check=True,
+            timeout=60,
+        )
+        worker.api(
+            "machines",
+            {
+                "name": vm,
+                "disk": vm,
+                "network": "graphics",
+                "cpus": 2,
+                "memory_mib": self.memory,
+                "command": [
+                    "/bin/sh",
+                    "-ec",
+                    ("" if self.markers else "export VIRTAX_PLAYER=1\n")
+                    + ("export VIRTAX_PORTABLE=1\n" if self.program else "")
+                    + START_COPY,
+                ],
+            },
+        )
+        self.vm = vm
+        if self.program:
+            self.program.stage(worker, vm, archive=self.archive, build=build, shaders=self.shaders)
+
+    def create(self):
+        """Boot a clean copy. prime() verifies it before it can be paused or offered."""
+        self.start_copy()
+        path = self.worker.home / "machines" / self.vm / "gamecast.sock"
+        self.video = RangeVideo(path if path.is_socket() else None)
+
+    def check_copy(self):
+        worker, vm = self.worker, self.vm
+        try:
+            result = worker.script(vm, CHECK_COPY, "start Windows game", timeout=60)
+            boot_id, _, transport = result.strip().partition("\n")
+        except Exception:
+            # A new runtime or a failed graphics check must never leave a
+            # broken template permanently selected on subsequent attempts.
+            if not self.program:
+                fcntl.flock(self.build_lock, fcntl.LOCK_EX)
+                try:
+                    if self.template.valid():
+                        self.template.invalidate()
+                finally:
+                    fcntl.flock(self.build_lock, fcntl.LOCK_UN)
+            raise
+        if not boot_id or boot_id == self.boot_id:
+            raise RuntimeError("Expected a new player VM")
+        self.boot_id = boot_id
+        self._check_memory(vm)
+        if self.shaders:
+            self.hits = int(worker.script(vm, SHADER_HITS, "startup shader hits", timeout=5) or 0)
+        return transport == "vsock"
+
+    async def prime(self, **settings):
+        # The dedicated socket can initialize NVENC on a discarded host
+        # frame while Wine boots. The first guest credit must wait for the
+        # GPU, shader, memory and fresh-boot checks.
+        if self.video.direct and not self.program:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(self.video.prepare(self.worker, self.vm, paused=True, **settings))
+                checked = group.create_task(asyncio.to_thread(self.check_copy))
+            direct = checked.result()
+        else:
+            direct = await asyncio.to_thread(self.check_copy)
+        if not direct:
+            self.video.direct = None
+        if not self.video.direct or not self.video.key:
+            await self.video.prepare(self.worker, self.vm, **settings)
+        if not self.program:
+            await self.video.capture_opening()
+
+    async def prepare_resume(self, **settings):
+        await self.video.prepare(self.worker, self.vm, paused=True, **settings)
+
+    def _check_memory(self, vm):
+        if self.worker.script(vm, venus.OOM_COUNT, "memory check", timeout=5).strip() != "0":
+            raise RuntimeError("The VM ran out of memory")
+
+    def pause(self):
+        self.worker.api(f"machines/{self.vm}/pause", {})
+        if self.worker.record("machines", self.vm)["phase"] != "paused":
+            raise RuntimeError("The game VM did not pause")
+
+    def resume(self):
+        self.worker.api(f"machines/{self.vm}/resume", {})
+
+    def running(self):
+        # The guest app leaves a failure marker if the game, relay or
+        # private audio service exits, including a user closing the game.
+        status = self.worker.script(
+            self.vm, "test -e /opt/venus/failed || echo running", "game status", timeout=5
+        )
+        return status.strip() == "running"
+
+    def usage(self):
+        return self.worker.script(self.vm, READ_USAGE, "VM counters", timeout=3)
+
+    async def stream(self, ws, **settings):
+        await self.video.stream(self.worker, self.vm, ws, **settings)
+
+    def discard(self):
+        # No files from this disk can re-enter the template.
+        vm = self.vm
+        if not vm or vm == self.disk:
+            raise RuntimeError("No player disk")
+        self.worker.api(f"machines/{vm}/force-stop", {})
+        self.worker.api(f"machines/{vm}", delete=True)
+        self.worker.api(f"disks/{vm}", delete=True)
+        self.vm = None
+
+    def close(self):
+        # The private worker also handles partial starts and failed boots.
+        self.stack.close()

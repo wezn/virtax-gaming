@@ -127,6 +127,8 @@ def test_installed_commands_follow_the_configured_port(tmp_path, monkeypatch):
     monkeypatch.setattr(launcher, "profile", lambda _: settings)
     with pytest.raises(ValueError, match="Use ptm start"):
         launcher.invoke(tmp_path, tmp_path / "release", ["play"])
+    with pytest.raises(ValueError, match="source checkout"):
+        launcher.invoke(tmp_path, tmp_path / "release", ["vm-games"])
     for mode in sorted(PORT_MODES):
         args, _ = launcher.invoke(tmp_path, tmp_path / "release", [mode])
         assert args[-3:] == [mode, "--port", "27462"]

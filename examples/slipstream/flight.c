@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <math.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,8 +32,17 @@ static GLuint shader(GLenum type, const char *source) {
     return id;
 }
 static float clamp(float a, float lo, float hi) { return fminf(hi, fmaxf(lo, a)); }
+static void draw(GLuint prog, GLuint fbo, float x, float y, float z, float vx, float vy, float flash,
+                 float speed, uint32_t frame) {
+    glUniform4f(glGetUniformLocation(prog, "flight"), x, y, z, vx * .019);
+    glUniform4f(glGetUniformLocation(prog, "state"), flash, speed, frame & 65535, vy);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    present(fbo);
+}
+
 int main(int argc, char **argv) {
     const int preview = argc > 1 && !strcmp(argv[1], "--preview");
+    const int library = argc == 3 && !strcmp(argv[1], "--virtax") && !strcmp(argv[2], "--library");
     const char *renderer = open_graphics(preview);
     FILE *file = fopen("flight.frag", "r");
     if (!file)
@@ -69,21 +79,38 @@ int main(int argc, char **argv) {
     setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     if (bind(server, (void *)&addr, sizeof addr) || listen(server, 1))
         fatal("input socket");
+    // In the library the clean checkpoint includes the compiled program
+    // and the first real scanout. No input connection exists at this point.
+    float x = 0, y = 5, z = 0, vx = 0, vy = 0, flash = 0, speed = 0;
+    int gates = 0, hits = 0, playing = preview;
+    unsigned hit_mask = 0;
+    double elapsed = 0;
+    if (library)
+        draw(prog, fbo, x, y, z, vx, vy, flash, speed, 0);
     FILE *ready = fopen("reply", "w");
     if (!ready)
         fatal("ready");
-    fprintf(ready, "%s\n", renderer);
+    fprintf(ready, "%s%s\n", renderer, library ? " (library 2)" : "");
     fclose(ready);
     for (;;) {
         int fd = preview ? -1 : accept(server, NULL, NULL);
         if (!preview && fd < 0)
             fatal("accept");
         setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
-        float x = 0, y = 5, z = 0, vx = 0, vy = 0, flash = 0, speed = 0;
-        int gates = 0, hits = 0, playing = preview, keys = 0;
+        // A viewer can leave or change video settings without restarting
+        // this VM's race. The standalone viewer retains one race per link.
+        if (!library) {
+            x = z = vx = vy = flash = speed = 0;
+            y = 5;
+            gates = hits = 0;
+            hit_mask = 0;
+            elapsed = 0;
+            playing = preview;
+        }
+        int keys = 0, hz = 60;
         double last = now(), deadline = last;
         // Little endian 32-bit sequence and held-key mask.
-        uint32_t input[2] = {0};
+        uint32_t input[2] = {0}, acknowledged = 0;
         size_t used = 0;
         for (uint32_t frame = 1;; frame++) {
             double t = now();
@@ -102,11 +129,21 @@ int main(int argc, char **argv) {
                     used += n;
                     if (used == sizeof input) {
                         used = 0;
+                        // The library can retime the guest without releasing
+                        // any keys or overwriting the last real input ID.
+                        if (library && input[1] == 0x80000000u) {
+                            if (input[0] == 60 || input[0] == 90 || input[0] == 120)
+                                hz = input[0];
+                            continue;
+                        }
+                        acknowledged = input[0];
                         keys = input[1] & 63;
                         if (keys & 32) {
                             x = z = vx = vy = flash = speed = 0;
                             y = 5;
                             gates = hits = 0;
+                            hit_mask = 0;
+                            elapsed = 0;
                             playing = 1;
                         }
                         if (keys && gates < 24)
@@ -114,6 +151,7 @@ int main(int argc, char **argv) {
                     }
                 }
             if (playing) {
+                elapsed += dt;
                 speed += ((keys & 16 ? 48 : 29) - speed) * fminf(1, dt * 4);
                 vx += (((!!(keys & 2)) - (!!(keys & 1))) * 13 - vx) * fminf(1, dt * 10);
                 vy += (((!!(keys & 4)) - (!!(keys & 8))) * 9 - vy) * fminf(1, dt * 10);
@@ -126,30 +164,38 @@ int main(int argc, char **argv) {
                           dy = y - (5 + 2.7f * sinf(gates * 2.37f));
                     int hit = dx * dx + dy * dy < 2.45f * 2.45f;
                     hits += hit;
+                    hit_mask |= (unsigned)hit << gates;
                     flash = hit ? 1 : -1;
                     if (++gates == 24)
                         playing = 0;
                 }
             }
-            glUniform4f(glGetUniformLocation(prog, "flight"), x, y, z, vx * .019);
-            glUniform4f(glGetUniformLocation(prog, "state"), flash, speed, frame & 65535, vy);
-            glDrawArrays(GL_TRIANGLES, 0, 3);
-            present(fbo);
+            draw(prog, fbo, x, y, z, vx, vy, flash, speed, frame);
             if (preview)
                 return 0;
             char row[200];
-            int len = snprintf(row, sizeof row, "%u %u %d %d %d %d %d %d\n", frame & 65535,
-                               used ? 0 : input[0], gates, hits, (int)(speed * 3.6), playing, keys,
-                               (int)(flash * 100));
+            int len = snprintf(row, sizeof row, "%u %u %d %d %d %d %d %d", frame & 65535, acknowledged,
+                               gates, hits, (int)(speed * 3.6), playing, keys, (int)(flash * 100));
+            if (library)
+                len += snprintf(row + len, sizeof row - len, " %u %u", hit_mask,
+                                (unsigned)(elapsed * 1000));
+            row[len++] = '\n';
             if (send(fd, row, len, MSG_NOSIGNAL) != len)
                 break;
-            deadline += 1. / 60;
-            if (deadline > now()) {
-                double delay = deadline - now();
-                if (delay > 0)
-                    usleep(delay * 1e6);
-            } else if (now() - deadline > .02)
+            deadline += 1. / hz;
+            double delay = deadline - now();
+            if (delay > 0 && library && !playing && gates == 0) {
+                // Wake an idle flight on its first control. Keep fixed pacing
+                // for the race and for the standalone viewer.
+                struct pollfd control = {.fd = fd, .events = POLLIN};
+                struct timespec remaining = {.tv_nsec = (long)(delay * 1e9)};
+                if (ppoll(&control, 1, &remaining, NULL) != 0)
+                    deadline = now();
+            } else if (delay > 0) {
+                usleep(delay * 1e6);
+            } else if (delay < -.02) {
                 deadline = now();
+            }
         }
     done:
         close(fd);

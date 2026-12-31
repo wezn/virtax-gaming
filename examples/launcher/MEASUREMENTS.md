@@ -1,0 +1,201 @@
+# Virtax VM game measurements
+
+These tests used an NVIDIA GB10 running Ubuntu 24.04 on ARM64, with Chromium 161 on the same machine. Both games ran in real, disposable VMs. The desktop library, personal accounts and controller hardware were outside the tests.
+
+Use the [benchmark commands and timing definitions](VM-GAMES.md#measure-performance) to repeat the player tests on a prepared host. Time to first picture, time to first response and response during play measure different parts of the experience.
+
+## Startup and input latency
+
+Tested on 31 December 2026 with the [dedicated Range runtime](../../tools/windows/RANGE.md), balanced AV1 and a 120 fps target. Vector Range ran at 1080p and Slipstream at 720p. The targets apply to medians. Lower times are better. Each GPU load ran in both orders on each build. We reran the original build under the same test conditions. The earlier results at the end of this report used a different mix of background activity.
+
+| Measurement | Before | After | Reduction | Target | Samples before / after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Range input under GPU load | 46.6 ms | 25.5 ms | 45% | 35.0 ms | 704 / 704 |
+| Range on demand to first picture | 6.78 s | 2.59 s | 62% | 3.00 s | 4 / 8 |
+| Preloaded Range to first response | 66.3 ms | 40.4 ms | 39% | 50.0 ms | 5 / 10 |
+| Preloaded Slipstream to first response | 66.0 ms | 40.3 ms | 39% | 50.0 ms | 5 / 10 |
+
+The first row counts individual key presses and releases. The other rows count game launches. An on-demand launch starts a private worker and boots a new VM from a read-only disk. Installing the runtime and preparing that disk are separate one-time steps. **Keep ready** starts the VM before Play. Only a verified picture from that unplayed VM can be used for the opening.
+
+### From Play to a visible change
+
+Chromium presses Space on the opening picture and waits for the game to react. The benchmark reads the lamps on the Range score bar from the decoded video. Slipstream reports boost with the matching game frame. A response requires a new decoded picture. These local times exclude physical input, display scanout and internet delay.
+
+| Game and state | Median first picture | Median first response | Slowest first response | Trials below target |
+| --- | ---: | ---: | ---: | ---: |
+| Range on demand | 2.59 s | 2.61 s | 2.69 s | 8 of 8 |
+| Range ready | 23.0 ms | 40.4 ms | 54.5 ms | 9 of 10 |
+| Slipstream ready | 21.9 ms | 40.3 ms | 53.4 ms | 8 of 10 |
+
+The 3 s target applies to the on-demand picture. The slowest such picture took 2.67 s. The 50 ms target for each preloaded game applies to the first visible input response. Every trial also had to show a response to releasing Space.
+
+Range runs its x86-64 Windows executable under ARM64 Wine and FEX. Its private worker sets up the virtual network in one batch, boots directly from the prepared game disk and checks for the guest and display earlier. The guest starts its display and audio together. Imported Windows games still use the standard Box64 runtime.
+
+The browser prepares its decoder while claiming the VM. Range can wait briefly for a frame that includes the first input. Slipstream wakes on the first control and tells the capture process when play begins. A timeout keeps video moving even if the player presses nothing.
+
+### Range competing with a second CUDA job
+
+The [contention test](VM-GAMES.md#measure-gpu-contention) used four CUDA workloads. Each size ran twice per build, with 88 timed inputs per VM. The browser tracked the rendered game and the competing job counted completed kernels. The table reports median GPU utilization and input times alongside mean throughput. Compare rates only within a row.
+
+| Work per kernel × batch | GPU busy after | Input before → after | CUDA kernels/s before → after |
+| --- | ---: | ---: | ---: |
+| 2,500 × 4 | 92.5% | 44.6 ms → 24.8 ms | 1012.9 → 1078.5 |
+| 5,000 × 6 | 94% | 46.8 ms → 25.1 ms | 519.0 → 545.0 |
+| 11,000 × 5 | 94.5% | 47.5 ms → 26.7 ms | 238.2 → 239.9 |
+| 17,500 × 4 | 95% | 47.0 ms → 26.4 ms | 148.4 → 156.8 |
+
+The 95th percentile fell from **55.2 ms to 34.1 ms**. On the new build, 687 of 704 inputs took less than 35 ms, up from 0 of 704. The number taking 50 ms or more fell from 165 to 1. The slowest new sample took 56.9 ms.
+
+Median frame rate rose from 87.1 to 120.0 fps. The game copies the completed D3D11 target into guest RAM. The encoder takes the newest intact frame, avoiding a second GPU presentation through the desktop.
+
+The competing job completed 0.7% to 6.5% more kernels per second, depending on the workload. The host was shared. The monitor saw an extra GPU context during much of the reverse run. Context counts alone cannot establish how much work ran in parallel, so the exact throughput differences may vary. Results include both orders and all input samples.
+
+A separate 1080p120 AV1 check read the game's frame counter and eight colour patches back from Chromium. After 15 startup frames, it measured 119.5 distinct frames per second at idle and 119.7 under the 11,000 × 5 load. Across 862 sampled frames, Chromium saw 0 repeats and 0 skipped frame numbers. The largest colour channel error was 3 out of 255.
+
+To check for an effect from the test order, the development runs alternated in four groups, original → candidate → candidate → original. The candidate measured 24.9 ms median and 33.1 ms at the 95th percentile across 704 changes. The comparison above uses only the installed build for the after column.
+
+### Playback after startup
+
+| Game | Stream | Runs | Key changes | Median fps | Median input | 95th percentile |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Range | AV1 60 | 5 | 210 | 60.0 | 31.2 ms | 40.8 ms |
+| Range | AV1 120 | 10 | 420 | 120.1 | 23.1 ms | 28.1 ms |
+| Range | H.264 120 | 5 | 210 | 119.9 | 21.9 ms | 42.2 ms |
+| Slipstream | AV1 60 | 5 | 210 | 60.0 | 24.4 ms | 32.6 ms |
+| Slipstream | AV1 120 | 10 | 420 | 120.0 | 17.4 ms | 23.9 ms |
+| Slipstream | H.264 120 | 5 | 210 | 120.0 | 20.7 ms | 24.7 ms |
+
+Across all 56 launches in the final comparison, including on-demand and loaded runs, Chromium recorded 2,512 timed key changes, 0 reconnects and 0 automatic video adjustments. H.264 trials simulated a browser that could not decode AV1. Each of the 40 preloaded trials in this table also paused and resumed the same VM.
+
+### Simulated network
+
+In four extra trials, a loopback relay limited each direction to 100 Mbps and added 40 ms of delay each way. Both games ran twice with **Keep ready**, AV1 and a 120 fps target. The first response includes the round trip to open the game and the round trip for the first key press. During play, input needs only one round trip.
+
+| Game | Play to picture | Play to first response | Median input | Input 95th percentile | Resume to picture |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Range | 104.7 ms | 212.1 ms | 103.9 ms | 113.6 ms | 111.6 ms |
+| Slipstream | 103.0 ms | 207.7 ms | 101.1 ms | 106.2 ms | 106.9 ms |
+
+All four sessions resumed and accepted five manual video changes each without a reconnect. These samples are separate from the local targets. The relay simulates bandwidth and delay. Real internet routes, wireless interference and physical devices can add more latency.
+
+### Repeat the current comparison
+
+Use a [prepared, idle host](VM-GAMES.md#prepare-a-host). The [two contention commands](VM-GAMES.md#measure-gpu-contention) run the load sizes in opposite orders. Run these other measurements one at a time in the application checkout. Each command writes its individual timings and summary to a separate JSON file.
+
+```bash
+mkdir -p .build/measurements
+results=$(mktemp -d .build/measurements/launch-XXXXXXXX)
+measure_launch() {
+    local label=$1
+    shift
+    .venv/bin/python -m tools.launcher.vm_bench --quality balanced --out "$results/$label.json" "$@"
+}
+measure_launch cold --game range --fps 120 --once --runs 8 --samples 16
+for game in range slipstream; do
+    measure_launch "$game" --game "$game" --fps 120 --runs 10 --samples 42 --resume
+    measure_launch "$game-60" --game "$game" --fps 60 --runs 5 --samples 42 --resume
+    measure_launch "$game-avc" --game "$game" --fps 120 --h264 --runs 5 --samples 42 --resume
+    measure_launch "$game-link" --game "$game" --fps 120 --mbps 100 --delay 40 --runs 2 --samples 32 --resume --switch
+done
+```
+
+## Earlier measurements
+
+The following results predate the dedicated runtime and opening-frame changes. They include longer tests of reservations, network changes, switching stream quality and the original Box64 player.
+
+### From the library to a playable game
+
+On 31 December 2026 the player completed 34 launches and 2,000 timed key presses and releases across both games. During the input samples the browser recorded no reconnects or automatic video reductions. The dedicated network tests below deliberately induce both conditions.
+
+| Game | State at Play | First picture | First key response |
+| --- | --- | ---: | ---: |
+| Vector Range | Start a VM | 6.77 s | 6.80 s |
+| Vector Range | Keep ready | 39 ms | 82 ms |
+| Slipstream | Start a VM | 2.36 s | 2.38 s |
+| Slipstream | Keep ready | 48 ms | 76 ms |
+
+These are medians from a local browser with AV1, balanced quality and a 120 fps target. Each game started three times on demand and six times preloaded. Both paths used the same prepared host files. The benchmark pressed Space on the opening picture and checked the changed indicator in a later game frame. Returning from a short pause took a median 38 ms to the first picture in Range and 25 ms in Slipstream.
+
+#### Leaving the library
+
+In a separate 30-minute test, both games were ready. The player scored in Range, returned to the library and closed the tab. The spare video encoder was released after 60.6 seconds. Slipstream received no input and shut down within one second of the displayed expiry. Range stayed paused without an encoder. A fresh browser opened the same Range session, verified the score on the canvas and received another response. To repeat this check, run `.venv/bin/python -m tools.launcher.vm_idle_test --expiry`.
+
+### During play
+
+| Game | Video target | Measured fps | Key changes | Median input | 95th percentile |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Vector Range | AV1 60 | 60 | 216 | 30.70 ms | 35.2 ms |
+| Vector Range | AV1 120 | 119 | 432 | 25.80 ms | 63.4 ms |
+| Vector Range | H.264 120 | 120 | 216 | 24.00 ms | 28.1 ms |
+| Slipstream | AV1 60 | 60 | 216 | 24.35 ms | 32.5 ms |
+| Slipstream | AV1 120 | 120 | 432 | 21.25 ms | 31.0 ms |
+| Slipstream | H.264 120 | 120 | 216 | 20.10 ms | 24.2 ms |
+
+These are local preloaded games at 1080p for Range and 720p for Slipstream. Frame rates are rounded medians of canvas draws per second. Input timing starts at a synthetic key event and ends at the browser draw of the changed frame. A physical controller and monitor add delay. Each H.264 series simulated a browser without AV1 decoding.
+
+**Other work on the GPU matters.** The first three AV1 120 runs of Range delivered a median 92 fps and 51.9 ms input time. The device was at least 80% busy for 18 of 30 one-second samples with the encoder active. The same three runs repeated later delivered 120 fps and 23.9 ms. Both series are in the table. This difference in host load also limits comparisons between codecs.
+
+### With added network delay
+
+A loopback relay limited each direction to 100 Mbps and delayed it by 40 ms. Both games ran two preloaded AV1 trials with a 120 fps target and 64 timed key changes per game.
+
+| Game | Play to picture | Play to first key response | Median input | 95th percentile |
+| --- | ---: | ---: | ---: | ---: |
+| Vector Range | 120 ms | 230 ms | 106.9 ms | 113.4 ms |
+| Slipstream | 135 ms | 238 ms | 100.6 ms | 105.3 ms |
+
+The relay models propagation and bandwidth. It cannot predict a particular home connection, wireless interference, packet loss or a phone's decoder performance.
+
+The [network test](VM-GAMES.md#verify-on-a-prepared-machine) also changed the link during play. Vector Range kept its 1080p target as the added round trip varied from 20 to 136 ms at 100 Mbps. At 2 Mbps with 120 ms of added delay it switched to 360p60 and the in-game response test reported 152 ms. The original target returned automatically 5.31 seconds after bandwidth was restored. All quality changes used one connection. A subsequent forced disconnect resumed the same game with its score intact.
+
+Slipstream also completed this test using H.264. It held 720p120 through the changes in delay, switched to 360p60 at 2 Mbps, and returned to the original target in 3.30 seconds after bandwidth was restored. Its score survived a forced disconnect. To repeat that run, use `.venv/bin/python -m tools.launcher.vm_network_test --game slipstream --h264 --long-link --recover --roam`.
+
+### What preparation buys
+
+**Keep ready** moves guest startup, the first game render and encoder preparation before the click. It reserves memory while the game waits. A click without a reservation can still benefit from the clean disk or checkpoint.
+
+| Experiment | Original | With reuse | Trials per configuration |
+| --- | ---: | ---: | ---: |
+| Vector Range, prepare a VM from the same clean image | 7.57 s | 6.51 s | 5 |
+| Vector Range, memory charged to the test group after preparation | 4.67 GiB | 1.72 GiB | 5 |
+| Slipstream, click to picture without a running VM | 4.28 s | 2.39 s | 4 |
+
+All figures are medians. The Range comparison alternated full disk copies and private copy-on-write mappings at 1080p120. Preparation ended with a paused game and a primed AV1 encoder. The memory reading was the Linux control group's `memory.current`, including temporary files. Shared page accounting can vary. This measurement cannot establish total machine memory savings or GPU memory usage.
+
+Three separate copy-on-write boots loaded both DXVK shaders. Disk markers survived pause and resume, were absent on the next boot and left the complete template unchanged. An earlier controlled test started the game from a prepared guest with and without the shader pair. Median time to visible response was 4.34 s with the pair and 4.30 s without it, with three trials each. This small game showed no measurable startup benefit from shader caching alone.
+
+The Slipstream comparison used 720p120 AV1. The first series booted from scratch. The second loaded a clean graphics checkpoint made before any player input. Its initial creation and roughly 0.8 GiB of disk space are separate costs.
+
+### Changing video settings during play
+
+While the new encoder starts, the previous video and the input channel keep running. On a healthy link the player can switch at the next keyframe without waiting for all previous frames to be acknowledged. A stalled stream still waits for delivery measurements before reducing quality.
+
+The test alternated the previous implementation and the new one on the same VMs. Each row covers 20 changes per implementation across both games on a 100 Mbps loopback relay. The two columns for each measure show the previous and new medians in milliseconds.
+
+| Codec and added round trip | Gap between pictures, previous | Gap, new | Longest pause per change, previous | Longest pause, new |
+| --- | ---: | ---: | ---: | ---: |
+| AV1, 80 ms | 108 | 32 | 108 | 47 |
+| H.264, 136 ms | 165 | 37 | 165 | 62 |
+
+The gap spans the last old picture and first new picture. The longest pause includes the following 850 ms to catch any stall after the keyframe. The full time from Apply to the new picture also includes moving video while the encoder starts. Its median fell from 546 to 459 ms for AV1 and from 633 to 542 ms for H.264. All 80 changes kept the original session and connection. The largest H.264 gap rose from 185 to 263 ms, so the median improvement did not extend to every switch.
+
+Switching **games** is a separate operation. With both VMs already available, six switches between the two games took a median 45 ms from selection to picture on loopback and 131 ms across six switches with an extra 80 ms round trip.
+
+### Repeat the earlier player tests with the current build
+
+Run one test at a time. Close other games and release reservations before starting. Set `game=slipstream` to repeat the same series for the other game. The second preloaded AV1 series checks sensitivity to other work on the host.
+
+```bash
+game=range
+measure_vm_game() {
+    .venv/bin/python -m tools.launcher.vm_bench --game "$game" "$@"
+}
+measure_vm_game --fps 120 --runs 3 --samples 72 --resume --out "$game-local120.json"
+measure_vm_game --fps 60 --runs 3 --samples 72 --resume --out "$game-local60.json"
+measure_vm_game --fps 120 --h264 --runs 3 --samples 72 --resume --out "$game-avc120.json"
+measure_vm_game --fps 120 --once --runs 3 --samples 24 --out "$game-cold.json"
+measure_vm_game --fps 120 --mbps 100 --delay 40 --runs 2 --samples 32 --resume --switch --out "$game-link.json"
+measure_vm_game --fps 120 --runs 3 --samples 72 --resume --out "$game-repeat120.json"
+```
+
+The benchmark records the current implementation. The earlier disk, graphics checkpoint and encoder comparisons above used separate experimental builds. The commands do not change the installed worker or remove existing caches.

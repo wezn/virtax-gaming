@@ -42,6 +42,7 @@ Virtax Gaming
 
   ./ptm setup           Prepare the games for an installed Virtax GPU worker.
   ./ptm run             Start the GPU studio on that worker.
+  ./ptm vm-games        Open a temporary private VM library on a prepared GPU host.
 
 Open the private studio link and choose Try as player. Pick your own route.
 See docs/setup.md for Linux dependencies and remote viewers.

@@ -1,0 +1,116 @@
+"""Owner controls for independently supervised, preloaded Virtax games."""
+
+import asyncio
+import secrets
+from dataclasses import dataclass
+
+from aiohttp import ClientError, ClientSession, ClientTimeout, UnixConnector
+
+from serve.virtax import HOME, IMAGE
+from tools.launcher.library import CONFIG, ROOT, RUNTIME, read, windows_apps
+from tools.launcher.portable import Portable
+from tools.launcher.quality import options
+from tools.stage import CHECKOUT, STAGE
+
+
+@dataclass(frozen=True)
+class Game:
+    name: str
+    height: int
+    portable: Portable | None = None
+
+
+GAMES = {"range": Game("Vector Range", 1080), "slipstream": Game("Slipstream", 720)}
+
+
+def game_spec(key, config):
+    if key in GAMES:
+        return GAMES[key]
+    app = windows_apps(read(config))[key]
+    return Game(app.name, 1080, app.portable)
+
+
+class Standby:
+    """Only the host selects the program, unit and working directory."""
+
+    def __init__(self, unit=None, *, game="range", config=CONFIG / "library.json", owner_pid=None):
+        if owner_pid is not None and not (unit and ("-test-" in unit or "-demo-" in unit)):
+            raise ValueError("Only temporary units may follow the launching process")
+        self.owner_pid = owner_pid
+        self.config = config
+        self.spec = game_spec(game, config)
+        self.game = game
+        self.unit = unit or f"virtax-{game}"
+        self.directory = RUNTIME / self.unit
+        self.socket = self.directory / "game.sock"
+
+    def state(self):
+        return read(self.directory / "state.json", {"phase": "off", "ticket": "", "session": None})
+
+    async def enable(self, *, fps=60, codec="av1", quality="balanced", keep=True):
+        if self.state()["phase"] != "off":
+            raise ValueError("The VM is already starting or in use.")
+        ticket = secrets.token_hex(8)
+        video = options(
+            {"fps": str(fps), "codec": codec, "quality": quality}, self.spec.height, 60, virtual=True
+        )
+        # systemd-run inherits the user manager's environment, which may
+        # differ from the terminal that just ran the worker checks. Pass
+        # only the game worker paths and image, never a whole environment.
+        worker = {"VIRTAX_SRC": CHECKOUT, "VIRTAX_MESA": STAGE}
+        if self.game == "slipstream":
+            worker.update(VIRTAX_HOME=HOME, VIRTAX_IMAGE=IMAGE)
+        child = await asyncio.create_subprocess_exec(
+            "systemd-run",
+            "--user",
+            "--collect",
+            "--quiet",
+            f"--unit={self.unit}.service",
+            "--property=Type=exec",
+            "--property=UMask=0077",
+            f"--property=RuntimeDirectory={self.unit}",
+            "--property=RuntimeDirectoryMode=0700",
+            "--property=KillMode=mixed",
+            "--property=TimeoutStopSec=180",
+            "--property=TasksMax=4096",
+            *(f"--setenv={name}={value}" for name, value in worker.items()),
+            *([f"--setenv=VIRTAX_GAME_CATALOG={self.config}"] if self.spec.portable else []),
+            *([f"--setenv=VIRTAX_GAME_TEMPORARY_OWNER={self.owner_pid}"] if self.owner_pid else []),
+            f"--working-directory={ROOT}",
+            str(ROOT / ".venv/bin/python"),
+            "-m",
+            "tools.launcher.vm_service",
+            self.game,
+            "keep" if keep else "once",
+            ticket,
+            video["codec"],
+            str(video["fps"]),
+            video["quality"],
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.DEVNULL,
+        )
+        if await child.wait() == 0:
+            for _ in range(100):
+                if self.state()["ticket"] == ticket:
+                    return
+                await asyncio.sleep(0.05)
+        raise ValueError("Could not prepare a Virtax VM. Try again in a moment.")
+
+    async def request(self, action, data):
+        connector = UnixConnector(path=str(self.socket))
+        try:
+            async with ClientSession(connector=connector, timeout=ClientTimeout(total=6)) as client:
+                async with client.post("http://localhost/" + action, json=data) as response:
+                    if response.status != 204:
+                        raise ValueError("The VM changed. Refresh your library and try again.")
+        except (ClientError, TimeoutError) as exc:
+            raise ValueError("The VM is unavailable. Refresh your library and try again.") from exc
+
+    async def disable(self, ticket):
+        await self.request("release", {"ticket": ticket})
+
+    async def claim(self, ticket, fps):
+        await self.request("claim", {"ticket": ticket, "fps": fps})
+
+    async def end(self, sid, *, release=False):
+        await self.request("end", {"sid": sid, "release": release})

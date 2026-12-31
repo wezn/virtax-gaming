@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import contextlib
 import ctypes as ct
 import fcntl
 import os
@@ -12,6 +13,7 @@ import socket
 import struct
 import sys
 import tempfile
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from aiohttp import web
@@ -152,40 +154,114 @@ class GuestControls(gamecast.Input):
             self.writer.write(struct.pack("<iii", 5, 0, 0))
 
 
-async def video(worker, vm, ws, pending, fps):
-    # Four independent AV1 tiles let the browser decode in parallel.
+def raw_args(fps):
     # libyuv ARGBToNV12 uses the limited-range BT.601 matrix. Preserve the
     # desktop's sRGB primaries and transfer curve when signaling it in AV1.
-    args = f"""ffmpeg -nostdin -loglevel error -f rawvideo -pixel_format nv12
+    return f"""ffmpeg -nostdin -loglevel error -f rawvideo -pixel_format nv12
         -video_size 1920x1080 -framerate {fps} -probesize 32 -analyzeduration 0 -i pipe:0
-        -colorspace smpte170m -color_range tv -color_primaries bt709 -color_trc iec61966-2-1
-        -tile-rows 2 -tile-columns 2"""
-    # Hand frames straight from vx to NVENC. Python handles only the resulting
-    # AV1 packets. Allow at most two captures ahead of the encoder.
+        -colorspace smpte170m -color_range tv -color_primaries bt709 -color_trc iec61966-2-1""".split()
+
+
+class FrameRequests:
+    """Small requests share a full-duplex socket with FFmpeg's blocking stdin."""
+
+    def __init__(self, sock):
+        self.sock = sock
+        self.greeting = b""
+
+    def write(self, data):
+        # Do not change the blocking mode of the encoder's descriptor.
+        if self.greeting:
+            data = self.greeting + data
+            self.greeting = b""
+        if self.sock.send(data, socket.MSG_DONTWAIT) != len(data):
+            raise ConnectionResetError("Guest video stopped accepting requests")
+
+    async def drain(self):
+        pass  # No userspace buffer.
+
+    def disconnect(self):
+        # The encoder also owns this file description. Tell the bridge
+        # we are done before waiting for the GPU process to exit.
+        with contextlib.suppress(OSError):
+            self.sock.shutdown(socket.SHUT_RDWR)
+
+
+@asynccontextmanager
+async def video_pipe(worker, vm, direct):
+    """Pass raw video straight to the encoder, keeping only the credit writer."""
+    if direct:
+        with socket.socket(socket.AF_UNIX) as channel:
+            channel.setblocking(False)
+            await asyncio.get_running_loop().sock_connect(channel, str(direct))
+            channel.setblocking(True)
+            yield channel, FrameRequests(channel)
+        return
     reader, writer = socket.socketpair()
     with reader, writer:
-        async with (
-            slipstream.tunnel(worker, vm, stdout=writer) as link,
-            slipstream.process(*args.split(), *gamecast.av1(fps, "nv12"), stdin=reader) as encoder,
-        ):
+        async with slipstream.tunnel(worker, vm, stdout=writer) as link:
             writer.close()
+            yield reader, link.stdin
+
+
+@asynccontextmanager
+async def encoder(worker, vm, fps, args, frames, *, direct=None, prime=False, paused=False):
+    # The picture after the discarded primer must have its own headers and
+    # be an independent keyframe. There is never a reference to an old play.
+    flags = ["-force_key_frames", "expr:eq(n,1)", "-forced-idr", "1"] if prime else []
+    async with (
+        video_pipe(worker, vm, direct) as (reader, requests),
+        slipstream.process(*raw_args(fps), *flags, *args, stdin=reader) as proc,
+    ):
+        if not direct:
             reader.close()
-            link.stdin.write(b"v" + bytes([fps]) + b"ff")
-            await link.stdin.drain()
-            await gamecast.send_ivf(ws, fps, pending, encoder.stdout, link.stdin)
+        packets = frames(proc.stdout)
+        greeting = b"v" + bytes([fps])
+        if paused:
+            # Initialize the encoder on a black frame supplied by the host.
+            # No guest connection is made until the first real frame credit.
+            if not direct or not prime:
+                raise ValueError("A paused primer requires the local gamecast socket")
+            requests.write(b"p")
+            requests.greeting = greeting
+        else:
+            requests.write(greeting)
+            if prime:
+                requests.write(b"f")
+        if prime:
+            await requests.drain()
+            await anext(packets)
+        yield proc, packets, requests
 
 
-async def play(worker, vm, ws, fps):
+async def relay(ws, fps, pending, frames, requests):
+    # Allow at most two captures ahead of the encoder.
+    requests.write(b"ff")
+    await requests.drain()
+    await gamecast.send_frames(ws, fps, pending, frames, requests)
+
+
+async def video(
+    worker, vm, ws, pending, fps, *, encoder_args=None, frames=gamecast.ivf_frames, direct=None
+):
+    if encoder_args is None:
+        encoder_args = ["-tile-rows", "2", "-tile-columns", "2", *gamecast.av1(fps, "nv12")]
+    async with encoder(worker, vm, fps, encoder_args, frames, direct=direct) as (_, packets, requests):
+        await relay(ws, fps, pending, packets, requests)
+
+
+async def play(worker, vm, ws, fps, *, capture=None, on_usage=None, on_detach=None):
     async with slipstream.tunnel(worker, vm) as link:
         link.stdin.write(b"a")
         await link.stdin.drain()
-        pending = set()
+        pending = gamecast.FrameWindow() if capture else set()
         controls = GuestControls(link.stdin)
         await gamecast.stream(
             controls,
-            gamecast.receive(ws, controls, pending),
+            gamecast.receive(ws, controls, pending, on_usage=on_usage),
             gamecast.send_pcm(ws, link.stdout),
-            video(worker, vm, ws, pending, fps),
+            capture(ws, fps, pending, controls.size) if capture else video(worker, vm, ws, pending, fps),
+            on_detach=on_detach,
         )
 
 

@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CHECKOUT = Path(os.getenv("VIRTAX_SRC", ROOT.parent / "virtax-gpu")).resolve()
 STAGE = Path(os.getenv("VIRTAX_MESA", CHECKOUT / "worker/gpu/.build/mesa")).resolve()
-PIN = "9c1212eb09b1a76409687f2689739a075b7146e1"
+PIN = "9e58fa61be2a9f04b1cec695e9e73a4f6d2aa173"
 WINDOW_COMMON = ("xvfb", "libxtst6", "libgl1", "fonts-dejavu-core")
 WEB_RUNTIME = ("python3-gi", "gir1.2-webkit2-4.1")
 WEB_RUNTIMES = {"web": WEB_RUNTIME, "godot4-web": WEB_RUNTIME}

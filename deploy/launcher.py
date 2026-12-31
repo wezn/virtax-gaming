@@ -193,6 +193,8 @@ def invoke(root, release, args):
             flags.extend(("--" + key.replace("_", "-"), str(cfg[key])))
         if cfg["viewer_url"]:
             flags.extend(("--viewer-url", cfg["viewer_url"]))
+    elif cmd == "vm-games":
+        raise ValueError("Run ./ptm vm-games from the source checkout on a prepared GPU host.")
     elif cmd in ("run", "play", "preview"):
         raise ValueError("Use ptm start with studio.toml in an installed release")
     else:

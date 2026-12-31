@@ -24,13 +24,21 @@ WINEDLLOVERRIDES='dxgi,d3d11=n' box64 "$WINE" check.exe
 
 Check the DXVK logs for the selected device as well as the successful exit. The tested GB10 host used Ubuntu ARM64, Box64 v0.4.4, Wine 11.0 x86-64 WoW64, DXVK 3.2.1 and NVIDIA 580.173.02. All three 640 × 360 readbacks matched. This checks the host graphics path only. For a Vulkan-capable guest, use the separate Venus lab below. Passing this check does not establish compatibility with a specific game or its online services.
 
-## Overwatch launcher trial
+## Overwatch gameplay on the GB10
+
+We played Overwatch in the Practice Range through a browser connected to [Gamecast’s 1440p desktop](#prepare-a-separate-1440p-desktop). The game ran on the ARM64 GB10 host. The [26-second recording](../../docs/evidence/windows/overwatch.mp4) shows Brigitte hitting training bots with her flail, raising her shield and moving into the firing range.
+
+The Gamecast overlay shows the live stream resolution (2560 × 1440), codec (AV1) and browser draws per second. The desktop also delivered stereo audio. The screen recording is silent. We cropped out the private link and player name and scaled the video to 1190 × 540 for the README.
+
+This test covered the Practice Range. Online matches and running Overwatch in a Virtax VM remain unverified. The separate [Battle.net guest test](#battlenet-in-the-guest) reached the sign-in form.
+
+### Overwatch launcher trial
 
 On the GB10, the official Battle.net installer ran in a dedicated Wine 11.0 WoW64 prefix on an isolated X display. The embedded browser repeatedly exited before login under stock Wine. A separate copy of the prefix with Wine **11.0 Staging**, Box64 v0.4.4 and browser hardware acceleration off reached the Battle.net login form. The launcher language was English (UK). The Windows test above also passed with DXVK 3.2.1 in that Staging prefix.
 
-The installed game exited in its loader with Box64. Launching the x64 client through FEX with the same Wine Staging prefix and DXVK 3.2.1 reached the Overwatch menu at 2560×1440 with stereo audio. The launcher stayed on Box64, so its Play button still uses the original path. The game needs write access to its data archives.
+The installed game exited in its loader with Box64. We launched the x64 game client separately through FEX with the same Wine Staging prefix and DXVK 3.2.1. Battle.net stayed on Box64, so its Play button still uses the original path. The game needs write access to its data archives.
 
-The host test used a local FEX 2612.1 build with a partial instruction fetch fix related to [FEX issue 6141](https://github.com/FEX-Emu/FEX/issues/6141) and the FEX disk cache disabled. Shader compilation caused long pauses during startup. This trial covers the host menu only. Online matches and running Overwatch inside a Virtax VM remain unverified. No Blizzard software, Wine prefix, credentials or remote display links are included here.
+The host test used a local FEX 2612.1 build with a partial instruction fetch fix related to [FEX issue 6141](https://github.com/FEX-Emu/FEX/issues/6141) and the FEX disk cache disabled. Shader compilation caused long pauses during startup. No Blizzard software, Wine prefix, credentials or remote display links are included here.
 
 ## Vector Range streaming lab
 
@@ -120,7 +128,7 @@ This uses a separate persistent prefix under `.build/gamecast-windows/prefix` an
 
 Click inside the picture for absolute menu input and keyboard focus. Click the aim button for relative movement. Escape returns to menu mode. Wheel and left, middle and right buttons are supported. Key mapping uses physical US keyboard positions. The browser has no clipboard bridge.
 
-The shared [Virtax flight player](../../examples/slipstream/README.md) uses a different backend. The Windows app still renders on the host. The app launcher has been exercised with Vector Range. Battle.net and Overwatch remain unverified on this path.
+The shared [Virtax flight player](../../examples/slipstream/README.md) uses a different backend. The Windows app still renders on the host. We tested this `--app` launcher with Vector Range. The [Overwatch session](#overwatch-gameplay-on-the-gb10) used a separate desktop and a manually launched FEX client.
 
 ### Attach Gamecast to a running game desktop
 
@@ -130,7 +138,7 @@ launches Wine, imports a profile, changes the display mode or moves the game
 into a VM. The original desktop keeps its own expiry time.
 
 Identify the PID of the game session's Xvfb from its launcher. The relay accepts
-an owned, single-screen 1600×900, 1920×1080 or 2560×1440 Xvfb with 24-bit depth, a private
+an owned, single-screen 1600×900, 1920×1080, 2560×1440 or 3840×2160 Xvfb with 24-bit depth, a private
 Xauthority file, TCP disabled and `-noreset`. Set `xvfb_pid` to that PID, then
 run this from the repository root.
 
@@ -155,6 +163,15 @@ run `systemctl --user stop ptm-gamecast-attach`. The relay also exits when the
 original Xvfb process ends, even if another desktop reuses the display number.
 
 ## Vector Range inside a Virtax Vulkan VM
+
+For the private game library, follow [VM games](../../examples/launcher/VM-GAMES.md).
+It uses the runtime below to prepare a clean offline disk, then boots a
+private copy and pauses the loaded game until Play. The commands in this
+section exercise the standalone lab.
+
+The built-in library game also supports a [dedicated ARM64 Wine runtime](RANGE.md)
+with a separate disk and a faster startup path. This option leaves the
+standalone lab and the portable Windows game runtime in place.
 
 This opt-in lab runs the x64 D3D11 check and Vector Range in a disposable
 ARM64 Ubuntu VM. The guest uses Box64, Wine Staging, DXVK, a Mesa Venus ICD,

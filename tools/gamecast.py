@@ -11,6 +11,8 @@ import select
 import socket
 import stat
 import struct
+import time
+from collections import deque
 from pathlib import Path
 
 from aiohttp import web
@@ -20,13 +22,25 @@ from serve.virtax import Virtax
 from tools import slipstream
 from tools.slipstream import process
 
-SCREEN_SIZES = ((1600, 900), (1920, 1080), (2560, 1440))
+SCREEN_SIZES = ((1600, 900), (1920, 1080), (2560, 1440), (3840, 2160))
 
 KEYS = {f"Key{k}": k.lower() for k in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
 KEYS.update({f"Digit{i}": str(i) for i in range(10)})
+KEYS.update({f"F{i}": f"F{i}" for i in range(1, 13)})
 KEYS.update({f"Arrow{k}": k for k in ("Up", "Down", "Left", "Right")})
 KEYS.update(
     Enter="Return",
+    AltLeft="Alt_L",
+    AltRight="Alt_R",
+    Backquote="grave",
+    Delete="Delete",
+    Insert="Insert",
+    Home="Home",
+    End="End",
+    PageUp="Page_Up",
+    PageDown="Page_Down",
+    CapsLock="Caps_Lock",
+    NumpadEnter="KP_Enter",
     Tab="Tab",
     Backspace="BackSpace",
     Escape="Escape",
@@ -53,10 +67,23 @@ class Input:
 
     size = (1920, 1080)
 
+    def cursor_hidden(self):
+        # Transports without a local cursor can still position the menu.
+        return False
+
     def event(self, data):
         match data:
-            case ["point", int(x), int(y)] if 0 <= x < self.size[0] and 0 <= y < self.size[1]:
-                self.motion(False, x, y)
+            case ["point", int(x), int(y), *delta] if 0 <= x < self.size[0] and 0 <= y < self.size[1]:
+                # Automatic mode supplies both menu coordinates and a small local
+                # delta. Choose exactly one, even if the game recenters every frame.
+                if delta and (len(delta) != 2 or not all(type(v) is int and abs(v) <= 256 for v in delta)):
+                    return
+                if delta and self.cursor_hidden():
+                    if not any(delta):
+                        return
+                    self.motion(True, *delta)
+                else:
+                    self.motion(False, x, y)
             case ["wheel", step] if step in (-1, 1):
                 code = 4 if step < 0 else 5
                 self.toggle("button", code, True)
@@ -82,6 +109,21 @@ class Input:
         (self.held.add if down else self.held.remove)(item)
 
 
+class CursorImage(ct.Structure):
+    """XFixesCursorImage through the ARGB pixel pointer."""
+
+    _fields_ = [
+        ("x", ct.c_short),
+        ("y", ct.c_short),
+        ("width", ct.c_ushort),
+        ("height", ct.c_ushort),
+        ("xhot", ct.c_ushort),
+        ("yhot", ct.c_ushort),
+        ("serial", ct.c_ulong),
+        ("pixels", ct.POINTER(ct.c_ulong)),
+    ]
+
+
 class Controls(Input):
     def __init__(self):
         self.x = ct.CDLL("libX11.so.6")
@@ -90,18 +132,47 @@ class Controls(Input):
         self.display = ct.c_void_p(self.x.XOpenDisplay(None))
         if not self.display:
             raise RuntimeError("Cannot connect to lab display")
+        self.x.XDefaultRootWindow.restype = ct.c_ulong
+        self.root = ct.c_ulong(self.x.XDefaultRootWindow(self.display))
+        try:
+            self.fixes = ct.CDLL("libXfixes.so.3")
+            self.fixes.XFixesGetCursorImage.restype = ct.POINTER(CursorImage)
+        except OSError:
+            self.fixes = None
+        self.cursor_serial = None
         self.size = self.x.XDisplayWidth(self.display, 0), self.x.XDisplayHeight(self.display, 0)
         self.keys = {
-            name: self.x.XKeysymToKeycode(self.display, self.x.XStringToKeysym(sym.encode()))
+            name: code
             for name, sym in KEYS.items()
+            if (code := self.x.XKeysymToKeycode(self.display, self.x.XStringToKeysym(sym.encode())))
         }
+        # The extra ISO key beside left Shift shares a keysym with Shift+Comma
+        # on US keyboards. Address its distinct evdev position (<LSGT>) directly.
+        self.keys["IntlBackslash"] = 94
         self.held = set()
+
+    def cursor_hidden(self):
+        # GLFW, SDL and Wine install a transparent cursor during mouse look.
+        if not self.fixes or not (image := self.fixes.XFixesGetCursorImage(self.display)):
+            return False
+        try:
+            cursor = image.contents
+            if cursor.serial != self.cursor_serial:
+                self.cursor_serial = cursor.serial
+                self.hidden = not any(
+                    cursor.pixels[i] & 0xFF000000 for i in range(cursor.width * cursor.height)
+                )
+            return self.hidden
+        finally:
+            self.x.XFree(image)
 
     def motion(self, relative, x, y):
         if relative:
             self.test.XTestFakeRelativeMotionEvent(self.display, x, y, 0)
         else:
-            self.test.XTestFakeMotionEvent(self.display, 0, x, y, 0)
+            # Absolute XTest events also deliver the full screen coordinates as
+            # XI_RawMotion. A pointer warp moves the menu cursor without raw input.
+            self.x.XWarpPointer(self.display, 0, self.root, 0, 0, 0, 0, x, y)
 
     def flush(self):
         self.x.XFlush(self.display)
@@ -115,7 +186,7 @@ class Controls(Input):
         self.x.XCloseDisplay(self.display)
 
 
-async def video(ws, fps, pending, size):
+def capture_args(fps, size):
     width, height = size
     # NVENC's BGR0 conversion uses the limited-range BT.601 matrix. Mark
     # desktop primaries and transfer separately so HD clients don't infer 709.
@@ -123,39 +194,269 @@ async def video(ws, fps, pending, size):
         -video_size {width}x{height} -framerate {fps} -probesize 32 -analyzeduration 0
         -i {os.environ["DISPLAY"]} -colorspace smpte170m -color_range tv
         -color_primaries bt709 -color_trc iec61966-2-1"""
-    async with process(*args.split(), *av1(fps, "bgr0", size=size)) as proc:
+    return args.split()
+
+
+async def video(ws, fps, pending, size, *, bitrate=None, height=None):
+    args = av1(fps, "bgr0", size=size, bitrate=bitrate, height=height)
+    async with process(*capture_args(fps, size), *args) as proc:
         await send_ivf(ws, fps, pending, proc.stdout)
 
 
-def av1(fps, pixel_format, *, size=Input.size):
-    # Keep approximately the same bits per pixel and VBV duration at 1440p.
-    if size == (2560, 1440):
-        rate = "-b:v 32M -maxrate 40M -bufsize 1100k -tile-rows 2 -tile-columns 2"
+def nvenc(fps, pixel_format, size, codec, bitrate, *, fast=False):
+    if bitrate is None:
+        # Retain the command-line and piped game sources' existing timing.
+        mode, preset = "passthrough", "p2"
+        bitrate, peak, buffer = {1440: (32, 40, 1100), 2160: (52, 64, 1750)}.get(size[1], (18, 22, 600))
     else:
-        rate = "-b:v 18M -maxrate 22M -bufsize 600k"
-    return f"""-fps_mode passthrough -pix_fmt {pixel_format} -c:v av1_nvenc -preset p2
+        # X11 can burst duplicate timestamps while NVENC starts. Discard them
+        # before encoding so clients don't have to decode a backlog of references.
+        mode, preset = "vfr", "p2" if fast else "p4"
+        peak, buffer = round(bitrate * 1.23), round(bitrate * 2000 / fps)
+    return f"""-fps_mode {mode} -pix_fmt {pixel_format} -c:v {codec}_nvenc -preset {preset}
         -tune ull -zerolatency 1 -delay 0 -bf 0 -rc-lookahead 0 -g {fps * 2}
-        {rate} -flush_packets 1 -f ivf pipe:1""".split()
+        -b:v {bitrate}M -maxrate {peak}M -bufsize {buffer}k""".split()
+
+
+def scale(size, height):
+    if height is None or height == size[1]:
+        return []
+    # Small VM streams lose thin sights and text with nearest-line sampling.
+    # Keep the cheaper path for a large desktop's CPU recovery.
+    method = "bicubic" if size[1] <= 1080 else "fast_bilinear"
+    return ["-filter_threads", "3", "-s:v", f"{height * 16 // 9}x{height}", "-sws_flags", method]
+
+
+def av1(fps, pixel_format, *, size=Input.size, bitrate=None, fast=False, height=None):
+    args = nvenc(fps, pixel_format, size, "av1", bitrate, fast=fast)
+    if fast:
+        # At 1080p90/120 a software decoder has 8-11 ms per frame.
+        args += ["-tile-rows", "2", "-tile-columns", "4"]
+    elif bitrate is not None or size[1] >= 1440:
+        # Four independent tiles let software decoders work on each frame in parallel.
+        args += ["-tile-rows", "2", "-tile-columns", "2"]
+    return [*args, *scale(size, height), "-flush_packets", "1", "-f", "ivf", "pipe:1"]
+
+
+class EncoderUnavailable(ConnectionError):
+    """The encoder exited before it could write a stream header."""
+
+
+async def encoder_header(reader, length):
+    try:
+        return await reader.readexactly(length)
+    except asyncio.IncompleteReadError as exc:
+        raise EncoderUnavailable("Encoder did not start") from exc
+
+
+async def ivf_frames(reader):
+    read = reader.readexactly
+    if (await encoder_header(reader, 32))[:4] != b"DKIF":
+        raise ValueError("Expected IVF")
+    while True:
+        size, _ = struct.unpack("<IQ", await read(12))
+        yield await read(size)
 
 
 async def send_ivf(ws, fps, pending, reader, credits=None):
-    read = reader.readexactly
-    if (await read(32))[:4] != b"DKIF":
-        raise ValueError("Expected IVF")
+    await send_frames(ws, fps, pending, ivf_frames(reader), credits)
+
+
+class PlaybackStalled(Exception):
+    """Retire the encoder before adding another dependent frame to a slow stream."""
+
+
+class FrameWindow:
+    """Track only the unacknowledged frames and a short history of actual draws."""
+
+    DRAIN_SECONDS = 2
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.frames = {}
+        self.history = deque(maxlen=48)
+        self.round_trips = deque(maxlen=24)
+        self.drained = asyncio.Event()
+        self.drained.set()
+        self.confirmed = asyncio.Event()
+        self.inflight = 0
+        self.best = 1
+        self.presets = frozenset()
+        self.selection = None
+        self.recovery = None
+        self.switch_ready = None
+        self.during_drain = None
+        self.first_delta = 2
+
+    def changing(self):
+        choice = self.selection or (self.recovery and self.recovery.choice)
+        return bool(choice and (self.switch_ready is None or self.switch_ready(*choice)))
+
+    def request(self, fps, quality):
+        if (fps, quality) in self.presets:
+            self.selection = fps, quality
+            self.confirmed.set()
+
+    async def submit(self, sequence, size, fps):
+        # Leave room for a stable long round trip, but stop adding bytes
+        # early if receipts suddenly dry up. At 48 Mbps, waiting the whole
+        # stall threshold can leave seconds of old video on a 2 Mbps link.
+        while self.frames and not self.changing():
+            now = self.clock()
+            oldest, _ = next(iter(self.frames.values()))
+            if not self.round_trips:
+                # Three frames give us two measured arrival intervals.
+                if len(self.frames) < 3 or self.inflight < 160 * 1024:
+                    break
+            else:
+                # The baseline includes the network, decoder and draw. If
+                # receipts resume at a trickle, a single late ACK cannot
+                # authorize a burst of new full-size frames.
+                slack = max(0.010, 1.5 / fps)
+                if self.inflight < 96 * 1024 or now - oldest < self.best + slack:
+                    break
+            remaining = self.deadline() - (now - oldest)
+            if remaining <= 0:
+                raise PlaybackStalled
+            self.confirmed.clear()
+            try:
+                async with asyncio.timeout(remaining):
+                    await self.confirmed.wait()
+            except TimeoutError as exc:
+                raise PlaybackStalled from exc
+        self.offer(sequence, size, fps)
+
+    def deadline(self):
+        return 0.26 if len(self.history) < 4 else max(0.17, min(0.32, self.best + 0.09))
+
+    def offer(self, sequence, size, fps):
+        # Every new encoder starts with a keyframe. Never splice reference frames.
+        if self.changing():
+            raise PlaybackStalled
+        now = self.clock()
+        if self.frames:
+            oldest, _ = next(iter(self.frames.values()))
+            # Allow a little extra time for the first keyframe and decoder
+            # startup. A longer, steady round trip is not itself congestion.
+            if len(self.frames) >= fps // 2 or now - oldest >= self.deadline():
+                raise PlaybackStalled
+        self.frames[sequence] = now, size
+        self.inflight += size
+        self.drained.clear()
+
+    def discard(self, sequence, micros=0):
+        item = self.frames.pop(sequence, None)
+        if item is None:
+            return
+        sent, size = item
+        now = self.clock()
+        self.inflight -= size
+        self.confirmed.set()
+        # A change of route can permanently increase the round trip
+        # without reducing capacity. Age out the old minimum only after
+        # a window of real draws. A few slow receipts should still close
+        # the window quickly when the link starts to drain.
+        self.round_trips.append(now - sent)
+        self.best = min(self.round_trips)
+        self.history.append((now, size))
+        if self.recovery:
+            self.recovery.receipt(sequence, size, micros, now - sent - self.best)
+            self.recovery.observe(sequence, self.history, self.round_trips)
+        if not self.frames:
+            self.drained.set()
+
+    def handoff(self):
+        """Switch a healthy VM stream without a round trip for the last receipts."""
+        if not self.switch_ready or not self.recovery:
+            return False
+        if not self.selection and not (self.recovery.choice and not self.recovery.lowering):
+            return False
+        if len(self.history) < 8 or 1 in self.frames:
+            return False
+        if self.frames:
+            oldest, _ = next(iter(self.frames.values()))
+            if self.clock() - oldest > self.best + 0.015:
+                return False
+        # The ordered mode message resets the decoder. Reuse only the
+        # acknowledged keyframe ID. Skip every outstanding delta ID so
+        # delayed receipts cannot acknowledge a new frame. Keep the RTT
+        # estimate but never mix different encoders' delivery rates.
+        self.first_delta = max(self.frames, default=1) + 1
+        self.frames.clear()
+        self.history.clear()
+        self.inflight = 0
+        self.drained.set()
+        return True
+
+    async def goodput(self):
+        """Finish a video mode. Drain and measure Mbps when the link is congested."""
+        observe, self.during_drain = self.during_drain, None
+        if self.handoff():
+            return None
+        # At high RTT a healthy 120 fps stream can already have a dozen
+        # frames in flight when bandwidth drops. Give an actively draining
+        # viewer a little more time, while bounding a dead viewer's wait.
+        before = self.inflight
+        for attempt in range(2):
+            try:
+                async with asyncio.timeout(self.DRAIN_SECONDS):
+                    # A VM encoder can use receipts that would otherwise
+                    # just delay a mode change. Keep the same timeout and
+                    # never start a new sequence until the old one drains.
+                    while observe and self.frames:
+                        if observe():
+                            observe = None
+                            break
+                        self.confirmed.clear()
+                        await self.confirmed.wait()
+                    await self.drained.wait()
+                break
+            except TimeoutError:
+                if attempt or self.inflight == before:
+                    return None
+        # Exclude the first frame's bytes. Its arrival starts the clock.
+        draws = list(self.history)
+        self.history.clear()
+        self.round_trips.clear()
+        self.best = 1
+        self.first_delta = 2
+        if len(draws) < 3 or (duration := draws[-1][0] - draws[0][0]) < 0.08:
+            return None
+        measured = sum(size for _, size in draws[1:]) * 8e-6 / duration
+        # Following a bandwidth drop, most of the history can still be
+        # from the faster link. Also measure the tail of the drained queue.
+        start = len(draws) - 3
+        while start > 0 and draws[-1][0] - draws[start][0] < 0.12:
+            start -= 1
+        if start:
+            recent = sum(size for _, size in draws[start + 1 :])
+            measured = min(measured, recent * 8e-6 / (draws[-1][0] - draws[start][0]))
+        return measured
+
+
+async def send_frames(ws, fps, pending, frames, credits=None, *, kind=1):
     sequence = 0
-    while True:
-        size, _ = struct.unpack("<IQ", await read(12))
-        frame = await read(size)
-        if len(pending) >= (fps // 2 if sequence < fps else fps // 6):
-            # Never skip an AV1 reference. Reconnect with a fresh keyframe.
+    async for frame in frames:
+        if isinstance(pending, FrameWindow):
+            sequence = pending.first_delta if sequence == 1 else sequence + 1
+            await pending.submit(sequence, len(frame), fps)
+        elif len(pending) >= (fps // 2 if sequence < fps else fps // 6):
+            # The standalone player needs to reconnect for a fresh keyframe.
             await ws.close(code=1013, message=b"Playback stalled")
             return
+        else:
+            sequence += 1
+            pending.add(sequence)
         if credits:
             credits.write(b"f")
             await credits.drain()
-        sequence += 1
-        pending.add(sequence)
-        await ws.send_bytes(struct.pack("<BI", 1, sequence) + frame)
+        if (
+            isinstance(pending, FrameWindow)
+            and pending.recovery
+            and pending.recovery.sample(sequence, len(frame), pending.clock())
+        ):
+            await ws.send_bytes(b"\x0c")
+        await ws.send_bytes(struct.pack("<BI", kind, sequence) + frame)
 
 
 async def audio(ws):
@@ -176,7 +477,7 @@ async def send_pcm(ws, reader):
         await ws.send_bytes(b"\x02\x00" + await reader.readexactly(1920))
 
 
-async def receive(ws, controls, pending):
+async def receive(ws, controls, pending, *, on_usage=None):
     async for msg in ws:
         if msg.type != web.WSMsgType.TEXT:
             break
@@ -184,34 +485,46 @@ async def receive(ws, controls, pending):
         match data:
             case ["ack", int(seq)]:
                 pending.discard(seq)
+            case ["ack", int(seq), int(micros)] if isinstance(pending, FrameWindow):
+                pending.discard(seq, micros)
+            case ["video", int(fps), str(tier)] if isinstance(pending, FrameWindow):
+                pending.request(fps, tier)
+            case ["usage", bool(enabled)] if on_usage:
+                on_usage(enabled)
             case _:
                 controls.event(data)
 
 
-async def windows(ws, fps, *, size=None, sound=True):
+async def windows(ws, fps, *, size=None, sound=True, capture=None):
     controls = Controls()
     if controls.size not in SCREEN_SIZES or (size and controls.size != size):
         controls.close()
         await ws.close(code=1011, message=b"Unexpected display size")
         return
-    pending = set()
-    sources = [receive(ws, controls, pending), video(ws, fps, pending, controls.size)]
+    pending = FrameWindow() if capture else set()
+    sources = [receive(ws, controls, pending), (capture or video)(ws, fps, pending, controls.size)]
     if sound:
         sources.append(audio(ws))
     await stream(controls, *sources)
 
 
-async def stream(controls, *sources):
+async def stream(controls, *sources, on_detach=None):
     tasks = [asyncio.create_task(source) for source in sources]
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for task in done:
             task.result()
     finally:
-        controls.close()
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        try:
+            controls.close()
+        finally:
+            for task in tasks:
+                task.cancel()
+            # No more input or frame requests. The VM can pause while
+            # FFmpeg and the GPU driver release their host-side resources.
+            if on_detach:
+                on_detach()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def app(port, token, fps):
@@ -237,7 +550,7 @@ def private_screen(pid, args, lock_dir):
             raise ValueError("Expected a private Xvfb with -auth, -nolisten tcp and -noreset")
     modes = {f"{w}x{h}x24": (w, h) for w, h in SCREEN_SIZES}
     if not re.fullmatch(r":[1-9][0-9]*", display) or mode not in modes:
-        raise ValueError("Expected a dedicated 900p, 1080p or 1440p game display")
+        raise ValueError("Expected a dedicated 900p, 1080p, 1440p or 2160p game display")
     if int((lock_dir / f".X{display[1:]}-lock").read_text()) != pid:
         raise ValueError("X display has changed")
     cookie = Path(auth)

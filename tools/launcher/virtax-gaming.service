@@ -1,0 +1,15 @@
+[Unit]
+Description=Virtax Gaming private game library
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/projects/virtax-gaming
+ExecStart=%h/projects/virtax-gaming/.venv/bin/python -m tools.launcher
+Restart=on-failure
+RestartSec=2
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

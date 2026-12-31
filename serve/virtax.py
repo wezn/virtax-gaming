@@ -288,14 +288,17 @@ class Virtax:
         self.save()
         return name
 
-    async def boot(self, vm, runtime, windows, extra):
+    async def boot(self, vm, runtime, windows, extra, *, memory_mib=None):
+        spec = boot_spec(runtime, extra)
+        if memory_mib is not None:
+            spec["memory_mib"] = memory_mib
         await self.api(
             "machines",
             {
                 "name": vm,
                 "network": self.prefix,
                 "network_serial": self.net_serial,
-                **boot_spec(runtime, extra),
+                **spec,
             },
             timeout=600,
         )
