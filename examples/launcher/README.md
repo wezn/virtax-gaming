@@ -69,6 +69,22 @@ The **player gear → Unlocked mouse** setting applies until you leave the playe
 - **Free aim** sends only movement after you click, even if the system cursor
   stays visible. Switch back to **Automatic** for launchers.
 
+### Which settings change
+
+- The **library gear** saves browser defaults. Resolution applies to a new
+  host desktop. A VM has a fixed display size.
+- The **gear on a VM game card** lets you choose that game's frame rate and
+  quality before playing. Clear **Use browser frame rate and quality** to
+  customize the two controls. Check it and choose **Save for this game** to
+  return to browser defaults without changing any other game.
+- The **player gear** applies live changes. Video settings for a VM are
+  remembered for that game. A mouse change lasts for the current player.
+
+Closing a dialog without saving leaves your settings unchanged. Old browser
+preferences use the same keys. If the browser blocks storage, changes last
+until you reload the tab. Saving video settings while the host is missing
+keyboard layouts preserves your previous layout.
+
 ### Stream quality
 
 Use the **library gear** to set the resolution before launching. The

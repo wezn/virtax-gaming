@@ -5,6 +5,7 @@ import re
 
 from playwright.async_api import async_playwright, expect
 
+from tools.launcher import library_preferences_test as settings
 from tools.launcher.library import read, write
 from tools.launcher.library_fixture import SOFTWARE, av1_card, game, studio
 from tools.launcher.library_measure import keyboard, scenarios, visit
@@ -362,6 +363,9 @@ async def run():
         await background_host(browser, frame)
         await switch(browser, frame)
         await connection(browser, frame)
+        await settings.migration(browser, frame)
+        await settings.unavailable(browser, frame)
+        await settings.slow_keyboards(browser, frame)
         await browser.close()
     print("Offline library journeys passed in Chromium with a simulated desktop and VMs")
 

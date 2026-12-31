@@ -1,3 +1,5 @@
+import {saved, remember} from './preferences.js'
+
 // Only the two VM games opt in. Each source owns its held keys, so letting go
 // of a trigger cannot release Space while a physical keyboard still holds it.
 const $ = selector => document.querySelector(selector)
@@ -46,7 +48,7 @@ function showTouch() {
 $('#controls').onclick = () => guide.showModal()
 guide.onclose = () => { if (send) canvas.focus({preventScroll:true}) }
 show.onchange = () => {
-  localStorage.setItem('virtax-touch', show.checked ? 'on' : 'off')
+  remember('touch', show.checked ? 'on' : 'off')
   showTouch()
 }
 
@@ -61,8 +63,8 @@ export function start(active, transmit) {
   $('#controls').hidden = false
   $('#flyGuide').hidden = !flight
   $('#aimGuide').hidden = flight
-  const saved = localStorage.getItem('virtax-touch')
-  show.checked = saved === 'on' || (!saved && matchMedia('(pointer:coarse)').matches)
+  const preference = saved('touch')
+  show.checked = preference === 'on' || (!preference && matchMedia('(pointer:coarse)').matches)
   showTouch()
   findPad()
 }

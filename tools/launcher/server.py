@@ -24,6 +24,7 @@ STATIC = {
     "index.html",
     "launcher.css",
     "launcher.js",
+    "preferences.js",
     "player.js",
     "flight.js",
     "controls.js",

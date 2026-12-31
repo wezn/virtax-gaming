@@ -1,3 +1,5 @@
+import {saved, remember} from './preferences.js'
+
 // All durations use one browser clock. Only an explicit response test
 // reads a pixel. The normal stream stays on its accelerated canvas.
 const $ = selector => document.querySelector(selector)
@@ -5,7 +7,7 @@ const button = $('#metrics'), panel = $('#performance'), canvas = $('#screen can
 const test = $('#measure'), note = $('#responseNote'), intro = note.textContent
 const about = $('#vmInfo')
 const pin = $('#pinStats input'), overlay = $('#liveStats')
-pin.checked = localStorage.getItem('virtax-show-stats') === 'on'
+pin.checked = saved('show-stats') === 'on'
 const format = ms => (ms < 10 ? ms.toFixed(1) : Math.round(ms)) + ' ms'
 const pending = new Map()
 const inputs = [], gaps = []
@@ -41,7 +43,7 @@ function showStats() {
   }
 }
 pin.onchange = () => {
-  localStorage.setItem('virtax-show-stats', pin.checked ? 'on' : 'off')
+  remember('show-stats', pin.checked ? 'on' : 'off')
   if (pin.checked) close()
   canvas.focus({preventScroll:true})
 }
