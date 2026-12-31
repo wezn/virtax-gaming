@@ -120,10 +120,10 @@
         <button class="subtle" id="recoverAction"></button>
         <button class="icon" id="dismissRecovery" aria-label="Dismiss message"><svg><use href="#i-x"/></svg></button>
       </div>
-      <div id="now" role="region" aria-labelledby="sessionTitle" hidden>
+      <div id="now" role="region" aria-labelledby="sessionTitle" aria-describedby="sessionState" tabindex="-1" hidden>
         <span id="sessionArt" aria-hidden="true"></span>
         <div class="sessionCopy">
-          <small></small>
+          <small id="sessionState"></small>
           <strong id="sessionTitle" role="heading" aria-level="2"></strong>
           <p id="sessionHint"></p>
         </div>

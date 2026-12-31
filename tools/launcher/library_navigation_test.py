@@ -1,5 +1,7 @@
 """Library, recovery and toolbar navigation without injecting player controls."""
 
+import asyncio
+
 from playwright.async_api import expect
 
 from tools.launcher.library import write
@@ -54,6 +56,59 @@ async def keyboard_only(browser, frame):
         await keyboard.press("Enter")
         await expect(page.locator("#resume")).to_be_focused()
         assert len(host.streams) == 2
+
+
+async def slow_return(browser, frame, case, action):
+    # Hold the reply after the host acts. Focus should have a home even if
+    # the next library is too large to arrive in one network round trip.
+    async with studio(case, frame) as (host, url), visit(browser, url) as page:
+        if case == "large":
+            await page.keyboard.press("/")
+            await page.keyboard.type("orbit")
+        await page.keyboard.press("Enter")
+        await expect(page.locator("canvas")).to_be_focused()
+        ending = action == "end"
+        if ending and case == "paused":
+            await page.locator("#leave").click()
+            await expect(page.locator("#resume")).to_be_focused()
+            await page.locator("#now .end").click()
+        elif ending:
+            await page.locator("#player .end").click()
+        path = "**/api/stop" if ending else "**/api/library"
+        pending, release = asyncio.Event(), asyncio.Event()
+
+        async def hold(route):
+            response = await route.fetch()
+            pending.set()
+            await release.wait()
+            await route.fulfill(response=response)
+
+        await page.route(path, hold, times=1)
+        async with page.expect_response(path):
+            try:
+                await page.locator("#confirmAction" if ending else "#leave").click()
+                await asyncio.wait_for(pending.wait(), timeout=3)
+                banner = page.locator("#now")
+                await expect(banner).to_be_focused()
+                await expect(banner).to_have_accessible_description(
+                    "Ending session…" if ending else "Checking session…"
+                )
+                assert await page.locator("#resume").evaluate("e => !!e.closest('[inert]')")
+                if action == "search":
+                    await page.keyboard.press("/")
+                    await page.keyboard.type("star")
+            finally:
+                release.set()
+        await expect(page.locator("#now .sessionActions")).to_have_js_property("inert", False)
+        if ending:
+            await expect(banner).to_be_hidden()
+            await expect(page.locator(".card:focus")).to_have_count(1)
+        elif action == "search":
+            await expect(page.locator("#query")).to_be_focused()
+            await expect(page.locator("#query")).to_have_value("star")
+        else:
+            await expect(page.locator("#resume")).to_be_focused()
+        assert len(host.streams) == 1
 
 
 async def shelf_focus(browser, frame):
