@@ -20,7 +20,12 @@ const stages = {
   loading:'Loading your game',
   resetting:'Preparing a fresh game'
 }
-let version = 0
+const batch = 48
+let version = 0, limit = batch, searchTarget, searchOrigin
+let catalog, favorites
+function fold(value) {
+  return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
+}
 const quality = $('#quality form')
 const fields = quality.elements
 const labels = {economy:'Economy', balanced:'Balanced', high:'High', ultra:'Ultra'}
@@ -112,16 +117,17 @@ function icon(id) {
   svg.append(use)
   return svg
 }
-function art(file) {
+function art(file, backup) {
   const img = element('img')
   img.alt = ''
   img.draggable = false
+  img.onerror = () => backup ? img.replaceWith(backup()) : img.remove()
   if (file.startsWith('/') || file.startsWith('blob:')) img.src = file
   else {
     if (!images.has(file)) images.set(file, fetch('/art/' + encodeURIComponent(file), {headers})
       .then(async r => r.ok ? URL.createObjectURL(await r.blob()) : null)
       .catch(() => null))
-    images.get(file).then(src => { if (src) img.src = src; else img.remove() })
+    images.get(file).then(src => { if (src) img.src = src; else img.onerror() })
   }
   return img
 }
@@ -166,7 +172,10 @@ function stopSettings(sid) {
   return !$('#keepNext').hidden && !$('#keepNext input').checked ? {sid, release:true} : {sid}
 }
 function update(next) {
+  const opening = !data
   data = next
+  catalog = new Map(data.apps.map(item => [item.id, item]))
+  favorites = new Set(data.favorites)
   version++
   online(true)
   $('#notice').hidden = true
@@ -174,6 +183,9 @@ function update(next) {
   if (!data.standby && view === 'vm') view = 'home'
   setSession(next.session)
   render()
+  if (opening && session?.virtual && machine({id:session.app})?.phase === 'paused') {
+    returnFocus(session.app, true)
+  }
 }
 function setSession(active) {
   session = active
@@ -246,7 +258,7 @@ $('#switchGame').onclick = () => {
     const text = element('span', 'choice')
     text.append(element('strong', '', item.name), element('small', '', label + ' · ' + vm.height + 'p'))
     choice.dataset.id = item.id
-    choice.append(cover ? art(cover) : fallback(item), text, icon('play'))
+    choice.append(cover ? art(cover, () => fallback(item)) : fallback(item), text, icon('play'))
     choice.onclick = () => {
       switcher.close()
       const current = machine(item)
@@ -265,7 +277,7 @@ switcher.onclose = () => {
   prepareConnection()
   $('canvas').focus({preventScroll:true})
 }
-function app(id) { return data.apps.find(item => item.id === id) }
+function app(id) { return catalog.get(id) }
 function same(item) { return item.id === session?.app }
 function resumable(item) {
   if (machine(item)?.session) return machine(item).session
@@ -379,9 +391,19 @@ async function launch(item, selected = null, switching = false) {
     player.leave()
     if (error.name !== 'AbortError') toast(error.message)
     await load()
+    returnFocus(item.id)
   } finally { busy = false; waitingForVM = null }
 }
-function back(text) {
+function returnFocus(id, preferResume = false) {
+  if (!$('#player').hidden || document.activeElement !== document.body || $('dialog[open]')) return
+  const selector = '[data-id="' + CSS.escape(id) + '"]'
+  const target = preferResume && session?.app === id ? $('#resume') :
+    $('.game' + selector + ' .card, .platform' + selector)
+  const button = target || (session ? $('#resume') : $('nav [aria-current]')) || $('#query')
+  button.focus({preventScroll:true})
+  button.scrollIntoView({block:'nearest'})
+}
+async function back(text) {
   if (waitingForVM) {
     waitingForVM.abort()
     player.leave()
@@ -392,7 +414,9 @@ function back(text) {
   if ($('#confirm').open) $('#confirm').close()
   player.leave()
   if (text) toast(text)
-  load()
+  const id = session?.app
+  await load()
+  returnFocus(id, true)
 }
 async function end(game = session) {
   if (busy || !game) return
@@ -422,19 +446,27 @@ async function edit(action) {
   update(await api('shelf', action))
 }
 function favorite(button, item) {
-  const saved = data.favorites.includes(item.id)
+  const saved = favorites.has(item.id)
   button.title = saved ? 'Remove ' + item.name + ' from favorites' : 'Add ' + item.name + ' to favorites'
   button.setAttribute('aria-label', button.title)
   button.setAttribute('aria-pressed', String(saved))
   button.onclick = async () => {
-    button.disabled = true
     const focused = button === document.activeElement
+    const index = [...$$('.game .favorite')].indexOf(button)
+    button.disabled = true
     try {
       await edit({favorite:item.id, enabled:!saved})
       const next = button.id === 'save' ? button : $('.game[data-id="' + item.id + '"] .favorite')
-      if (focused) next?.focus({preventScroll:true})
+      if (focused && document.activeElement === document.body) {
+        const cards = $$('.game .card')
+        const target = next || cards[Math.min(index, cards.length - 1)] || $('#empty button')
+        target.focus({preventScroll:true})
+      }
     } catch (e) { toast(e.message) }
-    finally { button.disabled = false }
+    finally {
+      button.disabled = false
+      if (focused && button.isConnected && document.activeElement === document.body) button.focus()
+    }
   }
 }
 function toggleVM(button, item) {
@@ -524,12 +556,18 @@ function coverArt(item) {
 }
 function fallback(item) {
   const holder = element('span', 'fallback')
-  if (item.icon) holder.append(art(item.icon))
+  if (item.icon) holder.append(art(item.icon, () => icon('game')))
   else if (item.id === 'solitaire') {
     const cards = element('span', 'cards', '🂡')
     cards.append(element('em', '', '🂱'))
     holder.append(cards)
-  } else holder.append(icon('game'))
+  } else {
+    // Stable across reloads and renames, with no remote artwork requests.
+    let seed = 0
+    for (const char of item.id) seed = (seed * 31 + char.charCodeAt(0)) >>> 0
+    holder.classList.add('scene', 'palette-' + (seed % 6))
+    holder.append(icon(['road','alpine','orbit','gate'][(seed ^ (seed >>> 4)) & 3]))
+  }
   return holder
 }
 function platform(item) {
@@ -540,7 +578,7 @@ function platform(item) {
   label.append(element('strong', '', item.name))
   if (item.via && item.via !== 'Local') label.append(element('small', '', item.via))
   button.title = item.name + ' · ' + item.via
-  button.append(item.icon ? art(item.icon) : icon('game'), label, icon('open'))
+  button.append(item.icon ? art(item.icon, () => icon('game')) : icon('game'), label, icon('open'))
   button.onclick = () => launch(item)
   return button
 }
@@ -548,10 +586,11 @@ function card(item) {
   const holder = element('div', 'game')
   holder.dataset.id = item.id
   const button = element('button', 'card')
+  button.title = item.name
   button.onclick = () => launch(item)
   const picture = element('span', 'artwork')
   const cover = (view === 'vm' && previews.get(machine(item)?.session?.sid)) || coverArt(item)
-  picture.append(cover ? art(cover) : fallback(item))
+  picture.append(cover ? art(cover, () => fallback(item)) : fallback(item))
   const caption = element('span', 'caption')
   caption.append(element('strong', '', item.name), element('small', '', resumable(item) ? 'Resume game' : source(item)))
   button.append(picture, caption)
@@ -636,18 +675,27 @@ function slide(index) {
   }
   favorite($('#save'), item)
   $('.slider').hidden = picks.length < 2
+  if (picks.length > 6) {
+    $('#dots').textContent = (featured + 1) + ' / ' + picks.length
+    return
+  }
   $('#dots').replaceChildren(...picks.map((pick, i) => {
     const button = element('button')
     button.setAttribute('aria-label', 'Show ' + pick.name)
     if (i === featured) button.setAttribute('aria-current', 'true')
-    button.onclick = () => slide(i)
+    button.onclick = () => {
+      slide(i)
+      $('#dots [aria-current]')?.focus({preventScroll:true})
+    }
     return button
   }))
 }
 function render() {
   if (!data) return
-  const query = $('#query').value.trim().toLowerCase()
-  const home = view === 'home' && !query, favorites = view === 'favorites' && !query
+  const query = fold($('#query').value)
+  const home = view === 'home' && !query, saved = view === 'favorites' && !query
+  const focused = document.activeElement.closest('#games .game, #launchers .platform')
+  const control = ['card','favorite','remove','standby'].find(name => document.activeElement.classList.contains(name))
   for (const link of $$('nav button')) {
     if (link.dataset.tab === view && (!query || view === 'vm')) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
@@ -659,24 +707,56 @@ function render() {
   browse(vms)
   $('#games').classList.toggle('vm-games', vms)
   const pool = vms ? data.apps.filter(item => machine(item)) : data.apps
-  const visible = pool.filter(item => query ?
-    (item.name + ' ' + item.via).toLowerCase().includes(query) :
-    !favorites || data.favorites.includes(item.id))
+  const words = query.split(/\s+/)
+  const visible = pool.filter(item => {
+    if (!query) return !saved || favorites.has(item.id)
+    const text = fold(item.name + ' ' + item.via)
+    return words.every(word => text.includes(word))
+  })
+  // A unique full title can also be a prefix of another game. Never guess between duplicates.
+  const exact = query ? visible.filter(item => fold(item.name) === query) : []
+  searchTarget = !query ? null : exact.length === 1 ? exact[0] : visible.length === 1 ? visible[0] : null
+  if (searchTarget && visible[0] !== searchTarget) {
+    visible.splice(visible.indexOf(searchTarget), 1)
+    visible.unshift(searchTarget)
+  }
+  $('#results').hidden = !query
+  $('#results').textContent = !query ? '' : visible.length + (visible.length === 1 ? ' result' : ' results') +
+    (searchTarget ? ' · Enter to open ' + searchTarget.name : visible.length ? ' · ↓ to choose' : '')
   const launchers = visible.filter(item => item.kind === 'launcher')
   const games = visible.filter(item => item.kind === 'game')
   if (home) games.sort((a,b) => (data.recent.includes(a.id) ? data.recent.indexOf(a.id) : 99) -
     (data.recent.includes(b.id) ? data.recent.indexOf(b.id) : 99))
   $('#platforms').hidden = !launchers.length
   $('#launchers').replaceChildren(...launchers.map(platform))
-  $('#collection').hidden = !games.length && (home || favorites || !!query)
-  $('#heading').textContent = vms ? 'VM games' : favorites ? 'Favorites' : query ? 'Games' : home ? 'My games' : 'All games'
+  $('#collection').hidden = !games.length && (home || saved || !!query)
+  $('#heading').textContent = vms ? 'VM games' : saved ? 'Favorites' : query ? 'Games' : home ? 'My games' : 'All games'
   $('#all').hidden = !home || games.length <= 4
   $('#add').hidden = view !== 'library' || !!query || !app('steam')
-  $('#games').replaceChildren(...(home ? games.slice(0,4) : games).map(card))
+  $('#games').replaceChildren(...games.slice(0, home ? 4 : limit).map(card))
+  const more = $('#more')
+  function showCount() {
+    more.hidden = home || games.length <= limit
+    more.textContent = 'Show more games (' + Math.min(games.length, limit) + ' of ' + games.length + ')'
+  }
+  showCount()
+  more.onclick = () => {
+    const additions = games.slice(limit, limit + batch).map(card)
+    $('#games').append(...additions)
+    limit += batch
+    showCount()
+    updatePlay()
+    additions[0]?.querySelector('.card').focus()
+  }
+  if (focused) {
+    const replacement = document.querySelector('main [data-id="' + CSS.escape(focused.dataset.id) + '"]')
+    const next = replacement?.matches('.platform') ? replacement : replacement?.querySelector('.' + control)
+    next?.focus({preventScroll:true})
+  }
   updatePlay()
   $('#empty').hidden = !!visible.length
-  $('#empty h2').textContent = favorites ? 'No favorites yet' : vms ? 'No matching VM games' : 'No matches'
-  $('#empty p').textContent = favorites ? 'Tap the heart on a game to save it here.' :
+  $('#empty h2').textContent = saved ? 'No favorites yet' : vms ? 'No matching VM games' : 'No matches'
+  $('#empty p').textContent = saved ? 'Tap the heart on a game to save it here.' :
     vms ? 'Try a different name, or search the full library.' : 'Try a different game or launcher.'
 }
 async function load() {
@@ -728,6 +808,7 @@ async function poll() {
 
 for (const button of $$('[data-tab]')) button.onclick = () => {
   view = button.dataset.tab
+  limit = batch
   // A bookmark can open the private VM catalog without launching a game.
   const url = new URL(location.href)
   if (view === 'vm') url.searchParams.set('view', 'vm')
@@ -736,21 +817,30 @@ for (const button of $$('[data-tab]')) button.onclick = () => {
   $('#query').value = ''
   render()
   window.scrollTo(0, 0)
+  if (button.closest('main')) $('nav [aria-current]')?.focus({preventScroll:true})
   if (view === 'library') load()
 }
-$('#query').oninput = render
+$('#query').oninput = () => { limit = batch; render() }
 window.addEventListener('keydown', e => {
-  if (!$('#player').hidden || $('dialog[open]')) return
+  if (!$('#player').hidden || $('dialog[open]') || e.isComposing) return
   if ((e.key === '/' && e.target !== $('#query')) || ((e.metaKey || e.ctrlKey) && e.key === 'k')) {
     e.preventDefault()
+    if (e.target !== $('#query')) searchOrigin = document.activeElement
     $('#query').focus()
-  } else if (e.key === 'Escape') {
+    $('#query').select()
+  } else if (e.key === 'Escape' && ($('#query').value || e.target === $('#query'))) {
+    e.preventDefault()
     $('#query').value = ''
-    $('#query').blur()
+    limit = batch
     render()
-  } else if (e.target === $('#query') && e.key === 'Enter') {
-    const matches = $$('#games .card, #launchers button')
-    if (matches.length === 1) matches[0].click()
+    const origin = searchOrigin?.checkVisibility?.() && searchOrigin !== document.body ? searchOrigin : $('nav [aria-current]')
+    origin?.focus()
+    searchOrigin = null
+  } else if (e.target === $('#query') && ['Enter','ArrowDown'].includes(e.key)) {
+    e.preventDefault()
+    if (e.key === 'Enter' && e.repeat) return
+    if (e.key === 'Enter' && searchTarget) return launch(searchTarget)
+    $('#launchers button, #games .card')?.focus()
   }
 })
 $('#prev').onclick = () => slide(featured - 1)
