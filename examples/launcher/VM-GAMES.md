@@ -198,6 +198,57 @@ See the [measurements on the development host](MEASUREMENTS.md) for results and 
 
 `--out` writes a JSON file with per-run results, the individual input timings and a summary. The 95th percentile uses the nearest rank. Compare like settings and check the recorded codec, height, reconnects and automatic changes before interpreting the timings.
 
+### Trace a control to its first visible frame
+
+Use an idle, prepared host. Each command runs in local Playwright Chromium
+with a temporary library and one new VM. Run the commands one at a time.
+
+```bash
+mkdir -p .build/measurements
+for source in sweep mouse key pad stick touch drag; do
+    .venv/bin/python -m tools.launcher.vm_input --source "$source" --samples 120 \
+        --out ".build/measurements/$source.json"
+done
+```
+
+The player requests balanced AV1 at 120 fps. The probe rejects a reconnect,
+video mode change or unexpected number of relay packets. Use `--delay 40`
+for a 100 Mbps loopback link with 40 ms extra delay each way. The eight
+positions used in a sweep must remain distinguishable. An ambiguous cycle
+fails the run.
+
+| Source | Synthetic input | Marker on the decoded picture |
+| --- | --- | --- |
+| sweep | Continuous free aim in Range at Chromium's mouse dispatch cadence | White target center at one of eight known positions |
+| mouse | Alternating 64-pixel steps in Range | Target center arriving at or leaving the sample point |
+| key | Space down and up in Range | Score bar lamp |
+| pad, stick | Simulated standard controller trigger or horizontal stick in Slipstream | Guest sequence and boost or right bit paired with the exact scanout |
+| touch, drag | Chromium touch on Boost or the right side of the on-screen stick | Same guest sequence and control bits |
+
+The sweep checks every transmitted displacement and the final response.
+Intermediate positions without a matching picture count as `unseen`. A game
+can consume two movements in one tick. These positions stay in the trace and
+out of the latency distribution. Other sources wait for a response before the
+next change. A controller sample starts at the change to the simulated device,
+so its timing includes the wait for polling.
+
+Each row uses milliseconds on the browser's performance clock. `event` is the
+event timestamp, `received` the first DOM callback, `sent` the socket call and
+`queuedBytes` the backlog immediately before sending. The library records
+receipt, completion of forwarding to the VM service and return of the encoded
+picture. Its monotonic clock is aligned using the shortest of 12 round trips
+before and after sampling. The reported uncertainty includes half the round
+trip, browser clock quantization and the observed change in offset.
+
+The marker confirms guest consumption. The interval from forwarding to the
+returning picture includes VM transport, waiting for a game tick, rendering,
+capture and encoding. There is no separate guest clock reading. `packet`,
+`decode`, `decoded` and `draw` mark browser receipt, decoder submission, the
+start of drawing the decoded picture and completion of the canvas call.
+The summary gives the median, nearest-rank p95 and p99 and p95 minus median
+as jitter. Event to visible frame excludes the physical device and display
+scanout. The benchmark keeps timing and marker values only.
+
 ### Measure sustained play
 
 `vm_sustain` plays continuously in a private VM while the simulated link changes. It records every drawn frame, timed key presses, sound gaps and video changes. `--links rough` holds packets like busy Wi-Fi. `dip` and `cliff` reduce the speed to 12 and 2 Mbps for a few seconds at a time.
