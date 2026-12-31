@@ -104,10 +104,23 @@
         </div>
         <button class="subtle" id="refresh">Refresh library</button>
       </section>
-      <div id="now" hidden>
-        <i></i><div><small>Session running</small><strong></strong></div>
-        <button class="accent" id="resume"><svg><use href="#i-play"/></svg><span>Resume</span></button>
-        <button class="subtle end" title="End session"><svg><use href="#i-stop"/></svg><span>End session</span></button>
+      <p id="pendingLaunch" role="status" hidden></p>
+      <div id="recovery" hidden>
+        <div role="alert"><strong></strong><p></p></div>
+        <button class="subtle" id="recoverAction"></button>
+        <button class="icon" id="dismissRecovery" aria-label="Dismiss message"><svg><use href="#i-x"/></svg></button>
+      </div>
+      <div id="now" role="region" aria-labelledby="sessionTitle" hidden>
+        <span id="sessionArt" aria-hidden="true"></span>
+        <div class="sessionCopy">
+          <small></small>
+          <strong id="sessionTitle"></strong>
+          <p id="sessionHint"></p>
+        </div>
+        <div class="sessionActions">
+          <button class="accent" id="resume" aria-describedby="sessionHint"><svg><use href="#i-play"/></svg><span>Resume</span></button>
+          <button class="subtle end" title="End session"><svg><use href="#i-stop"/></svg><span>End session</span></button>
+        </div>
       </div>
       <div id="otherPaused" hidden aria-label="Other paused games"></div>
       <section id="hero" aria-label="Featured games" hidden>
@@ -363,8 +376,8 @@
       <button class="accent">Add to library</button>
     </form>
   </dialog>
-  <dialog id="confirm" aria-labelledby="confirmTitle">
-    <div class="heading"><h2 id="confirmTitle"></h2></div><p></p>
+  <dialog id="confirm" aria-labelledby="confirmTitle" aria-describedby="confirmDetail">
+    <div class="heading"><h2 id="confirmTitle"></h2></div><p id="confirmDetail"></p>
     <label id="keepNext" hidden><input type="checkbox">Keep a fresh VM ready for 30 minutes</label>
     <div class="row"><button class="subtle close" autofocus>Cancel</button><button id="confirmAction" class="danger"></button></div>
   </dialog>

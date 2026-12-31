@@ -104,8 +104,9 @@ if [[ -s "$lab/portable" ]]; then
     # Only this newly booted disk sees the host-selected game files. Test
     # its own D3D device before starting the Windows program.
     test -e "$lab/range-copy"
-    cp --remove-destination dxgi.dll d3d11.dll "$WINEPREFIX/drive_c/windows/system32/"
-    export WINEDLLOVERRIDES="dxgi,d3d11=n,b;$WINEDLLOVERRIDES"
+    # The offline builder installed DXVK for Direct3D 8 to 11 in this prefix.
+    test -e "$lab/dxvk/installed"
+    export WINEDLLOVERRIDES="dxgi,d3d11,d3d10core,d3d9,d3d8=n,b;$WINEDLLOVERRIDES"
     box64 "$WINE" d3d11.exe >probe.log 2>&1 || exit 1
     grep -F 'Found device: Virtio-GPU Venus (NVIDIA' probe.log
     grep -F 'three 640x360 frames verified and presented' probe.log
@@ -191,6 +192,15 @@ if [[ -e "$lab/prepare-range" || -e "$lab/range-copy" ]]; then
     export VIRTAX_RANGE_SURFACE=1
     shaders=$WINEPREFIX/drive_c/VirtaxShaders
     if [[ -e "$lab/prepare-range" ]]; then
+        if [[ -d "$lab/dxvk" ]]; then
+            # Imported games can be x64 or x86. Install both sets once, in
+            # the clean template, so a player's private disk stays small.
+            windows=$WINEPREFIX/drive_c/windows
+            cp --remove-destination "$lab"/dxvk/x64/*.dll "$windows/system32/"
+            cp --remove-destination "$lab"/dxvk/x32/*.dll "$windows/syswow64/"
+            rm -r "$lab"/dxvk/x64 "$lab"/dxvk/x32
+            touch "$lab/dxvk/installed"
+        fi
         mkdir -m 700 "$shaders"
         VIRTAX_PREPARE=1 "${runner[@]}" "$WINE" aim.exe >builder.log 2>&1 || { tail -20 builder.log; exit 1; }
         grep -F 'Finished shader pass' builder.log

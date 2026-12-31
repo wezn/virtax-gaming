@@ -162,6 +162,184 @@ async def setup(browser, frame):
         assert not host.streams and not host.desktop and host.machines["range"].phase == "off"
 
 
+async def reservations(browser, frame):
+    # A dual entry must not fall back to the host after the last readiness check.
+    async with studio("dual", frame) as (host, url):
+        vm = host.machines["range"]
+        vm.set_phase("ready")
+        async with visit(browser, url) as page:
+            await expect(page.locator("#via")).to_contain_text("Ready until")
+            vm.set_phase("off")
+            await page.locator("#play").click()
+            await expect(page.get_by_role("alert")).to_contain_text("reservation ended")
+            retry = page.locator("#recoverAction")
+            await expect(retry).to_be_focused()
+            assert not host.desktop and not host.streams
+            await page.keyboard.press("Enter")
+            await expect(page.locator("#loadInLibrary")).to_be_focused()
+            assert vm.phase == "loading" and not host.desktop and not host.streams
+            await page.keyboard.press("Enter")
+            card = page.locator(".game[data-id=range] .card")
+            await expect(card).to_be_focused()
+            await expect(card).to_contain_text("Loading your game")
+            vm.set_phase("ready")
+            await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            await expect(card).to_contain_text("Ready until")
+            assert not host.streams
+            await card.click()
+            await expect(page.locator("canvas")).to_be_focused()
+            assert vm.phase == "playing" and not host.desktop and len(host.streams) == 1
+
+
+async def resume_and_move(browser, frame):
+    async with studio("paused", frame) as (host, url), visit(browser, url) as first:
+        vm = host.machines["range"]
+        original = vm.session
+        await expect(first.get_by_role("button", name="Resume Vector Range")).to_have_count(1)
+        await expect(first.locator("#sessionHint")).to_contain_text("progress")
+        await first.keyboard.press("Enter")
+        await expect(first.locator("canvas")).to_be_focused()
+        async with visit(browser, url, phone=True) as second:
+            await second.set_viewport_size({"width": 320, "height": 568})
+            await second.locator("#resume").tap()
+            await expect(second.locator("#confirm .close")).to_be_focused()
+            await expect(second.locator("#confirmDetail")).to_contain_text("other screen")
+            await second.locator("#confirm .close").tap()
+            assert vm.session is original and len(host.streams) == 1 and vm.phase == "playing"
+            await second.locator("#resume").tap()
+            # A different attachment to the same session invalidates the confirmation.
+            await first.locator("#leave").click()
+            await expect(first.locator("#now small")).to_have_text("Paused in your VM")
+            await first.locator("#resume").click()
+            await expect(first.locator("canvas")).to_be_focused()
+            await second.locator("#confirmAction").tap()
+            await expect(second.locator("#recovery")).to_contain_text("screen changed")
+            assert vm.session is original and len(host.streams) == 2 and vm.phase == "playing"
+            await second.locator("#recoverAction").tap()
+            await second.locator("#resume").tap()
+            await second.locator("#confirmAction").tap()
+            await expect(second.locator("canvas")).to_be_focused()
+            await expect(first.locator("#player")).to_be_hidden()
+            await expect(first.locator("#toast")).to_contain_text("moved to your other screen")
+            assert vm.session is original and vm.phase == "playing" and len(host.streams) == 3
+            await second.locator("#leave").tap()
+            await expect(second.locator("#now small")).to_have_text("Paused in your VM")
+            await second.locator("#now .end").tap()
+            await expect(second.locator("#confirmDetail")).to_contain_text("deletes the VM")
+            await second.locator("#confirm .close").tap()
+            assert vm.session is original
+            await second.locator("#now .end").tap()
+            await second.locator("#keepNext input").uncheck()
+            await second.locator("#confirmAction").tap()
+            await expect(second.locator("#now")).to_be_hidden()
+            assert vm.phase == "off" and not vm.session
+
+
+async def host_switch(browser, frame):
+    async with studio("other", frame) as (host, url), visit(browser, url) as first:
+        await first.locator(".game[data-id=chess] .card").click()
+        await expect(first.locator("canvas")).to_be_focused()
+        desktop = host.desktop
+        async with visit(browser, url) as second:
+            await expect(second.locator("#now small")).to_have_text("Playing on another screen")
+            await expect(second.locator("#now .end")).to_be_hidden()
+            await expect(second.locator("#resume")).to_have_text("Refresh")
+            await second.locator(".platform").click()
+            await expect(second.locator("#recovery")).to_contain_text("another screen")
+            assert host.desktop is desktop and len(host.streams) == 1
+            await first.locator("#leave").click()
+            await expect(first.locator("#resume")).to_have_text("Resume")
+            await second.locator("#recoverAction").click()
+            await expect(second.locator("#resume")).to_have_text("Resume")
+            await second.locator(".platform").click()
+            await expect(second.locator("#confirmDetail")).to_contain_text("Unsaved progress")
+            await expect(second.locator("#confirm .close")).to_be_focused()
+            await second.keyboard.press("Escape")
+            assert host.desktop is desktop
+            await second.locator(".platform").click()
+            await first.locator("#resume").click()
+            await expect(first.locator("canvas")).to_be_focused()
+            await second.locator("#confirmAction").click()
+            await expect(second.locator("#recovery")).to_be_visible()
+            assert host.desktop is desktop and len(host.streams) == 2
+            await first.locator("#leave").click()
+            await expect(first.locator("#resume")).to_have_text("Resume")
+            await second.reload()
+            await second.locator(".platform").click()
+            await second.locator("#confirmAction").click()
+            await expect(second.locator("canvas")).to_be_focused()
+            assert len(host.streams) == 3 and host.desktop["app"] == "steam"
+
+
+async def background_host(browser, frame):
+    async with studio("other", frame) as (host, url), visit(browser, url) as page:
+        accepted, finish = asyncio.Event(), asyncio.Event()
+
+        async def delayed(route):
+            response = await route.fetch()
+            accepted.set()
+            await finish.wait()
+            await route.fulfill(response=response)
+
+        await page.route("**/api/start", delayed)
+        try:
+            await page.locator(".game[data-id=chess] .card").click()
+            await asyncio.wait_for(accepted.wait(), timeout=5)
+            await expect(page.locator("#leave")).to_be_focused()
+            await page.keyboard.press("Enter")
+            await expect(page.locator("#pendingLaunch")).to_contain_text("Night Chess")
+            await expect(page.locator("#player")).to_be_hidden()
+        finally:
+            finish.set()
+        await expect(page.locator("#pendingLaunch")).to_be_hidden()
+        await expect(page.locator("#resume")).to_be_focused()
+        assert host.desktop and not host.streams
+        await page.keyboard.press("Enter")
+        await expect(page.locator("canvas")).to_be_focused()
+        assert len(host.streams) == 1
+
+
+async def switch(browser, frame):
+    async with studio("paused", frame) as (host, url), visit(browser, url) as page:
+        first = host.machines["range"]
+        second = host.machines["slipstream"]
+        original = first.session
+        await page.keyboard.press("Enter")
+        await expect(page.locator("canvas")).to_be_focused()
+        await page.locator("#switchGame").click()
+        await expect(page.locator("#pauseHint")).to_contain_text("will pause")
+        choice = page.locator("#gameChoices button")
+        await expect(choice).to_contain_text("Ready to play")
+        await choice.click()
+        await expect(page.locator("#fly")).to_be_visible()
+        assert first.session is original and first.phase == "paused" and second.phase == "playing"
+        await page.locator("#switchGame").click()
+        await expect(choice).to_contain_text("Resume")
+        await choice.click()
+        await expect(page.locator("canvas")).to_be_focused()
+        assert first.session is original and first.phase == "playing" and second.phase == "paused"
+        await page.locator("#leave").click()
+        await expect(page.locator("#otherPaused button")).to_have_accessible_name("Resume Slipstream")
+        await page.locator("#otherPaused button").click()
+        await expect(page.locator("#fly")).to_be_visible()
+        assert first.session is original and first.phase == "paused" and second.phase == "playing"
+
+
+async def connection(browser, frame):
+    async with studio("large", frame) as (_, url), visit(browser, url, phone=True) as page:
+        await page.route("**/api/status", lambda route: route.fulfill(status=401))
+        await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        await expect(page.locator("#notice")).to_contain_text("Access expired")
+        await expect(page.locator(".card").first).to_be_hidden()
+        await page.route("**/api/library", lambda route: route.abort())
+        await page.locator("#notice button").click()
+        await expect(page.locator("#notice")).to_contain_text("Check your connection")
+        await page.unroute_all()
+        await page.locator("#notice button").click()
+        await expect(page.locator("nav [aria-current]")).to_be_focused()
+        await expect(page.locator(".card").first).to_be_visible()
+
+
 async def run():
     frame = av1_card()
     async with async_playwright() as pw:
@@ -178,6 +356,12 @@ async def run():
         await responsive(browser, frame)
         await discovery(browser, frame)
         await setup(browser, frame)
+        await reservations(browser, frame)
+        await resume_and_move(browser, frame)
+        await host_switch(browser, frame)
+        await background_host(browser, frame)
+        await switch(browser, frame)
+        await connection(browser, frame)
         await browser.close()
     print("Offline library journeys passed in Chromium with a simulated desktop and VMs")
 

@@ -9,6 +9,16 @@ If you see **Needs setup**, select the card for a repair step. Opening the
 library runs no hardware tests. Use `./ptm vm-games --check` on an idle host
 for a fuller check, including video encoding.
 
+During startup, **Keep loading in library** returns to the card. Once it
+says **Ready until**, choose **Play**. If an unused reservation expires,
+**Start VM** in the message requests a new VM, even for a game with a host
+shortcut. A failed startup offers **Dismiss VM error** after you check setup.
+Neither a refresh nor dismissing the message starts a game.
+
+On **Home**, **Resume** returns to the most recent paused game. Other paused
+games appear beside **Also paused**. A pause keeps the game in its VM. It
+won't survive ending the VM or restarting the host.
+
 ## Run a separate demo
 
 On a [prepared GPU host](#prepare-a-host), run these commands from the Virtax Gaming checkout.

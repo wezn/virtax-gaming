@@ -13,7 +13,7 @@ let view = new URLSearchParams(location.search).get('view') === 'vm' ? 'vm' : 'h
 let featured = 0, data, session, busy = false, toastTimer, pollPending = false
 const pendingVMs = new Set()
 let vmChanges = null
-let waitingForVM
+let launching
 const stages = {
   booting:'Starting your virtual PC',
   shaders:'Preparing graphics',
@@ -138,6 +138,44 @@ function toast(message) {
   $('#toast').textContent = message
   toastTimer = setTimeout(() => $('#toast').hidden = true, 4700)
 }
+// Keep recovery visible until the player has seen it or chooses a route forward.
+// Background status changes must not steal focus from search or another dialog.
+const recovery = $('#recovery')
+function recover(title, detail, {label = 'Refresh library', run = refresh, id, focus = false} = {}) {
+  if (!$('#player').hidden || !$('#notice').hidden) return
+  $('#recovery strong').textContent = title
+  $('#recovery p').textContent = detail
+  const action = $('#recoverAction')
+  action.textContent = label
+  action.onclick = () => {
+    recovery.hidden = true
+    run()
+  }
+  $('#dismissRecovery').onclick = () => {
+    recovery.hidden = true
+    returnFocus(id || session?.app || '')
+  }
+  recovery.classList.remove('offline')
+  recovery.hidden = false
+  if (focus && !$('dialog[open]')) action.focus()
+}
+function expired(id, focus) {
+  const item = app(id)
+  if (!item) return
+  if (machine(item)?.phase === 'releasing') {
+    return recover(item.name + ' reservation ended', 'The unused VM is closing. Refresh to check when you can start a new one.', {id, focus})
+  }
+  const detail = 'The unused VM closed. Start a fresh VM when you’re ready.'
+  recover(item.name + ' reservation ended', detail, {
+    label:'Start VM', id, focus, run:() => {
+      const current = app(id)
+      if (!current || machine(current)?.phase !== 'off') return refresh()
+      // A dual entry can also open a host desktop. Retry only in the VM catalog.
+      $('#vmTab').click()
+      launch(current)
+    }
+  })
+}
 function online(connected) {
   $('#online').classList.toggle('live', connected)
   $('#online span').textContent = connected ? data.computer + ' online' : 'Offline'
@@ -152,7 +190,11 @@ async function api(path, body, signal) {
     if (error.name === 'AbortError') throw error
     throw new Error('Can’t reach the game host. Check your connection and that the launcher is running.')
   }
-  if (r.status === 401 || r.status === 403) throw new Error('Access expired. Open your full private link, including the part after #, or sign in with the approved account.')
+  if (r.status === 401 || r.status === 403) {
+    const error = new Error('Access expired. Open your full private link, including the part after #, or sign in with the approved account.')
+    error.access = true
+    throw error
+  }
   if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || 'Could not reach the game host.')
   return r.json()
 }
@@ -173,8 +215,11 @@ function confirmAction(title, detail, label, {keep = false, positive = false} = 
     dialog.showModal()
   })
 }
-function stopSettings(sid) {
-  return !$('#keepNext').hidden && !$('#keepNext input').checked ? {sid, release:true} : {sid}
+function stopSettings(sid, fromLibrary) {
+  const request = {sid}
+  if (fromLibrary) request.ifIdle = true
+  if (!$('#keepNext').hidden && !$('#keepNext input').checked) request.release = true
+  return request
 }
 function update(next) {
   const opening = !data
@@ -192,6 +237,41 @@ function update(next) {
     returnFocus(session.app, true)
   }
 }
+function otherScreen() {
+  if (!session || !$('#player').hidden) return false
+  return session.virtual ? !!data.standby?.[session.app]?.viewer : !!data.desktopInUse
+}
+function sessionBanner(active) {
+  const panel = $('#now')
+  panel.hidden = !active
+  if (!active) {
+    $('#sessionArt').replaceChildren()
+    delete panel.dataset.session
+    return
+  }
+  const item = app(active.app) || {id:active.app, name:active.name}
+  if (panel.dataset.session !== active.sid) {
+    panel.dataset.session = active.sid
+    const cover = coverArt(item)
+    $('#sessionArt').replaceChildren(cover ? art(cover, () => fallback(item)) : fallback(item))
+  }
+  const away = otherScreen()
+  const paused = active.virtual && machine(item)?.phase === 'paused'
+  const action = away ? (active.virtual ? 'Move here' : 'Refresh') : 'Resume'
+  $('#sessionTitle').textContent = active.name
+  $('#resume span').textContent = action
+  $('#resume').setAttribute('aria-label', action + (action === 'Refresh' ? ' session status' : ' ' + active.name))
+  $('#resume svg').toggleAttribute('hidden', away && !active.virtual)
+  $('#now .end').hidden = away
+  $('#now .end').setAttribute('aria-label', 'End ' + active.name + ' session')
+  $('#now small').textContent = away ? 'Playing on another screen' : paused ? 'Paused in your VM' :
+    active.virtual ? 'Playing in your VM' : 'Running on the host desktop'
+  $('#sessionHint').textContent = away ? (active.virtual ?
+    'Move the same game here without losing your place. You’ll confirm before the other screen disconnects.' :
+    'Choose Library on the other screen, then refresh here to resume the desktop.') :
+    active.virtual ? 'Your place is held in this VM. Ending it or restarting the host loses your progress.' :
+    'Your games keep running. Save in each game before closing this desktop.'
+}
 function setSession(active) {
   session = active
   const live = new Set(Object.values(data.standby || {}).map(vm => vm.session?.sid))
@@ -201,12 +281,7 @@ function setSession(active) {
     previews.delete(sid)
   }
   $('#switchGame').hidden = !switchTargets().length
-  $('#now').hidden = !session
-  $('#now strong').textContent = session?.name || ''
-  const moving = active?.virtual && data.standby?.[active.app]?.viewer && $('#player').hidden
-  $('#resume span').textContent = moving ? 'Move here' : 'Resume'
-  $('#now small').textContent = moving ? 'Playing on another screen' : active?.virtual ?
-    (data.standby?.[active.app]?.phase === 'paused' ? 'Paused in your VM' : 'Playing in your VM') : 'Session running'
+  sessionBanner(active)
   showPaused()
   if (!$('#player').hidden && !busy) player.sync(active)
   if (data) updatePlay()
@@ -232,7 +307,7 @@ function showPaused() {
 function prepareConnection() {
   const available = session ? session.virtual && machine({id:session.app})?.phase === 'paused' :
     Object.values(data?.standby || {}).some(reservation)
-  player.preconnect(token, data?.fastPlay && (switcher.open || (available && ($('#player').hidden || waitingForVM))))
+  player.preconnect(token, data?.fastPlay && (switcher.open || (available && ($('#player').hidden || launching?.waitingForVM))))
 }
 function rememberFrame() {
   if (!session?.virtual) return
@@ -248,7 +323,7 @@ function switchTargets() {
   if (!session?.virtual || !data?.fastPlay) return []
   return data.apps.filter(item => {
     const vm = machine(item)
-    return item.id !== session.app && (vm?.phase === 'ready' || (vm?.phase === 'paused' && vm.session))
+    return item.id !== session.app && !vm?.viewer && (vm?.phase === 'ready' || (vm?.phase === 'paused' && vm.session))
   })
 }
 $('#switchGame').onclick = () => {
@@ -289,6 +364,7 @@ function resumable(item) {
   return same(item) && (view !== 'vm' || session.virtual) ? session : null
 }
 function resume() {
+  if (otherScreen() && !session.virtual) return refresh()
   if (session) launch(app(session.app) || {id:session.app, name:session.name}, session)
 }
 function machine(item) {
@@ -313,7 +389,7 @@ const fixes = {
   mesa:'Run ./ptm setup on the host to prepare the offline Mesa packages.',
   flight:'Build Slipstream with make -C examples/slipstream gamecast on the host.',
   windows:'Build the Windows runtime on the host with tools/windows/venus-build.sh.',
-  failed:'The VM could not start. Check the host setup, dismiss the error on the game card and try again.'
+  failed:'The VM could not start. Check the host setup, dismiss the error and select the game to try again.'
 }
 function problem(item, virtual = usesVM(item)) {
   if (!window.VideoDecoder) return 'browser'
@@ -339,8 +415,15 @@ function setup(virtual, item, reason) {
   $('#setupOther').hidden = !!reason
   $('#setupOther').textContent = virtual ? 'Set up host games' : 'Set up VM games'
   $('#setupOther').onclick = () => setup(!virtual)
-  $('#setupCheck').onclick = () => {
+  const dismiss = reason === 'failed'
+  $('#setupCheck').disabled = false
+  $('#setupCheck').textContent = dismiss ? 'Dismiss VM error' : 'Refresh library'
+  $('#setupCheck').onclick = async () => {
     dialog.close()
+    if (dismiss && machine(item)?.phase === 'failed') {
+      await toggleVM($('#setupCheck'), item)
+      return returnFocus(item.id)
+    }
     refresh(item?.id)
   }
   if (!dialog.open) dialog.showModal()
@@ -382,6 +465,7 @@ async function waitForVM(item, vm, signal) {
     if (phase !== vm.phase) {
       phase = vm.phase
       player.preparingVM(stages[phase] + '…', phase)
+      if (document.activeElement === document.body || document.activeElement === $('#leave')) $('#loadInLibrary').focus()
     }
     const watch = new URLSearchParams({watch:item.id, phase})
     vm = (await api('status?' + watch, undefined, signal)).standby?.[item.id]
@@ -400,17 +484,27 @@ async function launch(item, selected = null, switching = false) {
     while (vmChanges) await vmChanges
     if (reserved && !reservation(machine(item)) && !resumable(item)) return
   }
-  if (busy) return
+  if (busy) {
+    if (launching) toast('Waiting for ' + launching.item.name + '. Check again when it finishes opening.')
+    return
+  }
   let vm = machine(item)
   const resumeGame = selected || resumable(item)
   const virtual = resumeGame ? resumeGame.virtual : usesVM(item)
   const issue = resumeGame && window.VideoDecoder ? null : problem(item, virtual)
   if (issue) return setup(virtual, item, issue)
   const moveFrom = resumeGame?.virtual && !switching && vm?.viewer
+  if (otherScreen() && !moveFrom) {
+    if (resumeGame && !resumeGame.virtual) return refresh()
+    return recover(session.name + ' is open on another screen',
+      'Choose Library on that screen before starting a different game.', {focus:true, id:item.id})
+  }
   if (moveFrom) {
     const detail = 'Your game and progress stay in the same VM. The other screen will return to the library.'
     if (!await confirmAction('Move ' + item.name + ' here?', detail, 'Move here', {positive:true})) return
-    if (machine(item)?.viewer !== moveFrom) return toast('The other screen changed. Please try again.')
+    if (machine(item)?.viewer !== moveFrom || machine(item)?.session?.sid !== resumeGame.sid) {
+      return recover('The other screen changed', 'Check which game is open before moving it here.', {focus:true, id:item.id})
+    }
   }
   if (!resumeGame && virtual && (!vm || (!reservation(vm) && vm.phase !== 'off'))) {
     return toast(vm?.phase === 'failed' ? 'Dismiss the VM error before trying again.' : 'The VM is closing. Try again in a moment.')
@@ -420,16 +514,21 @@ async function launch(item, selected = null, switching = false) {
   // Only a real host desktop needs to close before the switch.
   if (session && !session.virtual && session.sid !== resumeGame?.sid) {
     replace = session.sid
-    const detail = 'This ends ' + session.name + ' and closes its desktop. Save your progress first.'
+    const detail = 'This closes ' + session.name + ' and every app on its host desktop. Unsaved progress will be lost. Save in each game first.'
     const destination = item.name + (virtual ? ' in a VM' : '')
     if (!await confirmAction('Switch to ' + destination + '?', detail, 'End and switch')) return
-    if (replace !== session?.sid) return toast('The session changed. Please try again.')
+    if (replace !== session?.sid || otherScreen()) {
+      return recover('The session changed', 'Check what’s running before switching games.', {focus:true, id:item.id})
+    }
   }
   busy = true
   version++
   toast('')
-  waitingForVM = !resumeGame && virtual ? new AbortController() : null
-  const signal = waitingForVM?.signal
+  recovery.hidden = true
+  const controller = new AbortController()
+  const {signal} = controller
+  launching = {controller, item, waitingForVM:!resumeGame && virtual}
+  $('#player .end').hidden = true
   let claimed
   try {
     const options = resumeGame ? preferences(resumeGame) : virtual ? vmOptions(item) : preferences()
@@ -437,40 +536,56 @@ async function launch(item, selected = null, switching = false) {
       rememberFrame()
       player.pauseForSwitch()
     }
-    await player.prepare(item.name, options, item.id)
-    signal?.throwIfAborted()
+    const ready = player.prepare(item.name, options, item.id)
+    $('#leave').focus({preventScroll:true})
+    await ready
+    signal.throwIfAborted()
     // Check a reserved game before ending another. A one-off startup
     // requires a free player slot and never falls back to a host desktop.
     if (!resumeGame && virtual && reservation(vm) && vm.phase !== 'ready') await waitForVM(item, vm, signal)
-    if (replace) update(await api('stop', stopSettings(replace)))
-    signal?.throwIfAborted()
+    signal.throwIfAborted()
+    if (replace) update(await api('stop', {sid:replace, ifIdle:true}))
+    signal.throwIfAborted()
     if (!resumeGame && virtual && vm.phase === 'off') {
       update(await prepareVM(item, player.currentVideo(), player.currentCodec(), false))
       vm = machine(item)
       if (!reservation(vm)) throw new Error('Could not start ' + item.name + ' in a VM.')
       await waitForVM(item, vm, signal)
     }
-    waitingForVM = null
+    launching.waitingForVM = false
     if (virtual && data.fastPlay) {
       const request = resumeGame ? {sid:resumeGame.sid} : {id:item.id, height:options.height, ticket:vm.ticket}
       if (switching) request.switchFrom = session.sid
       if (moveFrom) request.moveFrom = moveFrom
       claimed = await player.claim(token, request)
+      signal.throwIfAborted()
       data.standby = claimed.state.standby
       setSession(claimed.state.session)
     } else if (!resumeGame) update(await api('start', {
       id:item.id, height:options.height, fps:player.currentVideo().fps, ...(virtual ? {ticket:vm.ticket} : {})
     }))
+    signal.throwIfAborted()
     if (!session || !same(item)) throw new Error('The game did not stay open. Check its installation.')
     const hint = session.virtual && item.id === 'range' ? 'Click to shoot. Move the mouse to aim. Press R to reset.' : item.hint
     player.watch(session, token, hint, text => back(text || 'The session ended.'), claimed?.ws)
   } catch (error) {
     claimed?.ws.close()
     player.leave()
-    if (error.name !== 'AbortError') toast(error.message)
     await load()
+    const current = machine(item)
+    if (error.name !== 'AbortError' && $('#notice').hidden) {
+      if (moveFrom) recover('The other screen changed', 'Check which game is open before moving it here.', {focus:true, id:item.id})
+      else if (!resumeGame && virtual && reservation(vm) && current?.phase === 'off') expired(item.id, true)
+      else if (current?.phase === 'failed') setup(true, item, problem(item, true))
+      else recover('Couldn’t open ' + item.name, error.message, {focus:true, id:item.id})
+    }
     returnFocus(item.id)
-  } finally { busy = false; waitingForVM = null }
+  } finally {
+    busy = false
+    launching = null
+    $('#player .end').hidden = false
+    $('#pendingLaunch').hidden = true
+  }
 }
 function returnFocus(id, preferResume = false) {
   if (!$('#player').hidden || document.activeElement !== document.body || $('dialog[open]')) return
@@ -482,9 +597,14 @@ function returnFocus(id, preferResume = false) {
   button.scrollIntoView({block:'nearest'})
 }
 async function back(text) {
-  if (waitingForVM) {
-    waitingForVM.abort()
+  if (launching) {
+    // Stop waiting for playback. A host start or VM reservation already
+    // accepted by the server may finish in the background.
+    launching.controller.abort()
     player.leave()
+    $('#pendingLaunch').textContent = 'Checking the status of ' + launching.item.name + '…'
+    $('#pendingLaunch').hidden = false
+    returnFocus(launching.item.id)
     return
   }
   if (busy) return
@@ -499,9 +619,11 @@ async function back(text) {
 async function end(game = session) {
   if (busy || !game) return
   const {name, sid, app} = game
+  const fromLibrary = $('#player').hidden
+  if (fromLibrary && session?.sid === sid && otherScreen()) return refresh()
   const detail = game.virtual ?
-    'This deletes the current VM and its game progress. Return to the library to pause and resume later.' :
-    'This closes the game and its launcher. Save your progress before ending the session.'
+    'This deletes the VM, including progress saved only inside it. Cancel to keep your place.' :
+    'This closes every game and launcher on the host desktop. Unsaved progress will be lost. Save in each game first.'
   if (!await confirmAction('End ' + name + '?', detail, 'End session', {keep:game.virtual && game.keep})) return
   if (session?.sid !== sid && data.standby?.[app]?.session?.sid !== sid) return toast('The session changed. Please try again.')
   busy = true
@@ -512,12 +634,16 @@ async function end(game = session) {
   }
   $('#now').inert = true
   try {
-    update(await api('stop', stopSettings(sid)))
+    recovery.hidden = true
+    update(await api('stop', stopSettings(sid, fromLibrary)))
     toast(data.standby?.[app]?.phase === 'resetting' ? 'Session ended. Preparing a fresh VM.' : 'Session ended')
-  } catch (e) { toast(e.message); await load() }
-  finally {
+  } catch (e) {
+    await load()
+    recover('Couldn’t end ' + name, e.message, {focus:true, id:app})
+  } finally {
     $('#now').inert = false
     busy = false
+    returnFocus(app)
   }
 }
 async function edit(action) {
@@ -585,7 +711,7 @@ async function changeVM(item, vm) {
 }
 function standbyButton(button, item) {
   const vm = machine(item)
-  button.hidden = !vm || (vm.phase === 'off' && !!problem(item, true))
+  button.hidden = !vm || !!vm.viewer || (vm.phase === 'off' && !!problem(item, true))
   if (button.hidden) return
   const label = button.querySelector('span')
   button.classList.toggle('stop-vm', !!vm.session)
@@ -619,7 +745,9 @@ function standbyButton(button, item) {
 function playLabel(item) {
   if (problem(item)) return 'Check setup'
   if (machine(item)?.viewer) return 'Move here'
+  if (same(item) && otherScreen() && !session.virtual && !usesVM(item)) return 'Refresh'
   if (resumable(item)) return 'Resume'
+  if (usesVM(item) && stages[machine(item)?.phase]) return 'View startup'
   if (usesVM(item) && machine(item)?.phase === 'off') return 'Start VM'
   return 'Play'
 }
@@ -629,7 +757,7 @@ function source(item) {
   const prior = resumable(item)
   if (prior?.virtual) return vm?.viewer ? 'Playing on another screen' :
     vm?.phase === 'paused' ? 'Paused in VM' : 'Playing in VM'
-  if (prior) return 'Running on host'
+  if (prior) return otherScreen() ? 'Playing on another screen' : 'Running on host'
   if (!usesVM(item)) return item.via && item.via !== 'Local' ? 'Host · ' + item.via : 'Host desktop'
   if (stages[vm.phase]) return stages[vm.phase] + '…'
   if (vm.phase === 'ready') {
@@ -795,8 +923,8 @@ function render() {
   }
   const welcome = !data.apps.length && !query && !saved && !session
   $('#welcome').hidden = !welcome
-  $('#hero').hidden = !home
-  if (home) slide(featured)
+  $('#hero').hidden = !home || !!session
+  if (home && !session) slide(featured)
   const vms = view === 'vm'
   $('#vmHelp').hidden = !vms
   browse(vms)
@@ -804,6 +932,7 @@ function render() {
   const pool = vms ? data.apps.filter(item => machine(item)) : data.apps
   const words = query.split(/\s+/)
   const visible = pool.filter(item => {
+    if (home && (same(item) || machine(item)?.session)) return false
     if (!query) return !saved || favorites.has(item.id)
     const text = fold(item.name + ' ' + item.via)
     return words.every(word => text.includes(word))
@@ -852,36 +981,50 @@ function render() {
     next?.focus({preventScroll:true})
   }
   updatePlay()
-  $('#empty').hidden = welcome || !!visible.length
+  $('#empty').hidden = welcome || (home && !!session) || !!visible.length
   $('#empty h2').textContent = saved ? 'No favorites yet' : vms ? 'No matching VM games' : 'No matches'
   $('#empty p').textContent = saved ? 'Tap the heart on a game to save it here.' :
     vms ? 'Try a different name, or search the full library.' : 'Try a different game or launcher.'
 }
+function unavailable(error) {
+  online(false)
+  recovery.hidden = true
+  const notice = $('#notice')
+  notice.hidden = false
+  const retry = element('button','subtle','Try again')
+  retry.onclick = load
+  notice.replaceChildren(error.message, retry)
+  if (document.activeElement === document.body) retry.focus()
+}
 async function load() {
+  const retry = document.activeElement.closest('#notice')
   const current = ++version
   try {
     const [result] = await Promise.all([api('library'), keyboards])
-    if (version === current) update(result)
-  } catch (e) {
     if (version !== current) return
-    online(false)
-    const notice = $('#notice')
-    notice.hidden = false
-    const retry = element('button','subtle','Try again')
-    retry.onclick = load
-    notice.replaceChildren(e.message, retry)
+    update(result)
+    if (retry) (session ? $('#resume') : $('nav [aria-current]'))?.focus()
+  } catch (e) {
+    if (version === current) unavailable(e)
   }
 }
 async function poll() {
-  if (busy || !data || pollPending || document.hidden) return
+  if (busy || !data || pollPending || document.hidden || !$('#notice').hidden) return
   pollPending = true
   const current = version
   try {
     const result = await api('status')
     if (current !== version || busy) return
     online(true)
+    if (recovery.classList.contains('offline')) {
+      const focused = recovery.contains(document.activeElement)
+      recovery.hidden = true
+      recovery.classList.remove('offline')
+      if (focused) (session ? $('#resume') : $('nav [aria-current]'))?.focus()
+    }
     const prior = data.standby
     data.standby = result.standby
+    data.desktopInUse = result.desktopInUse
     let changed = false
     for (const [key, vm] of Object.entries(result.standby || {})) {
       const before = prior?.[key]
@@ -891,7 +1034,7 @@ async function poll() {
       const name = app(key)?.name || 'Game'
       if (vm.phase === 'ready') toast(name + ' is ready to play.')
       if (vm.phase === 'failed') toast('Could not prepare ' + name + '. Dismiss the error in VM games and try again.')
-      if (before?.phase === 'ready' && ['releasing','off'].includes(vm.phase)) toast(name + ' is no longer reserved.')
+      if (before?.phase === 'ready' && ['releasing','off'].includes(vm.phase)) expired(key, false)
     }
     if (session?.sid !== result.session?.sid) {
       if (!$('#player').hidden) back('The session ended.')
@@ -900,11 +1043,21 @@ async function poll() {
     // A path change may close only the idle socket. A successful status
     // poll can reopen it without claiming a VM or starting any video.
     else prepareConnection()
-  } catch { online(false) }
-  finally { pollPending = false }
+  } catch (e) {
+    if (current !== version || busy) return
+    online(false)
+    if ($('#player').hidden) {
+      if (e.access) unavailable(e)
+      else if (!recovery.classList.contains('offline')) {
+        recover('Connection lost', e.message)
+        recovery.classList.add('offline')
+      }
+    }
+  } finally { pollPending = false }
 }
 
 for (const button of $$('[data-tab]')) button.onclick = () => {
+  recovery.hidden = true
   view = button.dataset.tab
   limit = batch
   // A bookmark can open the private VM catalog without launching a game.
