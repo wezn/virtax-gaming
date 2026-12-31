@@ -220,6 +220,7 @@ h2{font-size:clamp(21px,1.63vw,26px);font-weight:800;line-height:1.35;letter-spa
 .caption small,#via{overflow-wrap:anywhere}
 .game.needs-setup .caption small,.platform.needs-setup small{color:#ffc58e}
 .caption small{font-size:13px;font-weight:550;color:var(--muted)}
+.caption .added{font-weight:750;color:var(--mint)}
 .game>.icon{position:absolute;top:10px;right:10px;width:34px;height:34px;opacity:0;background:#111727ae;border-radius:50%;border-color:#ffffff30}
 .game>.remove{left:10px;right:auto}
 .game>.icon svg{width:17px;height:17px}

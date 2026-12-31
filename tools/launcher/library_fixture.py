@@ -172,8 +172,11 @@ class Studio:
                     game("night", "Night Train", hero="missing.svg"),
                 ]
             }
-        if case == "discovery":
+        if case in ("discovery", "additions"):
             settings["apps"].append(game("prism", "Prism", kind="launcher"))
+            if case == "additions":
+                # 497 filler games, Night Chess and the two built-in VMs.
+                settings["apps"].extend(game(f"sun-{i}", f"Sun {i:03}") for i in range(497))
             steam = directory / "steamapps"
             steam.mkdir()
             titles = ["Moon Harbor", "Sky Race", "Clockwork Bay", "Orchard", "Snowdrift", "Café Mistral"]

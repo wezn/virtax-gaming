@@ -10,7 +10,7 @@ from tools.launcher import library_navigation_test as navigation
 from tools.launcher import library_preferences_test as settings
 from tools.launcher.library import read, write
 from tools.launcher.library_fixture import PAD, SOFTWARE, av1_card, game, press, studio
-from tools.launcher.library_measure import keyboard, scenarios, visit
+from tools.launcher.library_measure import additions, keyboard, scenarios, visit
 
 
 async def search(browser, frame):
@@ -101,11 +101,79 @@ async def discovery(browser, frame):
         await dialog.get_by_role("checkbox", name="Sky Race Steam").tap()
         await add.tap()
         await expect(dialog).to_be_hidden()
+        await expect(page.locator(".card").first).to_be_focused()
+        await expect(page.locator(".card .added")).to_have_count(2)
         await page.reload()
         await page.locator('nav [data-tab="library"]').tap()
+        await expect(page.locator(".added")).to_have_count(0)
         for name in ("Emerald Isles", "Sky Race"):
             await expect(page.locator(".card strong").filter(has_text=name)).to_have_count(1)
         assert not host.streams and not host.desktop and not host.library.describe()["recent"]
+
+
+async def shortcuts(browser, frame):
+    for phone in (False, True):
+        for discover in (False, True):
+            result = await additions(browser, frame, None, phone=phone, discover=discover)
+            assert result == {"focused": True, "initialCards": 48, "showMorePresses": 0}, result
+
+    async with studio("additions", frame) as (host, url), visit(browser, url) as page:
+        await page.locator("nav [data-tab=library]").click()
+        await page.locator("#add").click()
+        await page.locator("input[name=title]").fill("Custom Arcade")
+        await page.locator("input[name=number]").fill("2852")
+        first = page.locator(".card").first
+        await page.keyboard.down("Enter")
+        await expect(first).to_be_focused()
+        await expect(first).to_have_accessible_name(re.compile("Custom Arcade · Just added"))
+        await page.keyboard.down("Enter")  # A held submit key must never launch the game.
+        await page.keyboard.up("Enter")
+        await expect(page.locator("#player")).to_be_hidden()
+        await page.keyboard.press("Tab")
+        await page.keyboard.press("Enter")
+        await expect(page.locator("[data-id=steam-2852] .favorite")).to_have_attribute(
+            "aria-pressed", "true"
+        )
+        await expect(first).to_contain_text("Custom Arcade")
+        await page.locator("nav [data-tab=home]").click()
+        await page.locator("nav [data-tab=library]").click()
+        await expect(first).to_contain_text("Night Chess")
+        await expect(page.locator(".added")).to_have_count(0)
+        assert host.library.describe()["favorites"] == ["steam-2852"]
+        assert not host.streams and not host.desktop
+
+
+async def late_shortcut(browser, frame):
+    async with studio("discovery", frame) as (host, url), visit(browser, url) as page:
+        pending, release = asyncio.Event(), asyncio.Event()
+        calls = []
+
+        async def hold(route):
+            calls.append(route.request.method)
+            response = await route.fetch()
+            pending.set()
+            await release.wait()
+            await route.fulfill(response=response)
+
+        await page.route("**/api/shelf", hold)
+        await page.locator("nav [data-tab=library]").click()
+        await page.locator("#add").click()
+        title = page.locator("input[name=title]")
+        await title.fill("First game")
+        await page.locator("input[name=number]").fill("888")
+        try:
+            await page.keyboard.press("Enter")
+            await asyncio.wait_for(pending.wait(), timeout=3)
+            await page.keyboard.press("Enter")
+            await page.keyboard.press("Escape")
+            await page.locator("#add").click()
+            await title.fill("Second draft")
+        finally:
+            release.set()
+        await expect(page.locator("[data-id=steam-888] .card")).to_contain_text("First game")
+        await expect(title).to_be_focused()
+        await expect(title).to_have_value("Second draft")
+        assert calls == ["POST"] and not host.streams
 
 
 async def setup(browser, frame):
@@ -592,6 +660,8 @@ async def run():
         await search(browser, frame)
         await responsive(browser, frame)
         await discovery(browser, frame)
+        await shortcuts(browser, frame)
+        await late_shortcut(browser, frame)
         await setup(browser, frame)
         await reservations(browser, frame)
         await resume_and_move(browser, frame)
