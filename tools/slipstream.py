@@ -45,10 +45,11 @@ EOF
 LIBRARY_MEMORY = 384
 
 
-async def boot(engine, *, library=False):
+async def boot(engine, *, library=False, effects=None):
     vm = engine.reserve("s")
     if library:
-        await engine.boot(vm, None, None, ("--library",), memory_mib=LIBRARY_MEMORY)
+        extra = ("--library",) if effects is None else ("--library", "--effects", str(effects))
+        await engine.boot(vm, None, None, extra, memory_mib=LIBRARY_MEMORY)
     else:
         await engine.boot(vm, None, None, ())
     for name in ("game", "flight.frag"):
@@ -71,7 +72,8 @@ exit 1
     renderer = renderer.splitlines()[-1]
     if not renderer.startswith("virgl"):
         raise RuntimeError(renderer)
-    if library and not renderer.endswith(" (library 2)"):
+    ready = " (library 2)" if effects is None else f" (library 3 effects {effects})"
+    if library and not renderer.endswith(ready):
         raise RuntimeError("Rebuild Slipstream before enabling it in the library")
     log.info("Guest renderer %s", renderer.strip())
     return vm

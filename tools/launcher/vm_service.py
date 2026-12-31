@@ -413,7 +413,7 @@ async def main():
     if game == "slipstream":
         from tools.launcher.flight_vm import FlightMachine
 
-        machine = FlightMachine(keep=mode == "keep")
+        machine = FlightMachine(keep=mode == "keep", shared=os.environ.get("VIRTAX_SHARED_SHADERS", "off"))
     else:
         machine = WindowsMachine(program=spec.portable)
     room = VMService(

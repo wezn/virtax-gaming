@@ -51,7 +51,7 @@ def image_cache(profile, image):
     raise RuntimeError(f"Cache the {image} base image in the GPU worker first")
 
 
-def prepare_monitor(worker, renderer, profile=HOME, image=IMAGE):
+def prepare_monitor(worker, renderer, profile=HOME, image=IMAGE, driver_cache=None):
     if not renderer.is_file() or not renderer.with_name("libvirglrenderer.so.1").is_file():
         raise RuntimeError("Build the library monitor with make -C examples/slipstream gamecast")
     # Worker() created symlinks to the installed binaries in its own
@@ -61,8 +61,16 @@ def prepare_monitor(worker, renderer, profile=HOME, image=IMAGE):
     if not wrapper.is_symlink():
         raise RuntimeError("Expected the private worker's monitor symlink")
     wrapper.unlink()
+    # The worker starts this helper without HOME, so NVIDIA keeps no shader
+    # files at all. Name a folder only for a driver cache chosen by the host.
+    cache = ""
+    if driver_cache:
+        cache = (
+            "export __GL_SHADER_DISK_CACHE=1 __GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1\n"
+            f"export __GL_SHADER_DISK_CACHE_PATH={shlex.quote(str(driver_cache))}\n"
+        )
     with wrapper.open("x") as file:
-        file.write(f'#!/bin/sh\nexport VIRTAX_GAMECAST=1\nexec {shlex.quote(str(renderer))} "$@"\n')
+        file.write(f'#!/bin/sh\nexport VIRTAX_GAMECAST=1\n{cache}exec {shlex.quote(str(renderer))} "$@"\n')
     wrapper.chmod(0o700)
     # Copy only the cached base OS. Never point a temporary worker into
     # another catalog's writable images, disks or checkpoints.
@@ -79,7 +87,7 @@ def prepare_monitor(worker, renderer, profile=HOME, image=IMAGE):
 
 
 @asynccontextmanager
-async def flight_worker(renderer, *, point=None):
+async def flight_worker(renderer, *, point=None, driver_cache=None):
     if os.geteuid() == 0:
         raise RuntimeError("Run the game VM as an unprivileged user")
     mesa = gpu_tools("mesa_vm")
@@ -90,7 +98,7 @@ async def flight_worker(renderer, *, point=None):
         try:
             if point:
                 await asyncio.to_thread(point.stage, home)
-            await asyncio.to_thread(prepare_monitor, worker, renderer)
+            await asyncio.to_thread(prepare_monitor, worker, renderer, driver_cache=driver_cache)
             yield home
         finally:
             if left := await asyncio.to_thread(worker.cleanup):

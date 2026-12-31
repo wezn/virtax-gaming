@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from aiohttp import ClientError, ClientSession, ClientTimeout, UnixConnector
 
 from serve.virtax import HOME, IMAGE
+from tools.launcher.community import configured
 from tools.launcher.library import CONFIG, ROOT, RUNTIME, read, windows_apps
 from tools.launcher.portable import Portable
 from tools.launcher.quality import options
@@ -59,7 +60,8 @@ class Standby:
         # only the game worker paths and image, never a whole environment.
         worker = {"VIRTAX_SRC": CHECKOUT, "VIRTAX_MESA": STAGE}
         if self.game == "slipstream":
-            worker.update(VIRTAX_HOME=HOME, VIRTAX_IMAGE=IMAGE)
+            shared = configured(read(self.config, {}))
+            worker.update(VIRTAX_HOME=HOME, VIRTAX_IMAGE=IMAGE, VIRTAX_SHARED_SHADERS=shared)
         child = await asyncio.create_subprocess_exec(
             "systemd-run",
             "--user",

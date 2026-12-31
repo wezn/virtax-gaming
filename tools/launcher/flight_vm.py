@@ -10,7 +10,7 @@ from functools import partial
 from serve.game import PPM_HEADER, PPM_SIZE
 from serve.virtax import Virtax
 from tools import gamecast, slipstream
-from tools.launcher import avc, flight_cache
+from tools.launcher import avc, community, flight_cache
 from tools.launcher.live_video import LiveVideo, after_opening
 from tools.launcher.quality import STREAMS, scaled_rate
 from tools.launcher.usage import READ_USAGE
@@ -90,14 +90,23 @@ def encoding(codec, fps, bitrate, **kwargs):
 class FlightState:
     """Pair the game HUD with the exact scanout, even if the viewer skips frames."""
 
-    def __init__(self):
+    def __init__(self, on_found=None):
         self.changed = asyncio.Event()
         self.started = asyncio.Event()
         self.history = {}
+        # Only a game with weather reports the variants it had to compile.
+        self.on_found = on_found
+        self.found = 0
 
     async def receive(self, link):
         while row := await link.stdout.readline():
-            frame, ack, gates, _, speed, playing, keys, flash, hits, ms = map(int, row.split())
+            numbers = [int(x) for x in row.split()]
+            if self.on_found:
+                _, found, _, _ = numbers[10:]
+                if community.bits(found) & ~self.found:
+                    self.found |= found
+                    self.on_found(self.found)
+            frame, ack, gates, _, speed, playing, keys, flash, hits, ms = numbers[:10]
             self.history[frame] = HUD.pack(
                 ack,
                 hits,
@@ -235,9 +244,13 @@ class FlightVideo:
 
 
 class FlightMachine:
-    def __init__(self, *, keep=True):
+    def __init__(self, *, keep=True, shared="off"):
         self.stack = AsyncExitStack()
         self.keep = keep
+        if shared not in community.MODES:
+            raise ValueError("Unknown shared shader setting")
+        self.shared = shared
+        self.found = 0
         self.video = FlightVideo()
         self.vm = self.point = None
         self.prepared = None
@@ -245,9 +258,12 @@ class FlightMachine:
 
     @property
     def details(self):
+        start = "Clean graphics checkpoint" if self.cloned else "Fresh boot · shaders compiled"
+        if ready := getattr(self.prepared, "effects", 0).bit_count():
+            start += f" · {ready} shared shader" + ("s" if ready != 1 else "")
         return {
             "graphics": "OpenGL · VirGL",
-            "start": "Clean graphics checkpoint" if self.cloned else "Fresh boot · shaders compiled",
+            "start": start,
             "memoryMiB": slipstream.LIBRARY_MEMORY,
             "cpus": 2,
         }
@@ -260,7 +276,13 @@ class FlightMachine:
     async def open(self):
         if not all((slipstream.GAME / name).is_file() for name in ("game", "flight.frag")):
             raise RuntimeError("Build examples/slipstream first")
-        if point := await asyncio.to_thread(flight_cache.current):
+        if self.shared != "off":
+            # The lease keeps this generation for new copies after End, even
+            # if a builder publishes the next one during this session.
+            point = self.stack.enter_context(community.pinned())
+        else:
+            point = await asyncio.to_thread(flight_cache.current)
+        if point:
             try:
                 await self.start_worker(point)
                 self.vm = self.engine.reserve("s")
@@ -275,7 +297,8 @@ class FlightMachine:
                     await asyncio.to_thread(point.invalidate)
                     self.vm = None
         await self.start_worker()
-        self.vm = await slipstream.boot(self.engine, library=True)
+        effects = None if self.shared == "off" else 0
+        self.vm = await slipstream.boot(self.engine, library=True, effects=effects)
 
     async def prepare(self):
         if self.prepared:
@@ -323,12 +346,22 @@ class FlightMachine:
     async def usage(self):
         return await self.engine.script(self.vm, READ_USAGE, timeout=3)
 
+    def discovered(self, mask):
+        """The guest names known variants. Nothing else ever leaves this session."""
+        if new := mask & ~self.found:
+            self.found |= new
+            if self.shared == "contribute":
+                try:
+                    community.submit(new)
+                except (OSError, ValueError):
+                    logging.warning("Could not record a shader discovery", exc_info=True)
+
     async def stream(self, ws, *, fps, codec, quality, on_tune=None, on_usage=None, on_detach=None):
         path = self.engine.home / "machines" / self.vm / "virgl.ctrl"
         async with slipstream.tunnel(self.engine, self.vm) as link:
             controls = Controls(link.stdin)
             pending = gamecast.FrameWindow()
-            state = FlightState()
+            state = FlightState(None if self.shared == "off" else self.discovered)
             live = LiveVideo(
                 self.video,
                 (path, state, controls),
