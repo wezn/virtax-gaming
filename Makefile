@@ -70,7 +70,7 @@ browser: game
 lint:
 	.venv/bin/ruff check serve tools tests game deploy examples/bankshot sdk/web.py
 	.venv/bin/ruff format --check serve tools tests game deploy examples/bankshot sdk/web.py
-	.venv/bin/clang-format --dry-run --Werror game/*.[ch] examples/*/game.c sdk/*.[ch] tools/check_local.c tools/window_fixtures/*.c
+	.venv/bin/clang-format --dry-run --Werror game/*.[ch] examples/*/game.c sdk/*.[ch] tools/check_local.c tools/window_fixtures/*.c tools/windows/fixtures/*.[ch]
 	sh -n ptm
 clean:
 	rm -rf $(G) $(S) .build/check-local
