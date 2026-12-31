@@ -286,7 +286,12 @@ class Monitor:
         old_busy, old_total = self.previous
         self.previous = busy, total
         host["cpu_pct"] = round(100 * (busy - old_busy) / max(1, total - old_total), 2)
-        check(host, idle=idle, admit=admit)
+        try:
+            check(host, idle=idle, admit=admit)
+        except Refused as exc:
+            # Preserve only aggregate telemetry, never the foreign PID list.
+            exc.sample = {"idle": idle, "admit": admit, **host}
+            raise
         groups = [self.scope, *self.groups]
         group_pids = [members(g) for g in groups]
         if idle and self.baseline is None:
@@ -381,7 +386,7 @@ def snapshot(monitor, profile, phase):
     }
 
 
-def interval(before, after, samples):
+def device_summary(samples):
     if not samples:
         raise Refused("missing host samples")
     result = {}
@@ -412,6 +417,11 @@ def interval(before, after, samples):
                 "max": max(values),
             }
     result["samples"] = len(samples)
+    return result
+
+
+def interval(before, after, samples):
+    result = device_summary(samples)
     delta = after["seats"][0]["time"] - before["seats"][0]["time"]
 
     def cost(one, two):
