@@ -90,6 +90,38 @@ Follow the [private library setup](README.md#host-setup). Merge these two boolea
 
 Restart the launcher when idle. Open **VM games** or add `?view=vm` before the link's `#`. If you have an existing host shortcut for Range, the VM tab starts the virtual version. Home still offers host play when there is no preloaded or active Range VM. Other desktop shortcuts keep their existing behavior. Use the [private HTTPS setup](README.md#optional-private-https-with-tailscale) for your own devices.
 
+### Share shader discoveries
+
+A game compiles some shaders only when their effect first appears, which can freeze that frame. Slipstream has two such effects, an aurora and a storm. With this option one player's discovery prepares the effect for everyone who starts later. It is off by default. Add one key to the top level of `library.json`.
+
+| `virtax_shared_shaders` | What it does |
+| --- | --- |
+| `"off"` | The ordinary game, without these effects. |
+| `"use"` | Start from the newest shared start. Never record anything about your game. |
+| `"contribute"` | Also record which of the two known effects you had to compile. |
+
+Invited players on the [account server](ACCOUNTS.md) can use shared starts, but `"contribute"` never applies to them. It is the host owner's choice, not theirs.
+
+The guest can only name effects this host already knows. The launcher stores each one as an empty file, so 48 reports of the same effect are still one file. It takes no file, cache, picture, input or snapshot from a player's VM.
+
+Nothing is built while people play. When the host is idle, run the builder yourself or from your own scheduler.
+
+```sh
+.venv/bin/python -m tools.launcher.flight_shared --build
+.venv/bin/python -m tools.launcher.flight_shared --status
+```
+
+The builder boots its own offline VM from the host's game files, draws each reported effect and saves a VM snapshot at the opening frame. It never opens a control connection to the VM it saves. Two test forks on separate networks must then show the same opening frame and the same pictures without compiling anything. Only then does one atomic rename offer the new start to the next player. The first build works before any discovery and gives players the fast start.
+
+Each player gets private copies of the snapshot's memory and disk, a new network and zero progress. A session keeps the generation it started with, even if a newer one appears. If a snapshot does not restore, the launcher stops offering it and boots the game normally.
+
+- **Roll back** with `--rollback`. It returns to the previous generation and remembers not to rebuild the rejected set. Run it again to return to an ordinary start.
+- **Remove everything** with `--clear`. Running games are unaffected.
+- **Limits**: about 0.85 GB of disk per generation. The current and previous ones are kept, plus any that a running game still uses, up to four. A build needs 8 GiB of free disk and 8 GiB of available memory, stops after four minutes and tries a failing set twice.
+- **Updates**: a new game build, driver, GPU, GPU firmware, kernel, worker or display size makes every older generation unusable. A new game build also forgets the discoveries.
+
+A snapshot saves the guest's memory and its list of graphics commands. The host replays that list for every fork, so the NVIDIA driver compiles the prepared shaders before the opening frame instead of during play. The worker keeps no NVIDIA shader files between VMs. Forks of one snapshot also start with the same kernel memory layout. Treat them as sessions of the same trusted game, not as separate security domains for hostile programs.
+
 ### An offline Windows game
 
 For a trusted portable x64 game you have permission to run, add a top-level `virtax_windows` array to the personal library. Start with a small offline program that runs without installation or sign-in.

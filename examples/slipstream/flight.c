@@ -55,7 +55,7 @@ static GLuint program(const char *source, const char *define) {
     return id;
 }
 // Weather along the course, in the order of the bits in --effects. The
-// names and their order are part of tools/launcher/effects.py.
+// names and their order are part of tools/launcher/flight_shared.py.
 enum { EFFECTS = 2 };
 static const struct {
     const char *define;

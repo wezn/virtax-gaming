@@ -167,14 +167,17 @@ def test_the_host_setting_is_off_by_default_and_checked(tmp_path):
         flight_vm.FlightMachine(shared="on")
 
 
-async def test_the_service_receives_only_the_mode(tmp_path, monkeypatch):
+@pytest.mark.parametrize("player,mode", [(None, "contribute"), ("p1", "use")])
+async def test_the_service_receives_only_the_mode(tmp_path, monkeypatch, player, mode):
+    # The host's setting never opts in an invited player.
     config = tmp_path / "library.json"
     write(config, {"virtax_shared_shaders": "contribute"})
     start = AsyncMock(side_effect=OSError("stop here"))
     monkeypatch.setattr(standby.asyncio, "create_subprocess_exec", start)
     with pytest.raises(OSError, match="stop here"):
-        await standby.Standby("virtax-slipstream-test-1", game="slipstream", config=config).enable()
-    assert "--setenv=VIRTAX_SHARED_SHADERS=contribute" in start.call_args.args
+        unit = f"virtax-player-{player}-slipstream" if player else "virtax-slipstream-test-1"
+        await standby.Standby(unit, game="slipstream", config=config, player=player).enable()
+    assert f"--setenv=VIRTAX_SHARED_SHADERS={mode}" in start.call_args.args
 
 
 async def test_each_generation_adds_discoveries_and_sessions_keep_theirs(host):

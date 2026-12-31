@@ -1,0 +1,195 @@
+# Invite-only player accounts
+
+Friends can play games from this host with their own accounts. Each friend
+signs in once on a trusted device and then comes back without the owner's
+bookmark and without borrowing anyone else's login.
+
+Player accounts are **off by default**. The owner's private bookmark and the
+optional [Tailscale owner flow](README.md#optional-private-https-with-tailscale)
+work as before and are never used for players. Players use their own server,
+their own cookies and their own sign-in. Nothing in this guide opens public
+ingress, changes DNS or turns on a cloud service. If you want any of that,
+set it up yourself.
+
+## What players get
+
+- Only the games you grant them, and only games that run in a disposable
+  Virtax VM. Host desktop apps, launchers such as Steam or Prism, commands,
+  discovery, shortcuts, imports and settings stay with the owner.
+- A private library instance per player: their own VM units
+  (`virtax-player-<id>-<game>`), favorites, recent games and streams.
+  One player can't see, claim, stream, transfer or end another player's
+  game.
+- Sign-in through an OpenID Connect provider you choose, using the
+  authorization code flow with PKCE (Authlib). Players are identified by
+  the provider's issuer and subject plus a stable internal ID with the
+  explicit role `player`. Usernames and emails are never used as identity.
+
+## Turn it on
+
+1. Register a confidential or public OIDC client with your provider. Use the
+   redirect URI `https://<your origin>/account/callback`. Store any client
+   secret in a file readable only by you (`chmod 600`).
+2. Create `~/.config/virtax-gaming/accounts.json`:
+
+   ```json
+   {
+     "enabled": true,
+     "origin": "https://games.example.org",
+     "provider": {
+       "issuer": "https://login.example.org",
+       "client_id": "virtax-gaming",
+       "client_secret_file": "/home/you/.config/virtax-gaming/oidc-secret"
+     },
+     "listen": {"certificate": "/path/fullchain.pem", "key": "/path/key.pem", "port": 8446},
+     "max_vms": 1,
+     "yield_to_owner": true
+   }
+   ```
+
+   `origin` must be HTTPS. Requests for any other host are refused. Use
+   `"listen": {"socket": true}` instead of a certificate to serve on
+   `$XDG_RUNTIME_DIR/virtax-gaming/players.sock` behind an HTTPS proxy you
+   run. Keep that proxy separate from the owner's Tailscale Serve socket.
+   `max_vms` caps all invited players' resident VMs together. To prevent a
+   single account from filling the pool, set `max_vms_per_player` to an
+   integer from 1 to 8. For example, a pool of two and a per-player limit
+   of one leave room for a second person. Omit the per-player setting to
+   keep only the pool limit. With `yield_to_owner`, the server refuses new
+   starts while the owner is playing.
+
+   Each preload and paused game occupies a place until released. Resuming
+   a game uses its existing place. Opening another browser or restarting
+   the player server does not reset the count. Limits apply to new starts
+   and never evict an existing game. Choose the pool size from
+   [repeated measurements of the expected workload](CAPACITY.md). Any
+   shared Linux account limit configured on the VM services also applies.
+3. Start the server: `python -m tools.launcher.players serve`. It runs
+   until stopped and refuses to start twice.
+
+To turn player accounts off, set `"enabled": false` or stop the server.
+Existing accounts stay in `~/.local/share/virtax-gaming/accounts.sqlite3`
+until you delete it.
+
+## Invite a friend
+
+```sh
+python -m tools.launcher.players invite --label Sam --game virtax_range --hours 24
+```
+
+This prints a link of the form `https://<origin>/invite#<code>`, and only
+once. Send it privately. Each invite:
+
+- works once, then is spent by the first account that signs in with it
+- expires after `--hours` (default 24 hours, at most 7 days)
+- grants only the listed VM games and the `player` role
+- is never a login. After it is used, the player signs in with their
+  provider account. The code sits in the URL fragment, so it never reaches
+  server logs, and the page removes it from the address bar.
+
+Other commands:
+
+| Command | Effect |
+| --- | --- |
+| `list` | players, their games and open invites |
+| `cancel-invite <id>` | cancel an unused invite |
+| `grant <player> --game ...` | replace the games a player may play |
+| `sign-out <player>` | end the player's sessions on every device |
+| `revoke <player>` | remove access, close live streams within seconds and release their VMs |
+
+## Sessions and devices
+
+On the sign-in page a player chooses **Remember this device** or a temporary
+session.
+
+| | Remembered | Temporary |
+| --- | --- | --- |
+| Idle expiry | 14 days | 2 hours |
+| Absolute expiry | 30 days | 12 hours |
+| Cookie | persistent | ends with the browser |
+
+Sessions are random server-side records. The browser only holds a
+`__Host-` cookie that is `Secure`, `HttpOnly` and `SameSite=Lax`.
+The database stores only a SHA-256 digest of it. Tokens rotate daily. Every
+state-changing request needs the matching `Origin` plus a per-session CSRF
+value, which the page keeps in memory only. Stream sockets need the same
+origin and send that value as their first message. No durable credential is
+ever put in a URL, a log, `localStorage` or `sessionStorage`.
+
+The **Account** page (the person icon in the library) lists signed-in
+devices. Players can sign out of this device, remove a lost device or sign
+out everywhere. Removing another device or signing out everywhere first asks
+the provider to confirm it's them (`prompt=login`, `max_age=0`), and
+confirmations older than 10 minutes don't count. A removed or expired session
+closes its open streams within about a second.
+
+Signing in as someone else in the same browser ends the previous session
+first, so profiles never mix.
+
+## Recovery
+
+- **Lost or stolen device**: on another signed-in device, open Account and
+  remove it. If no other device is signed in, the owner runs
+  `sign-out <player>`. The player then signs in again with their provider
+  account. No new invite is needed.
+- **Lost provider account**: revoke the player, then send a new invite to
+  their new account. Favorites and progress inside player VMs don't carry
+  over.
+- **Player shouldn't have access any more**: `revoke <player>`. Revoked
+  players can't sign in again, even with a new invite for the same account.
+  Revocation while the server is stopped takes effect on the next start,
+  which also stops any VM left behind.
+- **Host restart or server restart**: remembered sessions survive. Temporary
+  sessions survive a server restart but not a browser restart. A paused VM
+  game resumes where the player left it, unless the VM itself was stopped.
+- **Provider down**: players who are already signed in keep playing. New
+  sign-ins and confirmations fail with a plain message until it returns.
+- **Database damaged**: stop the server and move `accounts.sqlite3` away.
+  Every player is signed out and needs a new invite. The per-player folders
+  in `~/.local/share/virtax-gaming/players/` hold only favorites and the
+  identity file, so they can be deleted.
+
+## Store sign-ins
+
+Player accounts never collect, share or store anyone's store passwords.
+
+- Players get only games that run in a disposable, offline Virtax VM. Those
+  VMs start from a read-only image and throw away their changes, so a player
+  is never signed in to a store, and no store session is retained for them.
+- Store launchers (Steam, Prism/Minecraft and other desktop apps) stay
+  owner-only on the host desktop. The owner's store sign-ins are never shown
+  to players.
+- If a store game is ever offered to players, it needs its own isolated VM
+  profile per player, using the store's own sign-in in that VM. Stores may
+  then prompt again when the provider session expires, after a password
+  change or MFA challenge, when a device limit is reached, when the VM disk
+  is reset, or when the store's licensing check needs it. That prompt is
+  expected and must not be bypassed.
+
+## Identity contract
+
+Every layer agrees on one identity:
+
+- `players/<id>/identity.json` (mode 600) holds
+  `{"player", "role", "games"}` for that player's library instance.
+- Player VM units are named `virtax-player-<id>-<game>` and started with
+  `VIRTAX_PLAYER_ID=<id>`. `vm_service` writes that ID as `"player"`
+  into its `state.json`.
+- The library refuses a VM whose `state.json` names another player. It
+  reports it as unavailable instead of streaming it.
+
+## Test it
+
+These checks use a local OIDC test provider, throwaway certificates and
+disposable libraries. They need no real accounts or network access.
+
+```sh
+uv run pytest tests/test_player_accounts.py
+uv run python -m tools.launcher.accounts_test   # two Chromium profiles, simulated VMs
+```
+
+`accounts_test` signs in once and launches three games across browser
+restarts. It also checks invite reuse, cross-player isolation, temporary
+sessions, lost-device removal with reauthentication, revocation during play
+and an uninvited account. The VMs in these tests are simulated. They are not
+GPU trials.
