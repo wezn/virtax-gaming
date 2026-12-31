@@ -4,7 +4,7 @@ from playwright.async_api import expect
 
 from tools.launcher.library import write
 from tools.launcher.library_fixture import press, studio
-from tools.launcher.library_measure import tab_to, visit
+from tools.launcher.library_measure import cover_contrast, tab_to, visit
 
 
 async def neutral(page):
@@ -249,6 +249,33 @@ async def controller_safety(browser, frame):
             await press(page, 0)
             await expect(page.locator("canvas")).to_be_focused()
             assert len(host.streams) == 2
+
+
+async def covers(browser, frame):
+    ratios = await cover_contrast(browser, frame)
+    for device, elements in ratios.items():
+        for selector, ratio in elements.items():
+            assert ratio >= (3 if selector.endswith("svg") else 4.5), (device, selector, ratio)
+
+    async with studio("bright", frame) as (host, url), visit(browser, url) as page:
+        await page.evaluate("document.fonts.ready")
+        for width in (320, 390, 680, 681, 768, 1024, 1440, 1920):
+            await page.set_viewport_size({"width": width, "height": 800})
+            assert await page.evaluate("""() => {
+              const box = s => document.querySelector(s).getBoundingClientRect()
+              const title = document.querySelector('h1')
+              const play = box('#play'), save = box('#save'), slider = box('.slider')
+              const height = title.clientHeight
+              title.style.webkitLineClamp = 'unset'
+              const complete = title.clientHeight === height
+              title.style.removeProperty('-webkit-line-clamp')
+              return complete && box('#collection').top > box('#hero').bottom &&
+                (play.bottom <= slider.top || save.right <= slider.left)
+            }"""), width
+        await page.locator("#next").click()
+        await expect(page.locator("#backdrop .scene svg")).to_be_visible()
+        await expect(page.locator("#play")).to_have_accessible_name("Play Night Train")
+        assert not host.streams and not host.desktop
 
 
 async def accessibility(browser, frame):

@@ -833,19 +833,25 @@ function coverArt(item) {
   if (item.id === 'slipstream' && item.vmOnly) return '/slipstream.png'
   return item.cover
 }
+function landscape(id) {
+  // Stable across reloads and renames, with no remote artwork requests.
+  let seed = 0
+  for (const char of id) seed = (seed * 31 + char.charCodeAt(0)) >>> 0
+  const holder = element('span', 'fallback scene palette-' + (seed % 6))
+  const graphic = icon(['road','alpine','orbit','gate'][(seed ^ (seed >>> 4)) & 3])
+  graphic.setAttribute('viewBox', '0 0 320 180')
+  graphic.setAttribute('preserveAspectRatio', 'xMidYMid slice')
+  holder.append(graphic)
+  return holder
+}
 function fallback(item) {
+  if (!item.icon && item.id !== 'solitaire') return landscape(item.id)
   const holder = element('span', 'fallback')
-  if (item.icon) holder.append(art(item.icon, () => icon('game')))
-  else if (item.id === 'solitaire') {
+  if (item.icon) holder.append(art(item.icon, () => landscape(item.id)))
+  else {
     const cards = element('span', 'cards', '🂡')
     cards.append(element('em', '', '🂱'))
     holder.append(cards)
-  } else {
-    // Stable across reloads and renames, with no remote artwork requests.
-    let seed = 0
-    for (const char of item.id) seed = (seed * 31 + char.charCodeAt(0)) >>> 0
-    holder.classList.add('scene', 'palette-' + (seed % 6))
-    holder.append(icon(['road','alpine','orbit','gate'][(seed ^ (seed >>> 4)) & 3]))
   }
   return holder
 }
@@ -958,12 +964,16 @@ function slide(index) {
   featured = (index + picks.length) % picks.length
   const item = picks[featured]
   const hero = $('#hero')
-  if (hero.dataset.game !== item.id) {
+  const picture = item.hero || coverArt(item)
+  if (hero.dataset.game !== item.id || hero.dataset.art !== picture) {
     hero.dataset.game = item.id
-    $('#backdrop').replaceChildren(art(item.hero || coverArt(item)))
+    hero.dataset.art = picture
+    hero.classList.toggle('custom-art', !picture.startsWith('/'))
+    $('#backdrop').replaceChildren(art(picture, () => landscape(item.id)))
     $('#via').replaceChildren(item.icon ? art(item.icon) : art('/virtax.svg'), element('span', '', source(item)))
   }
-  $('h1').textContent = item.name
+  hero.classList.toggle('long-title', item.name.length > 24)
+  $('h1').textContent = $('h1').title = item.name
   $('#play').onclick = () => launch(item)
   favorite($('#save'), item)
   updatePlay()

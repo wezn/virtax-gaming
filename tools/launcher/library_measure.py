@@ -2,11 +2,14 @@
 
 import argparse
 import asyncio
+import io
 import json
+import re
 import statistics
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from PIL import Image
 from playwright.async_api import async_playwright, expect
 
 from tools.launcher.library_fixture import PAD, SOFTWARE, av1_card, press, studio
@@ -68,6 +71,10 @@ async def visit(browser, url, *, vm=False, phone=False, pad=False, simulate_link
 async def shot(page, out, name):
     if out:
         await page.evaluate("document.fonts.ready")
+        if await page.evaluate("navigator.maxTouchPoints > 0"):
+            # Native tap highlights can outlive a dialog opening. This is
+            # outside the timed runs. Let them fade before recording the UI.
+            await page.wait_for_timeout(320)
         await page.screenshot(path=out / (name + ".png"), animations="disabled")
 
 
@@ -119,9 +126,57 @@ async def keyboard(browser, frame, case, *, layout_delay_ms=0, simulate_link=Fal
         return result
 
 
+def luminance(rgb):
+    values = [c / 255 for c in rgb]
+    linear = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in values]
+    return sum(v * weight for v, weight in zip(linear, (0.2126, 0.7152, 0.0722), strict=True))
+
+
+async def cover_contrast(browser, frame, out=None):
+    """Conservative contrast against a completely white local cover."""
+    ratios = {}
+    async with studio("bright", frame) as (_, url):
+        for device, phone in (("desktop", False), ("phone", True)):
+            async with visit(browser, url, phone=phone) as page:
+                await page.emulate_media(reduced_motion="reduce")
+                if phone:
+                    await page.set_viewport_size({"width": 320, "height": 568})
+                else:
+                    await page.locator("#next").hover()
+                art = page.locator("#backdrop img")
+                await expect(art).to_have_attribute("src", re.compile("blob:.*"))
+                await art.evaluate("img => img.decode()")
+                await page.evaluate("document.fonts.ready")
+                await shot(page, out, "bright-" + device)
+                # Hide only the foreground, leaving the gradient, control
+                # background and layout in place. For light ink the brightest
+                # background gives the lowest contrast.
+                ink = await page.evaluate("""() => {
+                  const result = {}
+                  for (const selector of ['h1', '#via span', '#next svg', '#prev svg', '#save svg']) {
+                    const node = document.querySelector(selector)
+                    const r = node.getBoundingClientRect()
+                    result[selector] = {
+                      color:getComputedStyle(node).color.match(/[0-9]+/g).map(Number),
+                      bounds:[Math.ceil(r.left),Math.ceil(r.top),Math.floor(r.right),Math.floor(r.bottom)]
+                    }
+                    node.style.visibility = 'hidden'
+                  }
+                  return result
+                }""")
+                with Image.open(io.BytesIO(await page.screenshot(animations="disabled"))) as image:
+                    ratios[device] = {}
+                    for selector, item in ink.items():
+                        brightest = [high for _, high in image.crop(item["bounds"]).getextrema()[:3]]
+                        ratio = (luminance(item["color"]) + 0.05) / (luminance(brightest) + 0.05)
+                        ratios[device][selector] = round(ratio, 2)
+    return ratios
+
+
 async def scenarios(browser, frame, out):
     observations = {}
     if out:
+        observations["whiteCoverContrast"] = await cover_contrast(browser, frame, out)
         for case in ("large", "paused"):
             async with studio(case, frame) as (_, url), visit(browser, url) as page:
                 await shot(page, out, case)
