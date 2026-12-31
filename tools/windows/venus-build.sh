@@ -59,7 +59,7 @@ if [[ -n "$arm" ]]; then
     cp "$arm"/dxvk/{dxgi,d3d11}.dll game/
 else
     # The portable fixture stays on the host until explicitly selected.
-    clang --target=x86_64-w64-windows-gnu -Dstart=launch_game -O2 -isystem "$mingw/include" \
+    clang --target=x86_64-w64-windows-gnu -Dstart=launch_game -DMENU_KEY -O2 -isystem "$mingw/include" \
         -c "$root/tools/windows/aim.c" -o portable.obj
     clang --target=x86_64-w64-windows-gnu -O2 -isystem "$mingw/include" \
         -c "$root/tools/windows/portable_check.c" -o check.obj
@@ -69,7 +69,7 @@ else
     cp "$ow"/dxvk-3.2.1/x64/{dxgi,d3d11}.dll game/
 fi
 cc -std=c11 -O3 -Wall -Wextra -Werror -I"$out/deps/usr/include" "$root/tools/windows/venus.c" \
-    -l:libX11.so.6 -l:libXext.so.6 -l:libXtst.so.6 -l:libXdamage.so.1 -l:libXcomposite.so.1 -l:libyuv.so.0 -o relay
+    -l:libX11.so.6 -l:libXext.so.6 -l:libXtst.so.6 -l:libXfixes.so.3 -l:libXdamage.so.1 -l:libXcomposite.so.1 -l:libyuv.so.0 -o relay
 install -m 700 "$root/tools/windows/venus-guest.sh" app
 cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf fonts/
 if [[ -f /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc ]]; then

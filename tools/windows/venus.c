@@ -8,6 +8,7 @@
 #include <X11/extensions/XTest.h>
 #include <X11/extensions/Xcomposite.h>
 #include <X11/extensions/Xdamage.h>
+#include <X11/extensions/Xfixes.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <libyuv/convert_from_argb.h>
@@ -362,6 +363,42 @@ static int controls(Display *d, int fd) {
     return result;
 }
 
+static bool cursor_hidden(Display *d) {
+    XFixesCursorImage *image = XFixesGetCursorImage(d);
+    if (!image)
+        return false;
+    // Wine and native toolkits install a transparent cursor during mouse look.
+    bool hidden = true;
+    for (int i = 0; hidden && i < image->width * image->height; ++i)
+        hidden = !(image->pixels[i] & 0xff000000);
+    XFree(image);
+    return hidden;
+}
+
+// A third tunnel reports when the game takes or frees the mouse. It sends
+// one byte per change, starting with the current state.
+static int cursor(Display *d, int fd) {
+    int event, error, last = -1, sent = -1;
+    if (!XFixesQueryExtension(d, &event, &error))
+        return 1;
+    struct pollfd host = {.fd = fd, .events = POLLIN};
+    for (;;) {
+        // The host never sends more. Anything readable is its hangup.
+        int ready = poll(&host, 1, 20);
+        if (ready > 0 || (ready < 0 && errno != EINTR))
+            return 0;
+        int hidden = cursor_hidden(d);
+        // Two equal samples skip the blank frame between some cursors.
+        if (hidden == last && hidden != sent) {
+            uint8_t state = hidden;
+            if (send(fd, &state, 1, MSG_NOSIGNAL) != 1)
+                return 0;
+            sent = hidden;
+        }
+        last = hidden;
+    }
+}
+
 static int window_gone(Display *d, XErrorEvent *event) {
     (void)d;
     if (event->error_code != BadWindow)
@@ -478,13 +515,16 @@ int main(int argc, char **argv) {
             if (!direct)
                 setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
             char role;
-            if (recv(fd, &role, 1, 0) != 1 || (role != 'v' && (direct || role != 'a')))
+            if (recv(fd, &role, 1, 0) != 1 || (role != 'v' && (direct || (role != 'a' && role != 'c'))))
                 return 1;
             bool headless = range_mode();
+            // The built-in range has no desktop and never shows a cursor.
+            if (headless && role == 'c')
+                return 1;
             Display *d = headless ? NULL : XOpenDisplay(NULL);
             if (!headless && !d)
                 return 1;
-            int result = role == 'v' ? video(d, fd) : controls(d, fd);
+            int result = role == 'v' ? video(d, fd) : role == 'c' ? cursor(d, fd) : controls(d, fd);
             if (d)
                 XCloseDisplay(d);
             return result;

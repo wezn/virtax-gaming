@@ -1,7 +1,7 @@
 import asyncio
 import struct
 import subprocess
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
@@ -45,6 +45,32 @@ def test_remote_controls_do_not_open_an_x_display(monkeypatch):
         (1, 119, 0),
         (5, 0, 0),
     ]
+
+
+@pytest.mark.parametrize("states", [b"", b"\x00\x01"])
+async def test_guest_cursor_reaches_the_player_and_old_runtimes_keep_playing(monkeypatch, states):
+    link = Mock(stdin=Mock(drain=AsyncMock()), stdout=asyncio.StreamReader())
+    link.stdout.feed_data(states)
+    tunnel = MagicMock()
+    tunnel.return_value.__aenter__.return_value = link
+    monkeypatch.setattr(venus.slipstream, "tunnel", tunnel)
+    ws, controls = AsyncMock(), venus.GuestControls.__new__(venus.GuestControls)
+    controls.writer = Mock()
+    controls.writer.transport.get_write_buffer_size.return_value = 0
+    task = asyncio.create_task(venus.cursor("worker", "vm", ws, controls))
+    for _ in range(6):
+        await asyncio.sleep(0)
+    link.stdin.write.assert_called_once_with(b"c")
+    assert [call.args[0][1:] for call in ws.send_bytes.await_args_list] == [bytes([s]) for s in states]
+    controls.event(["point", 30, 40, 2, -1])
+    packet = (3, 2, -1) if states else (4, 30, 40)
+    controls.writer.write.assert_called_once_with(struct.pack("<iii", *packet))
+    link.stdout.feed_eof()
+    await asyncio.sleep(0.01)
+    assert not task.done() and not controls.cursor_hidden()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
 
 
 async def test_guest_credit_tracks_encoded_frames_and_stalls_close_the_stream():

@@ -111,7 +111,18 @@ class RangeVideo:
             raise
 
     async def stream(
-        self, worker, vm, ws, *, fps, codec, quality, on_tune=None, on_usage=None, on_detach=None
+        self,
+        worker,
+        vm,
+        ws,
+        *,
+        fps,
+        codec,
+        quality,
+        on_tune=None,
+        on_usage=None,
+        on_detach=None,
+        desktop=False,
     ):
         live = LiveVideo(
             self,
@@ -121,4 +132,13 @@ class RangeVideo:
             codec,
         )
         capture = partial(live.capture, quality=quality, on_tune=on_tune)
-        await venus.play(worker, vm, ws, fps, capture=capture, on_usage=on_usage, on_detach=on_detach)
+        await venus.play(
+            worker,
+            vm,
+            ws,
+            fps,
+            capture=capture,
+            on_usage=on_usage,
+            on_detach=on_detach,
+            desktop=desktop,
+        )

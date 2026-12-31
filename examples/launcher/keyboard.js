@@ -214,7 +214,14 @@ $('#keys').onclick = () => {
   canvas.focus()
 }
 $('#hideKeys').onclick = () => { hide(); canvas.focus() }
-$('#esc').onclick = () => tap('Escape')
+// VM games skip keyboard layouts, so this cannot use tap(). Hold the key long
+// enough for a game that only checks it once per frame.
+export function escape() {
+  canvas.focus()
+  send('key', 'Escape', true)
+  setTimeout(() => send('key', 'Escape', false), 50)
+}
+$('#esc').onclick = escape
 select.onchange = async () => {
   setting.value = select.value
   save()

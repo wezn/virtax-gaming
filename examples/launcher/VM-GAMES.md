@@ -85,6 +85,8 @@ For a trusted portable x64 game you have permission to run, add a top-level `vir
 
 Use a unique ID of up to 24 lowercase letters, digits, hyphens or underscores, starting with a letter or digit. The host copies the executable and only the named adjacent files and folders. Keep source files stable during preparation. The limit is 512 MiB and 8,192 entries. Hidden files, links, duplicates and mounted filesystems inside the tree are rejected. Keep credentials, personal saves and launchers out of these folders. Sessions have no guest internet and no persistent save directory. Compatibility depends on the program.
 
+**Lock mouse** follows the game's cursor, so menus and inventories free the pointer. If a game draws its own cursor and clicks land in the wrong place, choose **Unlocked mouse → Menu cursor** in the player gear.
+
 Set `shader_cache` to `true` only if it is safe to launch the game unattended. On a cache miss a separate offline builder briefly starts it and attempts a clean exit. A recognized DXVK shader pair of up to 32 MiB can be reused on matching game and runtime versions. Other guest files are discarded. **About this VM** reports observed startup hits. Cache hits alone do not establish a speedup.
 
 ## Prepare a host
