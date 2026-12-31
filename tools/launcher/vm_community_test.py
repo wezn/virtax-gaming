@@ -9,16 +9,16 @@ import asyncio
 import json
 import os
 import secrets
-import shutil
 import tempfile
 import time
 from pathlib import Path
 
 from serve.virtax import Virtax
 from tools import slipstream
-from tools.launcher import community, flight_cache
+from tools.launcher import flight_cache, flight_shared
+from tools.launcher.flight_shared import FlightStore
 from tools.launcher.flight_vm import FlightMachine, FlightState
-from tools.launcher.shader_bench import fly, turn
+from tools.launcher.shader_bench import discard, fly, turn
 from tools.launcher.worker import flight_worker
 
 IDENTITY = """cat /proc/sys/kernel/random/uuid
@@ -65,8 +65,8 @@ async def player(name, seconds, shared):
             player=name,
             forked=machine.cloned,
             generation=point.folder.name if point else None,
-            ready=community.names(point.effects) if point else [],
-            discovered=community.names(machine.found),
+            ready=flight_shared.STORE.names(point.effects) if point else [],
+            discovered=flight_shared.STORE.names(machine.found),
         )
         return result
     finally:
@@ -83,11 +83,11 @@ async def story(lock, shared):
         print(json.dumps(result), flush=True)
         return result
 
-    await step(community.build)
+    await step(flight_shared.STORE.build)
     for name, seconds in (("Alice", 7), ("Bob", 17), ("Carol", 17)):
         await step(lambda name=name, seconds=seconds: player(name, seconds, shared))
         if name != "Carol":
-            await step(lambda: community.build())
+            await step(flight_shared.STORE.build)
     return rows
 
 
@@ -104,7 +104,7 @@ def contains(path, needle):
 
 async def isolation():
     """Two forks at once, then a later one. A marker must stay in the fork that wrote it."""
-    with community.pinned() as point:
+    with flight_shared.STORE.pinned() as point:
         expect(point, "Build a generation first")
         before = {f: (point.folder / f).stat().st_mtime_ns for f in flight_cache.FILES}
         async with flight_worker(flight_cache.RENDERER, point=point) as home:
@@ -177,9 +177,10 @@ async def run(args):
     root = slipstream.GAME / "shader-bench"
     root.mkdir(mode=0o700, exist_ok=True)
     results = {}
+    original = flight_shared.STORE
     try:
         for group in ("use", "contribute"):
-            community.ROOT = Path(tempfile.mkdtemp(dir=root))
+            flight_shared.STORE = FlightStore(Path(tempfile.mkdtemp(dir=root)))
             label = "control" if group == "use" else "community"
             print(f"== {label}", flush=True)
             results[label] = await story(args.lock, group)
@@ -187,22 +188,18 @@ async def run(args):
                 with turn(args.lock):
                     results["isolation"] = await isolation()
                 print(json.dumps(results["isolation"], indent=1), flush=True)
-            discard(community.ROOT)
+            discard(flight_shared.STORE.root)
             args.out.write_text(json.dumps(results, indent=1) + "\n")
         carol = results["community"][-1]
-        expect(carol["ready"] == list(community.VARIANTS), "Carol's fork was not prepared for both")
+        expect(carol["ready"] == list(FlightStore.variants), "Carol's fork was not prepared for both")
         expect(not carol["discovered"] and not carol["compileMs"], "Carol compiled during play")
-        expect(results["control"][-1]["compileMs"].keys() == set(community.VARIANTS), "Unexpected control")
+        expect(
+            results["control"][-1]["compileMs"].keys() == set(FlightStore.variants), "Unexpected control"
+        )
     finally:
-        discard(community.ROOT)
-
-
-def discard(path):
-    if path.exists():
-        for item in path.rglob("*"):
-            if item.is_dir():
-                item.chmod(0o700)
-        shutil.rmtree(path)
+        if flight_shared.STORE is not original:
+            discard(flight_shared.STORE.root)
+            flight_shared.STORE = original
 
 
 def main():
