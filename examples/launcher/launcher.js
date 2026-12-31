@@ -25,6 +25,7 @@ const stages = {
 const batch = 48
 let version = 0, limit = batch, searchTarget, searchOrigin
 let catalog, favorites
+let added = new Set()
 function fold(value) {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
 }
@@ -755,7 +756,7 @@ async function end(game = session) {
   }
 }
 async function edit(action) {
-  try { update(await api('shelf', action)) }
+  try { return await api('shelf', action) }
   catch (e) {
     if (e.unconfirmed && !busy && $('#player').hidden) await load()
     throw e
@@ -771,7 +772,7 @@ function favorite(button, item) {
     const focused = fromCard || button === document.activeElement
     const index = [...$$('.game .favorite')].indexOf(button)
     button.disabled = true
-    try { await edit({favorite:item.id, enabled:!saved}) }
+    try { update(await edit({favorite:item.id, enabled:!saved})) }
     catch (e) { toast(e.message) }
     finally {
       button.disabled = false
@@ -934,8 +935,12 @@ function card(item) {
   picture.append(cover ? art(cover, () => fallback(item)) : fallback(item))
   const caption = element('span', 'caption')
   holder.classList.toggle('needs-setup', !!problem(item))
-  caption.append(element('strong', '', item.name), element('small', '', source(item)))
-  button.setAttribute('aria-label', playLabel(item) + ' ' + item.name + ' · ' + source(item))
+  const detail = element('small', '', source(item))
+  if (added.has(item.id) && view === 'library' && !fold($('#query').value)) {
+    detail.prepend(element('span', 'added', 'Just added · '))
+  }
+  caption.append(element('strong', '', item.name), detail)
+  button.setAttribute('aria-label', playLabel(item) + ' ' + item.name + ' · ' + detail.textContent)
   button.append(picture, caption)
   const save = element('button', 'icon favorite')
   save.append(icon('heart'))
@@ -970,7 +975,7 @@ function card(item) {
     remove.append(icon('trash'))
     remove.onclick = async () => {
       if (await confirmAction('Remove ' + item.name + '?', 'Only the shortcut is removed. Your installed files stay on the host.', 'Remove shortcut')) {
-        try { await edit({remove:item.id}) } catch (e) { toast(e.message) }
+        try { update(await edit({remove:item.id})) } catch (e) { toast(e.message) }
       }
     }
     holder.append(remove)
@@ -1104,6 +1109,9 @@ function render() {
   $('#heading').textContent = vms ? 'VM games' : saved ? 'Favorites' : query ? 'Games' : home ? 'My games' : 'All games'
   $('#all').hidden = !home || games.length <= 4
   const manage = view === 'library' && !query
+  // Show the last approved batch on the first page for this visit only.
+  // The host's catalog order, favorites and play history stay untouched.
+  if (manage && added.size) games.sort((a,b) => Number(added.has(b.id)) - Number(added.has(a.id)))
   $('.manage').hidden = !manage
   $('#add').hidden = !manage || !app('steam')
   $('#find').hidden = !manage || !data.discovery
@@ -1232,6 +1240,7 @@ async function poll() {
 
 for (const button of $$('[data-tab]')) button.onclick = () => {
   recovery.hidden = true
+  added.clear()
   view = button.dataset.tab
   searchOrigin = null
   limit = batch
@@ -1249,6 +1258,8 @@ for (const button of $$('[data-tab]')) button.onclick = () => {
 $('#query').oninput = () => { limit = batch; render() }
 window.addEventListener('keydown', e => {
   if (!$('#player').hidden || !$('#notice').hidden || $('dialog[open]') || e.isComposing) return
+  // Holding Enter to submit a shortcut must never open the newly focused game.
+  if (e.repeat && e.key === 'Enter' && e.target.matches('.card')) return e.preventDefault()
   cardKey(e)
   if ((e.key === '/' && e.target !== $('#query')) || ((e.metaKey || e.ctrlKey) && e.key === 'k')) {
     e.preventDefault()
@@ -1324,6 +1335,20 @@ quality.onsubmit = () => {
     session?.tunable && !session.virtual ? 'Saved for Resume' : 'Stream settings saved')
 }
 const discovery = $('#discovery')
+function showAdded(next, ids, dialog) {
+  // A slow save may outlive the dialog or a second visit to the form.
+  if (!dialog?.open) {
+    if (!busy && $('#player').hidden) load()
+    return
+  }
+  added = new Set(ids)
+  limit = batch
+  update(next)
+  dialog.close()
+  const first = $('#games .game')
+  if (first && added.has(first.dataset.id)) first.querySelector('.card').focus()
+  toast(ids.length === 1 ? 'Game added to your library' : ids.length + ' games added to your library')
+}
 const filter = $('#discovery input[type=search]')
 const importButton = $('#discovery .accent')
 let scan
@@ -1412,9 +1437,8 @@ $('#discovery form').onsubmit = async e => {
   for (const box of $$('#found input')) box.disabled = true
   const current = scan
   try {
-    await edit({import:entries})
-    if (current === scan) discovery.close()
-    toast(chosen.length === 1 ? 'Game added to your library' : chosen.length + ' games added to your library')
+    const next = await edit({import:entries})
+    showAdded(next, Object.keys(entries), current === scan && discovery)
   } catch (error) {
     if (current === scan) {
       $('#discovery .error').textContent = error.message
@@ -1424,19 +1448,33 @@ $('#discovery form').onsubmit = async e => {
     }
   }
 }
+const shortcut = $('#shortcut')
+let draft = 0
+shortcut.oninput = () => { draft++ }
 $('#add').onclick = () => {
+  draft++
   $('#shortcut .error').textContent = ''
-  $('#shortcut').showModal()
+  shortcut.showModal()
 }
 $('#shortcut form').onsubmit = async e => {
   e.preventDefault()
   const form = e.currentTarget
+  const submit = form.querySelector('.accent')
+  if (submit.disabled) return
+  const current = draft
+  const number = form.elements.number.value
+  submit.disabled = true
+  submit.textContent = 'Adding…'
   try {
-    await edit({shortcut:form.elements.number.value, name:form.elements.title.value})
-    form.reset()
-    $('#shortcut').close()
-    toast('Game added')
-  } catch (error) { $('#shortcut .error').textContent = error.message }
+    const next = await edit({shortcut:number, name:form.elements.title.value})
+    if (current === draft) form.reset()
+    showAdded(next, ['steam-' + number], current === draft && shortcut)
+  } catch (error) {
+    if (current === draft) $('#shortcut .error').textContent = error.message
+  } finally {
+    submit.disabled = false
+    submit.textContent = 'Add to library'
+  }
 }
 document.addEventListener('visibilitychange', () => {
   prepareConnection()

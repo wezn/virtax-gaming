@@ -300,7 +300,9 @@ under `discovery` in `library.json`. Keep the corresponding trusted `steam` or
 ```
 
 Reload, then choose **Library → Find games**. Review the names and select up to
-ten per batch. **Add selected** creates shortcuts. Only **Play** opens a game.
+ten per batch. **Add selected** creates shortcuts. The latest batch appears
+first with a **Just added** label until you leave the Library tab. Select
+a game separately to play it.
 If a selection changes during review, choose **Check again**. Removing a shortcut
 leaves installed files alone. A missing installation keeps its approved name and
 favorite for when it returns.
