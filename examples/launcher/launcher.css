@@ -41,6 +41,7 @@ kbd{font:500 13px Manrope;border:1px solid #ffffff21;padding:0 6px;border-radius
 i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#ffb774}
 .live i{background:var(--mint);box-shadow:0 0 10px #6ff6bb44}
 .icon{width:40px;height:40px;color:#cdd1db}
+a.account{display:grid;place-items:center;border-radius:50%;font-weight:700;text-decoration:none;border:1px solid var(--edge)}
 .icon:hover,.subtle:hover,.bar button:hover{color:#fff;background:#ffffff17}
 .settings{margin:0 -8px 0 -9px}
 main{padding:clamp(20px,2.3vw,36px) 0 70px}

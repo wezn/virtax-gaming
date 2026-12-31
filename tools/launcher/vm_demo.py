@@ -31,6 +31,8 @@ def personal_game_active():
         (PLAY / "current.json").exists()
         or any(Standby(game=k).state()["phase"] != "off" for k in GAMES)
         or any(RUNTIME.glob("virtax-win-*/state.json"))
+        # Invited players' VMs are live sessions too.
+        or any(RUNTIME.glob("virtax-player-*/state.json"))
     )
 
 
