@@ -1,4 +1,5 @@
 import {saved, remember} from './preferences.js'
+import {highlight, navigate} from './navigation.js'
 
 // Only the two VM games opt in. Each source owns its held keys, so letting go
 // of a trigger cannot release Space while a physical keyboard still holds it.
@@ -113,41 +114,36 @@ function dropPad() {
   dx = dy = 0
   last = null
 }
-function highlight(item) {
-  if (!item || item.classList.contains('pad-focus')) return
-  item.classList.add('pad-focus')
-  item.addEventListener('blur', () => item.classList.remove('pad-focus'), {once:true})
-  item.focus({preventScroll:true})
-  item.scrollIntoView({block:'nearest'})
-}
-function navigate(device, pressed, dialog) {
-  const prev = pressed(14) || pressed(12) || device.axes[0] < -.55 || device.axes[1] < -.55
-  const next = pressed(15) || pressed(13) || device.axes[0] > .55 || device.axes[1] > .55
-  const select = pressed(0), cancel = pressed(1) || pressed(8)
+function menu(device, pressed, dialog) {
+  const x = (pressed(15) || device.axes[0] > .55) - (pressed(14) || device.axes[0] < -.55)
+  const y = (pressed(13) || device.axes[1] > .55) - (pressed(12) || device.axes[1] < -.55)
+  const accept = pressed(0), cancel = pressed(1) || pressed(8)
+  const tab = pressed(5) - pressed(4), favorite = pressed(2), settings = pressed(3)
+  const input = x || y || accept || cancel || tab || favorite || settings
   if (neutral) {
-    neutral = prev || next || select || cancel || pressed(4) || pressed(7)
+    neutral = !!input || pressed(7)
     return
   }
-  if (!prev && !next && !select && !cancel) return
+  if (!input) return
   neutral = true
-  if (cancel) return dialog?.close()
-  // Keep launchers, host desktops and destructive actions out of pad navigation.
-  const targets = dialog ? dialog.querySelectorAll('#gameChoices button, #confirmAction.accent') :
-    document.querySelectorAll('#games.vm-games .card')
-  const index = Array.from(targets).indexOf(document.activeElement)
-  if (select && index >= 0) return targets[index].click()
-  const offset = index < 0 ? 0 : (index + (prev ? -1 : 1) + targets.length) % targets.length
-  highlight(targets[offset])
+  // A chord or a held direction must never activate a newly focused choice.
+  if (accept && (x || y || tab || favorite || settings)) return
+  navigate({x, y, accept, cancel, tab, favorite, settings}, dialog)
 }
 function readPad(now) {
   let device
   try { device = navigator.getGamepads()[pad] } catch { /* Access revoked. */ }
   if (!device?.connected || device.mapping !== 'standard') return dropPad()
   animation = requestAnimationFrame(readPad)
-  if (document.hidden || !document.hasFocus()) return
+  if (document.hidden || !document.hasFocus()) {
+    if (!send) neutral = true
+    return
+  }
   const pressed = index => !!device.buttons[index]?.pressed
   const dialog = $('dialog[open]')
-  if (dialog || (browsing && !$('#shell').hidden)) return navigate(device, pressed, dialog)
+  if (dialog || (browsing && (!$('#shell').hidden || (!send && !$('#connecting').hidden)))) {
+    return menu(device, pressed, dialog)
+  }
   if (!send || document.activeElement !== canvas) return
   const dt = last == null ? 0 : Math.min(32, now - last)
   last = now
@@ -168,7 +164,7 @@ function readPad(now) {
     neutral = true
     if (document.pointerLockElement) document.exitPointerLock()
     $('#switchGame').click()
-    highlight($('#gameChoices button'))
+    highlight($('#gameChoices button[data-pad=play]') || $('#switcher .close'))
     return
   }
   if (flight) steerWith('pad', x, y)

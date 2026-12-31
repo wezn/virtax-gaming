@@ -44,6 +44,7 @@ i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#ffb774
 .icon:hover,.subtle:hover,.bar button:hover{color:#fff;background:#ffffff17}
 .settings{margin:0 -8px 0 -9px}
 main{padding:clamp(20px,2.3vw,36px) 0 70px}
+#viewTitle{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 #notice,#empty{margin:70px auto;text-align:center;color:var(--muted);max-width:400px}
 #notice button,#empty button{display:flex;margin:22px auto}
 #notice:not([hidden])~*{display:none}
@@ -165,11 +166,11 @@ h1{margin:12px 0 clamp(24px,2.35vw,38px);font:800 clamp(52px,5.25vw,84px)/1.12 M
 .game .standby svg{width:17px;height:17px}
 .game:has(.standby) .caption{padding-right:40px}
 .slider{position:absolute;inset:auto 2.4% 7% 5.4%;gap:10px}
-#dots{margin-right:auto;gap:7px;font-weight:700}
-#dots button{height:28px;width:9px}
-#dots button::before{content:"";border-radius:8px;background:#ffffff63;height:7px;width:100%}
-#dots button[aria-current]{width:27px}
-#dots button[aria-current]::before{background:var(--mint)}
+#dots{margin-right:auto;gap:2px;font-weight:700}
+#dots button{height:36px;width:26px}
+#dots button::before{content:"";border-radius:8px;background:#ffffff99;height:7px;width:9px}
+#dots button[aria-current]{width:32px}
+#dots button[aria-current]::before{width:26px;background:var(--mint)}
 #dots button:hover::before{background:white}
 .round{border-radius:50%;height:40px;width:40px}
 .round svg{width:19px}
@@ -455,7 +456,7 @@ canvas{width:min(100cqw,177.77778cqh);aspect-ratio:16/9;outline:none;touch-actio
   .wrap{width:91.5%}.top{flex-wrap:wrap;gap:8px 12px;height:auto;padding-top:13px}
   .brand{font-size:24px;margin-right:0}.brand img{width:29px}
   nav{order:5;height:44px;width:100%;gap:27px}nav button{font-size:14px}
-  .search{width:calc(100% - 190px);padding:0 9px;height:36px;max-width:210px;gap:7px}
+  .search{flex:1;min-width:0;width:calc(100% - 190px);padding:0 9px;height:36px;max-width:210px;gap:7px}
   .settings{width:34px;margin-left:-3px}#online{display:none}
   main{padding-top:17px}#hero{height:clamp(305px,76vw,385px);border-radius:17px;align-items:flex-end}
   #backdrop img,#hero[data-game=minecraft] #backdrop img,#hero[data-game=range] #backdrop img{margin:0;width:100%;height:84%;object-position:center}
@@ -468,16 +469,15 @@ canvas{width:min(100cqw,177.77778cqh);aspect-ratio:16/9;outline:none;touch-actio
   #hero:has(#keep:not([hidden])) .slider{top:15px;bottom:auto}
   #hero:has(#keep:not([hidden])) .intro{width:89%;max-width:none}
   .search input,dialog input,dialog select{font-size:16px}
-  .game .standby{width:30px;height:30px;bottom:6px}
-  .game:has(.standby) .caption{padding-right:32px}
-  .game:has(.standby) .caption small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .game .standby{width:36px;height:36px;bottom:3px}
+  .game:has(.standby) .caption{padding-right:39px}
   #launchers{gap:10px}.platform{height:74px;padding:0 7%;gap:10px;border-radius:13px}
   .platform-label small{font-size:10px}.platform-label{max-width:100%}
   .platform img{flex-shrink:0}
   .platform strong{font-size:clamp(11px,3.2vw,14px);max-width:100%}.platform img{width:30px;height:30px}
   .heading{margin-bottom:14px}h2{font-size:20px}#games{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:21px}
   .caption strong{font-size:15px}.caption small{font-size:12px}.card .caption{margin-top:9px}
-  .artwork{border-radius:11px}.game>.icon{width:30px;height:30px;top:7px;right:7px}
+  .artwork{border-radius:11px}.game>.icon{width:36px;height:36px;top:6px;right:6px}
   .bar{height:48px;padding:0 6px;gap:1px}.bar button{padding:0 6px}.bar strong{font-size:13px;margin-left:3px}
   #player:has(#action:not([hidden]),#microsoft:not([hidden])) #playing{display:none}
   #action{margin-right:auto;max-width:44vw}
@@ -537,13 +537,23 @@ canvas{width:min(100cqw,177.77778cqh);aspect-ratio:16/9;outline:none;touch-actio
   .bar button svg{width:17px}
 }
 /* The VM shelf includes every supported game, even if it isn't in Recents. */
-#vmTab.has-ready::before{content:"";position:absolute;top:calc(50% - 3px);right:-11px;width:6px;height:6px;border-radius:50%;background:var(--mint)}
+#vmTab.has-ready{padding-right:11px;margin-right:-11px}
+#vmTab.has-ready::before{content:"";position:absolute;top:calc(50% - 3px);right:0;width:6px;height:6px;border-radius:50%;background:var(--mint)}
 #hero[data-game=slipstream] #backdrop img{width:84%;margin-left:25%;object-position:center}
 #hero[data-game=slipstream] #backdrop::after{background:linear-gradient(90deg,#151527 25%,#151527dc 34%,#19193440 55%,transparent 74%),linear-gradient(0deg,#0a102055,transparent 60%)}
 #vmHelp{margin:0 0 25px;color:#abb3c5;line-height:1.7;max-width:76ch}
 #vmHelp strong{color:#e5eaf4}
-#padHint{font-size:14px;line-height:1.6;color:var(--mint);margin:-8px 0 21px;max-width:79ch}
-button.pad-focus:focus{outline:3px solid var(--mint);outline-offset:4px}
+#padHint{font-size:14px;line-height:1.6;color:var(--mint);margin:0 0 20px}
+.pad-focus:focus{outline:3px solid var(--mint);outline-offset:4px;scroll-margin:12px}
+@media(forced-colors:active){
+  button:focus-visible,.pad-focus:focus{outline:3px solid Highlight}
+  #dots button::before,nav button[aria-current]::after{background:ButtonText}
+  .favorite[aria-pressed=true],#dots button[aria-current]{border:2px solid Highlight}
+}
+@media(min-width:1600px){
+  #padHint,nav button,#vmHelp,.caption small{font-size:17px}
+  .pad-focus:focus{outline-width:4px;outline-offset:6px}
+}
 #games.vm-games{grid-template-columns:repeat(2,minmax(0,1fr));max-width:1220px;gap:clamp(20px,2.8vw,42px)}
 .vm-games .game{background:#171b24;border-radius:18px;box-shadow:0 0 0 1px var(--edge)}
 .vm-games .card{border-radius:18px}
