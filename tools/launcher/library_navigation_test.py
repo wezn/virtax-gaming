@@ -111,6 +111,101 @@ async def slow_return(browser, frame, case, action):
         assert len(host.streams) == 1
 
 
+async def session_focus(browser, frame):
+    """Switching screens must not leave focus on the page or on a different game's End."""
+    async with studio("paused", frame) as (host, url), visit(browser, url) as page:
+        first, second = host.machines["range"], host.machines["slipstream"]
+        resume = page.locator("#resume")
+        paused = page.locator("#otherPaused button")
+        home = page.locator("nav [data-tab=home]")
+
+        async def poll():
+            await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+
+        await expect(resume).to_be_focused()
+        await first.end(first.session["sid"])
+        await poll()
+        await expect(home).to_be_focused()
+        await expect(page.locator("#toast")).to_contain_text("session ended")
+        await tab_to(page, "#play")
+        first.pause()
+        await poll()
+        await expect(resume).to_be_focused()
+        await page.keyboard.press("Tab")
+        await expect(page.locator("#now .end")).to_be_focused()
+        async with visit(browser, url) as remote:
+            await remote.keyboard.press("Enter")
+            await expect(remote.locator("canvas")).to_be_focused()
+            await poll()
+            await expect(resume).to_have_text("Move here")
+            await expect(resume).to_be_focused()
+            await remote.locator("#leave").click()
+            await expect(remote.locator("#resume")).to_be_focused()
+        # The game under this button moves between the main banner and
+        # the list of other sessions as another VM is paused and closed.
+        second.pause()
+        await poll()
+        await expect(paused).to_have_text(first.spec.name)
+        await expect(paused).to_be_focused()
+        await second.end(second.session["sid"])
+        await poll()
+        await expect(paused).to_be_hidden()
+        await expect(resume).to_be_focused()
+        await page.keyboard.press("/")
+        await page.keyboard.type("chess")
+        await first.end(first.session["sid"])
+        await poll()
+        await expect(page.locator("#now")).to_be_hidden()
+        await expect(page.locator("#query")).to_be_focused()
+        await expect(page.locator("#query")).to_have_value("chess")
+        await page.keyboard.press("Escape")
+        await expect(home).to_be_focused()
+        first.pause()
+        await poll()
+        await expect(resume).to_be_visible()
+        await tab_to(page, "#now .end")
+        # Escape must not leave the cursor on the new game's End button.
+        await page.keyboard.press("/")
+        await page.keyboard.type("chess")
+        second.pause()
+        await poll()
+        await expect(paused).to_be_visible()
+        await page.keyboard.press("Escape")
+        await expect(paused).to_be_focused()
+        await second.end(second.session["sid"])
+        await poll()
+        await expect(resume).to_be_focused()
+        await page.keyboard.press("Tab")
+        await page.keyboard.press("Enter")
+        cancel = page.locator("#confirm .close")
+        await expect(cancel).to_be_focused()
+        await first.end(first.session["sid"])
+        await poll()
+        await expect(page.locator("#now")).to_be_hidden()
+        await expect(cancel).to_be_focused()
+        await page.keyboard.press("Escape")
+        await expect(home).to_be_focused()
+        assert len(host.streams) == 1
+
+    async with studio("paused", frame) as (host, url), visit(browser, url, vm=True) as page:
+        # A status change can rebuild every card underneath a modal.
+        card = page.locator(".game[data-id=range]")
+        for selector in (".game-settings", ".standby"):
+            button = card.locator(selector)
+            await button.click()
+            await expect(page.locator("dialog[open]")).to_be_visible()
+            other = host.machines["slipstream"]
+            if other.session:
+                await other.end(other.session["sid"])
+            else:
+                other.pause()
+            await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            await expect(page.locator("#otherPaused button")).to_have_count(int(bool(other.session)))
+            await page.keyboard.press("Escape")
+            await expect(button).to_be_focused()
+        assert not host.streams
+
+
 async def shelf_focus(browser, frame):
     async with studio("large", frame) as (host, url), visit(browser, url) as page:
         keyboard = page.keyboard
@@ -290,6 +385,15 @@ async def controller_safety(browser, frame):
         await press(page, 0)
         await expect(page.locator("#confirm")).to_be_hidden()
         assert host.machines["range"].phase == "paused"
+        # Follow the same game even when another paused VM takes the top spot.
+        await press(page, 1)
+        await expect(page.locator("#resume.pad-focus")).to_be_focused()
+        host.machines["slipstream"].pause()
+        await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        await expect(page.locator("#otherPaused .pad-focus")).to_be_focused()
+        await press(page, 0)
+        await expect(page.locator("canvas")).to_be_focused()
+        assert [key for key, _ in host.streams] == ["range"]
 
     async with studio("slow", frame) as (host, url), visit(browser, url, vm=True, pad=True) as page:
         await page.set_viewport_size({"width": 390, "height": 844})
