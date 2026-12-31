@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+from contextlib import asynccontextmanager
 
 from playwright.async_api import async_playwright, expect
 
@@ -370,27 +371,43 @@ async def reopen(browser, frame):
         await page.close()
 
 
+@asynccontextmanager
+async def stall(page, pattern, *, accepted=False):
+    """Lose the response either before or after the server has acted."""
+    pending, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def hold(route):
+        calls.append(route.request.method)
+        if accepted:
+            assert (await route.fetch()).ok
+        pending.set()
+        await release.wait()
+        await route.abort()
+
+    async def expire():
+        await asyncio.wait_for(pending.wait(), timeout=3)
+        await page.clock.fast_forward(32000)
+
+    await page.route(pattern, hold)
+    try:
+        yield expire
+    finally:
+        release.set()
+        await page.unroute_all(behavior="wait")
+    assert len(calls) == 1, calls
+
+
 async def stalled_library(browser, frame):
     async with studio("large", frame) as (host, url):
         page = await browser.new_page()
         await page.clock.install()
-        pending, release = asyncio.Event(), asyncio.Event()
-
-        async def hold(route):
-            pending.set()
-            await release.wait()
-            await route.abort()
-
-        await page.route("**/api/library", hold, times=1)
-        await page.goto(url)
-        try:
-            await asyncio.wait_for(pending.wait(), timeout=3)
-            await page.clock.fast_forward(15000)
+        async with stall(page, "**/api/library") as expire:
+            await page.goto(url)
+            await expire()
             retry = page.locator("#notice button")
             await expect(retry).to_be_focused()
             await expect(retry).to_have_accessible_description(re.compile("took too long"))
-        finally:
-            release.set()
         await page.route("**/api/library", lambda route: route.fulfill(body="private error page"), times=1)
         await page.keyboard.press("Enter")
         await expect(retry).to_have_accessible_description(re.compile("Unexpected reply"))
@@ -400,6 +417,71 @@ async def stalled_library(browser, frame):
         await expect(page.locator(".card").first).to_be_visible()
         assert not host.streams and not host.desktop
         await page.close()
+
+
+async def lost_replies(browser, frame):
+    async with studio("other", frame) as (host, url), visit(browser, url) as page:
+        await page.clock.install()
+        card = page.locator(".game[data-id=chess] .card")
+        async with stall(page, "**/api/start", accepted=True) as expire:
+            # Leaving during decoder setup would cancel before the request.
+            async with page.expect_request("**/api/start"):
+                await card.click()
+            await expect(page.locator("#leave")).to_be_focused()
+            await page.keyboard.press("Enter")
+            await expect(page.locator("#pendingLaunch")).to_be_visible()
+            await expire()
+            await expect(page.locator("#resume")).to_be_focused()
+            await expect(page.locator("#pendingLaunch")).to_be_hidden()
+            assert host.desktop and not host.streams
+        await page.keyboard.press("Enter")
+        await expect(page.locator("canvas")).to_be_focused()
+        assert len(host.streams) == 1
+        async with stall(page, "**/api/stop", accepted=True) as expire:
+            await page.locator("#player .end").click()
+            await page.locator("#confirmAction").click()
+            await expire()
+            await expect(card).to_be_focused()
+            await expect(page.locator("#now")).to_be_hidden()
+            await expect(page.locator("#recovery")).to_be_hidden()
+            assert not host.desktop
+        async with stall(page, "**/api/start") as expire:
+            await page.keyboard.press("Enter")
+            await expire()
+            await expect(page.locator("#recoverAction")).to_be_focused()
+            await expect(page.locator("#recovery")).to_contain_text("may still finish")
+            await page.keyboard.press("Enter")
+            await expect(page.locator("#recovery")).to_be_hidden()
+            assert not host.desktop and len(host.streams) == 1
+
+    async with studio("slow", frame) as (host, url), visit(browser, url, vm=True) as page:
+        await page.clock.install()
+        async with stall(page, "**/api/status?watch=*") as expire:
+            await page.locator(".game[data-id=range] .card").click()
+            await expire()
+            await expect(page.locator("#recoverAction")).to_be_focused()
+            await expect(page.locator("#recovery")).to_contain_text("took too long")
+            assert host.machines["range"].phase == "loading" and not host.streams
+
+    async with studio("discovery", frame) as (host, url), visit(browser, url) as page:
+        await page.clock.install()
+        await page.locator("nav [data-tab=library]").click()
+        async with stall(page, "**/api/discover") as expire:
+            await page.locator("#find").click()
+            await expire()
+            await expect(page.locator("#scan")).to_be_focused()
+            await expect(page.locator("#foundStatus")).to_contain_text("took too long")
+        await page.keyboard.press("Enter")
+        await expect(page.locator("#found input")).to_have_count(7)
+        assert not host.library.state.exists() and not host.streams
+        await page.keyboard.press("Escape")
+        favorite = page.locator(".game[data-id=chess] .favorite")
+        async with stall(page, "**/api/shelf", accepted=True) as expire:
+            await favorite.click()
+            await expire()
+            await expect(favorite).to_have_attribute("aria-pressed", "true")
+            await expect(favorite).to_be_focused()
+            assert host.library.describe()["favorites"] == ["chess"] and not host.streams
 
 
 async def run():
@@ -427,6 +509,7 @@ async def run():
         await connection(browser, frame)
         await reopen(browser, frame)
         await stalled_library(browser, frame)
+        await lost_replies(browser, frame)
         await settings.migration(browser, frame)
         await settings.unavailable(browser, frame)
         await settings.slow_keyboards(browser, frame)

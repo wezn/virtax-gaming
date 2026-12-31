@@ -93,6 +93,17 @@ def pattern(fps, size):
         -i color=c=green:s={width}x{height}:r={fps} -vf realtime=limit=0.1""".split()
 
 
+async def end_session(page, fixture):
+    # The session banner is already invisible behind the player. Wait for
+    # the stop itself before closing a tab or starting the next desktop.
+    await page.locator("#player .end").click()
+    async with page.expect_response("**/api/stop") as stopped:
+        await page.locator("#confirm .danger").click()
+    assert (await stopped.value).ok and fixture.current() is None
+    await expect(page.locator("#shell")).to_be_visible()
+    await expect(page.locator("#now")).to_be_hidden()
+
+
 async def check(browser, url, fixture, codec):
     page = await browser.new_page(viewport={"width": 1280, "height": 832})
     page.set_default_timeout(9000)
@@ -161,10 +172,7 @@ async def check(browser, url, fixture, codec):
     for key in (["button", 2, True], ["button", 2, False], ["button", 0, True], ["key", "KeyW", False]):
         assert key in fixture.inputs, (key, fixture.inputs)
     await check_mouse(page, fixture)
-    await page.locator("#player .end").click()
-    await page.locator("#confirm .danger").click()
-    await expect(page.locator("#shell")).to_be_visible()
-    await expect(page.locator("#now")).to_be_hidden()
+    await end_session(page, fixture)
     for width in (320, 390, 768, 1024, 1440):
         await page.set_viewport_size({"width": width, "height": 800})
         assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
@@ -378,9 +386,7 @@ async def check_quality(browser, url, fixture):
     await quality.select_option("economy")
     await page.locator("#quality .close").click()
     assert await page.evaluate("localStorage.getItem('virtax-quality')") == "high"
-    await page.locator("#player .end").click()
-    await page.locator("#confirm .danger").click()
-    await expect(page.locator("#now")).to_be_hidden()
+    await end_session(page, fixture)
     await page.locator("#settings").click()
     await height.select_option("2160")
     await expect(fps).to_have_value("30")
@@ -395,9 +401,7 @@ async def check_quality(browser, url, fixture):
     await page.locator("#quality .accent").click()
     await expect(stats).to_contain_text("2160p")
     await expect(stats).to_contain_text("AV1")
-    await page.locator("#player .end").click()
-    await page.locator("#confirm .danger").click()
-    await expect(page.locator("#now")).to_be_hidden()
+    await end_session(page, fixture)
     assert not errors, errors
     await page.close()
     print("Bitrate menus, 120 fps, stall recovery, persistent settings and 4K passed", flush=True)
@@ -525,9 +529,7 @@ async def check_keyboards(browser, url, fixture):
     await expect(layout.locator("option:checked")).to_contain_text("AZERTY")
     await page.locator("#hideKeys").click()
     await expect(page.locator("canvas")).to_be_focused()
-    await page.locator("#player .end").click()
-    await page.locator("#confirm .danger").click()
-    await expect(page.locator("#shell")).to_be_visible()
+    await end_session(page, fixture)
     assert ["layout", "us:dvorak"] in fixture.inputs
     assert ["layout", "fr"] in fixture.inputs
     i = fixture.inputs.index(["layout", "pl"])
@@ -611,9 +613,7 @@ async def check_sign_in(browser, url, fixture):
     assert fixture.current() is previous
     await expect(page.locator("#microsoft")).to_be_visible()
     await expect(page.locator("#signInHelp")).to_be_hidden()
-    await page.locator("#player .end").click()
-    await page.locator("#confirm .danger").click()
-    await expect(page.locator("#shell")).to_be_visible()
+    await end_session(page, fixture)
     await page.close()
     print(
         "Prism sign-in, fullscreen, narrow screens, private tabs and background resume passed", flush=True
