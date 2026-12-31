@@ -41,7 +41,11 @@ async def visit(browser, url, *, vm=False, phone=False, pad=False):
         await page.goto(url.replace("/#", "/?view=vm#") if vm else url)
         # Align keyboard dispatch to the next animation frame. Playwright's
         # locator retry backoff would add hundreds of ms to a slow start.
-        await page.wait_for_function("document.querySelector('#notice')?.hidden")
+        async with asyncio.timeout(5):
+            await page.evaluate("""async () => {
+              do { await new Promise(requestAnimationFrame) }
+              while (!document.querySelector('#notice')?.hidden)
+            }""")
         yield page
     finally:
         await page.close()
@@ -147,9 +151,9 @@ async def scenarios(browser, frame, out):
         )
         await page.locator(".game[data-id=broken] .card").click()
         await expect(page.locator("#player")).to_be_hidden()
-        await page.wait_for_function(
-            "document.querySelector('#toast:not([hidden]), dialog[open], [role=alert]:not(:empty)')"
-        )
+        await page.locator(
+            "#toast:not([hidden]), dialog[open], [role=alert]:not(:empty):visible"
+        ).first.wait_for()
         observations["missingErrors"] = errors
         assert not host.streams
         await shot(page, out, "missing")
