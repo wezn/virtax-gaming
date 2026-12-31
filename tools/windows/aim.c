@@ -165,7 +165,7 @@ static const char source[] =
 #endif
     "}return float4(c,1);}";
 // Optional backgrounds which appear as the player scores. Their order matches
-// the bits in VIRTAX_EFFECTS and tools/launcher/community.py. The targets,
+// the bits in VIRTAX_EFFECTS and tools/launcher/range_shared.py. The targets,
 // crosshair and score stay on top. They are a separate source so that the
 // opening shaders, and their DXVK cache keys, never change.
 static const char effects_source[] =
@@ -290,6 +290,11 @@ static DWORD load_bytecode(unsigned i) {
     }
     return size;
 }
+static int effect_mask(const char *name) {
+    char text[4];
+    bool given = GetEnvironmentVariableA(name, text, sizeof text) == 1;
+    return given && text[0] >= '0' && text[0] < '0' + (1 << EffectCount) ? text[0] - '0' : -1;
+}
 static ID3D11PixelShader *effect_shader(ID3D11Device *dev, unsigned i) {
     ID3D11PixelShader *shader;
     DWORD size = load_bytecode(i);
@@ -326,6 +331,17 @@ static void pace_report(void) {
     LONGLONG last = pace.last;
     __stosb((BYTE *)&pace, 0, sizeof pace);
     pace.last = last;
+}
+
+// The host compares these pictures between clean VMs only.
+static void picture_report(unsigned picture, const RangeSurface *surface, unsigned serial) {
+    const uint64_t *data = (const uint64_t *)surface->frames[range_slot(serial)];
+    uint64_t hash = 0xcbf29ce484222325;
+    for (unsigned i = 0; i < RangeHeight * RangeStride / sizeof *data; ++i)
+        hash = (hash ^ data[i]) * 0x100000001b3, hash ^= hash >> 32;
+    char line[64];
+    wsprintfA(line, "Picture %u %08x%08x\n", picture, (unsigned)(hash >> 32), (unsigned)hash);
+    report(line);
 }
 
 static DWORD WINAPI prepare_output(void *mapping) {
@@ -417,12 +433,11 @@ void start(void) {
     ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &buf);
     ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     // Absent for the ordinary game. Otherwise a set of variants to prepare.
-    char mask[4];
-    DWORD given = GetEnvironmentVariableA("VIRTAX_EFFECTS", mask, sizeof mask);
-    bool weather = given == 1 && mask[0] >= '0' && mask[0] < '0' + (1 << EffectCount);
+    int ready = effect_mask("VIRTAX_EFFECTS"), review = effect_mask("VIRTAX_REVIEW");
+    bool weather = ready >= 0;
     static ID3D11PixelShader *variants[EffectCount];
     for (unsigned i = 0; weather && i < EffectCount; ++i) {
-        if (!((mask[0] - '0') >> i & 1))
+        if (!(ready >> i & 1))
             continue;
         // Draw and read back once, so the driver has finished this pipeline.
         // The opening frame replaces the picture before anyone can see it.
@@ -458,9 +473,9 @@ void start(void) {
     // A clean, offline template run exercises both shaders and exits before
     // any player connects. Release the D3D objects so DXVK flushes its cache.
     bool prepare = GetEnvironmentVariableA("VIRTAX_PREPARE", flag, sizeof flag) == 1 && flag[0] == '1';
-    // Keep the lab's timing and color strip out of the library stream.
-    for (unsigned i = 0; prepare && weather && i < EffectCount; ++i)
+    for (unsigned i = 0; prepare && i < EffectCount; ++i)
         load_bytecode(i);
+    // Keep the lab's timing and color strip out of the library stream.
     if (GetEnvironmentVariableA("VIRTAX_PLAYER", flag, sizeof flag) == 1 && flag[0] == '1')
         state[9] = -1;
     unsigned frames = 0;
@@ -494,6 +509,13 @@ void start(void) {
 #endif
         state[6] *= .85f;
         state[7] *= .94f;
+        // Draw the opening scene and each requested variant once at a fixed
+        // place and time. No player machine ever does this.
+        bool reviewing = direct && weather && review >= 0 && frames <= EffectCount;
+        if (reviewing) {
+            state[0] = 120, state[1] = -60, state[2] = 420, state[3] = 130;
+            state[4] = 1, state[6] = state[7] = 0;
+        }
         ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)buf, 0, NULL, state, 0, 0);
         unsigned active = 0, met = 0;
         LONGLONG before = 0, created = 0;
@@ -501,6 +523,8 @@ void start(void) {
             for (unsigned i = 0; i < EffectCount; ++i)
                 if (state[8] >= effects[i].from && state[8] <= effects[i].until)
                     active = i + 1;
+            if (reviewing)
+                active = frames && review >> (frames - 1) & 1 ? frames : 0;
             if (active && !variants[active - 1]) {
                 QueryPerformanceCounter(&t);
                 before = t.QuadPart;
@@ -528,6 +552,11 @@ void start(void) {
                           (unsigned)((created - before) * 1000000 / freq.QuadPart),
                           (unsigned)((t.QuadPart - created) * 1000000 / freq.QuadPart));
                 report(line);
+            }
+            if (reviewing) {
+                picture_report(active, surface, frames);
+                if (frames > EffectCount)
+                    state[0] = state[1] = state[2] = state[3] = 0;
             }
             pace_frame(t.QuadPart, freq.QuadPart);
             if (restarted && !reset)

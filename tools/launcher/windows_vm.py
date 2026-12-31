@@ -9,12 +9,13 @@ import asyncio
 import fcntl
 import logging
 import os
+import re
 import secrets
 import subprocess
 from contextlib import ExitStack, closing
 
 from tools import venus
-from tools.launcher import portable
+from tools.launcher import community, portable
 from tools.launcher.game_volume import Games, archive_identity
 from tools.launcher.game_volume import available as volumes_available
 from tools.launcher.portable_shaders import ShaderCache, Shaders
@@ -71,6 +72,10 @@ done
 tail -25 app.log >&2
 exit 1"""
 
+# At most two lines of one known digit each, whatever the guest wrote.
+DISCOVERED = r"""tail -c 65536 /opt/venus/game/aim.log 2>/dev/null |
+    sed -n 's/^Found effect \([12]\) create .*/\1/p' | sort -u | head -n 2"""
+
 SHADER_HITS = """cd /opt/venus
 for i in $(seq 1 25); do
     if grep -qs 'Shader cache hit:' program.log; then sleep .15; break; fi
@@ -98,9 +103,19 @@ def runtime_path(program=None):
 class WindowsMachine:
     """Synchronous worker operations. Call serially, away from the HTTP loop."""
 
-    def __init__(self, *, markers=False, program=None, effects=None):
+    def __init__(self, *, markers=False, program=None, shared="off", point=None, build=None, review=None):
         self.stack = ExitStack()
-        self.effects = effects
+        if shared not in community.MODES or (program and shared != "off"):
+            raise ValueError("Unknown shared shader setting")
+        self.shared = shared
+        # A generation of shared shaders, pinned until close.
+        self.point = point
+        # Only the offline builder and its checks set these two masks.
+        self.build = build
+        self.review = review
+        self.weather = shared != "off" or point is not None or build is not None or review is not None
+        self.found = 0
+        self.offered = self.paused = False
         self.markers = markers
         self.program = program
         self.memory = 4096 if program else 2048
@@ -126,6 +141,9 @@ class WindowsMachine:
     def details(self):
         disk = "Copy-on-write disk" if self.cached and self.template.private_boot else "Private disk copy"
         start = f"{disk} · 2 shader hits"
+        if self.point:
+            count = self.point.effects.bit_count()
+            start += f" · {count} shared shader" + ("s" if count != 1 else "")
         if self.program:
             start = f"{disk} · offline"
             if self.hits:
@@ -153,9 +171,42 @@ class WindowsMachine:
         fcntl.flock(self.build_lock, fcntl.LOCK_EX)
         args = venus.arguments([])
         vx = gpu_tools("venus_vm")
-        self.template = Template(vx, runtime, self.effects)
+        self.template = Template(vx, runtime)
         self.workers = self.stack.enter_context(ExitStack())
-        if self.template.valid():
+        if self.shared != "off" and not self.point:
+            from tools.launcher.range_shared import STORE
+
+            self.point = self.stack.enter_context(STORE.pinned())
+        if self.point:
+            fcntl.flock(self.build_lock, fcntl.LOCK_UN)
+            self.template.path = self.point.folder
+            try:
+                self.use_template()
+                return
+            except Exception:
+                self.leave_point()
+            fcntl.flock(self.build_lock, fcntl.LOCK_EX)
+        self.open_ordinary(vx, args, runtime)
+
+    def leave_point(self):
+        """Stop using a generation which does not start. The ordinary disk still can."""
+        logging.warning("Starting Vector Range without shared shaders", exc_info=True)
+        self.point.invalidate()
+        self.point, self.vm = None, None
+        self.cached = False
+        self.workers.close()
+        self.template.path = self.template.ordinary
+
+    def start_ordinary(self):
+        """Replace a failed shared start within the same launch."""
+        self.leave_point()
+        fcntl.flock(self.build_lock, fcntl.LOCK_EX)
+        self.open_ordinary(self.template.vx, venus.arguments([]), runtime_path())
+        self.prepare()
+        self.start_copy()
+
+    def open_ordinary(self, vx, args, runtime):
+        if self.build is None and self.template.valid():
             self.use_template()
             fcntl.flock(self.build_lock, fcntl.LOCK_UN)
             return
@@ -209,7 +260,7 @@ class WindowsMachine:
 
     def prepare_disk(self):
         worker, vm = self.worker, self.builder
-        chosen = "" if self.effects is None else f"echo {int(self.effects)} > /opt/venus/effects\n"
+        chosen = "" if self.build is None else f"echo {int(self.build)} > /opt/venus/effects\n"
         result = worker.script(vm, chosen + PREPARE, "shader preparation", timeout=80)
         if (
             "Finished shader pass" not in result
@@ -224,7 +275,7 @@ class WindowsMachine:
         if worker.record("disks", disk)["machine"]:
             raise RuntimeError("The prepared disk is still in use")
         self.disk = disk
-        if disk == vm:
+        if disk == vm and self.build is None:
             try:
                 self.template.save(worker)
             except (OSError, subprocess.SubprocessError):
@@ -279,6 +330,7 @@ class WindowsMachine:
                     "-ec",
                     ("" if self.markers else "export VIRTAX_PLAYER=1\n")
                     + ("export VIRTAX_PORTABLE=1\n" if self.program else "")
+                    + self.weather_script()
                     + START_COPY,
                 ],
             },
@@ -289,9 +341,26 @@ class WindowsMachine:
                 worker, vm, archive=self.archive, volume=self.volume, build=build, shaders=self.shaders
             )
 
+    def weather_script(self):
+        if not self.weather:
+            return ""
+        chosen = str(self.point.effects if self.point else 0)
+        if self.review is not None:
+            chosen += f" {int(self.review)}"
+        return f"echo {chosen} > /opt/venus/effects\n"
+
     def create(self):
         """Boot a clean copy. prime() verifies it before it can be paused or offered."""
-        self.start_copy()
+        self.found, self.offered, self.paused = 0, False, False
+        try:
+            self.start_copy()
+        except Exception:
+            if not self.point:
+                raise
+            self.start_ordinary()
+        self.connect_video()
+
+    def connect_video(self):
         path = self.worker.home / "machines" / self.vm / "gamecast.sock"
         self.video = RangeVideo(path if path.is_socket() else None)
 
@@ -320,6 +389,18 @@ class WindowsMachine:
         return transport == "vsock"
 
     async def prime(self, **settings):
+        try:
+            await self.verify(**settings)
+        except Exception:
+            if not self.point:
+                raise
+            await self.video.close()
+            await asyncio.to_thread(self.start_ordinary)
+            self.connect_video()
+            await self.verify(**settings)
+        self.offered = True
+
+    async def verify(self, **settings):
         # The dedicated socket can initialize NVENC on a discarded host
         # frame while Wine boots. The first guest credit must wait for the
         # GPU, shader, memory and fresh-boot checks.
@@ -344,13 +425,34 @@ class WindowsMachine:
         if self.worker.script(vm, venus.OOM_COUNT, "memory check", timeout=5).strip() != "0":
             raise RuntimeError("The VM ran out of memory")
 
+    def discovered(self):
+        """Read which known variants this guest met. Nothing else leaves its disk."""
+        if self.shared != "contribute" or not self.offered or self.paused:
+            return
+        try:
+            seen = self.worker.script(self.vm, DISCOVERED, "shader discoveries", timeout=3)
+            if not re.fullmatch(r"(?:[12]\n){0,2}", seen):
+                raise ValueError("Unexpected shader report")
+            mask = sum({1 << int(line) - 1 for line in seen.split()})
+            if new := mask & ~self.found:
+                from tools.launcher.range_shared import STORE
+
+                self.found |= new
+                STORE.submit(new)
+        except Exception:
+            # A stopped or hostile guest only loses its own contribution.
+            logging.warning("Could not record a shader discovery", exc_info=True)
+
     def pause(self):
+        self.discovered()
         self.worker.api(f"machines/{self.vm}/pause", {})
         if self.worker.record("machines", self.vm)["phase"] != "paused":
             raise RuntimeError("The game VM did not pause")
+        self.paused = True
 
     def resume(self):
         self.worker.api(f"machines/{self.vm}/resume", {})
+        self.paused = False
 
     def running(self):
         # The guest app leaves a failure marker if the game, relay or
@@ -371,6 +473,7 @@ class WindowsMachine:
         vm = self.vm
         if not vm or vm == self.disk:
             raise RuntimeError("No player disk")
+        self.discovered()
         self.worker.api(f"machines/{vm}/force-stop", {})
         self.worker.api(f"machines/{vm}", delete=True)
         self.worker.api(f"disks/{vm}", delete=True)

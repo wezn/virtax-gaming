@@ -410,10 +410,11 @@ async def main():
     config = Path(os.environ.get("VIRTAX_GAME_CATALOG", CONFIG / "library.json"))
     spec = game_spec(game, config)
     settings = options({"codec": codec, "fps": fps, "quality": quality}, spec.height, 60, virtual=True)
+    shared = os.environ.get("VIRTAX_SHARED_SHADERS", "off")
     if game == "slipstream":
         from tools.launcher.flight_vm import FlightMachine
 
-        machine = FlightMachine(keep=mode == "keep", shared=os.environ.get("VIRTAX_SHARED_SHADERS", "off"))
+        machine = FlightMachine(keep=mode == "keep", shared=shared)
     else:
         markers = bool(
             game == "range"
@@ -421,7 +422,9 @@ async def main():
             and os.environ.get("VIRTAX_GAME_TEMPORARY_OWNER")
             and "-test-" in Path(os.environ["RUNTIME_DIRECTORY"]).name
         )
-        machine = WindowsMachine(program=spec.portable, markers=markers)
+        machine = WindowsMachine(
+            program=spec.portable, markers=markers, shared="off" if spec.portable else shared
+        )
     room = VMService(
         Path(os.environ["RUNTIME_DIRECTORY"]),
         ticket,

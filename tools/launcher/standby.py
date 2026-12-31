@@ -60,8 +60,9 @@ class Standby:
         # only the game worker paths and image, never a whole environment.
         worker = {"VIRTAX_SRC": CHECKOUT, "VIRTAX_MESA": STAGE}
         if self.game == "slipstream":
-            shared = configured(read(self.config, {}))
-            worker.update(VIRTAX_HOME=HOME, VIRTAX_IMAGE=IMAGE, VIRTAX_SHARED_SHADERS=shared)
+            worker.update(VIRTAX_HOME=HOME, VIRTAX_IMAGE=IMAGE)
+        if not self.spec.portable:
+            worker["VIRTAX_SHARED_SHADERS"] = configured(read(self.config, {}))
         limits = []
         if capacity:
             if not self.owner_pid or "-test-" not in self.unit or self.spec.portable:
