@@ -265,6 +265,13 @@ scanout. The benchmark keeps timing and marker values only.
 
 `stream_replay` sends recorded clips through the same service and player. It needs FFmpeg with NVENC to record them on first use but no VM or prepared game. Use it to compare changes to the player and sender, then confirm them in a VM. See the [results and limitations](MEASUREMENTS.md#sustained-play-over-a-changing-link).
 
+### Measure independent VM players
+
+Run `.venv/bin/python -m tools.launcher.vm_capacity --players 2` for an
+offline scoring simulation. The [capacity guide](CAPACITY.md) describes
+the fixed workloads, exclusive hardware trial, safety limits and how to
+compare the slowest viewer across multiple private VMs.
+
 ### Measure GPU contention
 
 Use an idle single-GPU test host. This optional test deliberately keeps a second CUDA context busy. It needs NVCC, `nvidia-smi` and a prepared Range VM image. Select the correct CUDA architecture for the device. These commands use a GB10.

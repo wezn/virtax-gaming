@@ -1,0 +1,138 @@
+# How many players fit on one GB10?
+
+A player needs a private running VM, a separate authenticated viewer, changing
+decoded pictures and responses to that viewer's controls. A **preload** is
+ready for Play, with an untouched game and possibly a primed encoder. A
+**pause** preserves an existing session without an active viewer. Both can
+consume memory and encoder slots. Both count as zero players. The separate
+[CUDA contention test](VM-GAMES.md#measure-gpu-contention) measures competition
+from compute work, which also counts as zero players.
+
+## Fixed local test
+
+Use balanced AV1 over loopback with the launcher's normal NVENC presets, the
+dedicated Range runtime and a clean Slipstream start. Keep the same game
+build, worker, driver, Chromium, script and caches throughout a comparison.
+
+| Profile | Native picture | Target | Configured video | Minimum distinct fps | Maximum p95 input |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `range60` | 1920 × 1080 | 60 | 18 Mbps | 57 | 50 ms |
+| `range120` | 1920 × 1080 | 120 | 30 Mbps | 114 | 40 ms |
+| `slipstream60` | 1280 × 720 | 60 | 8 Mbps | 57 | 50 ms |
+| `slipstream120` | 1280 × 720 | 120 | 14 Mbps | 114 | 40 ms |
+
+For each seat, a fresh Chromium context connects to a disposable loopback
+library with its own private worker, offline network, guest disk, RAM, input
+and stream. The test presses and releases Space on one screen at a time.
+Only that game may respond. It then resets the games and schedules 20 seconds
+of simultaneous play. Range gets one aim movement every 20 ms and a shot
+every second. Slipstream alternates steering and release every 250 ms.
+Each viewer sends 80 Space transitions at staggered, predetermined times.
+
+- Range exposes the test build's eight-bit D3D draw number and Space indicator
+  on a small decoded strip. Normal players never see this marker. Wrap counts
+  as one new picture. Re-encoding the same game frame adds no credit.
+- Slipstream sends the simulation clock, control sequence and boost bit with
+  the matching scanout. The probe also checks for changing terrain in decoded
+  luma. A repeated picture cannot acknowledge a key.
+- Count distinct pictures over the entire shared interval, including any
+  freeze at the beginning or end. Measure synthetic key dispatch to canvas
+  draw of the changed indicator. Take nearest-rank p95 separately for each
+  seat. Physical controls, display scanout and remote network time are extra.
+- Require all 80 responses, the scripted movements, native size, codec and
+  bitrate settings, zero adjustments and zero reconnects. Actual compressed
+  Mbps varies with the scene. Report the minimum fps and highest p95 across
+  seats. One failing player fails the whole count.
+
+Start at one. Confirm each passing count in two fresh trials before increasing
+the count by one. Stop increasing at the first failure or safety refusal.
+Keep failures and interrupted runs in the record. A refused or incomplete
+test leaves that point unmeasured. A pass at the harness ceiling gives only
+a lower bound. Report each profile separately.
+
+## Reproduce
+
+Run the deterministic CPU simulation first. It uses synthetic counters,
+inputs and times. It starts no browser, worker, GPU probe or VM and cannot
+establish a hardware capacity.
+
+```bash
+.venv/bin/python -m tools.launcher.vm_capacity --profile range60 --players 2
+.venv/bin/python -m pytest -q tests/test_capacity_vm.py
+```
+
+For hardware, use a [prepared host](VM-GAMES.md#prepare-a-host) and set
+`VIRTAX_SRC` to the matching worker. Use a separate checkout and verified
+prebuilt caches for both games. Build these once in their own exclusive
+window before collecting matched trials. Set `CAPACITY_LOCK` to the existing
+file agreed with all users of the host. Run one command at a time, including
+during preparation.
+
+```bash
+results=$(mktemp -d .build/capacity-XXXXXXXX)
+.venv/bin/python -m tools.launcher.vm_capacity --hardware --lock "$CAPACITY_LOCK" \
+    --profile range60 --players 1 --out "$results/range60-1-a.json"
+```
+
+The lock covers idle checks, startup, measurement and cleanup. A busy lock
+returns immediately unless `--wait` gives a queue timeout in seconds (at most
+900). Each run creates a new report. Exit codes are 0 for pass, 1 for failed
+quality or responsiveness, and 2 for a stopped trial or invalid invocation.
+Do not reuse a report path or send private worker logs.
+
+On workers where a different group owns the VMM, ordinary access to
+`smaps_rollup` or `io` can fail. With existing noninteractive sudo access
+you may add `--worker-pss` to read just those two numeric files with
+`sudo -n cat` for members of the disposable VM services. The harness
+and guests still run as the ordinary account. This option is off by default.
+
+Keep each build's reports together. To summarize a single matched series,
+pass its files to the reader. It rejects simulated results, different
+profiles, duplicate trial IDs and mismatches in the launcher fingerprint,
+worker pin, Chromium or driver. Check the actual binaries and cache versions
+separately. It reports the highest contiguous count
+with at least two passes and no completed failures. A safety stop remains
+visible and contributes no passing evidence.
+
+```bash
+.venv/bin/python -m tools.launcher.vm_capacity --profile range60 --curve "$results"/range60-*.json
+```
+
+The harness starts one VM at a time, up to four. It keeps at least 32 GiB
+available on the host and 12 GiB free in shared memory, plus another 8 GiB
+before admission. It checks pressure and temperature, refuses a busy host,
+watches for another game or new foreign GPU context and aborts at 75 °C GPU
+or 85 °C on any monitored thermal zone. Each test service has a 6 GiB
+memory high limit, an 8 GiB maximum, six cores of CPU quota and a 180 s
+lifetime. The guard stops above 5 GiB charged or on a pressure event. The
+trial timeout is 140 s plus cleanup. Keep the normal driver limits in place.
+
+## Read the report
+
+`players` gives per-screen evidence, including input backlog, decoder queue,
+packet-to-draw time and the largest gap. `cost` gives resource samples during
+play, including CPU seconds and core equivalents for each service, the
+launcher relay and the local viewer tree. The resource interval includes the
+1.5 s synchronized lead-in and a brief drain. The scoring window stays at
+20 s. The relay includes the test runner. Encoder CPU is part of the service
+total. The viewer includes Playwright and Chromium. The scope includes
+both the relay and viewer, plus sampling helpers. Local decoding competes
+with the server on this machine. Subtracting its CPU time does not measure
+remote-viewer capacity.
+
+The point-in-time sections `preloaded`, `playing` and `paused` show memory and
+encoder processes. Preloaded and paused snapshots include short, two-second
+samples of resource use. A negative process counter difference, possible
+when a process exits, appears as `null`. Immediately after viewer loss the
+launcher can prime a spare encoder for a minute. Cgroup charges include kernel and temporary file
+memory. PSS divides shared mappings among processes. Private memory and
+the proportional share of shared pages are components of PSS. Never add
+these to PSS, add PSS to the cgroup charge, or sum RSS across VMs.
+`unreadable` counts processes missing from process-level measurements.
+Process I/O differences describe storage bytes from the sampled processes.
+GPU and video engine counters cover the whole device. The driver's
+`sessions` counter can read zero with NVENC in use. Check each service's
+`encoder_processes` and engine load as well. The GB10 reports no
+separate framebuffer usage here. Track available unified memory alongside
+the cgroup and mapping figures. An idle context alone says little about GPU
+load.
