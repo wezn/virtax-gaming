@@ -2,6 +2,7 @@
 
 from playwright.async_api import expect
 
+from tools.launcher.library import write
 from tools.launcher.library_fixture import press, studio
 from tools.launcher.library_measure import tab_to, visit
 
@@ -53,6 +54,58 @@ async def keyboard_only(browser, frame):
         await keyboard.press("Enter")
         await expect(page.locator("#resume")).to_be_focused()
         assert len(host.streams) == 2
+
+
+async def shelf_focus(browser, frame):
+    async with studio("large", frame) as (host, url), visit(browser, url) as page:
+        keyboard = page.keyboard
+        await tab_to(page, "nav [data-tab=library]")
+        async with page.expect_response("**/api/library"):
+            await keyboard.press("Enter")
+        await expect(page.locator(".game")).to_have_count(48)
+        await tab_to(page, ".game[data-id=orbit] .card")
+        await keyboard.press("End")
+        await keyboard.press("ArrowDown")
+        await keyboard.press("Enter")
+        await keyboard.press("ArrowRight")
+        for part in ("card", "favorite"):
+            source = page.locator(".game[data-id=star-45] ." + part)
+            await expect(source).to_be_focused()
+            await keyboard.press("/")
+            await keyboard.type("no match")
+            await expect(page.locator("#empty")).to_be_visible()
+            await keyboard.press("Escape")
+            await expect(page.locator(".game")).to_have_count(96)
+            await expect(source).to_be_focused()
+            await expect(source).to_be_in_viewport()
+            await keyboard.press("Tab")
+        assert not host.streams
+
+    async with studio("discovery", frame) as (host, url):
+        write(
+            host.library.state,
+            {"shortcuts": {"9991": "Test A", "9992": "Test B"}, "favorites": [], "recent": []},
+        )
+        async with visit(browser, url) as page:
+            await page.keyboard.press("/")
+            await page.keyboard.type("test")
+            await page.keyboard.press("ArrowDown")
+            for name in ("Test A", "Test B"):
+                await expect(page.locator(".card").first).to_be_focused()
+                await page.keyboard.press("Tab")
+                await page.keyboard.press("Tab")
+                await expect(page.locator(".remove").first).to_have_accessible_name(
+                    "Remove shortcut for " + name
+                )
+                await page.keyboard.press("Enter")
+                await expect(page.locator("#confirm .close")).to_be_focused()
+                await page.keyboard.press("Tab")
+                await page.keyboard.press("Enter")
+            await expect(page.locator("#query")).to_be_focused()
+            await expect(page.locator("#empty")).to_be_visible()
+            await page.keyboard.type("chess")
+            await expect(page.locator(".card strong")).to_have_text("Night Chess")
+            assert not host.streams and not host.desktop
 
 
 async def touch_only(browser, frame):

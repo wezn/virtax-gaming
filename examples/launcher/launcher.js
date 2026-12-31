@@ -983,12 +983,24 @@ function slide(index) {
     return button
   }))
 }
+// A search or shelf edit replaces the card nodes. Save a selector for the
+// same control and a neighboring position if its game is removed.
+function focusedEntry() {
+  const current = document.activeElement
+  const entry = current.closest('#games .game, #launchers .platform')
+  if (!entry) return null
+  const id = entry.dataset.id
+  const match = '[data-id="' + CSS.escape(id) + '"]'
+  if (entry.matches('.platform')) return {id, selector:'#launchers .platform' + match}
+  const control = ['favorite','remove','standby','game-settings'].find(name => current.classList.contains(name))
+  const selector = '#games .game' + match + ' .' + (control || 'card')
+  return {id, selector, index:[...$$('#games .game')].indexOf(entry)}
+}
 function render() {
   if (!data) return
   const query = fold($('#query').value)
   const home = view === 'home' && !query, saved = view === 'favorites' && !query
-  const focused = document.activeElement.closest('#games .game, #launchers .platform')
-  const control = ['card','favorite','remove','standby','game-settings'].find(name => document.activeElement.classList.contains(name))
+  const focused = focusedEntry()
   for (const link of $$('nav button')) {
     if (link.dataset.tab === view && (!query || view === 'vm')) link.setAttribute('aria-current', 'page')
     else link.removeAttribute('aria-current')
@@ -1048,12 +1060,21 @@ function render() {
     updatePlay()
     additions[0]?.querySelector('.card').focus()
   }
-  if (focused) {
-    const replacement = document.querySelector('main [data-id="' + CSS.escape(focused.dataset.id) + '"]')
-    const next = replacement?.matches('.platform') ? replacement : replacement?.querySelector('.' + control)
-    next?.focus({preventScroll:true})
-  }
   updatePlay()
+  if (focused) {
+    const next = $(focused.selector)
+    if (next && !next.disabled && next.getClientRects().length) next.focus({preventScroll:true})
+    else if (focused.id === session?.app) $('#resume').focus()
+    else if (!catalog.has(focused.id)) {
+      const cards = $$('#games .card')
+      const replacement = cards[Math.min(focused.index ?? 0, cards.length - 1)]
+      if (replacement) replacement.focus()
+      else {
+        $('#query').focus()
+        $('#query').select()
+      }
+    }
+  }
   $('#empty').hidden = welcome || (home && !!session) || !!visible.length
   $('#empty h2').textContent = saved ? 'No favorites yet' : vms ? 'No matching VM games' : 'No matches'
   $('#empty p').textContent = saved ? 'Tap the heart on a game to save it here.' :
@@ -1150,6 +1171,7 @@ async function poll() {
 for (const button of $$('[data-tab]')) button.onclick = () => {
   recovery.hidden = true
   view = button.dataset.tab
+  searchOrigin = null
   limit = batch
   // A bookmark can open the private VM catalog without launching a game.
   const url = new URL(location.href)
@@ -1168,17 +1190,20 @@ window.addEventListener('keydown', e => {
   cardKey(e)
   if ((e.key === '/' && e.target !== $('#query')) || ((e.metaKey || e.ctrlKey) && e.key === 'k')) {
     e.preventDefault()
-    if (e.target !== $('#query')) searchOrigin = document.activeElement
+    if (e.target !== $('#query') && !$('#query').value) {
+      searchOrigin = {...(focusedEntry() || {element:document.activeElement}), limit}
+    }
     $('#query').focus()
     $('#query').select()
   } else if (e.key === 'Escape' && ($('#query').value || e.target === $('#query'))) {
     e.preventDefault()
     $('#query').value = ''
-    limit = batch
+    limit = searchOrigin?.limit || batch
     render()
-    const origin = searchOrigin?.checkVisibility?.() && searchOrigin !== document.body ? searchOrigin : $('nav [aria-current]')
-    origin?.focus()
+    const origin = searchOrigin?.selector ? $(searchOrigin.selector) : searchOrigin?.element
     searchOrigin = null
+    if (origin && origin !== document.body && !origin.disabled && origin.getClientRects().length) origin.focus()
+    else $('nav [aria-current]')?.focus()
   } else if (e.target === $('#query') && ['Enter','ArrowDown'].includes(e.key)) {
     e.preventDefault()
     if (e.key === 'Enter' && e.repeat) return
