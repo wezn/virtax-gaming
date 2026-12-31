@@ -211,21 +211,33 @@ async function api(path, body, signal) {
   const init = body === undefined ? {headers} : {
     method:'POST', headers:{...headers, 'Content-Type':'application/json'}, body:JSON.stringify(body)
   }
-  // Bound library reads, including the response body. Launch and stop
-  // requests can take longer and must never be repeated automatically.
-  const controller = body === undefined && !signal ? new AbortController() : null
-  const timer = controller && setTimeout(() => controller.abort(), 12000)
+  // Bound each reply, including long polls and their response bodies.
+  // Give the desktop time to start or stop. A lost reply does not mean
+  // the host rejected the action. Read the state without replaying it.
+  const change = body !== undefined && path !== 'discover'
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  signal?.throwIfAborted()
+  signal?.addEventListener('abort', cancel, {once:true})
+  const timer = setTimeout(cancel, change ? 30000 : 12000)
   let response, result
   try {
-    response = await fetch('/api/' + path, {...init, signal:controller?.signal || signal})
+    response = await fetch('/api/' + path, {...init, signal:controller.signal})
     if (response.status !== 401 && response.status !== 403) result = await response.json()
   } catch (error) {
-    if (controller?.signal.aborted) throw new Error('The game host took too long to respond. Check your connection and try again.')
+    signal?.throwIfAborted()
+    if (change) {
+      const failure = new Error('The host didn’t confirm the request. It may still finish. Check the library before trying again.')
+      failure.unconfirmed = path
+      throw failure
+    }
+    if (controller.signal.aborted) throw new Error('The game host took too long to respond. Check your connection and try again.')
     if (error.name === 'AbortError') throw error
     if (error instanceof SyntaxError) throw new Error('Unexpected reply from the host. Check the launcher and your private link.')
     throw new Error('Can’t reach the game host. Check your connection and that the launcher is running.')
   } finally {
-    if (controller) clearTimeout(timer)
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', cancel)
   }
   if (response.status === 401 || response.status === 403) {
     const error = new Error('Access expired. Open your full private link, including the part after #, or sign in with the approved account.')
@@ -624,7 +636,12 @@ async function launch(item, selected = null, switching = false) {
     await load()
     const current = machine(item)
     if (error.name !== 'AbortError' && $('#notice').hidden) {
-      if (moveFrom) recover('The other screen changed', 'Check which game is open before moving it here.', {focus:true, id:item.id})
+      if (error.unconfirmed === 'start' && same(item) && !otherScreen()) {
+        toast(item.name + ' is open. Choose Resume when you’re ready.')
+        return returnFocus(item.id, true)
+      }
+      if (error.unconfirmed) recover('Check the game status', error.message, {focus:true, id:item.id})
+      else if (moveFrom) recover('The other screen changed', 'Check which game is open before moving it here.', {focus:true, id:item.id})
       else if (!resumeGame && virtual && reservation(vm) && current?.phase === 'off') expired(item.id, true)
       else if (current?.phase === 'failed') setup(true, item, problem(item, true))
       else recover('Couldn’t open ' + item.name, error.message, {focus:true, id:item.id})
@@ -698,7 +715,9 @@ async function end(game = session) {
     toast(data.standby?.[app]?.phase === 'resetting' ? 'Session ended. Preparing a fresh VM.' : 'Session ended')
   } catch (e) {
     await load()
-    recover('Couldn’t end ' + name, e.message, {focus:true, id:app})
+    if (e.unconfirmed && $('#notice').hidden && session?.sid !== sid && data.standby?.[app]?.session?.sid !== sid) {
+      toast('Session ended')
+    } else recover(e.unconfirmed ? 'Check the session status' : 'Couldn’t end ' + name, e.message, {focus:true, id:app})
   } finally {
     $('#now').inert = false
     busy = false
@@ -706,7 +725,11 @@ async function end(game = session) {
   }
 }
 async function edit(action) {
-  update(await api('shelf', action))
+  try { update(await api('shelf', action)) }
+  catch (e) {
+    if (e.unconfirmed && !busy && $('#player').hidden) await load()
+    throw e
+  }
 }
 function favorite(button, item) {
   const saved = favorites.has(item.id)
@@ -718,18 +741,17 @@ function favorite(button, item) {
     const focused = fromCard || button === document.activeElement
     const index = [...$$('.game .favorite')].indexOf(button)
     button.disabled = true
-    try {
-      await edit({favorite:item.id, enabled:!saved})
-      const next = button.id === 'save' ? button : $('.game[data-id="' + item.id + '"] .favorite')
+    try { await edit({favorite:item.id, enabled:!saved}) }
+    catch (e) { toast(e.message) }
+    finally {
+      button.disabled = false
+      // Reconciling a lost response can also replace every card.
       if (focused && document.activeElement === document.body) {
+        const next = button.id === 'save' ? button : $('.game[data-id="' + item.id + '"] .favorite')
         const cards = $$('.game .card')
         const target = (!fromCard && next) || cards[Math.min(index, cards.length - 1)] || $('#empty button')
         target.focus({preventScroll:true})
       }
-    } catch (e) { toast(e.message) }
-    finally {
-      button.disabled = false
-      if (focused && button.isConnected && document.activeElement === document.body) button.focus()
     }
   }
 }
@@ -1327,10 +1349,13 @@ async function findGames() {
       $('#discovery .error').textContent = 'Check the ' + launchers + ' launcher and folder settings on the host.'
     }
   } catch (error) {
-    if (controller === scan) $('#foundStatus').textContent = error.message
-  } finally {
-    if (controller === scan) $('#scan').disabled = false
+    if (controller !== scan) return
+    $('#foundStatus').textContent = error.message
+    $('#scan').disabled = false
+    $('#scan').focus()
+    return
   }
+  $('#scan').disabled = false
 }
 $('#find').onclick = () => {
   discovery.showModal()
