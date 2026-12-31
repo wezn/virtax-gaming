@@ -193,3 +193,37 @@ restarts. It also checks invite reuse, cross-player isolation, temporary
 sessions, lost-device removal with reauthentication, revocation during play
 and an uninvited account. The VMs in these tests are simulated. They are not
 GPU trials.
+
+### On a prepared GPU host
+
+After [preparing the host](VM-GAMES.md#prepare-a-host) for Slipstream, run
+this while idle:
+
+```sh
+.venv/bin/python -m tools.launcher.accounts_vm_test --rounds 2
+```
+
+Each round plays a real Slipstream VM twice in Chromium, once through the
+owner's bookmark library and once as an invited player through this server.
+The rounds alternate the order. Player rounds also check the `state.json`
+identity, that a second player is refused while the only VM slot is in use,
+and that revoking the player during play returns them to sign-in and releases
+the VM. Pass `--lock <file>` to share the host with other GPU trials.
+
+On the GB10 development host (Ubuntu 24.04 ARM64, 720p60 AV1, 3 alternating
+rounds, 2026-12-31):
+
+| | Owner bookmark | Invited player |
+| --- | --- | --- |
+| VM ready | 4.5–4.7 s | 4.6–4.9 s |
+| Play to stream stats | 1339–1349 ms | 1350–1358 ms |
+| First frame | 27–30 ms | 34–39 ms |
+| Flight input delay | 20–21 ms | 19–22 ms |
+| Frame time | 18–19 ms | 18–19 ms |
+| Bitrate | 7.9 Mbps | 7.9–8.2 Mbps |
+
+The player's extra loopback hop added about 7 ms to the first frame. It made
+no measurable difference to input delay or frame time. In every player round
+the VM recorded the right player, the second player got
+"Every game machine is in use", and revoking the first player sent them to
+sign-in within 129–543 ms and released the VM within 1.2 s.
