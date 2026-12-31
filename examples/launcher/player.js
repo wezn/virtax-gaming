@@ -12,8 +12,16 @@ const ctx = canvas.getContext('2d', {alpha:false, desynchronized:true})
 let codec, video, target, lastStall, capped, software, tuning
 let av1Failed = false, avc52Failed = false
 let mouseMode = 'auto', freeAim = false, previousPoint = null
+// The host reports when the game hides its cursor. After the player chooses
+// Lock mouse, menus and inventories free the pointer and play locks it again.
+let gameAims = null, follow = false, yielding = false, requesting = false, relockTimer
+let escapeKey = false  // Fullscreen delivers short Esc presses to the page.
+let escapeDown = false
 export const currentMouse = () => mouseMode
-export function setMouse(mode) { mouseMode = mode }
+export function setMouse(mode) {
+  mouseMode = mode
+  if (mode !== 'auto') setFollow(false)
+}
 export const currentVideo = () => video
 export const usingCPU = () => software
 export const isH264 = () => codec?.codec.startsWith('avc1')
@@ -165,6 +173,8 @@ function disconnect() {
   $('#tune').disabled = false
   reconnectOnReturn = false
   ready = false
+  gameAims = null
+  clearTimeout(relockTimer)
   release()
   controls.stop()
   keyboard.disconnect()
@@ -175,7 +185,7 @@ function disconnect() {
   }
   if (decoder && decoder.state !== 'closed') decoder.close()
   decoder = null
-  if (locked()) document.exitPointerLock()
+  unlock()
 }
 
 export function tune(fps, quality) {
@@ -269,6 +279,7 @@ function connect(started = performance.now(), existing) {
           hideBoot()
           $('#connecting').hidden = true
           canvas.focus({preventScroll:true})
+          followGame()
         }
         ctx.drawImage(frame, 0, 0)
         const now = performance.now()
@@ -370,10 +381,11 @@ function connect(started = performance.now(), existing) {
       configure({...codec, codec:isH264() ? codec.codec : av1Name(video),
         codedHeight:height, codedWidth:height * 16 / 9})
       tip((adjusted ? 'Adjusted to ' : 'Streaming at ') + height + 'p at ' + fps + ' fps · ' + rate + ' Mbps.')
-    } else if (view.getUint8(0) === 6) metrics.pong()
+    } else if (view.getUint8(0) === 14) cursorChanged(view.getUint8(1) === 1)
+    else if (view.getUint8(0) === 6) metrics.pong()
     else if (view.getUint8(0) === 2 || view.getUint8(0) === 9) sound.receive(data, view.getUint8(0) === 9)
     else if (view.getUint8(0) === 3 && session?.prism) {
-      if (locked()) document.exitPointerLock()
+      unlock()
       tip('')
       signInHelp.hidden = false
       signInHelp.querySelector('a').focus({preventScroll:true})
@@ -470,7 +482,8 @@ export async function prepare(title, options, app) {
   const [choice] = await Promise.all([chooseCodec(options), options.virtual ? null : keyboard.detect()])
   codec = choice
   video = {...options}
-  mouseMode = options.portable ? 'menu' : options.virtual ? 'aim' : 'auto'
+  mouseMode = options.virtual && !options.portable ? 'aim' : 'auto'
+  setFollow(false)
   lastStall = 0
   if (!codec) {
     throw new Error('Use a browser with WebCodecs and AV1 or H.264 support to play.')
@@ -585,15 +598,76 @@ $('#lock').onclick = async () => {
   if (!ready) return
   enableAudio()
   canvas.focus()
-  if (locked()) return document.exitPointerLock()
-  try {
-    try { await canvas.requestPointerLock({unadjustedMovement:true}) }
-    catch { await canvas.requestPointerLock() }
-  } catch { tip('Click the game, then try Lock mouse again.') }
+  if (locked() || follow) {
+    setFollow(false)
+    unlock()
+    return tip('Mouse lock is off.')
+  }
+  setFollow(automatic())
+  if (follow && !gameAims) {
+    return tip('The mouse will lock when the game hides its cursor. If it never does, choose Free aim in the player gear.')
+  }
+  if (!await lock()) tip('Click the game, then try Lock mouse again.')
 }
+const automatic = () => mouseMode === 'auto' && !!session?.autoMouse && gameAims !== null
+function setFollow(enabled) {
+  follow = enabled
+  clearTimeout(relockTimer)
+  $('#lock').setAttribute('aria-pressed', String(follow))
+}
+async function lock() {
+  if (requesting) return false
+  requesting = true
+  try {
+    // Keep the system pointer speed. Raw movement would change sensitivity
+    // whenever the game switches between the locked and the free mouse.
+    await canvas.requestPointerLock()
+    return true
+  } catch { return false }
+  finally { requesting = false }
+}
+function unlock() {
+  if (!locked()) return
+  yielding = true
+  document.exitPointerLock()
+}
+async function followGame(again = true) {
+  clearTimeout(relockTimer)
+  if (!ready || !follow || !automatic()) return
+  if (!gameAims) return unlock()
+  // Never take the pointer from a dialog, the toolbar or another window.
+  // The Esc that closed a menu would also release a lock taken before keyup.
+  if (locked() || requesting || escapeDown || !document.hasFocus() || document.activeElement !== canvas) return
+  if (await lock() || !again) return
+  // Browsers refuse a lock for about a second after Esc. Free aim works
+  // meanwhile, and the next click or key press also tries again.
+  relockTimer = setTimeout(() => followGame(false), 1300)
+}
+function cursorChanged(hidden) {
+  gameAims = hidden
+  if (follow && hidden) freeAim = true
+  followGame()
+}
+canvas.addEventListener('focus', () => followGame())
 document.addEventListener('pointerlockchange', () => {
   raw = false
   panel.classList.toggle('locked', locked())
+  const chosen = yielding
+  yielding = false
+  if (follow && ready && automatic() && document.hasFocus()) {
+    previousPoint = null
+    if (locked()) {
+      keyboard.hide()
+      // The game may have opened a menu before the browser granted the lock.
+      if (!gameAims) unlock()
+    } else if (!chosen && gameAims) {
+      // Browsers use up the Esc that releases the mouse. Pass it on so one
+      // press opens the game's menu, which then keeps the pointer free.
+      release()
+      keyboard.escape()
+    } else followGame()
+    return
+  }
   release()
   if (locked()) {
     keyboard.hide()
@@ -609,7 +683,14 @@ document.addEventListener('fullscreenchange', () => {
   const label = full ? 'Exit fullscreen' : 'Fullscreen'
   $('#full').title = label
   $('#full').setAttribute('aria-label', label)
+  // Where supported, a short Esc press reaches the game and holding it exits.
+  const holdEscape = full && !!session?.autoMouse && !!navigator.keyboard?.lock
+  if (holdEscape) {
+    navigator.keyboard.lock(['Escape']).then(() => { escapeKey = !!document.fullscreenElement }, () => {})
+  } else if (escapeKey) navigator.keyboard.unlock()
+  escapeKey = false
   if (full) tip(matchMedia('(pointer:coarse)').matches ? 'Tap the top handle for controls.' :
+    holdEscape ? 'Move to the top for controls. Hold Esc to exit fullscreen.' :
     locked() ? 'Press Esc to release the mouse.' : 'Move to the top for controls. Esc exits fullscreen.')
 })
 $('#showBar').onclick = () => panel.classList.add('reveal')
@@ -620,12 +701,17 @@ function point(event) {
   if (session?.virtual && session.app === 'slipstream') return
   // Only local travel can turn the camera. A click, re-entry or unlock
   // starts a new sample, regardless of the stream resolution and scaling.
+  // movementX has the same units and pointer speed as it does while locked,
+  // unlike clientX on a zoomed or high density screen.
   const {clientX, clientY} = event
   const current = {x:Math.round(clientX), y:Math.round(clientY)}
   let dx = 0, dy = 0
   if (freeAim && previousPoint && (event.type === 'mousemove' || event.type === 'pointermove')) {
-    dx = current.x - previousPoint.x
-    dy = current.y - previousPoint.y
+    if (event.type === 'mousemove') [dx, dy] = travel(event)
+    else {
+      dx = current.x - previousPoint.x
+      dy = current.y - previousPoint.y
+    }
     if (Math.max(Math.abs(dx), Math.abs(dy)) > 256) dx = dy = 0
   }
   previousPoint = current
@@ -642,8 +728,18 @@ function point(event) {
   else send('point', x, y)
 }
 canvas.addEventListener('pointerleave', () => { previousPoint = null })
+// Browsers can report fractions of a pixel. Carry them so slow aim keeps up.
+let restX = 0, restY = 0
+function travel(event) {
+  restX += event.movementX
+  restY += event.movementY
+  const x = Math.round(restX), y = Math.round(restY)
+  restX -= x
+  restY -= y
+  return [x, y]
+}
 function aim(event) {
-  const x = Math.round(event.movementX), y = Math.round(event.movementY)
+  const [x, y] = travel(event)
   if (x || y) send('move', x, y)
 }
 document.addEventListener('pointerrawupdate', event => {
@@ -673,6 +769,7 @@ function pointer(event) {
     if (!locked()) {
       freeAim = true
       point(event)
+      followGame()
     }
     buttons.add(event.button)
   } else if (!buttons.delete(event.button)) return
@@ -701,12 +798,13 @@ canvas.addEventListener('wheel', event => {
 function release() {
   freeAim = false
   previousPoint = null
+  restX = restY = 0
   buttons.clear()
   controls.release()
   keyboard.release()
   send('release')
 }
-window.addEventListener('blur', release)
+window.addEventListener('blur', () => { escapeDown = false; release() })
 canvas.addEventListener('blur', release)
 document.addEventListener('pointercancel', release)
 document.addEventListener('visibilitychange', () => {
@@ -729,9 +827,19 @@ document.addEventListener('visibilitychange', () => {
 })
 for (const type of ['keydown', 'keyup']) {
   document.addEventListener(type, event => {
+    if (event.code === 'Escape') {
+      escapeDown = type === 'keydown'
+      if (!escapeDown) followGame()
+    }
     if (!ready || (!locked() && document.activeElement !== canvas) || $('dialog[open]')) return
     if (event.metaKey && type === 'keydown') return
-    if (event.code === 'Escape' && (locked() || document.fullscreenElement)) return
+    if (event.code === 'Escape') {
+      if (locked() && !(follow && automatic())) {
+        if (type === 'keydown') unlock()
+        return
+      }
+      if (!escapeKey && (locked() || document.fullscreenElement)) return
+    } else if (type === 'keydown' && !event.repeat) followGame()
     event.preventDefault()
     keyboard.physical(event, session?.virtual || locked() || buttons.size > 0)
   })

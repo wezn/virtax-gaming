@@ -318,7 +318,7 @@ class WindowsMachine:
         return self.worker.script(self.vm, READ_USAGE, "VM counters", timeout=3)
 
     async def stream(self, ws, **settings):
-        await self.video.stream(self.worker, self.vm, ws, **settings)
+        await self.video.stream(self.worker, self.vm, ws, desktop=bool(self.program), **settings)
 
     def discard(self):
         # No files from this disk can re-enter the template.

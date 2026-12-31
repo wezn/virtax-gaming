@@ -98,6 +98,17 @@ def test_automatic_mouse_switches_between_menu_and_camera():
     controls.test.XTestFakeMotionEvent.assert_not_called()
 
 
+async def test_launcher_hears_when_the_game_takes_or_frees_the_mouse(monkeypatch):
+    monkeypatch.setattr(gamecast.asyncio, "sleep", AsyncMock())
+    states = [False, False, True, False, False, True, True, True]
+    controls, ws = Mock(), AsyncMock()
+    controls.cursor_hidden.side_effect = [*states, ConnectionError]
+    with pytest.raises(ConnectionError):
+        await gamecast.cursor(ws, controls)
+    # A single hidden sample between two visible cursors is not a mode change.
+    assert [call.args[0] for call in ws.send_bytes.await_args_list] == [b"\x0e\x00", b"\x0e\x01"]
+
+
 def test_invalid_automatic_mouse_events_are_ignored():
     controls = gamecast.Controls.__new__(gamecast.Controls)
     controls.motion, controls.cursor_hidden, controls.flush = Mock(), Mock(), Mock()

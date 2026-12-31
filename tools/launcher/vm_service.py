@@ -119,7 +119,8 @@ class VMService:
             "fps": fps,
             "tunable": True,
             "liveTune": True,
-            "autoMouse": False,
+            # The built-in games never show a cursor.
+            "autoMouse": bool(self.spec.portable),
             "message": "",
             "action": "",
             "running": False,

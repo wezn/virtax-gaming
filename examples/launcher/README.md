@@ -21,9 +21,25 @@ browser with WebCodecs and AV1 or H.264 decoding over HTTPS or localhost.
 ### Mouse controls
 
 Click in the game to aim with the mouse free. Choose **Lock mouse** for
-continuous turns that can go past the edge of the screen. Press **Esc** to
-release the pointer. The camera stays still until you click the game again.
-Use the toolbar's **Esc** to send the key to the game.
+continuous turns that can go past the edge of the screen. Both use your
+system's pointer speed, so the sensitivity stays the same when you switch.
+
+With **Automatic**, the lock follows the game. Opening an inventory, chat or
+pause menu frees the mouse, and closing it locks the mouse again. **Esc** goes
+to the game, so one press closes a menu or opens the pause menu. After **Esc**,
+the browser may wait for a click or key press before it locks again. You can
+keep aiming with the free mouse until then. Choose **Lock mouse** again to stop.
+
+In the other two modes, **Esc** only releases the pointer and the camera stays
+still until you click the game. Use the toolbar's **Esc** to send the key.
+Browsers with keyboard lock also send **Esc** to the game in fullscreen. Hold
+it to exit.
+
+Windows games in a VM switch the same way once the
+[Windows runtime](../../tools/windows/README.md#vector-range-inside-a-virtax-vulkan-vm)
+is rebuilt with this version's relay. An older runtime still plays, with the
+free mouse pointing at menus. Vector Range has no menus, so it stays locked
+until **Esc**.
 
 The **player gear → Unlocked mouse** setting applies until you leave the player.
 

@@ -133,11 +133,16 @@ def boot(worker, vm, args):
 class GuestControls(gamecast.Input):
     """Send X key symbols. The guest resolves them against its own keyboard map."""
 
+    hidden = False  # Reported by the guest. Older runtimes stay in menu mode.
+
     def __init__(self, writer):
         self.writer = writer
         x = ct.CDLL("libX11.so.6")
         self.keys = {code: x.XStringToKeysym(sym.encode()) for code, sym in gamecast.KEYS.items()}
         self.held = set()
+
+    def cursor_hidden(self):
+        return self.hidden
 
     def motion(self, relative, x, y):
         self.writer.write(struct.pack("<iii", 3 if relative else 4, x, y))
@@ -250,7 +255,22 @@ async def video(
         await relay(ws, fps, pending, packets, requests)
 
 
-async def play(worker, vm, ws, fps, *, capture=None, on_usage=None, on_detach=None):
+async def cursor(worker, vm, ws, controls):
+    """Relay the guest's cursor changes to the player."""
+    with contextlib.suppress(OSError):
+        async with slipstream.tunnel(worker, vm) as link:
+            link.stdin.write(b"c")
+            await link.stdin.drain()
+            while state := await link.stdout.read(1):
+                controls.hidden = state == b"\x01"
+                await ws.send_bytes(b"\x0e" + state)
+    # A runtime built before this feature closes the tunnel at once. The game
+    # stays playable, with the pointer in menu mode.
+    controls.hidden = False
+    await asyncio.Event().wait()
+
+
+async def play(worker, vm, ws, fps, *, capture=None, on_usage=None, on_detach=None, desktop=False):
     async with slipstream.tunnel(worker, vm) as link:
         link.stdin.write(b"a")
         await link.stdin.drain()
@@ -261,6 +281,7 @@ async def play(worker, vm, ws, fps, *, capture=None, on_usage=None, on_detach=No
             gamecast.receive(ws, controls, pending, on_usage=on_usage),
             gamecast.send_pcm(ws, link.stdout),
             capture(ws, fps, pending, controls.size) if capture else video(worker, vm, ws, pending, fps),
+            *([cursor(worker, vm, ws, controls)] if desktop else []),
             on_detach=on_detach,
         )
 

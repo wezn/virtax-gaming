@@ -24,8 +24,7 @@ async def play(page, machine, card):
     assert state["portable"] and state["virtual"] and "2 shader hits" in state["machine"]["start"]
     await expect(page.locator("#controls")).to_be_hidden()
     await page.locator("#tune").click()
-    await expect(page.locator("[name=mouse]")).to_have_value("menu")
-    await page.locator("[name=mouse]").select_option("aim")
+    await expect(page.locator("[name=mouse]")).to_have_value("auto")
     await page.locator("#quality .accent").click()
     await expect(page.locator("canvas")).to_be_focused()
 
@@ -39,6 +38,23 @@ async def play(page, machine, card):
     await score(False)
     await page.locator("canvas").click()
     await score(True)
+    # The game hides its cursor in play and shows it in the menu E opens.
+    held, lock = page.locator("#player.locked"), page.locator("#lock")
+    await lock.click()
+    await expect(held).to_have_count(1)
+    for _ in range(2):
+        await page.keyboard.press("KeyE", delay=60)
+        await expect(held).to_have_count(0)
+        await page.keyboard.press("KeyE", delay=60)
+        await expect(held).to_have_count(1)
+    await page.keyboard.press("KeyE", delay=60)
+    await expect(held).to_have_count(0)
+    await lock.click()
+    await expect(lock).to_have_attribute("aria-pressed", "false")
+    await page.keyboard.press("KeyE", delay=60)
+    await page.wait_for_timeout(300)
+    await expect(held).to_have_count(0)
+    print("Mouse lock followed the Windows game's menu")
     await page.locator("#metrics").click()
     await expect(page.locator("#responseTest")).to_be_hidden()
     if not await page.locator("#vmSource").is_visible():

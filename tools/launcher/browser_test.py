@@ -214,6 +214,8 @@ async def check_mouse(page, fixture):
     assert len(deltas) >= 5 and deltas[:2] == [[1, -1], [6, -3]], deltas
     assert all(d == [0, 0] for d in deltas[2:]), deltas
 
+    await check_game_lock(page, fixture)
+
     for mode in ("menu", "aim"):
         await page.locator("#tune").click()
         await page.locator("[name=mouse]").select_option(mode)
@@ -233,6 +235,91 @@ async def check_mouse(page, fixture):
         else:
             assert motion == [["move", 3, 2]], motion
     assert fixture.viewer is viewer
+
+
+async def check_game_lock(page, fixture):
+    """Follow a game that shows its cursor for an inventory or a pause menu."""
+    held = page.locator("#player.locked")
+    lock = page.locator("#lock")
+
+    async def cursor(hidden):
+        await fixture.viewer.send_bytes(bytes([14, hidden]))
+
+    def keys():
+        return [e for e in fixture.inputs if e[0] in ("key", "release")]
+
+    # Choosing the lock in a menu waits for the game.
+    await cursor(False)
+    await asyncio.sleep(0.1)
+    await lock.click()
+    await expect(lock).to_have_attribute("aria-pressed", "true")
+    await expect(held).to_have_count(0)
+    await cursor(True)
+    await expect(held).to_have_count(1)
+
+    # Open and close an inventory without letting go of a held key.
+    await page.keyboard.down("KeyW")
+    fixture.inputs.clear()
+    for _ in range(3):
+        await cursor(False)
+        await expect(held).to_have_count(0)
+        await cursor(True)
+        await expect(held).to_have_count(1)
+    # A change during the browser's own transition still settles correctly.
+    for hidden in (False, True, False, True):
+        await cursor(hidden)
+    await asyncio.sleep(0.3)
+    await expect(held).to_have_count(1)
+    assert keys() == [], fixture.inputs
+    await page.keyboard.up("KeyW")
+
+    # The same hand movement sends the same distance in both modes.
+    travel = """hold => {
+      const c = document.querySelector('canvas'), r = c.getBoundingClientRect()
+      for (let i = 0; i < 9; i++) c.dispatchEvent(new MouseEvent('mousemove', {bubbles:true,
+        clientX:r.left + 90 + i * 2, clientY:r.top + 90, movementX:4, movementY:-2}))
+    }"""
+    fixture.inputs.clear()
+    await page.evaluate(travel)
+    await asyncio.sleep(0.1)
+    locked = [e[1:] for e in fixture.inputs if e[0] == "move"]
+    await cursor(False)
+    await expect(held).to_have_count(0)
+    fixture.inputs.clear()
+    await page.evaluate(travel)
+    await asyncio.sleep(0.1)
+    free = [e[3:] for e in fixture.inputs if e[0] == "point"]
+    assert locked == [[4, -2]] * 9 and free[1:] == locked[1:], (locked, free)
+
+    # The browser takes Esc to release the lock. The game must still get it.
+    await cursor(True)
+    await expect(held).to_have_count(1)
+    fixture.inputs.clear()
+    await page.evaluate("Document.prototype.exitPointerLock.call(document)")
+    await expect(held).to_have_count(0)
+    await asyncio.sleep(0.1)
+    assert keys() == [["release"], ["key", "Escape", True], ["key", "Escape", False]], fixture.inputs
+    await cursor(False)
+
+    # Closing a menu with Esc locks only after keyup. Chromium would otherwise
+    # apply the same press to the new lock and send the game a second Esc.
+    fixture.inputs.clear()
+    await page.keyboard.down("Escape")
+    await cursor(True)
+    await asyncio.sleep(0.2)
+    await expect(held).to_have_count(0)
+    await page.keyboard.up("Escape")
+    await expect(held).to_have_count(1)
+    assert keys() == [["key", "Escape", True], ["key", "Escape", False]], fixture.inputs
+    await cursor(False)
+    await expect(held).to_have_count(0)
+
+    # Choosing it again hands the mouse back for good.
+    await lock.click()
+    await expect(lock).to_have_attribute("aria-pressed", "false")
+    await cursor(True)
+    await asyncio.sleep(0.2)
+    await expect(held).to_have_count(0)
 
 
 async def check_quality(browser, url, fixture):

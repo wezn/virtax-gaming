@@ -47,6 +47,17 @@ static void shoot(void) {
         PlaySoundA((const char *)&sound, NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
     }
 }
+#ifdef MENU_KEY
+// The integration test opens a menu with a normal cursor, like an inventory.
+static bool menu;
+static void toggle_menu(HWND h) {
+    menu = !menu;
+    HCURSOR arrow = menu ? LoadCursorA(NULL, (LPCSTR)IDC_ARROW) : NULL;
+    SetClassLongPtrA(h, GCLP_HCURSOR, (LONG_PTR)arrow);
+    ShowCursor(menu);
+    SetCursor(arrow);
+}
+#endif
 static void key(unsigned code, bool down) {
     if (down && code == 'R')
         state[0] = state[1] = state[2] = state[3] = state[8] = 0;
@@ -94,6 +105,10 @@ static LRESULT CALLBACK events(HWND h, UINT msg, WPARAM w, LPARAM l) {
             state[1] += raw.data.mouse.lLastY;
         }
     }
+#ifdef MENU_KEY
+    if (msg == WM_KEYDOWN && w == 'E' && !(l & (1 << 30)))
+        toggle_menu(h);
+#endif
     if (msg == WM_KEYDOWN || msg == WM_KEYUP)
         key((unsigned)w, msg == WM_KEYDOWN);
     if (msg == WM_LBUTTONDOWN)

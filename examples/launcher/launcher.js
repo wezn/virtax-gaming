@@ -62,7 +62,7 @@ function showFps(fps, tier) {
 }
 function showMouseHint() {
   $('#mouseHint').textContent = {
-    auto:'Point in menus. Click the game to aim when it hides the cursor.',
+    auto:'Point in menus and aim when the game hides the cursor. Lock mouse follows the game between the two.',
     menu:'Point directly at items in games that draw their own cursor.',
     aim:'Click the game to aim without locking. Use Menu cursor to navigate launchers.'
   }[fields.mouse.value]
@@ -74,7 +74,6 @@ function openSettings(live) {
   fields.height.value = current.height
   $('#layoutSetting').hidden = live
   $('#mouseSetting').hidden = !live || (!!session?.virtual && !session.portable)
-  fields.mouse.querySelector('[value="auto"]').hidden = !!session?.portable
   fields.mouse.value = player.currentMouse()
   showMouseHint()
   $('#applyHint').textContent = live && player.usingCPU() ? 'Using CPU video at 30 fps. Apply these settings to retry the GPU.' :

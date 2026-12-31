@@ -495,6 +495,19 @@ async def receive(ws, controls, pending, *, on_usage=None):
                 controls.event(data)
 
 
+async def cursor(ws, controls):
+    """Tell the launcher when the game takes or frees the mouse."""
+    sent = last = None
+    while True:
+        hidden = controls.cursor_hidden()
+        # Two equal samples skip the blank frame some toolkits show between cursors.
+        if hidden == last and hidden != sent:
+            await ws.send_bytes(bytes([14, hidden]))
+            sent = hidden
+        last = hidden
+        await asyncio.sleep(0.02)
+
+
 async def windows(ws, fps, *, size=None, sound=True, capture=None):
     controls = Controls()
     if controls.size not in SCREEN_SIZES or (size and controls.size != size):
@@ -505,6 +518,9 @@ async def windows(ws, fps, *, size=None, sound=True, capture=None):
     sources = [receive(ws, controls, pending), (capture or video)(ws, fps, pending, controls.size)]
     if sound:
         sources.append(audio(ws))
+    # Only the launcher's player understands cursor updates.
+    if capture and controls.fixes:
+        sources.append(cursor(ws, controls))
     await stream(controls, *sources)
 
 
