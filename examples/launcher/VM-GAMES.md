@@ -109,7 +109,17 @@ For a trusted portable x64 game you have permission to run, add a top-level `vir
 }
 ```
 
-Use a unique ID of up to 24 lowercase letters, digits, hyphens or underscores, starting with a letter or digit. The host copies the executable and only the named adjacent files and folders. Keep source files stable during preparation. The limit is 512 MiB and 8,192 entries. Hidden files, links, duplicates and mounted filesystems inside the tree are rejected. Keep credentials, personal saves and launchers out of these folders. Sessions have no guest internet and no persistent save directory. Compatibility depends on the program. The [compatibility matrix](../../tools/windows/COMPATIBILITY.md) lists the graphics APIs that work and how to test them.
+Use a unique ID of up to 24 lowercase letters, digits, hyphens or underscores, starting with a letter or digit. The host copies the executable and only the named adjacent files and folders. Keep source files stable during preparation. Hidden files, links, duplicates and mounted filesystems inside the tree are rejected. Keep credentials, personal saves and launchers out of these folders. Sessions have no guest internet and no persistent save directory. Compatibility depends on the program. The [compatibility matrix](../../tools/windows/COMPATIBILITY.md) lists the graphics APIs that work and how to test them.
+
+The first launch copies the files into a verified, read-only game volume under `.build/venus-gamecast/portable-games`. Later launches reuse it while the source files' sizes and timestamps are unchanged. Every VM of the game shares its pages in host memory. A VM's own changes to game files stay in host memory, are limited to about 1 GiB and are lost when the VM ends.
+
+| Limit | Game volume | Without volume support |
+| --- | --- | --- |
+| Selected files | 48 GiB | 512 MiB |
+| Entries | 200,000 | 8,192 |
+| Free host disk for the first launch | Twice the game's size plus 20 GiB | The game's size |
+
+Unused volumes beyond 96 GiB in total are removed, oldest first, before another one is built. You can delete the `portable-games` folder while no VM games are open. Game volumes need `e2fsprogs` on the host and a private VMM with `--gamecast-data`. Otherwise each VM receives its own copy within the smaller limits.
 
 **Lock mouse** follows the game's cursor, so menus and inventories free the pointer. If a game draws its own cursor and clicks land in the wrong place, choose **Unlocked mouse → Menu cursor** in the player gear.
 
@@ -150,8 +160,11 @@ End personal sessions and release unused machines first. Install Playwright Chro
 .venv/bin/python -m tools.launcher.vm_idle_test
 .venv/bin/python -m tools.launcher.vm_network_test --recover --roam
 .venv/bin/python -m tools.launcher.vm_portable_test
+.venv/bin/python -m tools.launcher.vm_volume_test
 .venv/bin/python -m tools.launcher.vm_bench --game range --fps 120 --runs 3 --resume --out timings.json
 ```
+
+The volume test generates a 3 GiB game, plays it in two VMs at once and checks every file, their isolation and the write limit. It needs about 30 GiB of free disk while it runs.
 
 The idle test waits for the one-minute encoder timeout. Use `vm_idle_test --expiry` to also wait for the full 30-minute VM timeout. It verifies that a played game can still resume with its score.
 
