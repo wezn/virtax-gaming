@@ -58,6 +58,32 @@ The median frame took 8.3 ms at the fixtures' 120 fps limit, with a 99th percent
 
 These programs draw simple scenes. A passing row shows that the graphics API, input, sound and lifecycle work together. It does not establish that a particular commercial game runs. Anti-cheat, online services, .NET and installers are outside this matrix.
 
+## Frame times
+
+[frames.py](../launcher/frames.py) flies a fixed 20-second path through a generated city in a fresh VM. Each frame moves 4,096 objects on three threads and draws those in view. Materials and textures appear along the way, always in the same frame. The game's clock times every frame and the tool names what happened in the slow ones. Pictures sampled at eight points are compared between runs.
+
+```bash
+.venv/bin/python -m tools.launcher.frames --runs 3 --out .build/compat/frames.json
+```
+
+Three interleaved runs of each setting on the GB10, 31 December 2026. The path is limited to 120 fps, so an ideal frame takes 8.3 ms.
+
+| | x86 before | x86 now | x64 before | x64 now |
+| --- | --- | --- | --- | --- |
+| Median, ms | 8.77 | 8.34 | 8.33 | 8.33 |
+| 99th percentile, ms | 20.8 | 9.8 | 11.8 | 9.2 |
+| Average of the slowest 1%, fps | 37 | 83 | 77 | 104 |
+| Slowest frame in any run, ms | 92 | 41 | 19 | 16 |
+| Frames over 12.5 ms, of about 7,170 | 348 | 9 | 43 | 4 |
+| Game and draw calls, median ms | 4.0 | 2.3 | 2.4 | 1.5 |
+
+Rows show the median of the three runs unless they say otherwise. Two causes explain almost all of the slow frames:
+
+- **Two virtual CPUs.** The game's threads, DXVK, the X server and the capture competed for them. Imported games now get four.
+- **DXVK's 32-bit memory saving.** It discards pipeline libraries that are not in use, then blocks the next frame that needs one. This saves address space in a real 32-bit process. Under Wine these libraries are on the 64-bit side, so the runtime turns it off.
+
+The first two frames are still slow while the first pipelines are built. Loading a texture on the game's main thread also still costs the frame that does it.
+
 ## Try your own game
 
 This opens one offline game with the same rules as a library entry, sends scripted input and saves snapshots. It never decides that a game is playable. Look at the pictures and keep them private.
