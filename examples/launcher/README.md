@@ -310,6 +310,12 @@ Reload, then choose **Library → Find games**. Review the names and select up t
 ten per batch. **Add selected** creates shortcuts. The latest batch appears
 first with a **Just added** label until you leave the Library tab. Select
 a game separately to play it.
+
+Use **↑** and **↓** on a keyboard or D-pad to browse the list. Select a
+game with **Space** or the bottom face button. Press **→** to focus
+**Add selected**, then confirm. Press **←** to focus **Check again**.
+The filter keeps selected games visible so you can review the whole batch.
+
 If a selection changes during review, choose **Check again**. Removing a shortcut
 leaves installed files alone. A missing installation keeps its approved name and
 favorite for when it returns.
