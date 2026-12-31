@@ -240,7 +240,6 @@ class FlightMachine:
         self.keep = keep
         self.video = FlightVideo()
         self.vm = self.point = None
-        self.prepared = None
         self.cloned = False
 
     @property
@@ -260,25 +259,30 @@ class FlightMachine:
     async def open(self):
         if not all((slipstream.GAME / name).is_file() for name in ("game", "flight.frag")):
             raise RuntimeError("Build examples/slipstream first")
+        self.cloned = False
         if point := await asyncio.to_thread(flight_cache.current):
             try:
                 await self.start_worker(point)
                 self.vm = self.engine.reserve("s")
                 self.clean = await point.clone(self.engine, self.vm)
-                self.prepared = point
-                self.cloned = True
-                return
             except Exception:
                 logging.warning("Starting Slipstream from a fresh boot after restore failed", exc_info=True)
                 await self.stack.aclose()
                 if self.vm:
                     await asyncio.to_thread(point.invalidate)
                     self.vm = None
+            else:
+                # The clone owns its boot volume, RAM and graphics state.
+                # Drop only the staged point in this private worker. Failure
+                # here must never invalidate the builder's verified start.
+                await self.engine.api(f"points/{point.name}", delete=True)
+                self.cloned = True
+                return
         await self.start_worker()
         self.vm = await slipstream.boot(self.engine, library=True)
 
     async def prepare(self):
-        if self.prepared:
+        if self.cloned:
             return
         # The guest has compiled the shader and drawn its starting view.
         # No control channel has ever been opened against this machine.
@@ -289,17 +293,19 @@ class FlightMachine:
             self.point, _ = await self.engine.capture(self.vm)
 
     async def create(self):
-        # The first machine is ready after open. After End, use only
-        # the verified builder point or this worker's pre-input point.
-        if self.vm is None:
-            self.vm = self.engine.reserve("s")
-            if self.prepared:
-                self.clean = await self.prepared.clone(self.engine, self.vm)
-            else:
-                await self.engine.clone(self.point, self.vm)
-                if await self.engine.screen(self.vm) != self.clean:
-                    raise RuntimeError("The new flight did not match the clean checkpoint")
-            self.cloned = True
+        if self.vm is not None:
+            return
+        if self.point is None:
+            # End retired the entire restored worker. Revalidate the
+            # current clean start and retain the usual fresh boot fallback.
+            await self.open()
+            await self.prepare()
+            return
+        self.vm = self.engine.reserve("s")
+        await self.engine.clone(self.point, self.vm)
+        if await self.engine.screen(self.vm) != self.clean:
+            raise RuntimeError("The new flight did not match the clean checkpoint")
+        self.cloned = True
 
     async def prime(self, **settings):
         await self.video.prepare(self.clean, opening=True, **settings)
@@ -347,6 +353,8 @@ class FlightMachine:
     async def discard(self):
         await self.engine.remove(self.vm)
         self.vm = None
+        if self.point is None:
+            await self.stack.aclose()
 
     async def close(self):
         await self.stack.aclose()

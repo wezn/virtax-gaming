@@ -2,7 +2,7 @@
 
 import hashlib
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 
@@ -138,6 +138,7 @@ async def test_restore_is_on_the_new_local_network_and_verifies_every_frame():
 async def test_flight_uses_an_unplayed_point_or_retries_in_a_new_worker(monkeypatch, broken):
     monkeypatch.setattr(Path, "is_file", lambda p: True)
     point = Mock()
+    point.name = POINT
     point.clone = AsyncMock(return_value=b"clean")
     if broken:
         point.clone.side_effect = RuntimeError("bad screen")
@@ -152,6 +153,7 @@ async def test_flight_uses_an_unplayed_point_or_retries_in_a_new_worker(monkeypa
     await machine.open()
     if broken:
         closed.assert_called_once()
+        machine.engine.api.assert_not_awaited()
         point.invalidate.assert_called_once()
         assert machine.start_worker.await_count == 2
         machine.start_worker.assert_awaited_with()
@@ -160,12 +162,61 @@ async def test_flight_uses_an_unplayed_point_or_retries_in_a_new_worker(monkeypa
     await machine.prepare()
     await machine.create()
     assert machine.cloned and machine.vm == "one"
+    machine.engine.api.assert_awaited_once_with(f"points/{POINT}", delete=True)
     await machine.discard()
+    closed.assert_called_once_with()
     await machine.create()
     assert machine.vm == "two"
     assert point.clone.await_count == 2
+    assert machine.engine.api.await_args_list == [call(f"points/{POINT}", delete=True)] * 2
+    assert machine.start_worker.await_args_list == [call(point), call(point)]
     machine.engine.capture.assert_not_awaited()
     slipstream.boot.assert_not_awaited()
     point.invalidate.assert_not_called()
     await machine.close()
     closed.assert_called_once()
+
+
+async def test_retiring_private_point_cannot_invalidate_or_replace_builder(pristine, monkeypatch):
+    cache.publish(pristine, POINT, b"clean", cache.recipe())
+    monkeypatch.setattr(slipstream, "GAME", pristine)
+    (pristine / "game").touch()
+    (pristine / "flight.frag").touch()
+    machine = flight_vm.FlightMachine(keep=False)
+    machine.start_worker = AsyncMock()
+    engine = machine.engine = AsyncMock()
+    engine.prefix, engine.net_serial = "new", 91
+    engine.reserve = Mock(return_value="one")
+    engine.screen.return_value = b"clean"
+    engine.api.side_effect = [{}, RuntimeError("worker disconnected")]
+    with pytest.raises(RuntimeError, match="worker disconnected"):
+        await machine.open()
+    assert engine.api.await_args_list[-1] == call(f"points/{POINT}", delete=True)
+    assert cache.current().name == POINT
+    assert (cache.ROOT / "ram.raw").stat().st_size == slipstream.LIBRARY_MEMORY << 20
+    await machine.close()
+
+
+async def test_after_end_missing_start_falls_back_to_a_new_unplayed_worker(monkeypatch):
+    monkeypatch.setattr(Path, "is_file", lambda p: True)
+    point = Mock()
+    point.name = POINT
+    point.clone = AsyncMock(return_value=b"clean")
+    monkeypatch.setattr(cache, "current", Mock(side_effect=[point, None]))
+    monkeypatch.setattr(slipstream, "boot", AsyncMock(return_value="fresh"))
+    machine = flight_vm.FlightMachine()
+    machine.start_worker = AsyncMock()
+    engine = machine.engine = AsyncMock()
+    engine.reserve = Mock(return_value="one")
+    engine.screen.return_value = flight_vm.PPM_HEADER + bytes(
+        flight_vm.PPM_SIZE - len(flight_vm.PPM_HEADER)
+    )
+    engine.capture.return_value = "fresh-point", {}
+    await machine.open()
+    await machine.discard()
+    await machine.create()
+    assert machine.vm == "fresh" and not machine.cloned
+    assert machine.start_worker.await_args_list == [call(point), call()]
+    engine.capture.assert_awaited_once_with("fresh")
+    point.clone.assert_awaited_once_with(engine, "one")
+    await machine.close()

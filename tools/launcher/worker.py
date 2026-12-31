@@ -51,7 +51,7 @@ def image_cache(profile, image):
     raise RuntimeError(f"Cache the {image} base image in the GPU worker first")
 
 
-def prepare_monitor(worker, renderer, profile=HOME, image=IMAGE):
+def prepare_monitor(worker, renderer, profile=HOME, image=IMAGE, *, restore=False):
     if not renderer.is_file() or not renderer.with_name("libvirglrenderer.so.1").is_file():
         raise RuntimeError("Build the library monitor with make -C examples/slipstream gamecast")
     # Worker() created symlinks to the installed binaries in its own
@@ -64,6 +64,11 @@ def prepare_monitor(worker, renderer, profile=HOME, image=IMAGE):
     with wrapper.open("x") as file:
         file.write(f'#!/bin/sh\nexport VIRTAX_GAMECAST=1\nexec {shlex.quote(str(renderer))} "$@"\n')
     wrapper.chmod(0o700)
+    if restore:
+        # A checkpoint already includes the entire boot disk. No image
+        # installation or fresh machine creation runs in this worker.
+        worker.start()
+        return
     # Copy only the cached base OS. Never point a temporary worker into
     # another catalog's writable images, disks or checkpoints.
     config = image_cache(profile, image)
@@ -88,9 +93,9 @@ async def flight_worker(renderer, *, point=None):
         home.mkdir(mode=0o700)
         worker = mesa.Worker(HOME, home)
         try:
-            if point:
+            if point is not None:
                 await asyncio.to_thread(point.stage, home)
-            await asyncio.to_thread(prepare_monitor, worker, renderer)
+            await asyncio.to_thread(prepare_monitor, worker, renderer, restore=point is not None)
             yield home
         finally:
             if left := await asyncio.to_thread(worker.cleanup):
