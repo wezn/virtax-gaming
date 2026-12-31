@@ -157,8 +157,13 @@ async def trial(browser, url, vm, relay, args):
             await page.mouse.click(700, 400)
             await page.keyboard.press("r")
         if args.source in ("touch", "drag"):
+            # The Start flight prompt covers and hides the touch controls.
+            await page.locator("#fly").click()
+            await expect(page.locator("#flightPrompt")).to_be_hidden()
             cdp = await page.context.new_cdp_session(page)
             box = await page.locator("#trigger" if args.source == "touch" else "#stick").bounding_box()
+            if not box:
+                raise RuntimeError("Touch control unavailable after starting flight")
             finger = {
                 "x": box["x"] + box["width"] * (0.5 if args.source == "touch" else 0.75),
                 "y": box["y"] + box["height"] / 2,
