@@ -7,7 +7,12 @@ import {saved, remember, temporary} from './preferences.js'
 const $ = selector => document.querySelector(selector)
 const $$ = selector => document.querySelectorAll(selector)
 const token = location.hash.slice(1)
-const headers = token ? {Authorization: 'Bearer ' + token} : {}
+// Invited players sign in with an HttpOnly session cookie. This page keeps
+// only that session's CSRF value in memory and never stores a credential.
+const account = token ? null : await fetch('/account/session', {cache:'no-store'})
+  .then(response => response.ok ? response.json() : null).catch(() => null)
+const credential = account ? account.csrf : token
+const headers = token ? {Authorization: 'Bearer ' + token} : account ? {'X-Virtax-CSRF': account.csrf} : {}
 const images = new Map()
 const previews = new Map()
 const switcher = $('#switcher')
@@ -284,8 +289,10 @@ async function api(path, body, signal) {
     clearTimeout(timer)
     signal?.removeEventListener('abort', cancel)
   }
+  if (account && response.status === 401) location.assign('/signin?error=signedout')
   if (response.status === 401 || response.status === 403) {
-    const error = new Error('Access expired. Open your full private link, including the part after #, or sign in with the approved account.')
+    const error = new Error(account ? 'You were signed out on this device. Sign in again to continue.' :
+      'Access expired. Open your full private link, including the part after #, or sign in with the approved account.')
     error.access = true
     throw error
   }
@@ -461,7 +468,7 @@ function showPaused() {
 function prepareConnection() {
   const available = session ? session.virtual && machine({id:session.app})?.phase === 'paused' :
     Object.values(data?.standby || {}).some(reservation)
-  player.preconnect(token, $('#notice').hidden && data?.fastPlay && (switcher.open || (available && ($('#player').hidden || launching?.waitingForVM))))
+  player.preconnect(credential, $('#notice').hidden && data?.fastPlay && (switcher.open || (available && ($('#player').hidden || launching?.waitingForVM))))
 }
 function rememberFrame() {
   if (!session?.virtual) return
@@ -766,7 +773,7 @@ async function launch(item, selected = null, switching = false) {
       const request = resumeGame ? {sid:resumeGame.sid} : {id:item.id, height:options.height, ticket:vm.ticket}
       if (switching) request.switchFrom = session.sid
       if (moveFrom) request.moveFrom = moveFrom
-      claimed = await player.claim(token, request)
+      claimed = await player.claim(credential, request)
       signal.throwIfAborted()
       data.standby = claimed.state.standby
       setSession(claimed.state.session)
@@ -777,7 +784,7 @@ async function launch(item, selected = null, switching = false) {
     if (!session || !same(item)) throw new Error('The game did not stay open. Check its installation.')
     const hint = session.virtual && item.id === 'range' ? 'Click to shoot. Move the mouse to aim. Press R to reset.' : item.hint
     const message = keyboardLaunch ? [hint, 'Ctrl+Shift+L for Library.'].filter(Boolean).join(' ') : hint
-    player.watch(session, token, message, text => back(text || 'The session ended.'), claimed?.ws)
+    player.watch(session, credential, message, text => back(text || 'The session ended.'), claimed?.ws)
   } catch (error) {
     claimed?.ws.close()
     player.leave()
@@ -1288,7 +1295,7 @@ function render() {
 }
 function unavailable(error) {
   online(false)
-  player.preconnect(token, false)
+  player.preconnect(credential, false)
   for (const dialog of $$('dialog[open]')) dialog.close()
   $('header').inert = true
   browse(true)
@@ -1637,7 +1644,15 @@ document.addEventListener('visibilitychange', () => {
   prepareConnection()
   if (!document.hidden) poll()
 })
-window.addEventListener('pagehide', () => player.preconnect(token, false))
+window.addEventListener('pagehide', () => player.preconnect(credential, false))
+if (account) {
+  // Devices, sign-out and the player's name live on a separate account page.
+  const link = element('a', 'icon account', account.name.slice(0, 1).toUpperCase())
+  link.href = '/account'
+  link.title = 'Account and devices'
+  link.setAttribute('aria-label', 'Account and devices for ' + account.name)
+  $('#settings').before(link)
+}
 function schedulePoll() {
   const preparing = Object.values(data?.standby || {}).some(vm => stages[vm.phase] || vm.phase === 'releasing')
   setTimeout(() => { poll(); schedulePoll() }, preparing ? 900 : 3200)
