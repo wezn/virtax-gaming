@@ -478,6 +478,36 @@ function problem(item, virtual = usesVM(item)) {
   if (same(item) && !session.virtual) return null
   return item.needsInstall ? 'install' : data.setup?.desktop
 }
+function showSample(key) {
+  for (const button of $$('#setupExamples button')) {
+    button.setAttribute('aria-pressed', String(button.dataset.example === key))
+  }
+  for (const code of $$('#setupSample pre')) code.hidden = code.id !== key + 'Example'
+  $('#copyStatus').textContent = 'New library example'
+  const discover = key === 'steam' || key === 'prism'
+  $('#sampleHint').textContent = discover ?
+    'Use the full paths to your trusted launcher and the folder you want to review.' :
+    key === 'vm' ? 'Add the VM options below.' :
+    'Use the full path to a trusted program. This example needs GNOME Sudoku.'
+  $('#afterSetup').textContent = discover ?
+    'Keep the folder under discovery. After refreshing, choose Find games to review shortcuts before adding them.' :
+    key === 'vm' ? 'Restart the launcher when idle, then open VM games. Ending a temporary VM discards its progress.' : ''
+}
+for (const button of $$('#setupExamples button')) button.onclick = () => showSample(button.dataset.example)
+$('#copyExample').onclick = async () => {
+  // Copy only the displayed, static example. Never read the clipboard or
+  // the user's configuration, and never run or save the sample.
+  const code = $('#setupSample pre:not([hidden])')
+  const current = () => $('#setup').open && !code.hidden
+  try {
+    await navigator.clipboard.writeText(code.textContent)
+    if (current()) $('#copyStatus').textContent = 'Example copied'
+  } catch {
+    if (!current()) return
+    window.getSelection()?.selectAllChildren(code)
+    $('#copyStatus').textContent = 'Use Copy on the selected text'
+  }
+}
 function setup(virtual, item, reason) {
   const dialog = $('#setup')
   $('#setupTitle').textContent = item ? 'Set up ' + item.name : virtual ? 'Set up VM games' : 'Set up host games'
@@ -486,6 +516,8 @@ function setup(virtual, item, reason) {
     'Host games share one private desktop. Save your progress in the game before you end it.')
   $('#hostSteps').hidden = virtual || !!reason
   $('#vmSteps').hidden = !virtual || reason === 'browser' || reason === 'restart'
+  $('#setupSample').hidden = !!reason
+  if (!reason) showSample(virtual ? 'vm' : 'local')
   $('#setupOther').hidden = !!reason
   $('#setupOther').textContent = virtual ? 'Set up host games' : 'Set up VM games'
   $('#setupOther').onclick = () => setup(!virtual)
@@ -497,6 +529,27 @@ function setup(virtual, item, reason) {
     if (dismiss && machine(item)?.phase === 'failed') {
       await toggleVM($('#setupCheck'), item)
       return returnFocus(item.id)
+    }
+    const source = $('#setupExamples [aria-pressed=true]')?.dataset.example
+    if (!reason && !virtual && source && source !== 'local') {
+      const opener = document.activeElement
+      await load()
+      if (!$('#notice').hidden || !$('#player').hidden || $('dialog[open]') ||
+          (document.activeElement !== opener && document.activeElement !== document.body)) return
+      const configured = data.discoverySources?.includes(source) ?? (data.discovery && app(source))
+      if (!configured) {
+        setup(false)
+        showSample(source)
+        const field = source === 'steam' ? 'steamapps' : 'instances'
+        $('#setupDetail').textContent = app(source) ?
+          'Set discovery.' + field + ' to the full path of your approved folder, then refresh again.' :
+          'Add a launcher with the ID “' + source + '” to apps on the host, then refresh again.'
+        $('#setupExamples [aria-pressed=true]').focus()
+        return
+      }
+      selectTab($('nav [data-tab=library]'))
+      $('#find').focus()
+      return
     }
     refresh(item?.id)
   }
@@ -1238,7 +1291,7 @@ async function poll() {
   } finally { pollPending = false }
 }
 
-for (const button of $$('[data-tab]')) button.onclick = () => {
+function selectTab(button) {
   recovery.hidden = true
   added.clear()
   view = button.dataset.tab
@@ -1253,6 +1306,9 @@ for (const button of $$('[data-tab]')) button.onclick = () => {
   render()
   window.scrollTo(0, 0)
   if (button.closest('main')) $('nav [aria-current]')?.focus({preventScroll:true})
+}
+for (const button of $$('[data-tab]')) button.onclick = () => {
+  selectTab(button)
   if (view === 'library') load()
 }
 $('#query').oninput = () => { limit = batch; render() }

@@ -20,6 +20,7 @@ UNIT = "virtax-play.service"
 ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 STEAM_ID = re.compile("[1-9][0-9]{0,9}")
 ART = re.compile(r"[\w-]+\.(jpg|webp|png|svg)")
+DISCOVERY = (("steam", "steamapps"), ("prism", "instances"))
 
 
 def read(path, default=None):
@@ -173,14 +174,18 @@ def steam_game(steam, number, title, *, shortcut=False):
     )
 
 
+def configured_folder(path):
+    return isinstance(path, str) and "\0" not in path and Path(path).is_absolute()
+
+
 def installed(apps, roots, *, only=None, missing=None, legacy=False):
     """The host supplies every executable. A manifest may select only an ID or instance."""
-    for key, source in (("steam", "steamapps"), ("prism", "instances")):
+    for key, source in DISCOVERY:
         path = roots.get(source)
         if not path:
             continue
         launcher = apps.get(key)
-        if not launcher or not isinstance(path, str) or "\0" in path or not Path(path).is_absolute():
+        if not launcher or not configured_folder(path):
             if missing is not None:
                 missing.append(key)
             continue
@@ -220,7 +225,7 @@ def installed(apps, roots, *, only=None, missing=None, legacy=False):
 
 def review_roots(settings):
     roots = settings.get("discovery")
-    if isinstance(roots, dict) and (roots.get("steamapps") or roots.get("instances")):
+    if isinstance(roots, dict) and any(roots.get(source) for _, source in DISCOVERY):
         return roots
     return {}
 
@@ -309,12 +314,18 @@ class Library:
 
     def describe(self):
         settings, apps, shelf = self.load()
+        roots = review_roots(settings)
         # Hundreds of shortcuts can share the same launcher. Refresh each path once per request.
         available = cache(executable)
         return {
             "computer": settings.get("computer", "Host"),
             "apps": [a.public(available) for a in apps.values()],
-            "discovery": bool(review_roots(settings)),
+            "discovery": bool(roots),
+            # Setup can identify a missing source without scanning a folder
+            # or sending its path to the browser. Find games checks access.
+            "discoverySources": [
+                key for key, source in DISCOVERY if key in apps and configured_folder(roots.get(source))
+            ],
             "favorites": [i for i in shelf["favorites"] if i in apps],
             "recent": [i for i in shelf["recent"] if i in apps],
         }

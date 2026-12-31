@@ -195,6 +195,27 @@ async def touch_only(browser, frame):
         assert host.machines["range"].session is original and len(host.streams) == 2
 
 
+async def controller_setup(browser, frame):
+    async with studio("empty", frame) as (host, url), visit(browser, url, pad=True) as page:
+        for width, height in ((1920, 1080), (320, 568)):
+            await page.set_viewport_size({"width": width, "height": height})
+            if not await page.locator("#setupHost").evaluate("e => e === document.activeElement"):
+                await press(page, 0)
+            await expect(page.locator("#setupHost")).to_be_focused()
+            await press(page, 0)
+            await expect(page.locator("#setup .close")).to_be_focused()
+            for key in (13, 14, 0):
+                await press(page, key)
+            await expect(page.locator("#steamExample")).to_be_visible()
+            for target in ("copyExample", "setupOther", "setupCheck"):
+                await press(page, 13)
+                await expect(page.locator("#" + target)).to_be_focused()
+                await expect(page.locator("#" + target)).to_be_in_viewport()
+            await press(page, 1)
+            await expect(page.locator("#setupHost")).to_be_focused()
+        assert not host.streams and not host.library.state.exists()
+
+
 async def controller_only(browser, frame):
     async with studio("other", frame) as (host, url), visit(browser, url, vm=True, pad=True) as page:
         await page.set_viewport_size({"width": 1920, "height": 1080})
