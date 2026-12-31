@@ -252,24 +252,36 @@ async function api(path, body, signal) {
 const layouts = new AbortController()
 const layoutTimeout = setTimeout(() => layouts.abort(), 4000)
 keyboard.load(api('keyboards', undefined, layouts.signal).finally(() => clearTimeout(layoutTimeout)))
-function confirmAction(title, detail, label, {keep = false, positive = false} = {}) {
+function confirmAction(title, detail, label, {keep = false, positive = false, check = null} = {}) {
   const dialog = $('#confirm')
   $('#keepNext').hidden = !keep
   $('#keepNext input').checked = !!keep
   $('#confirmTitle').textContent = title
   $('#confirm p').textContent = detail
   const action = $('#confirmAction')
-  action.textContent = label
+  action.disabled = !!check
+  action.textContent = check ? 'Checking session…' : label
   action.className = positive ? 'accent' : 'danger'
   dialog.returnValue = ''
   return new Promise(resolve => {
-    action.onclick = () => dialog.close('yes')
+    const accept = () => dialog.close('yes')
+    action.onclick = accept
     dialog.onclose = () => resolve(dialog.returnValue === 'yes')
     dialog.showModal()
+    check?.then(current => {
+      // The player can cancel or open a different dialog during the read.
+      if (!dialog.open || action.onclick !== accept) return
+      if (!current) {
+        dialog.close()
+        return toast('Couldn’t check the session. Check your connection before ending it.')
+      }
+      action.textContent = label
+      action.disabled = false
+    })
   })
 }
-function stopSettings(sid, fromLibrary) {
-  const request = {sid}
+function stopSettings(game, fromLibrary) {
+  const request = {sid:game.sid, lastViewer:game.lastViewer ?? null}
   if (fromLibrary) request.ifIdle = true
   if (!$('#keepNext').hidden && !$('#keepNext input').checked) request.release = true
   return request
@@ -573,11 +585,11 @@ async function launch(item, selected = null, switching = false) {
   // A paused VM holds its own score and can coexist with another title.
   // Only a real host desktop needs to close before the switch.
   if (session && !session.virtual && session.sid !== resumeGame?.sid) {
-    replace = session.sid
+    replace = session
     const detail = 'This closes ' + session.name + ' and every app on its host desktop. Unsaved progress will be lost. Save in each game first.'
     const destination = item.name + (virtual ? ' in a VM' : '')
     if (!await confirmAction('Switch to ' + destination + '?', detail, 'End and switch')) return
-    if (replace !== session?.sid || otherScreen()) {
+    if (replace.sid !== session?.sid || replace.lastViewer !== session.lastViewer || otherScreen()) {
       return recover('The session changed', 'Check what’s running before switching games.', {focus:true, id:item.id})
     }
   }
@@ -605,7 +617,7 @@ async function launch(item, selected = null, switching = false) {
     // requires a free player slot and never falls back to a host desktop.
     if (!resumeGame && virtual && reservation(vm) && vm.phase !== 'ready') await waitForVM(item, vm, signal)
     signal.throwIfAborted()
-    if (replace) update(await api('stop', {sid:replace, ifIdle:true}))
+    if (replace) update(await api('stop', stopSettings(replace, true)))
     signal.throwIfAborted()
     if (!resumeGame && virtual && vm.phase === 'off') {
       update(await prepareVM(item, player.currentVideo(), player.currentCodec(), false))
@@ -700,8 +712,16 @@ async function end(game = session) {
   const detail = game.virtual ?
     'This deletes the VM, including progress saved only inside it. Cancel to keep your place.' :
     'This closes every game and launcher on the host desktop. Unsaved progress will be lost. Save in each game first.'
-  if (!await confirmAction('End ' + name + '?', detail, 'End session', {keep:game.virtual && game.keep})) return
-  if (session?.sid !== sid && data.standby?.[app]?.session?.sid !== sid) return toast('The session changed. Please try again.')
+  // The stream can reconnect between status polls. Take a fresh observation
+  // while confirming in the player, before leaving the connection. Library
+  // confirmations must keep the exact paused state the user saw.
+  const check = fromLibrary ? null : api('status').then(state => state?.session, () => null)
+  if (!await confirmAction('End ' + name + '?', detail, 'End session', {keep:game.virtual && game.keep, check})) return
+  const expected = check ? await check : game
+  if (busy || (!fromLibrary && $('#player').hidden)) return
+  if (expected.sid !== sid || (session?.sid !== sid && data.standby?.[app]?.session?.sid !== sid)) {
+    return toast('The session changed. Check the library before ending it.')
+  }
   busy = true
   version++
   if (session?.sid === sid) {
@@ -711,7 +731,7 @@ async function end(game = session) {
   $('#now').inert = true
   try {
     recovery.hidden = true
-    update(await api('stop', stopSettings(sid, fromLibrary)))
+    update(await api('stop', stopSettings(expected, fromLibrary)))
     toast(data.standby?.[app]?.phase === 'resetting' ? 'Session ended. Preparing a fresh VM.' : 'Session ended')
   } catch (e) {
     await load()

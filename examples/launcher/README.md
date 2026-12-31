@@ -46,7 +46,9 @@ On **Home**, the session at the top shows which screen has control. For a
 host desktop already in use, choose **Library** on that screen first and
 **Refresh** on this one. For a VM choose **Move here**, then confirm. Cancel
 leaves the other screen connected. An old confirmation cannot take over a
-newer connection.
+newer connection. If another screen resumes while an **End session** or
+**Switch** request is pending, the library asks you to check the game
+again. This also protects progress if that screen has already paused.
 
 **Library** also works while a game is opening. A request already accepted
 by the host can finish in the background. Check the game status before

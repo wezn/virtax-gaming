@@ -45,6 +45,7 @@ class Viewer:
     socket: web.WebSocketResponse
     sid: str | None = None
     lease: str = field(default_factory=lambda: secrets.token_hex(8))
+    released: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 def error(message, status=400):
@@ -225,6 +226,35 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
     machines = {item.game: item for item in standby}
     viewer = None
     sockets = set()
+    # Remember only the latest attachment per VM and one for the desktop.
+    # A paused session can have newer progress even when nobody is watching.
+    last_viewers = {}
+
+    def observe(active, game=None):
+        if active and (last := last_viewers.get(game)) and last[0] == active["sid"]:
+            return {**active, "lastViewer": last[1]}
+        return active
+
+    def attach(candidate, active):
+        candidate.sid = active["sid"]
+        game = active["app"] if active.get("virtual") else None
+        last_viewers[game] = candidate.sid, candidate.lease
+
+    async def check_stop(active, data):
+        # Both checks run under sessions.lock, before the session is ended.
+        guarded = "lastViewer" in data
+        if guarded and data["lastViewer"] != active.get("lastViewer"):
+            raise ValueError("This session was resumed. Check its progress before ending it.")
+        idle = data.get("ifIdle") is True
+        if not (guarded or idle) or not viewer or viewer.sid != active["sid"] or viewer.socket.closed:
+            return
+        # In the player, the close and Stop can arrive in either order.
+        # Never force a viewer off its stream.
+        if not idle:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(viewer.released.wait(), timeout=1)
+        if viewer and not viewer.socket.closed:
+            raise ValueError("This game is now playing on another screen. Check the library.")
 
     @web.middleware
     async def protect(request, handler):
@@ -287,7 +317,7 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
         return web.FileResponse(path)
 
     def snapshot():
-        state = {"session": sessions.current()}
+        state = {"session": observe(sessions.current())}
         if (
             state["session"]
             and viewer is not None
@@ -307,7 +337,7 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                 **{k: vm[k] for k in ("phase", "ticket", "expires", "keep") if k in vm},
             }
             if vm["session"]:
-                entry["session"] = vm["session"]
+                entry["session"] = observe(vm["session"], key)
                 if (
                     vm["phase"] == "playing"
                     and viewer is not None
@@ -319,7 +349,7 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                     entry["viewer"] = viewer.lease
                 rank = vm["phase"] == "playing", vm.get("used", 0)
                 if latest is None or rank > latest:
-                    latest, chosen = rank, vm["session"]
+                    latest, chosen = rank, entry["session"]
         state["session"] = state["session"] or chosen
         return state
 
@@ -455,8 +485,8 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                     raise ValueError("Reservation changed")
             if not active or not active.get("virtual") or active["app"] not in machines:
                 raise ValueError("VM unavailable")
-            candidate.sid = active["sid"]
-            state["session"] = active
+            attach(candidate, active)
+            state["session"] = state["standby"][active["app"]]["session"] = observe(active, active["app"])
             query = {
                 "codec": command.get("codec"),
                 "fps": str(command.get("fps")),
@@ -523,14 +553,8 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                     library.edit({"played": key})
                 case ("stop" | "action") as method, {"sid": str(sid)}:
                     active = by_id(snapshot(), sid)
-                    if (
-                        method == "stop"
-                        and data.get("ifIdle") is True
-                        and viewer is not None
-                        and not viewer.socket.closed
-                        and viewer.sid == sid
-                    ):
-                        raise ValueError("This game is now playing on another screen. Check the library.")
+                    if method == "stop" and active:
+                        await check_stop(active, data)
                     if active and active.get("virtual") and active["app"] in machines:
                         if method != "stop":
                             raise ValueError("That VM session has ended. Refresh your library.")
@@ -598,15 +622,21 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                 await ws.send_json(state)
                 await play_vm(candidate, state["session"], settings)
                 return ws
-            state = snapshot()
-            active = by_id(state, sid)
-            if not active or (active.get("virtual") and not state["session"].get("virtual")):
+            # Claim the slot under the same lock as Stop and connect_vm.
+            # Never attach between the idle check and the end of a session.
+            async with sessions.lock:
+                state = snapshot()
+                active = by_id(state, sid)
+                if active and active.get("virtual") and not state["session"].get("virtual"):
+                    active = None
+                if active and viewer is None:
+                    attach(candidate, active)
+                    viewer = candidate
+            if not active:
                 await ws.close(code=4004, message=b"Session ended")
-            elif viewer is not None:
+            elif viewer is not candidate:
                 await ws.close(code=4009, message=b"Another tab is playing")
             else:
-                candidate.sid = sid
-                viewer = candidate
                 settings = options(
                     request.query, active["height"], active["fps"], virtual=active.get("virtual")
                 )
@@ -620,6 +650,7 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
             sockets.discard(ws)
             if viewer is candidate:
                 viewer = None
+            candidate.released.set()
         return ws
 
     async def close(server):

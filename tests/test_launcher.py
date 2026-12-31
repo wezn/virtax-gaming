@@ -428,6 +428,62 @@ async def test_stream_auth_one_viewer_and_reconnect(library, monkeypatch):
         ]
 
 
+async def test_player_stop_waits_for_its_close_and_serializes_reattachment(library, monkeypatch):
+    sessions = server.Sessions()
+    desktop = {"sid": SID, "height": 1080, "fps": 60}
+    sessions.current = Mock(return_value=desktop)
+    waiting, stopping, finish = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    class ObservedLock(asyncio.Lock):
+        async def acquire(self):
+            waiting.set()
+            return await super().acquire()
+
+    sessions.lock = ObservedLock()
+
+    async def control(sid, method):
+        assert sid == SID and method == "stop"
+        stopping.set()
+        await finish.wait()
+        sessions.current.return_value = None
+
+    async def capture(ws, sid, settings):
+        await ws.send_bytes(b"frame")
+        await ws.receive()
+
+    sessions.control = control
+    monkeypatch.setattr(server, "bridge", capture)
+    app = server.application(7928, "test-key", library=library, sessions=sessions)
+    url = "/stream/" + SID
+    async with TestClient(TestServer(app)) as client, asyncio.timeout(5):
+        async with client.ws_connect(url, headers=ORIGIN) as ws:
+            await ws.send_str("test-key")
+            assert await ws.receive_bytes() == b"frame"
+            state = await (await client.get("/api/status", headers=AUTH)).json()
+            stop = {"sid": SID, "lastViewer": state["session"]["lastViewer"]}
+            assert "lastViewer" not in desktop
+            # A stale tab which hasn't observed this attachment must not end it.
+            stale = await client.post("/api/stop", headers=AUTH, json=stop | {"lastViewer": None})
+            assert stale.status == 409 and not stopping.is_set()
+            waiting.clear()
+            pending = asyncio.create_task(client.post("/api/stop", headers=AUTH, json=stop))
+            await waiting.wait()
+            assert sessions.lock.locked() and not stopping.is_set()
+        # WebSocket close has arrived. A reconnect must not slip between
+        # the gateway's guard and the desktop shutdown completing.
+        try:
+            await stopping.wait()
+            waiting.clear()
+            async with client.ws_connect(url, headers=ORIGIN) as other:
+                await other.send_str("test-key")
+                await waiting.wait()
+                finish.set()
+                assert (await pending).status == 200
+                assert (await other.receive()).data == 4004
+        finally:
+            finish.set()
+
+
 async def test_ended_stream_cleanup_cannot_block_or_release_the_next_viewer(library, monkeypatch):
     sessions = server.Sessions()
     sessions.current = Mock(return_value={"sid": SID, "height": 1080, "fps": 60})
