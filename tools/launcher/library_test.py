@@ -581,7 +581,8 @@ async def run():
         browser = await pw.chromium.launch(args=SOFTWARE)
         for case, keys in [("large", 7), ("paused", 1)]:
             sample = await keyboard(browser, frame, case)
-            assert sample["keys"] == keys and not sample["lostOnReturn"] and not sample["missedEnter"]
+            assert sample["keys"] == keys and not sample["missedEnter"]
+            assert not sample["lostWhileReturning"] and not sample["lostOnReturn"]
         observations = await scenarios(browser, frame, None)
         assert not any(value for key, value in observations.items() if key.startswith("lost")), observations
         assert observations["mountedCards"] <= 48
@@ -609,6 +610,13 @@ async def run():
         await settings.unavailable(browser, frame)
         await settings.slow_keyboards(browser, frame)
         await navigation.keyboard_only(browser, frame)
+        for case, action in (
+            ("large", "search"),
+            ("paused", "resume"),
+            ("large", "end"),
+            ("paused", "end"),
+        ):
+            await navigation.slow_return(browser, frame, case, action)
         await navigation.shelf_focus(browser, frame)
         await navigation.touch_only(browser, frame)
         await navigation.controller_only(browser, frame)

@@ -312,6 +312,7 @@ function padMode(id, virtual) {
 }
 function sessionBanner(active) {
   const panel = $('#now')
+  $('#now .sessionActions').inert = false
   panel.hidden = !active
   if (!active) {
     $('#sessionArt').replaceChildren()
@@ -334,7 +335,7 @@ function sessionBanner(active) {
   $('#resume svg').toggleAttribute('hidden', away && !active.virtual)
   $('#now .end').hidden = away
   $('#now .end').setAttribute('aria-label', 'End ' + active.name + ' session')
-  $('#now small').textContent = away ? 'Playing on another screen' : paused ? 'Paused in your VM' :
+  $('#sessionState').textContent = away ? 'Playing on another screen' : paused ? 'Paused in your VM' :
     active.virtual ? 'Playing in your VM' : 'Running on the host desktop'
   $('#sessionHint').textContent = away ? (active.virtual ?
     'Move the same game here without losing your place. You’ll confirm before the other screen disconnects.' :
@@ -666,6 +667,14 @@ async function launch(item, selected = null, switching = false) {
     $('#pendingLaunch').hidden = true
   }
 }
+// Returning to a large library can outlast the fullscreen transition.
+// Keep focus on the session while we wait for its actual status.
+function sessionProgress(message) {
+  $('#sessionState').textContent = message
+  $('#sessionHint').textContent = 'You can browse while the library updates.'
+  $('#now .sessionActions').inert = true
+  returnFocus(session.app, true)
+}
 function returnFocus(id, preferResume = false) {
   if (!$('#player').hidden || $('dialog[open]')) return
   // The browser keeps the rest of the document inert until fullscreen
@@ -674,11 +683,13 @@ function returnFocus(id, preferResume = false) {
     document.addEventListener('fullscreenchange', () => returnFocus(id, preferResume), {once:true})
     return
   }
-  if (document.activeElement !== document.body && !document.activeElement.closest('#player')) return
+  const current = document.activeElement
+  if (current !== document.body && current !== $('#now') && !current.closest('#player, #now [inert]')) return
   if (!$('#notice').hidden) return $('#notice button')?.focus()
   if (!recovery.hidden) return $('#recoverAction').focus()
   const selector = '[data-id="' + CSS.escape(id) + '"]'
-  const target = preferResume && session?.app === id ? $('#resume') :
+  const target = $('#now .sessionActions').inert && !$('#now').hidden ? $('#now') :
+    preferResume && session?.app === id ? $('#resume') :
     $('.game' + selector + ' .card, .platform' + selector)
   const button = target || (session ? $('#resume') : $('nav [aria-current]')) || $('#query')
   button.focus({preventScroll:true})
@@ -701,6 +712,7 @@ async function back(text) {
   player.leave()
   if (text) toast(text)
   const id = session?.app
+  if (session) sessionProgress('Checking session…')
   await load()
   returnFocus(id, true)
 }
@@ -726,9 +738,8 @@ async function end(game = session) {
   version++
   if (session?.sid === sid) {
     player.leave()
-    $('#now small').textContent = 'Ending session…'
+    sessionProgress('Ending session…')
   }
-  $('#now').inert = true
   try {
     recovery.hidden = true
     update(await api('stop', stopSettings(expected, fromLibrary)))
@@ -739,7 +750,6 @@ async function end(game = session) {
       toast('Session ended')
     } else recover(e.unconfirmed ? 'Check the session status' : 'Couldn’t end ' + name, e.message, {focus:true, id:app})
   } finally {
-    $('#now').inert = false
     busy = false
     returnFocus(app)
   }
