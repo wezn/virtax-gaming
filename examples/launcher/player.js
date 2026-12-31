@@ -19,6 +19,7 @@ let escapeKey = false  // Fullscreen delivers short Esc presses to the page.
 let escapeDown = false
 export const currentMouse = () => mouseMode
 export function setMouse(mode) {
+  raw = false
   mouseMode = mode
   if (mode !== 'auto') setFollow(false)
 }
@@ -727,7 +728,10 @@ function point(event) {
   if (mouseMode === 'auto' && session?.autoMouse) send('point', x, y, dx, dy)
   else send('point', x, y)
 }
-canvas.addEventListener('pointerleave', () => { previousPoint = null })
+canvas.addEventListener('pointerleave', () => {
+  previousPoint = null
+  if (!locked()) raw = false
+})
 // Browsers can report fractions of a pixel. Carry them so slow aim keeps up.
 let restX = 0, restY = 0
 function travel(event) {
@@ -738,19 +742,43 @@ function travel(event) {
   restY -= y
   return [x, y]
 }
-function aim(event) {
+function aim(event, free = false) {
+  // Reject discontinuities in free aim. A large coalesced movement can
+  // still be local travel. Keep each packet inside the guest's limit.
+  const size = e => Math.max(Math.abs(e.movementX), Math.abs(e.movementY))
+  const limit = free ? 256 : 4096
+  if (size(event) > limit) {
+    const samples = event.getCoalescedEvents?.()
+    if (!samples?.length || samples.some(e => size(e) > limit)) return
+    if (size(event) > 4096) {
+      for (const sample of samples) aim(sample)
+      return
+    }
+  }
   const [x, y] = travel(event)
   if (x || y) send('move', x, y)
 }
+// Use the browser's accelerated movement, just as in pointer lock. The
+// compatibility mousemove can wait until the next display refresh and
+// contains the same travel. Keep absolute menu positioning on mousemove.
 document.addEventListener('pointerrawupdate', event => {
-  if (ready && locked() && event.pointerType === 'mouse') { raw = true; aim(event) }
+  if (!ready || event.pointerType !== 'mouse') return
+  if (locked()) {
+    raw = true
+    aim(event)
+  } else if (event.target === canvas && freeAim && mouseMode === 'aim') {
+    raw = true
+    const anchored = previousPoint
+    previousPoint = {x:event.clientX, y:event.clientY}
+    if (anchored) aim(event, true)
+  }
 })
 document.addEventListener('mousemove', event => {
   if (!ready) return
   if (locked()) {
     if (!raw) aim(event)
   } else {
-    if (event.target === canvas) point(event)
+    if (event.target === canvas && !(raw && mouseMode === 'aim')) point(event)
     if (document.fullscreenElement && !$('#switcher').open) {
       if (event.clientY < 8) panel.classList.add('reveal')
       if (event.clientY > 72) panel.classList.remove('reveal')
@@ -796,6 +824,7 @@ canvas.addEventListener('wheel', event => {
 }, {passive:false})
 
 function release() {
+  raw = false
   freeAim = false
   previousPoint = null
   restX = restY = 0
