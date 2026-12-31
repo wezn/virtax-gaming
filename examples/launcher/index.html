@@ -33,6 +33,40 @@
     <symbol id="i-game" viewBox="0 0 24 24"><path d="M7 6h10c2 0 3 2 4 7l1 4q-.6 4-4 1l-3-3H9l-3 3q-3.4 3-4-1l1-4q1-7 4-7Z"/><path d="M6 11h4m-2-2v4m7-1h.1m2-2h.1"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7"/></symbol>
     <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></symbol>
+    <symbol id="i-road" viewBox="0 0 320 180">
+      <circle cx="165" cy="83" r="48" fill="#fff6d8"/>
+      <path d="M0 101 68 55l21 24 17-6 53 40 61-36 21 11 44-40 35 21v111H0" fill="#261542" opacity=".54"/>
+      <path d="M0 58 67 107l32-6 58 15 47-8 23 2 93-43v113H0" fill="#161333"/>
+      <path d="M27 180 150 116h22l121 64" fill="#fff" opacity=".13"/>
+      <path d="m12 180 138-64m148 64-126-64" stroke="currentColor" stroke-width="3"/>
+      <path d="m156 132 2-8h2l1 8m-12 48 5-30h7l2 30" fill="#fff6d8"/>
+    </symbol>
+    <symbol id="i-alpine" viewBox="0 0 320 180">
+      <circle cx="213" cy="60" r="34" fill="#fff9dd"/>
+      <path d="M0 110 54 59l46 47L176 30l58 74 31-27 55 33v70H0" fill="#292552" opacity=".66"/>
+      <path d="m134 72 42-42 32 41-27-16-2 10-9-3-24 25 9-22" fill="#fff" opacity=".92"/>
+      <path d="m0 94 53 28 50-26 50 54 111-50 56 10v70H0" fill="#191d40" opacity=".8"/>
+      <path d="M0 130q120 30 214 10l106-14v54H0" fill="currentColor"/>
+      <path d="M0 127q112 40 156 28L0 180m320-52-135 43 135-14" fill="#161731"/>
+    </symbol>
+    <symbol id="i-orbit" viewBox="0 0 320 180">
+      <path d="M17 38h10m-5-5v10m207 75h7m-3-4v7M92 21h5m-2-3v6M48 151h6m-3-3v6m208 6h10m-5-5v10" stroke="#fff" stroke-width="1.2"/>
+      <g transform="rotate(-22 160 90)">
+        <ellipse cx="160" cy="90" rx="122" ry="18" stroke="currentColor" stroke-width="5" fill="none"/>
+        <circle cx="160" cy="90" r="60" fill="currentColor"/>
+        <path d="M110 57a60 60 0 1 0 96-5q11 87-96 5" fill="#1e1c41" opacity=".62"/>
+        <path d="M38 90c0 24 244 24 244 0" stroke="#fff6d8" stroke-width="4" fill="none"/>
+        <circle cx="243" cy="61" r="9" fill="#fff6d8"/>
+      </g>
+    </symbol>
+    <symbol id="i-gate" viewBox="0 0 320 180">
+      <path d="M0 150 66 60l19 11L150 0h29l65 70 24-14 52 70v54H0" fill="#1a1337" opacity=".35"/>
+      <path d="M0 138 64 85l31 19 65-74 65 74 31-19 64 53v42H0" fill="#0f1731"/>
+      <path d="M190 120V83a30 30 0 0 0-60 0v37" fill="currentColor"/>
+      <path d="M206 120V83a46 46 0 0 0-92 0v37m108 0V83a62 62 0 0 0-124 0v37" stroke="currentColor" fill="none" opacity=".6"/>
+      <path d="m130 120-91 60h242l-91-60" fill="currentColor" opacity=".36"/>
+      <path d="M123 127h74m-88 10h102m-121 14h140M67 167h186" stroke="#101631" stroke-width="3"/>
+    </symbol>
   </svg>
   <div id="shell">
     <header><div class="wrap top">
@@ -44,7 +78,7 @@
         <button data-tab="favorites">Favorites</button>
       </nav>
       <label class="search"><svg><use href="#i-search"/></svg>
-        <input type="search" id="query" aria-label="Search your library" placeholder="Search games" autocomplete="off" maxlength="80"><kbd>/</kbd>
+        <input type="search" id="query" aria-label="Search your library" aria-keyshortcuts="/ Control+k Meta+k" aria-controls="launchers games" placeholder="Search games" autocomplete="off" maxlength="80"><kbd>/</kbd>
       </label>
       <span id="online"><i></i><span>Connecting</span></span>
       <button class="icon settings" title="Stream settings" aria-label="Stream settings" id="settings"><svg><use href="#i-settings"/></svg></button>
@@ -74,6 +108,7 @@
           <button class="icon round" id="next" aria-label="Next featured game"><svg><use href="#i-next"/></svg></button>
         </div>
       </section>
+      <p id="results" role="status" hidden></p>
       <section id="platforms" hidden>
         <div class="heading"><h2>Launchers</h2></div>
         <div id="launchers"></div>
@@ -87,6 +122,7 @@
         <p id="vmHelp" hidden>Each game runs in its own Virtax VM. Return to <strong>Library</strong> to pause a game and play another. <strong>Keep ready</strong> loads a game in advance and prepares a fresh copy after you finish. Unused copies close after 30 minutes.</p>
         <p id="padHint" hidden>Use the D-pad to choose a game and the bottom button to play. In a game, use the left bumper to switch or Back to return here.</p>
         <div id="games"></div>
+        <button id="more" class="subtle" aria-controls="games" hidden></button>
       </section>
       <div id="empty" hidden><svg><use href="#i-game"/></svg><h2></h2><p></p><button class="subtle" data-tab="library">Browse library</button></div>
     </main>
