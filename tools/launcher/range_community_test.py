@@ -21,13 +21,19 @@ from pathlib import Path
 from tools import slipstream, venus
 from tools.launcher import community, range_shared
 from tools.launcher.range_shared import RangeStore
-from tools.launcher.shader_bench import discard, turn
+from tools.launcher.shader_bench import discard, footprint, turn
 from tools.launcher.vm_community_test import expect
 from tools.launcher.windows_vm import WindowsMachine
 
 READ = """cd /opt/venus/game
 grep -E '^(Found effect|Pace) ' aim.log || true
 grep -o 'Shader cache hit: [vf]s[.]' aim.log | sort | uniq -c"""
+# Each finished frame names the last control event it includes.
+CONTROLLED = """for i in $(seq 1 400); do
+    for n in $(od -An -tu4 -j4 -N16 /dev/shm/virtax-range.bgra); do test "$n" = 0 || exit 0; done
+    sleep .005
+done
+exit 1"""
 MARK = """printf %s "$1" > /opt/venus/private-marker; sync; cat /opt/venus/private-marker"""
 SEARCH = "test ! -e /opt/venus/private-marker && echo clean"
 
@@ -49,7 +55,7 @@ class Aim:
         return move
 
 
-async def shoot(worker, vm, hits):
+async def shoot(worker, vm, hits, started):
     async with slipstream.tunnel(worker, vm) as link:
 
         def send(*event):
@@ -66,6 +72,8 @@ async def shoot(worker, vm, hits):
         send(1, ord("r"), 1)
         send(1, ord("r"), 0)
         await link.stdin.drain()
+        await asyncio.to_thread(worker.script, vm, CONTROLLED, "first control", timeout=5)
+        control = time.monotonic() - started
         await asyncio.sleep(0.5)
         for _ in range(hits):
             send(3, *aim.step())
@@ -79,6 +87,7 @@ async def shoot(worker, vm, hits):
         await asyncio.sleep(0.5)
         reader.cancel()
         await asyncio.gather(reader, return_exceptions=True)
+        return control
 
 
 def play(machine, hits):
@@ -91,7 +100,7 @@ def play(machine, hits):
     machine.check_copy()
     ready = time.monotonic()
     machine.offered = True
-    asyncio.run(shoot(machine.worker, machine.vm, hits))
+    control = asyncio.run(shoot(machine.worker, machine.vm, hits, started))
     text = machine.worker.script(machine.vm, READ, "scripted game", timeout=5)
     pace = re.findall(
         r"^Pace frames (\d+) p99 (\d+) worst (\d+) over33 (\d+) over50 (\d+)$", text, re.MULTILINE
@@ -99,11 +108,11 @@ def play(machine, hits):
     # The first report covers the wait before the scripted game.
     frames, p99, worst, over33, over50 = map(int, pace[-1])
     found = re.findall(r"^Found effect (\d) create (\d+) draw (\d+)$", text, re.MULTILINE)
-    disk = machine.worker.home / "disks" / machine.vm
     result = {
         "openSeconds": round(opened - started, 3),
         "bootSeconds": round(ready - opened, 3),
         "readySeconds": round(ready - started, 3),
+        "firstControlSeconds": round(control, 3),
         "irHits": sum(int(n) for n in re.findall(r"^ *(\d+) Shader cache hit", text, re.MULTILINE)),
         "firstUseMs": {
             RangeStore.variants[int(n) - 1]: {"create": int(c) / 1000, "draw": int(d) / 1000}
@@ -114,7 +123,8 @@ def play(machine, hits):
         "worstMs": worst / 1000,
         "over33": over33,
         "over50": over50,
-        "privateDiskMiB": round(community.usage(disk) / (1 << 20), 1),
+        # Writes to a copy-on-write disk stay in the VM process's own memory.
+        **footprint(machine.worker.home),
         "bootId": machine.boot_id,
     }
     machine.pause()
@@ -223,7 +233,17 @@ def compare(lock, runs):
                 finally:
                     range_shared.STORE = original
                 print(run, arm, json.dumps(rows[arm][-1]), flush=True)
-    keys = ("readySeconds", "p99Ms", "worstMs", "over33", "over50", "irHits", "privateDiskMiB")
+    keys = (
+        "readySeconds",
+        "firstControlSeconds",
+        "p99Ms",
+        "worstMs",
+        "over33",
+        "over50",
+        "irHits",
+        "anonymousMiB",
+        "privateFilesMiB",
+    )
     summary = {
         arm: {k: statistics.median(r[k] for r in found) for k in keys} for arm, found in rows.items()
     }
