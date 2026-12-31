@@ -1,7 +1,7 @@
 import * as player from './player.js'
 import * as keyboard from './keyboard.js'
 import {browse} from './controls.js'
-import {cardKey} from './navigation.js'
+import {cardKey, highlight} from './navigation.js'
 import {saved, remember, temporary} from './preferences.js'
 
 const $ = selector => document.querySelector(selector)
@@ -118,6 +118,7 @@ function openSettings(live, item = null) {
   $('#applyHint').textContent = settingsHint(live, item, current)
   $('#quality .accent').textContent = live ? 'Apply to stream' : item ? 'Save for this game' : 'Save settings'
   showFps(current.fps, current.quality)
+  if (!live) $('#quality').addEventListener('close', rememberFocus('dialog'), {once:true})
   $('#quality').showModal()
   $('#quality').scrollTop = 0
 }
@@ -298,6 +299,7 @@ const layoutTimeout = setTimeout(() => layouts.abort(), 4000)
 keyboard.load(api('keyboards', undefined, layouts.signal).finally(() => clearTimeout(layoutTimeout)))
 function confirmAction(title, detail, label, {keep = false, positive = false, check = null} = {}) {
   const dialog = $('#confirm')
+  const restore = $('#player').hidden && rememberFocus('dialog')
   $('#keepNext').hidden = !keep
   $('#keepNext input').checked = !!keep
   $('#confirmTitle').textContent = title
@@ -310,7 +312,10 @@ function confirmAction(title, detail, label, {keep = false, positive = false, ch
   return new Promise(resolve => {
     const accept = () => dialog.close('yes')
     action.onclick = accept
-    dialog.onclose = () => resolve(dialog.returnValue === 'yes')
+    dialog.onclose = () => {
+      if (restore) restore()
+      resolve(dialog.returnValue === 'yes')
+    }
     dialog.showModal()
     check?.then(current => {
       // The player can cancel or open a different dialog during the read.
@@ -387,7 +392,38 @@ function sessionBanner(active) {
     active.virtual ? 'Your place is held in this VM. Ending it or restarting the host loses your progress.' :
     'Your games keep running. Save in each game before closing this desktop.'
 }
+// A change on another screen can hide End or reuse its button for a
+// different game. Follow the original session even across search or a dialog.
+function rememberFocus(source) {
+  const focused = document.activeElement
+  const banner = focused.closest('#now .sessionActions')
+  const sid = banner ? session?.sid : focused.closest('button[data-session]')?.dataset.session
+  const hero = focused.closest('#hero')?.dataset.game
+  if (source === 'session' && !sid && !hero) return
+  const entry = source === 'session' ? null : focusedEntry()
+  const pad = focused.classList.contains('pad-focus')
+  return () => {
+    if (!$('#player').hidden || !$('#notice').hidden || $('dialog[open]')) return
+    // Chromium can still report Cancel as focused during the close event.
+    const active = document.activeElement
+    if (source === 'dialog' && active !== focused && active !== document.body &&
+        !active.closest('dialog:not([open])')) return
+    let target = entry ? $(entry.selector) : focused
+    const unchanged = !sid || sid === (banner ? session?.sid : target?.dataset.session)
+    if (!unchanged || (hero && session) || !target?.isConnected || target === document.body ||
+        target.disabled || target.closest('[hidden], [inert]')) {
+      const current = session && (sid ? sid === session.sid : (hero || entry?.id) === session.app)
+      target = current ? $('#resume') : sid && [...$$('#otherPaused button')].find(b => b.dataset.session === sid)
+      if (!target && sid) toast('That session ended. Choose a game to play.')
+      target ||= $('nav [aria-current]') || $('#query')
+    }
+    if (active === target && (source === 'session' || !pad)) return
+    if (pad) highlight(target)
+    else target.focus()
+  }
+}
 function setSession(active) {
+  const restore = rememberFocus('session')
   session = active
   const live = new Set(Object.values(data.standby || {}).map(vm => vm.session?.sid))
   for (const [sid, url] of previews) {
@@ -400,6 +436,7 @@ function setSession(active) {
   showPaused()
   if (!$('#player').hidden && !busy) player.sync(active)
   if (data) updatePlay()
+  restore?.()
   prepareConnection()
 }
 function showPaused() {
@@ -413,6 +450,7 @@ function showPaused() {
   row.replaceChildren(element('span', '', 'Also paused'))
   for (const {session:game} of others) {
     const resume = element('button', 'subtle')
+    resume.dataset.session = game.sid
     resume.dataset.pad = padMode(game.app, true)
     resume.append(icon('play'), element('span', '', game.name))
     resume.setAttribute('aria-label', 'Resume ' + game.name)
@@ -926,6 +964,7 @@ function standbyButton(button, item) {
   button.classList.toggle('stop-vm', !!vm.session)
   button.querySelector('use').setAttribute('href', vm.session ? '#i-stop' : '#i-bolt')
   if (vm.session) {
+    button.dataset.session = vm.session.sid
     if (label) label.textContent = 'End session'
     button.classList.remove('preparing')
     button.removeAttribute('aria-pressed')
@@ -935,6 +974,7 @@ function standbyButton(button, item) {
     button.onclick = () => end(vm.session)
     return
   }
+  delete button.dataset.session
   const active = !['off','releasing','failed'].includes(vm.phase)
   const blocked = session && !session.virtual && vm.phase === 'off'
   const text = vm.phase === 'failed' ? 'Dismiss' : vm.phase === 'releasing' ? 'Releasing…' :
@@ -1358,13 +1398,13 @@ for (const button of $$('[data-tab]')) button.onclick = () => {
 $('#query').oninput = () => { limit = batch; render() }
 window.addEventListener('keydown', e => {
   if (!$('#player').hidden || !$('#notice').hidden || $('dialog[open]') || e.isComposing) return
-  // Holding Enter to submit a shortcut must never open the newly focused game.
-  if (e.repeat && e.key === 'Enter' && e.target.matches('.card')) return e.preventDefault()
+  // A shortcut or session update can move focus while Enter is still down.
+  if (e.repeat && e.key === 'Enter' && e.target.matches('.card, #resume, #otherPaused button')) return e.preventDefault()
   cardKey(e)
   if ((e.key === '/' && e.target !== $('#query')) || ((e.metaKey || e.ctrlKey) && e.key === 'k')) {
     e.preventDefault()
     if (e.target !== $('#query') && !$('#query').value) {
-      searchOrigin = {...(focusedEntry() || {element:document.activeElement}), limit}
+      searchOrigin = {restore:rememberFocus('search'), limit}
     }
     $('#query').focus()
     $('#query').select()
@@ -1373,9 +1413,9 @@ window.addEventListener('keydown', e => {
     $('#query').value = ''
     limit = searchOrigin?.limit || batch
     render()
-    const origin = searchOrigin?.selector ? $(searchOrigin.selector) : searchOrigin?.element
+    const restore = searchOrigin?.restore
     searchOrigin = null
-    if (origin && origin !== document.body && !origin.disabled && origin.getClientRects().length) origin.focus()
+    if (restore) restore()
     else $('nav [aria-current]')?.focus()
   } else if (e.target === $('#query') && ['Enter','ArrowDown'].includes(e.key)) {
     e.preventDefault()

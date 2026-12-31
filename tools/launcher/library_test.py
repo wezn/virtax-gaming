@@ -815,6 +815,7 @@ async def run():
             ("paused", "end"),
         ):
             await navigation.slow_return(browser, frame, case, action)
+        await navigation.session_focus(browser, frame)
         await navigation.shelf_focus(browser, frame)
         await navigation.touch_only(browser, frame)
         await navigation.controller_setup(browser, frame)
