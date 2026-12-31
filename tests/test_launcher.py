@@ -311,6 +311,41 @@ async def test_compress_only_whole_public_text_assets(library):
             assert response.status == 200 and "Content-Encoding" not in response.headers
 
 
+async def test_art_only_serves_the_configured_file(library, tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "DATA", tmp_path)
+    folder = tmp_path / "art"
+    folder.mkdir()
+    config = json.loads(library.config.read_text())
+    config["apps"][0]["icon"] = "studio.svg"
+    write(library.config, config)
+    image = folder / "studio.svg"
+    image.write_bytes(b'<svg xmlns="http://www.w3.org/2000/svg"/>')
+    other = folder / "other.svg"
+    other.write_bytes(b"not selected")
+    (folder / "studio.svg.gz").write_bytes(gzip.compress(other.read_bytes()))
+
+    app = server.application(7928, "test-key", library=library)
+    async with TestClient(TestServer(app)) as client:
+        path = "/art/studio.svg"
+        response = await client.get(path, headers={**AUTH, "Accept-Encoding": "gzip"})
+        assert response.status == 200 and response.content_type == "image/svg+xml"
+        assert "Content-Encoding" not in response.headers
+        assert "Content-Disposition" not in response.headers
+        assert await response.read() == image.read_bytes()
+        assert (await client.get("/art/other.svg", headers=AUTH)).status == 404
+        assert (await client.get("/art/studio.svg.gz", headers=AUTH)).status == 404
+        image.unlink()
+        for link in (image.symlink_to, image.hardlink_to):
+            link(other)
+            assert (await client.get(path, headers=AUTH)).status == 404
+            image.unlink()
+        image.write_bytes(b"repaired")
+        assert await (await client.get(path, headers=AUTH)).read() == b"repaired"
+        folder.rename(tmp_path / "moved")
+        folder.symlink_to(tmp_path / "moved", target_is_directory=True)
+        assert (await client.get(path, headers=AUTH)).status == 404
+
+
 async def test_loopback_and_cross_origin_controls(library):
     sessions = server.Sessions()
     sessions.current = Mock(return_value=None)

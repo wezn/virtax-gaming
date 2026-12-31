@@ -226,7 +226,11 @@ with `ssh -N -L 7928:127.0.0.1:7928 user@host`.
 
 The library can also start without a catalog. **Add your first game** explains
 both ways to play. Open **Library → Setup guide** to revisit the instructions.
-Use **Refresh library** after adding a host program. When adding or removing
+Choose **Local game**, **Steam** or **Prism** for an example. **Copy JSON**
+copies the displayed template only. If copying is unavailable, the text is
+selected for you. Adjust the example paths on the host and merge the entries
+into your existing catalog. Use **Refresh library** after saving. For Steam
+or Prism, choose **Find games** to start the review. When adding or removing
 VMs, restart the launcher when idle to load the new VM list.
 
 **Needs setup** opens a specific repair step. After fixing the host, use
@@ -275,10 +279,13 @@ The web client can select these IDs but cannot supply a shell command.
   and `action_name` to its toolbar label. Set `auto_action` to `true` to start
   it alongside the launcher. An optional `on_stop` absolute executable path
   runs as the unit's stop hook.
-- **Artwork.** Put local JPG, PNG, WebP or SVG files under
-  `~/.local/share/virtax-gaming/art`. Set `icon`, `cover` or `hero` to their
-  filenames. A wide `hero` image puts the game in the featured carousel.
-  Game clients, accounts, saves and commercial artwork stay on the host.
+- **Artwork.** Use JPG, PNG, WebP or SVG files you have permission to display.
+  Copy them into `~/.local/share/virtax-gaming/art` and set `icon`, `cover` or
+  `hero` to the filenames. A wide `hero` puts the game in the featured carousel.
+  Only named images are sent to the signed-in or linked browser. Use regular
+  files in a real directory. Symbolic links, hard links and compressed copies
+  alongside the named image are ignored. Slow or missing covers get built-in
+  artwork. After repairing a file, reopen **Library** to retry failed images.
 
 ### Preview games before adding them
 
@@ -300,7 +307,9 @@ under `discovery` in `library.json`. Keep the corresponding trusted `steam` or
 ```
 
 Reload, then choose **Library → Find games**. Review the names and select up to
-ten per batch. **Add selected** creates shortcuts. Only **Play** opens a game.
+ten per batch. **Add selected** creates shortcuts. The latest batch appears
+first with a **Just added** label until you leave the Library tab. Select
+a game separately to play it.
 If a selection changes during review, choose **Check again**. Removing a shortcut
 leaves installed files alone. A missing installation keeps its approved name and
 favorite for when it returns.

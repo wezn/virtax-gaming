@@ -1,6 +1,7 @@
 """Offline Chromium regression tests for the library. See library_measure for comparison runs."""
 
 import asyncio
+import json
 import re
 from contextlib import asynccontextmanager
 
@@ -10,7 +11,7 @@ from tools.launcher import library_navigation_test as navigation
 from tools.launcher import library_preferences_test as settings
 from tools.launcher.library import read, write
 from tools.launcher.library_fixture import PAD, SOFTWARE, av1_card, game, press, studio
-from tools.launcher.library_measure import keyboard, scenarios, visit
+from tools.launcher.library_measure import additions, keyboard, scenarios, visit
 
 
 async def search(browser, frame):
@@ -101,11 +102,150 @@ async def discovery(browser, frame):
         await dialog.get_by_role("checkbox", name="Sky Race Steam").tap()
         await add.tap()
         await expect(dialog).to_be_hidden()
+        await expect(page.locator(".card").first).to_be_focused()
+        await expect(page.locator(".card .added")).to_have_count(2)
         await page.reload()
         await page.locator('nav [data-tab="library"]').tap()
+        await expect(page.locator(".added")).to_have_count(0)
         for name in ("Emerald Isles", "Sky Race"):
             await expect(page.locator(".card strong").filter(has_text=name)).to_have_count(1)
         assert not host.streams and not host.desktop and not host.library.describe()["recent"]
+
+
+async def shortcuts(browser, frame):
+    for phone in (False, True):
+        for discover in (False, True):
+            result = await additions(browser, frame, None, phone=phone, discover=discover)
+            assert result == {"focused": True, "initialCards": 48, "showMorePresses": 0}, result
+
+    async with studio("additions", frame) as (host, url), visit(browser, url) as page:
+        await page.locator("nav [data-tab=library]").click()
+        await page.locator("#add").click()
+        await page.locator("input[name=title]").fill("Custom Arcade")
+        await page.locator("input[name=number]").fill("2852")
+        first = page.locator(".card").first
+        await page.keyboard.down("Enter")
+        await expect(first).to_be_focused()
+        await expect(first).to_have_accessible_name(re.compile("Custom Arcade · Just added"))
+        await page.keyboard.down("Enter")  # A held submit key must never launch the game.
+        await page.keyboard.up("Enter")
+        await expect(page.locator("#player")).to_be_hidden()
+        await page.keyboard.press("Tab")
+        await page.keyboard.press("Enter")
+        await expect(page.locator("[data-id=steam-2852] .favorite")).to_have_attribute(
+            "aria-pressed", "true"
+        )
+        await expect(first).to_contain_text("Custom Arcade")
+        await page.locator("nav [data-tab=home]").click()
+        await page.locator("nav [data-tab=library]").click()
+        await expect(first).to_contain_text("Night Chess")
+        await expect(page.locator(".added")).to_have_count(0)
+        assert host.library.describe()["favorites"] == ["steam-2852"]
+        assert not host.streams and not host.desktop
+
+
+async def late_shortcut(browser, frame):
+    async with studio("discovery", frame) as (host, url), visit(browser, url) as page:
+        pending, release = asyncio.Event(), asyncio.Event()
+        calls = []
+
+        async def hold(route):
+            calls.append(route.request.method)
+            response = await route.fetch()
+            pending.set()
+            await release.wait()
+            await route.fulfill(response=response)
+
+        await page.route("**/api/shelf", hold)
+        await page.locator("nav [data-tab=library]").click()
+        await page.locator("#add").click()
+        title = page.locator("input[name=title]")
+        await title.fill("First game")
+        await page.locator("input[name=number]").fill("888")
+        try:
+            await page.keyboard.press("Enter")
+            await asyncio.wait_for(pending.wait(), timeout=3)
+            await page.keyboard.press("Enter")
+            await page.keyboard.press("Escape")
+            await page.locator("#add").click()
+            await title.fill("Second draft")
+        finally:
+            release.set()
+        await expect(page.locator("[data-id=steam-888] .card")).to_contain_text("First game")
+        await expect(title).to_be_focused()
+        await expect(title).to_have_value("Second draft")
+        assert calls == ["POST"] and not host.streams
+
+
+async def setup_examples(browser, frame):
+    async with studio("empty", frame) as (host, url), visit(browser, url, phone=True) as page:
+        scans = []
+        page.on(
+            "request", lambda req: scans.append(req.method) if req.url.endswith("/api/discover") else None
+        )
+        # No system clipboard, user files or real installations.
+        await page.evaluate("""() => {
+            Object.defineProperty(navigator, 'clipboard', {value:{
+                writeText: async text => { window.copied = text }
+            }})
+        }""")
+        await page.set_viewport_size({"width": 320, "height": 568})
+        await page.locator("#setupHost").tap()
+        dialog = page.locator("#setup")
+        copy = page.get_by_role("button", name="Copy JSON")
+        samples = {}
+        for key in ("local", "steam", "prism", "vm"):
+            if key == "vm":
+                await page.locator("#setupOther").tap()
+            else:
+                button = page.locator(f"[data-example={key}]")
+                await button.tap()
+                await expect(button).to_have_attribute("aria-pressed", "true")
+            assert await dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
+            await copy.tap()
+            await expect(page.locator("#copyStatus")).to_have_text("Example copied")
+            text = await page.evaluate("window.copied")
+            assert text == await page.locator(f"#{key}Example").text_content()
+            samples[key] = json.loads(text)
+        assert samples["local"]["apps"][0]["id"] == "sudoku"
+        assert samples["vm"] == {"apps": [], "virtax_range": True, "virtax_slipstream": True}
+        for key, source in (("steam", "steamapps"), ("prism", "instances")):
+            assert samples[key]["apps"][0]["id"] == key
+            assert set(samples[key]["discovery"]) == {source} and source not in samples[key]
+        assert read(host.library.config)["apps"] == [] and not host.library.state.exists()
+        await page.evaluate("() => { navigator.clipboard.writeText = async () => { throw Error() } }")
+        await copy.tap()
+        await expect(page.locator("#copyStatus")).to_contain_text("selected")
+        assert json.loads(await page.evaluate("getSelection().toString()")) == samples["vm"]
+
+        await page.locator("#setupOther").tap()
+        await page.locator("[data-example=steam]").tap()
+        # The other launcher's folder does not complete Steam setup.
+        await page.locator("#setupCheck").tap()
+        await expect(page.locator("#setupDetail")).to_contain_text("launcher with the ID “steam”")
+        config = samples["prism"]
+        config["apps"].extend(samples["steam"]["apps"])
+        config["discovery"]["instances"] = str(host.library.config.parent / "instances")
+        for entry in config["apps"]:
+            entry["command"] = ["/bin/true"]
+        write(host.library.config, config)
+        await page.locator("#setupCheck").tap()
+        await expect(page.locator("#setupDetail")).to_contain_text("discovery.steamapps")
+        await expect(page.locator("[data-example=steam]")).to_be_focused()
+
+        steam = host.library.config.parent / "steamapps"
+        steam.mkdir()
+        (steam / "appmanifest_123.acf").write_text('"name" "Morning Tide"')
+        config["discovery"] = {"steamapps": str(steam)}
+        write(host.library.config, config)
+        await page.locator("#setupCheck").tap()
+        await expect(page.locator("#find")).to_be_focused()
+        assert not scans and not host.library.state.exists()
+        await page.locator("#find").tap()
+        await expect(page.get_by_role("checkbox", name="Morning Tide Steam")).to_be_visible()
+        assert (
+            scans == ["POST"] and not host.streams and not host.desktop and not host.library.state.exists()
+        )
 
 
 async def setup(browser, frame):
@@ -510,6 +650,59 @@ async def stalled_library(browser, frame):
         await page.close()
 
 
+async def repair_art(browser, frame, case):
+    async with studio("bright", frame) as (host, url), visit(browser, url) as page:
+        image = page.locator("#backdrop img")
+        fallback = page.locator("#backdrop .scene svg")
+        await image.evaluate("img => img.decode()")
+        original = await image.get_attribute("src")
+        folder = host.library.config.parent / "art"
+        target = folder / "missing.svg"
+        fixed = (folder / "white.svg").read_bytes()
+        if case == "stalled":
+            await page.clock.install()
+            async with stall(page, "**/art/missing.svg") as expire:
+                await page.locator("#next").click()
+                await page.clock.fast_forward(450)
+                await expect(fallback).to_be_visible()
+                async with page.expect_event(
+                    "requestfailed", predicate=lambda r: r.url.endswith("missing.svg")
+                ):
+                    await expire()
+        elif case == "late":
+            release = asyncio.Event()
+
+            async def wait_for_art(route):
+                await release.wait()
+                await route.fulfill(content_type="image/svg+xml", body=fixed)
+
+            await page.route("**/art/missing.svg", wait_for_art)
+            try:
+                await page.locator("#next").click()
+                await expect(fallback).to_be_visible()
+            finally:
+                release.set()
+            await expect(image).to_have_attribute("src", re.compile("blob:.*"))
+            await image.evaluate("img => img.decode()")
+            return
+        else:
+            if case == "corrupt":
+                target.write_text("not an image")
+            await page.locator("#next").click()
+        await expect(fallback).to_be_visible()
+        target.write_bytes(fixed)
+        await page.locator("nav [data-tab=library]").click()
+        await page.locator("#setupHelp").click()
+        await page.locator("#setupCheck").click()
+        await expect(page.locator("#toast")).to_have_text("Library updated")
+        await page.locator("nav [data-tab=home]").click()
+        await expect(image).to_have_attribute("src", re.compile("blob:.*"))
+        await image.evaluate("img => img.decode()")
+        await page.locator("#prev").click()
+        await expect(image).to_have_attribute("src", original)
+        assert not host.streams and not host.desktop
+
+
 async def lost_replies(browser, frame):
     async with studio("other", frame) as (host, url), visit(browser, url) as page:
         await page.clock.install()
@@ -592,6 +785,9 @@ async def run():
         await search(browser, frame)
         await responsive(browser, frame)
         await discovery(browser, frame)
+        await shortcuts(browser, frame)
+        await late_shortcut(browser, frame)
+        await setup_examples(browser, frame)
         await setup(browser, frame)
         await reservations(browser, frame)
         await resume_and_move(browser, frame)
@@ -605,6 +801,8 @@ async def run():
         await connection(browser, frame)
         await reopen(browser, frame)
         await stalled_library(browser, frame)
+        for case in ("missing", "corrupt", "stalled", "late"):
+            await repair_art(browser, frame, case)
         await lost_replies(browser, frame)
         await settings.migration(browser, frame)
         await settings.unavailable(browser, frame)
@@ -619,6 +817,7 @@ async def run():
             await navigation.slow_return(browser, frame, case, action)
         await navigation.shelf_focus(browser, frame)
         await navigation.touch_only(browser, frame)
+        await navigation.controller_setup(browser, frame)
         await navigation.controller_only(browser, frame)
         await navigation.controller_safety(browser, frame)
         await navigation.covers(browser, frame)

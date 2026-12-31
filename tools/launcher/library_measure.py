@@ -177,9 +177,56 @@ async def cover_contrast(browser, frame, out=None):
     return ratios
 
 
+async def additions(browser, frame, out, *, phone, discover):
+    async with studio("additions", frame) as (host, url), visit(browser, url, phone=phone) as page:
+
+        async def choose(button):
+            if phone:
+                await button.tap()
+            else:
+                await button.click()
+
+        async with page.expect_response("**/api/library"):
+            await choose(page.locator("nav [data-tab=library]"))
+        if discover:
+            if not await page.locator("#find").is_visible():
+                return None
+            name = "Sky Race"
+            await choose(page.locator("#find"))
+            await choose(page.get_by_role("checkbox", name="Sky Race Steam"))
+            dialog = page.locator("#discovery")
+        else:
+            if not await page.locator("#add").is_visible():
+                return None
+            name = "Custom Arcade"
+            await choose(page.locator("#add"))
+            dialog = page.locator("#shortcut")
+            await dialog.locator("input[name=number]").fill("2852")
+            await dialog.locator("input[name=title]").fill(name)
+        await choose(dialog.locator(".accent"))
+        await expect(dialog).to_be_hidden()
+        target = page.locator(".card").filter(has_text=name)
+        key = ("discovery" if discover else "manual") + ("-phone" if phone else "-desktop")
+        await shot(page, out, "added-" + key)
+        focused = await page.locator(".card:focus strong").all_text_contents() == [name]
+        cards = await page.locator(".card").count()
+        presses = 0
+        while not await target.count() and presses < 12:
+            await choose(page.locator("#more"))
+            presses += 1
+        await expect(target).to_have_count(1)
+        assert not host.streams and not host.desktop and not host.library.describe()["recent"]
+        return {"focused": focused, "initialCards": cards, "showMorePresses": presses}
+
+
 async def scenarios(browser, frame, out):
     observations = {}
     if out:
+        observations["additions"] = {
+            method + "-" + device: await additions(browser, frame, out, phone=phone, discover=discover)
+            for device, phone in (("phone", True), ("desktop", False))
+            for method, discover in (("manual", False), ("discovery", True))
+        }
         observations["whiteCoverContrast"] = await cover_contrast(browser, frame, out)
         for case in ("large", "paused"):
             async with studio(case, frame) as (_, url), visit(browser, url) as page:
@@ -208,6 +255,10 @@ async def scenarios(browser, frame, out):
         if out and await page.locator("#setupHost").is_visible():
             await page.locator("#setupHost").tap()
             await shot(page, out, "setup-host")
+            if await page.locator("#setupExamples").is_visible():
+                for launcher in ("steam", "prism"):
+                    await page.locator(f"[data-example={launcher}]").tap()
+                    await shot(page, out, "setup-" + launcher)
             await page.locator("#setupOther").tap()
             await shot(page, out, "setup-vm")
     async with studio("large", frame) as (_, url), visit(browser, url) as page:
