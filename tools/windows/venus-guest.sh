@@ -62,7 +62,7 @@ else
 fi
 export LD_LIBRARY_PATH=$lab/audio:$LD_LIBRARY_PATH PATH=$lab/audio:$PATH
 sink="module-null-sink sink_name=lab rate=48000 channels=2"
-if [[ -e range-copy && ! -e portable ]]; then
+if [[ -e range-copy ]]; then
     # The default null sink can sleep through a short hit after silence.
     # Keep small audio blocks even before the first recorder connects.
     sink+=" norewinds=yes"
@@ -107,6 +107,14 @@ if [[ -s "$lab/portable" ]]; then
     # The offline builder installed DXVK for Direct3D 8 to 11 in this prefix.
     test -e "$lab/dxvk/installed"
     export WINEDLLOVERRIDES="dxgi,d3d11,d3d10core,d3d9,d3d8=n,b;$WINEDLLOVERRIDES"
+    # Wine's OpenGL reaches the GPU through Mesa's Zink and the same Vulkan
+    # driver. Look for these libraries last. DXVK does not need them.
+    export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$lab/opengl
+    export __EGL_VENDOR_LIBRARY_FILENAMES=$lab/opengl/50_mesa.json
+    export MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink
+    # Xvfb has no DRI3. Present through the Vulkan swapchain anyway, as DXVK
+    # does. Mesa would otherwise pick a software path that shows no picture.
+    export LIBGL_KOPPER_DRI2=1
     box64 "$WINE" d3d11.exe >probe.log 2>&1 || exit 1
     grep -F 'Found device: Virtio-GPU Venus (NVIDIA' probe.log
     grep -F 'three 640x360 frames verified and presented' probe.log
@@ -199,6 +207,9 @@ if [[ -e "$lab/prepare-range" || -e "$lab/range-copy" ]]; then
             cp --remove-destination "$lab"/dxvk/x64/*.dll "$windows/system32/"
             cp --remove-destination "$lab"/dxvk/x32/*.dll "$windows/syswow64/"
             rm -r "$lab"/dxvk/x64 "$lab"/dxvk/x32
+            # DirectDraw games paint their window with GDI, which an OpenGL
+            # surface in the same window would cover. Draw them in software.
+            "${runner[@]}" "$WINE" reg add 'HKCU\Software\Wine\Direct3D' /v renderer /d gdi /f >registry.log 2>&1
             touch "$lab/dxvk/installed"
         fi
         mkdir -m 700 "$shaders"
