@@ -147,19 +147,16 @@ def player(name, hits, shared):
 def story(lock, shared):
     rows = []
 
-    def step(work):
-        with turn(lock):
-            rows.append(work())
-        print(json.dumps(rows[-1]), flush=True)
+    def step(row):
+        rows.append(row)
+        print(json.dumps(row), flush=True)
 
-    def build():
-        return asyncio.run(range_shared.STORE.build())
-
-    step(build)
     for name, hits in (("Alice", 6), ("Bob", 10), ("Carol", 10)):
-        step(lambda name=name, hits=hits: player(name, hits, shared))
-        if name != "Carol":
-            step(build)
+        # One short turn covers a game and the builder which follows it.
+        with turn(lock):
+            step(player(name, hits, shared))
+            if name != "Carol":
+                step(asyncio.run(range_shared.STORE.build()))
     return rows
 
 
@@ -221,18 +218,19 @@ def compare(lock, runs):
         for run in range(runs):
             order = list(rows)
             random.Random(run).shuffle(order)
-            for arm in order:
-                source = point if arm in ("ir-only", "shared-disk") else None
-                mask = original.all if arm in ("boot-same", "shared-disk") else 0
-                if source is None:
-                    # An empty store means the ordinary disk.
-                    range_shared.STORE = RangeStore(original.root / "none")
-                try:
-                    with turn(lock), closing(Trial(source, mask)) as machine:
-                        rows[arm].append(play(machine, 10))
-                finally:
-                    range_shared.STORE = original
-                print(run, arm, json.dumps(rows[arm][-1]), flush=True)
+            with turn(lock):
+                for arm in order:
+                    source = point if arm in ("ir-only", "shared-disk") else None
+                    mask = original.all if arm in ("boot-same", "shared-disk") else 0
+                    if source is None:
+                        # An empty store means the ordinary disk.
+                        range_shared.STORE = RangeStore(original.root / "none")
+                    try:
+                        with closing(Trial(source, mask)) as machine:
+                            rows[arm].append(play(machine, 10))
+                    finally:
+                        range_shared.STORE = original
+                    print(run, arm, json.dumps(rows[arm][-1]), flush=True)
     keys = (
         "readySeconds",
         "firstControlSeconds",
@@ -254,7 +252,7 @@ def run(args):
     results = {}
     original = range_shared.STORE
     try:
-        for group in ("use", "contribute"):
+        for group in ("contribute", "use"):
             range_shared.STORE = RangeStore(Path(tempfile.mkdtemp(dir=venus.LAB, prefix="community-test-")))
             label = "control" if group == "use" else "community"
             print(f"== {label}", flush=True)
