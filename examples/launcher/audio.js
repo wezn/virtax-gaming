@@ -5,6 +5,10 @@ const canvas = document.querySelector('canvas')
 const config = {codec:'opus', sampleRate:48000, numberOfChannels:2}
 const sources = new Set()
 let context, send, decoder, muted = false, economy, next = 0, timestamp, failed, expiry
+// Start with little delay. The burst after a pause refills the queue by
+// itself. Only a link which stays late needs a longer cushion.
+const SMALLEST = .015, LARGEST = .08, WINDOW = 3000
+let cushion = SMALLEST, lateAt = -1, lowest = Infinity, count = 0, excess = 0, silent = true
 
 // Only an explicit Keep ready for the range may prepare playback. A
 // suspended context has no stream and cannot play the guest's audio.
@@ -29,20 +33,51 @@ export function enable() {
   if (context.state !== 'running') context.resume().catch(() => {})
 }
 function schedule(buffer) {
-  if (muted || context?.state !== 'running' || next > context.currentTime + .10) return
+  if (muted || context?.state !== 'running') return
+  const now = context.currentTime
+  // The host skips silence, so only a gap inside audible sound is late.
+  const late = next && next < now && !silent
+  silent = quiet(buffer)
+  if (late) {
+    cushion = now - lateAt < .3 ? Math.min(LARGEST, cushion * 1.6) : SMALLEST
+    lateAt = now
+    excess = 0
+  }
+  if (next > now + .10) return
+  next = Math.max(next, now + (next < now ? cushion : 0))
+  // Sound delayed by an old burst would stay behind the picture for good.
+  // Remove only what 30 seconds of packets never needed, 1.5% at a time.
+  lowest = Math.min(lowest, next - now)
+  if (++count === WINDOW) {
+    excess = Math.max(0, lowest - SMALLEST - .01)
+    lowest = Infinity
+    count = 0
+  }
   const source = context.createBufferSource()
   source.buffer = buffer
+  if (excess > 0) {
+    source.playbackRate.value = 1.015
+    excess -= buffer.duration - buffer.duration / 1.015
+  }
   source.connect(context.destination)
   sources.add(source)
   source.onended = () => sources.delete(source)
-  next = Math.max(next, context.currentTime + .015)
   source.start(next)
-  next += buffer.duration
+  next += buffer.duration / source.playbackRate.value
+}
+function quiet(buffer) {
+  const samples = buffer.getChannelData(0)
+  for (let i = 0; i < samples.length; i += 7) if (Math.abs(samples[i]) > .0005) return false
+  return true
 }
 function clear() {
   for (const source of sources) source.stop()
   sources.clear()
-  next = 0
+  next = count = excess = 0
+  cushion = SMALLEST
+  lateAt = -1
+  lowest = Infinity
+  silent = true
   if (decoder && decoder.state !== 'closed') decoder.close()
   decoder = null
 }

@@ -270,6 +270,7 @@ class FrameWindow:
     """Track only the unacknowledged frames and a short history of actual draws."""
 
     DRAIN_SECONDS = 2
+    HOLD_SECONDS = 0.7
 
     def __init__(self, clock=time.monotonic):
         self.clock = clock
@@ -287,6 +288,8 @@ class FrameWindow:
         self.switch_ready = None
         self.during_drain = None
         self.first_delta = 2
+        self.resumed = float("-inf")
+        self.draining = False
 
     def changing(self):
         choice = self.selection or (self.recovery and self.recovery.choice)
@@ -313,18 +316,56 @@ class FrameWindow:
                 # receipts resume at a trickle, a single late ACK cannot
                 # authorize a burst of new full-size frames.
                 slack = max(0.010, 1.5 / fps)
-                if self.inflight < 96 * 1024 or now - oldest < self.best + slack:
+                if self.inflight < 96 * 1024 or self.age(now, oldest) < self.best + slack:
                     break
-            remaining = self.deadline() - (now - oldest)
-            if remaining <= 0:
+            remaining = self.deadline() - self.age(now, oldest)
+            if remaining > 0:
+                await self.receipt(remaining)
+            elif not await self.held(fps):
                 raise PlaybackStalled
-            self.confirmed.clear()
-            try:
-                async with asyncio.timeout(remaining):
-                    await self.confirmed.wait()
-            except TimeoutError as exc:
-                raise PlaybackStalled from exc
         self.offer(sequence, size, fps)
+
+    def age(self, now, sent):
+        # After a hold, judge the frames it delayed from when they resumed.
+        return now - max(sent, self.resumed)
+
+    async def receipt(self, seconds):
+        self.confirmed.clear()
+        try:
+            async with asyncio.timeout(seconds):
+                await self.confirmed.wait()
+        except TimeoutError:
+            return False
+        return True
+
+    async def held(self, fps):
+        """Tell a pause in delivery from a link that has become too slow.
+
+        Wi-Fi can hold every packet for a few hundred milliseconds and then
+        release them together. Nothing is sent meanwhile, so the same encoder
+        can carry on if the queue returns faster than the game produces it.
+        A slow link instead trickles and needs a smaller stream at once.
+        """
+        start = self.clock()
+        if len(self.history) < 8 or start - self.history[-1][0] < 0.06:
+            return False
+        needed = sum(size for _, size in self.history) / len(self.history) * fps
+        end = start + self.HOLD_SECONDS
+        while not self.changing():
+            fresh = [draw for draw in self.history if draw[0] > start]
+            if len(fresh) >= 3 or (fresh and not self.frames):
+                seconds = fresh[-1][0] - fresh[0][0]
+                if sum(size for _, size in fresh[1:]) >= 0.9 * needed * seconds:
+                    break
+                # The burst itself can come in two parts. Look a little longer.
+                if not self.frames or seconds > 0.04:
+                    return False
+            # The first receipt ends the hold. The next must follow closely.
+            wait = max(0.030, 2.5 / fps) if fresh else end - self.clock()
+            if wait <= 0 or not await self.receipt(wait):
+                return False
+        self.resumed = self.clock()
+        return True
 
     def deadline(self):
         return 0.26 if len(self.history) < 4 else max(0.17, min(0.32, self.best + 0.09))
@@ -338,7 +379,7 @@ class FrameWindow:
             oldest, _ = next(iter(self.frames.values()))
             # Allow a little extra time for the first keyframe and decoder
             # startup. A longer, steady round trip is not itself congestion.
-            if len(self.frames) >= fps // 2 or now - oldest >= self.deadline():
+            if len(self.frames) >= fps // 2 or self.age(now, oldest) >= self.deadline():
                 raise PlaybackStalled
         self.frames[sequence] = now, size
         self.inflight += size
@@ -388,8 +429,22 @@ class FrameWindow:
         self.drained.set()
         return True
 
+    def starved(self):
+        """Whether uncompressed sound would take most of what is left of the link."""
+        if not self.draining or len(self.history) < 2:
+            return False
+        (before, _), (last, size) = self.history[-2], self.history[-1]
+        return self.clock() - last > 0.12 or size * 8e-6 < 4 * (last - before)
+
     async def goodput(self):
         """Finish a video mode. Drain and measure Mbps when the link is congested."""
+        self.draining = True
+        try:
+            return await self.drain()
+        finally:
+            self.draining = False
+
+    async def drain(self):
         observe, self.during_drain = self.during_drain, None
         if self.handoff():
             return None
@@ -472,9 +527,15 @@ async def audio(ws):
         await send_pcm(ws, proc.stdout)
 
 
-async def send_pcm(ws, reader):
+async def send_pcm(ws, reader, pending=None):
     while True:
-        await ws.send_bytes(b"\x02\x00" + await reader.readexactly(1920))
+        packet = b"\x02\x00" + await reader.readexactly(1920)
+        # PCM needs 1.5 Mbps. On a link which has collapsed it can keep the
+        # last video frames from arriving at all. The player asks for Opus
+        # as soon as the smaller picture starts.
+        if pending and pending.starved():
+            continue
+        await ws.send_bytes(packet)
 
 
 async def receive(ws, controls, pending, *, on_usage=None):

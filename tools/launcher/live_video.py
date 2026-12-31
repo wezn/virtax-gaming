@@ -1,12 +1,13 @@
 """Keep the current VM video moving while the next encoder initializes."""
 
 import asyncio
+import itertools
 import logging
 from functools import partial
 
 from tools import gamecast
 from tools.launcher import session
-from tools.launcher.quality import STREAMS, smaller_picture
+from tools.launcher.quality import STREAMS, scaled_rate
 
 
 async def after_opening(pending, *, first_update=None):
@@ -42,12 +43,13 @@ class LiveVideo:
         self.prime = prime
         self.codec = codec
         self.starting = self.next = self.retiring = None
-        self.prediction = None
+        self.prediction = self.exiting = None
 
-    def ready(self, fps, quality, scaled=None):
+    def ready(self, fps, quality, scaled=None, *, overlap=False):
         # A real stall interrupts the current stream immediately. Its
-        # next encoder may only start once the old one has stopped.
-        if self.retiring:
+        # next encoder may start while that one, already detached from the
+        # game, exits. Otherwise wait for a retired encoder to stop.
+        if self.retiring and not overlap:
             if not self.retiring.done():
                 return False
             self.retiring.result()
@@ -69,8 +71,14 @@ class LiveVideo:
             logging.warning("Will initialize the new video mode after the switch", exc_info=True)
             await video.close()
 
+    async def joined(self):
+        if self.retiring:
+            await asyncio.shield(self.retiring)
+            self.retiring = None
+
     async def abandon(self, *, overlap=False):
         if self.starting:
+            await self.joined()
             task, video = self.starting, self.next
             self.starting = self.next = None
             task.cancel()
@@ -86,37 +94,45 @@ class LiveVideo:
                 await asyncio.shield(self.retiring)
                 self.retiring = None
 
-    def anticipate(self, pending, fps, height, scaled):
+    def anticipate(self, pending, fps, height, bitrate):
         """Use an otherwise idle encoder while the last slow frames drain."""
         if pending.selection or not pending.recovery or pending.recovery.choice:
             return True
         if len(pending.history) < 3:
             return False
-        last, size = pending.history[-1]
-        previous = pending.history[-2][0]
-        interval = last - previous
-        # The first slow interval may include a change of route. Use
-        # the following one for a prediction and the full window for
-        # the final decision, even if the prediction is already primed.
-        if min(interval, previous - pending.history[-3][0]) < max(0.030, 1.75 / fps) or size < 1024:
+        # The first slow interval may include a change of route or a hold.
+        # Both of the latest must be too slow for the current stream. The
+        # full window still makes the final decision, with the same rule,
+        # even if this prediction is already primed. Use the slower of the
+        # two because that decision also looks at the end of the queue.
+        rate = bitrate
+        for (before, _), (after, size) in itertools.pairwise(list(pending.history)[-3:]):
+            if size < 1024 or size * 8e-6 >= 0.85 * bitrate * (after - before):
+                return False
+            rate = min(rate, size * 8e-6 / (after - before))
+        if pending.inflight * 8e-6 / rate < 0.03:
             return False
-        rate = size * 8e-6 / interval
-        floor = min(60, fps)
-        if rate >= STREAMS[height][floor]["economy"] or pending.inflight * 8e-6 / rate < 0.08:
-            return False
-        if smaller := smaller_picture(scaled or height, rate):
-            self.prediction = floor, smaller
-            self.ready(floor, "economy", smaller)
+        if choice := pending.recovery.reduce(rate):
+            hz, quality, scaled = choice
+            self.prediction = (
+                hz,
+                scaled,
+                scaled_rate(scaled, hz) if scaled else STREAMS[height][hz][quality],
+            )
+            self.ready(*choice, overlap=True)
         return True
 
     async def send(self, codec, ws, fps, pending, size, **kwargs):
         if self.starting:
-            if self.prediction == (fps, kwargs.get("height")):
+            if self.prediction == (fps, kwargs.get("height"), kwargs.get("bitrate")):
                 await self.starting
                 self.video, self.starting, self.next = self.next, None, None
             else:
                 await self.abandon(overlap=True)
-        self.prediction = None
+        elif self.exiting is self.video:
+            # Reusing the encoder that stalled. Let its old process exit.
+            await self.joined()
+        self.prediction = self.exiting = None
         current = self.video
         stalled = False
         try:
@@ -131,13 +147,19 @@ class LiveVideo:
                 self.video, self.starting, self.next = self.next, None, None
             else:
                 stalled = True
+                if not self.starting:
+                    # Closing FFmpeg takes about as long as draining the
+                    # queue. Use that time to start its replacement.
+                    current.detach()
+                    self.exiting = current
+                    self.retiring = asyncio.create_task(current.close())
             raise
         finally:
-            if current is self.video:
+            if current is self.video and not (stalled and self.retiring):
                 await current.close()
             await self.abandon()
             if stalled:
-                pending.during_drain = partial(self.anticipate, pending, fps, size[1], kwargs.get("height"))
+                pending.during_drain = partial(self.anticipate, pending, fps, size[1], kwargs["bitrate"])
 
     async def capture(self, ws, fps, pending, size, *, quality, on_tune):
         pending.switch_ready = self.ready

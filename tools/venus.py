@@ -279,7 +279,7 @@ async def play(worker, vm, ws, fps, *, capture=None, on_usage=None, on_detach=No
         await gamecast.stream(
             controls,
             gamecast.receive(ws, controls, pending, on_usage=on_usage),
-            gamecast.send_pcm(ws, link.stdout),
+            gamecast.send_pcm(ws, link.stdout, pending),
             capture(ws, fps, pending, controls.size) if capture else video(worker, vm, ws, pending, fps),
             *([cursor(worker, vm, ws, controls)] if desktop else []),
             on_detach=on_detach,
