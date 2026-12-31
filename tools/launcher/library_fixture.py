@@ -7,7 +7,7 @@ import struct
 import subprocess
 import tempfile
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -198,14 +198,25 @@ class Studio:
         if vm:
             vm.set_phase("playing")
         flight = vm_socket == "slipstream"
+        # Keep the test stream alive through slow interaction and multi-screen checks.
+        payload = (bytes(16) if flight else b"") + self.frame
+
+        async def frames():
+            timestamp = 1
+            while not ws.closed:
+                await ws.send_bytes(struct.pack("<BI", 8 if flight else 1, timestamp) + payload)
+                await asyncio.sleep(1)
+                timestamp += 1
+
+        sender = asyncio.create_task(frames())
         try:
-            # The real WebSocket, WebCodecs and canvas path receives a generated AV1 keyframe.
-            packet = struct.pack("<BI", 8 if flight else 1, 1) + (bytes(16) if flight else b"") + self.frame
-            await ws.send_bytes(packet)
             async for msg in ws:
                 if msg.type == web.WSMsgType.TEXT and msg.json()[0] == "ping":
                     await ws.send_bytes(b"\x06")
         finally:
+            sender.cancel()
+            with suppress(asyncio.CancelledError, ConnectionError):
+                await sender
             if vm and vm.session is session:
                 vm.set_phase("paused")
 

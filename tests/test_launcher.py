@@ -380,6 +380,10 @@ async def test_stream_auth_one_viewer_and_reconnect(library, monkeypatch):
         async with client.ws_connect("/stream/" + SID, headers=ORIGIN) as ws:
             await ws.send_str("test-key")
             assert await ws.receive_bytes() == b"frame"
+            status = await (await client.get("/api/status", headers=AUTH)).json()
+            assert status["desktopInUse"] is True
+            stop = await client.post("/api/stop", headers=AUTH, json={"sid": SID, "ifIdle": True})
+            assert stop.status == 409 and "another screen" in (await stop.json())["error"]
             async with client.ws_connect("/stream/" + SID, headers=ORIGIN) as second:
                 await second.send_str("test-key")
                 assert (await second.receive()).data == 4009

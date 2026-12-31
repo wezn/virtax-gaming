@@ -24,6 +24,20 @@ The player accepts one viewer at a time. Click inside the stream to type or use
 the menus. The keyboard icon opens the layout menu and touch controls. Use a
 browser with WebCodecs and AV1 or H.264 decoding over HTTPS or localhost.
 
+### Return to a game
+
+On **Home**, the session at the top shows which screen has control. For a
+host desktop already in use, choose **Library** on that screen first and
+**Refresh** on this one. For a VM choose **Move here**, then confirm. Cancel
+leaves the other screen connected. An old confirmation cannot take over a
+newer connection.
+
+**Library** also works while a game is opening. A request already accepted
+by the host can finish in the background. Check the game status before
+starting another copy. Choose **Resume** to reconnect to a running desktop.
+Switching away from a host desktop closes every game and launcher on it.
+You will be asked to confirm. Save your work in each game first.
+
 ### Mouse controls
 
 Click in the game to aim with the mouse free. Choose **Lock mouse** for

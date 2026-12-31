@@ -403,6 +403,8 @@ async def test_only_an_explicit_move_from_the_current_viewer_transfers_control(t
                 sid = (await first.receive_json())["session"]["sid"]
                 assert await first.receive_bytes() == b"guest frame"
                 lease = (await screen())["viewer"]
+                stop = await client.post("/api/stop", headers=AUTH, json={"sid": sid, "ifIdle": True})
+                assert stop.status == 409 and (await screen())["viewer"] == lease
                 move = {**settings, "sid": sid, "moveFrom": lease}
                 async with client.ws_connect(url, headers=ORIGIN) as forbidden:
                     await forbidden.send_str("wrong")

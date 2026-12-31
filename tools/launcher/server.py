@@ -278,6 +278,14 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
 
     def snapshot():
         state = {"session": sessions.current()}
+        if (
+            state["session"]
+            and viewer is not None
+            and not viewer.socket.closed
+            and viewer.sid == state["session"]["sid"]
+        ):
+            # An attached desktop can be released only from its current screen.
+            state["desktopInUse"] = True
         # The desktop remains a single session. Each virtual title can
         # retain its own paused copy while another title is being played.
         # Preserve the primary session field for existing viewers.
@@ -505,6 +513,14 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                     library.edit({"played": key})
                 case ("stop" | "action") as method, {"sid": str(sid)}:
                     active = by_id(snapshot(), sid)
+                    if (
+                        method == "stop"
+                        and data.get("ifIdle") is True
+                        and viewer is not None
+                        and not viewer.socket.closed
+                        and viewer.sid == sid
+                    ):
+                        raise ValueError("This game is now playing on another screen. Check the library.")
                     if active and active.get("virtual") and active["app"] in machines:
                         if method != "stop":
                             raise ValueError("That VM session has ended. Refresh your library.")
