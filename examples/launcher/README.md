@@ -398,7 +398,10 @@ FFmpeg with libaom for the offline library tests. No GPU or game is required.
 Use `.venv/bin/python -m tools.launcher.library_measure --runs 9 --out .build/library`
 to capture synthetic screenshots and per-run JSON. To compare an older checkout,
 copy `tools/launcher/library_{fixture,measure}.py` there and run the same command
-with the same interpreter from that directory.
+with the same interpreter from that directory. Add `--simulate-link` to apply
+80 ms of latency and a 10 Mbps limit to each measured page in Chromium, or
+`--layout-delay-ms 500` to delay the keyboard catalog response. The JSON reports
+both decoded and transferred JavaScript body bytes. Headers are excluded.
 
 The fixture uses a temporary catalog, simulated desktops and VMs, and a generated
 AV1 test card. Times start at navigation and end when cards are present, the
