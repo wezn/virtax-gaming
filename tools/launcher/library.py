@@ -1,12 +1,12 @@
 """Host-defined programs and per-owner library entries for the private game launcher."""
 
-import hashlib
 import json
 import os
 import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from tools.launcher import manifests
 from tools.launcher.portable import Portable
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -159,54 +159,69 @@ def steam_game(steam, number, title, *, shortcut=False):
     )
 
 
-def discover(apps, settings):
-    """Offer installed games without interpreting desktop Exec fields or arbitrary shell commands."""
-    if "steam" in apps and settings.get("steamapps"):
-        for manifest in sorted(Path(settings["steamapps"]).glob("appmanifest_*.acf")):
-            number = manifest.stem.removeprefix("appmanifest_")
-            if not STEAM_ID.fullmatch(number):
-                continue
-            try:
-                info = manifest.read_text(errors="replace")[:8192]
-                match = re.search(r'"name"\s+"([^"\n]+)"', info)
-                if match and not match[1].lower().startswith(
-                    ("steam linux runtime", "proton ", "steamworks ")
-                ):
-                    entry = steam_game(apps["steam"], number, match[1])
-                    apps.setdefault(entry.id, entry)
-            except (OSError, ValueError):
-                continue
-    if "prism" in apps and settings.get("instances"):
-        prism = apps["prism"]
-        for config in sorted(Path(settings["instances"]).glob("*/instance.cfg")):
-            folder = config.parent.name
-            if folder.startswith("-") or not folder.isprintable():
-                continue
-            try:
-                match = re.search(r"(?m)^name=(.+)$", config.read_text(errors="replace")[:16384])
-                title = name(match[1] if match else folder)
-            except (OSError, ValueError):
-                continue
-            if folder == settings.get("default_instance") and "minecraft" in apps:
-                apps["minecraft"] = replace(
-                    apps["minecraft"],
-                    command=(*prism.command, "-l", folder),
-                    via=f"{prism.name} · {title}",
-                )
-                continue
-            key = "mc-" + hashlib.sha256(folder.encode()).hexdigest()[:16]
-            apps.setdefault(
-                key,
-                App(
-                    key,
-                    title,
-                    (*prism.command, "-l", folder),
-                    prism.profile,
-                    via="Minecraft",
-                    icon=prism.icon,
-                    cover=apps["minecraft"].cover if "minecraft" in apps else "",
-                ),
+def installed(apps, roots, *, only=None, missing=None, legacy=False):
+    """The host supplies every executable. A manifest may select only an ID or instance."""
+    for key, source in (("steam", "steamapps"), ("prism", "instances")):
+        path = roots.get(source)
+        if not path:
+            continue
+        launcher = apps.get(key)
+        if not launcher or not isinstance(path, str) or "\0" in path or not Path(path).is_absolute():
+            if missing is not None:
+                missing.append(key)
+            continue
+        try:
+            entries = (
+                manifests.steam(path, only)
+                if key == "steam"
+                else manifests.prism(path, only, legacy=legacy)
             )
+            for identifier, title in entries:
+                try:
+                    title = name(title)
+                    if key == "steam":
+                        yield steam_game(launcher, identifier, title)
+                    elif legacy and identifier == roots.get("default_instance") and "minecraft" in apps:
+                        apps["minecraft"] = replace(
+                            apps["minecraft"],
+                            command=(*launcher.command, "-l", identifier),
+                            via=f"{launcher.name} · {title}",
+                        )
+                    else:
+                        yield App(
+                            manifests.prism_id(identifier),
+                            title,
+                            (*launcher.command, "-l", identifier),
+                            launcher.profile,
+                            via="Minecraft",
+                            icon=launcher.icon,
+                            cover=apps["minecraft"].cover if "minecraft" in apps else "",
+                        )
+                except ValueError:
+                    continue
+        except OSError:
+            if missing is not None:
+                missing.append(key)
+
+
+def review_roots(settings):
+    roots = settings.get("discovery")
+    if isinstance(roots, dict) and (roots.get("steamapps") or roots.get("instances")):
+        return roots
+    return {}
+
+
+def preview(settings, apps):
+    roots = review_roots(settings)
+    if not roots:
+        raise ValueError("The host has not enabled game discovery.")
+    missing = []
+    games = [
+        {"id": entry.id, "name": entry.name}
+        for entry in installed(apps, roots, missing=missing)
+        if entry.id not in apps
+    ]
+    return {"games": games, "missing": missing}
 
 
 class Library:
@@ -217,7 +232,7 @@ class Library:
     def load(self):
         settings = read(self.config)
         if not settings:
-            raise ValueError(f"Configure the launcher in {self.config}")
+            raise ValueError("Configure library.json on the host and try again.")
         apps = {}
         for item in settings["apps"]:
             app = App.parse(item)
@@ -234,33 +249,58 @@ class Library:
             if key in apps:
                 raise ValueError("Duplicate program ID")
             apps[key] = app
-        discover(apps, settings)
         shelf = read(self.state, {"favorites": [], "recent": [], "shortcuts": {}})
+        # Explicit host entries and named shortcuts win over automatic titles.
         if "steam" in apps:
             for number, title in shelf["shortcuts"].items():
                 entry = steam_game(apps["steam"], number, title, shortcut=True)
                 apps.setdefault(entry.id, entry)
+        for entry in installed(apps, settings, legacy=True):
+            apps.setdefault(entry.id, entry)
+        # New review-only directories are never enumerated at startup until a
+        # game has been accepted. A missing game keeps its name and favorite.
+        pinned = shelf.get("imports", {})
+        if pinned:
+            for entry in installed(apps, review_roots(settings), only=pinned):
+                apps.setdefault(entry.id, replace(entry, name=name(pinned[entry.id]), shortcut=True))
         return settings, apps, shelf
+
+    def preview(self):
+        settings, apps, _ = self.load()
+        return preview(settings, apps)
 
     def describe(self):
         settings, apps, shelf = self.load()
         return {
             "computer": settings.get("computer", "Host"),
             "apps": [a.public() for a in apps.values()],
+            "discovery": bool(review_roots(settings)),
             "favorites": [i for i in shelf["favorites"] if i in apps],
             "recent": [i for i in shelf["recent"] if i in apps],
         }
 
     def edit(self, change):
-        _, apps, shelf = self.load()
+        settings, apps, shelf = self.load()
         match change:
             case {"shortcut": number, "name": title} if "steam" in apps:
                 entry = steam_game(apps["steam"], number, title, shortcut=True)
                 if entry.id in apps:
                     raise ValueError("That game is already in your library.")
                 shelf["shortcuts"][number] = entry.name
+                # A previously approved game may currently be uninstalled.
+                shelf.get("imports", {}).pop(entry.id, None)
+            case {"import": dict(chosen)} if len(change) == 1 and 1 <= len(chosen) <= 10:
+                # Re-read even after a successful preview. Refuse the entire
+                # batch if a title changed, disappeared or was already added.
+                available = {item["id"]: item["name"] for item in preview(settings, apps)["games"]}
+                if any(key not in available or available[key] != title for key, title in chosen.items()):
+                    raise ValueError("The selection changed. Check for games again.")
+                shelf.setdefault("imports", {}).update(chosen)
             case {"remove": str(key)} if key in apps and apps[key].shortcut:
-                del shelf["shortcuts"][key.removeprefix("steam-")]
+                if key in shelf.get("imports", {}):
+                    del shelf["imports"][key]
+                else:
+                    del shelf["shortcuts"][key.removeprefix("steam-")]
                 for field in ("favorites", "recent"):
                     shelf[field] = [i for i in shelf[field] if i != key]
             case {"favorite": str(key), "enabled": bool(enabled)} if key in apps:

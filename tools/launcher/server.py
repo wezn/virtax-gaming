@@ -449,6 +449,8 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
         if request.content_type != "application/json":
             raise web.HTTPUnsupportedMediaType()
         data = await request.json()
+        if request.match_info["method"] == "discover" and data == {}:
+            return web.json_response(await asyncio.to_thread(library.preview))
         async with sessions.lock:
             match request.match_info["method"], data:
                 case "standby", {"id": str(key), "enabled": bool(enabled)} if key in machines:
@@ -515,7 +517,10 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                     if method == "stop" and viewer is not None and viewer.sid == sid:
                         viewer = None
                 case "shelf", dict() if "played" not in data:
-                    library.edit(data)
+                    if "import" in data:
+                        await asyncio.to_thread(library.edit, data)
+                    else:
+                        library.edit(data)
                 case _:
                     return error("Unknown action or unsupported stream settings.")
             return await info(request)
