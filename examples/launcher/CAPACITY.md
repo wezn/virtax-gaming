@@ -50,6 +50,39 @@ Keep failures and interrupted runs in the record. A refused or incomplete
 test leaves that point unmeasured. A pass at the harness ceiling gives only
 a lower bound. Report each profile separately.
 
+## Limit reservations on a shared account
+
+An operator can set two optional environment variables on the **library**
+process. Use the same values for every launcher sharing that Linux user
+manager. A browser cannot set these limits.
+
+- `VIRTAX_GAME_VM_LIMIT` caps the number of resident VM services (1–64).
+  Choose a tested value for the most demanding mix the host will allow.
+  The upper end of the configuration range makes no performance claim.
+- `VIRTAX_GAME_KEEP_LIMIT` optionally caps **Keep ready** reservations
+  (0 through the VM limit). It defaults to the VM limit. A value one below
+  the VM limit leaves space for at least one on-demand launch when only
+  kept machines are resident.
+
+For example, if the workload has passed at two players, setting
+`VIRTAX_GAME_VM_LIMIT=2` and `VIRTAX_GAME_KEEP_LIMIT=1` allows two one-off
+games or one kept and one one-off game. Two speculative preloads cannot
+take both places. This example is a policy choice, not a GB10 rating.
+
+Every admitted machine keeps a place from before boot until the worker
+closes, including pauses, disconnections and resets. That protects a
+player's ability to resume and avoids promising the same resources twice.
+Only the playing phase can count toward throughput. No frame rate,
+quality, decoder or encoder setting changes when the pool fills. A new
+request gets a refusal. It cannot displace an existing player.
+
+The policy is off by default. Empty lock files in the private runtime
+directory coordinate processes. The kernel releases a slot when its
+service exits, including after a crash. Leave the files in place. Before
+changing the limits, let existing services drain. Services started without
+limits, other Linux accounts, desktop games and compute jobs are outside
+this pool. Keep independent memory, temperature and hardware safeguards.
+
 ## Reproduce
 
 Run the deterministic CPU simulation first. It uses synthetic counters,

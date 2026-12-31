@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from aiohttp import ClientError, ClientSession, ClientTimeout, UnixConnector
 
 from serve.virtax import HOME, IMAGE
+from tools.launcher import admission
 from tools.launcher.library import CONFIG, ROOT, RUNTIME, read, windows_apps
 from tools.launcher.portable import Portable
 from tools.launcher.quality import options
@@ -60,6 +61,8 @@ class Standby:
         worker = {"VIRTAX_SRC": CHECKOUT, "VIRTAX_MESA": STAGE}
         if self.game == "slipstream":
             worker.update(VIRTAX_HOME=HOME, VIRTAX_IMAGE=IMAGE)
+        if policy := admission.configured():
+            worker.update(policy.environment())
         limits = []
         if capacity:
             if not self.owner_pid or "-test-" not in self.unit or self.spec.portable:
@@ -104,7 +107,12 @@ class Standby:
         )
         if await child.wait() == 0:
             for _ in range(100):
-                if self.state()["ticket"] == ticket:
+                current = self.state()
+                if current["ticket"] == ticket:
+                    if current.get("full"):
+                        if keep:
+                            raise ValueError("Keep ready is full. Release an unused VM or try Play.")
+                        raise ValueError("The host's VM slots are full. Release an unused VM or try later.")
                     return
                 await asyncio.sleep(0.05)
         raise ValueError("Could not prepare a Virtax VM. Try again in a moment.")
