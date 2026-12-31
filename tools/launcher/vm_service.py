@@ -47,10 +47,13 @@ class VMService:
         keep=True,
         idle=IDLE_SECONDS,
         settings=None,
+        player=None,
         limits=None,
     ):
         self.directory = directory
         self.limits = limits
+        # The internal player ID that owns this machine, or None for the host owner.
+        self.player = player
         self.game = game
         self.keep = keep
         self.spec = spec or GAMES[game]
@@ -83,6 +86,7 @@ class VMService:
                 "used": self.used,
                 "session": self.session,
                 "expires": round(time.time() + self.idle) if phase == "ready" else None,
+                **({"player": self.player} if self.player else {}),
             },
         )
 
@@ -448,6 +452,7 @@ async def main():
         spec=spec,
         keep=mode == "keep",
         settings=settings,
+        player=os.environ.get("VIRTAX_PLAYER_ID") or None,
         limits=admission.configured(),
     )
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):

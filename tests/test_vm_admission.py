@@ -174,3 +174,40 @@ async def test_only_the_launcher_sets_limits_and_reports_full_to_the_owner(tmp_p
     args = process.await_args.args
     assert "--setenv=VIRTAX_GAME_VM_LIMIT=2" in args
     assert "--setenv=VIRTAX_GAME_KEEP_LIMIT=1" in args
+
+
+async def test_denied_slot_still_belongs_to_the_requesting_player():
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        who = "a" * 16
+        other = "b" * 16
+        viewer = standby.Standby(f"virtax-player-{who}-range", player=who)
+        stranger = standby.Standby(f"virtax-player-{other}-range", player=other)
+        directory = root / viewer.unit
+        directory.mkdir()
+        viewer.directory = stranger.directory = directory
+        guest = Machine()
+        room = vm_service.VMService(directory, TICKET, guest, player=who, limits=Limits(1, 1))
+        with reserve(root, Limits(1, 1), keep=False) as owner:
+            assert owner
+            task = asyncio.create_task(room.run())
+            try:
+                await wait_until(lambda: room.phase == "failed")
+                assert viewer.state()["player"] == who and viewer.state()["full"]
+                assert stranger.state() == {"phase": "unavailable", "ticket": "", "session": None}
+                assert not guest.calls
+            finally:
+                room.stop()
+                await asyncio.wait_for(task, timeout=3)
+
+
+async def test_cross_process_limit_does_not_raise_the_player_servers_limit(monkeypatch):
+    from tools.launcher.players import Capacity, PlayerStandby
+
+    monkeypatch.setenv(admission.TOTAL, "3")
+    launch = AsyncMock()
+    monkeypatch.setattr(standby.Standby, "enable", launch)
+    capacity = Capacity(SimpleNamespace(max_vms=1, yield_to_owner=False), count=lambda: ["running"])
+    with pytest.raises(ValueError, match="in use"):
+        await PlayerStandby("a" * 16, "range", capacity).enable()
+    launch.assert_not_awaited()

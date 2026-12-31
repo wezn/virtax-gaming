@@ -83,6 +83,12 @@ changing the limits, let existing services drain. Services started without
 limits, other Linux accounts, desktop games and compute jobs are outside
 this pool. Keep independent memory, temperature and hardware safeguards.
 
+For [invited players](ACCOUNTS.md), the player server's `max_vms` and
+`yield_to_owner` checks still apply first. Use these environment settings on
+both the owner and player launchers if they should share a stricter combined
+budget. A refusal leaves the requesting player's identity intact and
+reveals no other player's name, game or session.
+
 ## Reproduce
 
 Run the deterministic CPU simulation first. It uses synthetic counters,
