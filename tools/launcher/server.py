@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import fcntl
 import json
+import mimetypes
 import os
 import re
 import secrets
@@ -14,7 +15,20 @@ from aiohttp import ClientError, ClientSession, UnixConnector, WSMsgType, web
 
 from tools.launcher.audio import Audio
 from tools.launcher.keyboard import LAYOUTS, Keyboard, catalog
-from tools.launcher.library import CONFIG, DATA, PLAY, ROOT, RUNTIME, STATE, UNIT, Library, executable, read
+from tools.launcher.library import (
+    ART,
+    CONFIG,
+    DATA,
+    PLAY,
+    ROOT,
+    RUNTIME,
+    STATE,
+    UNIT,
+    Library,
+    executable,
+    read,
+)
+from tools.launcher.local_files import directory, open_regular
 from tools.launcher.quality import AVC_HIGH, RATES, STREAMS, options
 from tools.launcher.requirements import prerequisites
 from tools.launcher.standby import Standby
@@ -306,15 +320,24 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                 response.enable_compression(force=web.ContentCoding.gzip)
         return response
 
-    async def art(request):
-        filename = request.match_info["file"]
+    def open_art(filename):
+        if not ART.fullmatch(filename):
+            raise FileNotFoundError
         _, apps, _ = library.load()
         if not any(filename in (a.hero, a.cover, a.icon) for a in apps.values()):
-            raise web.HTTPNotFound()
-        path = DATA / "art" / filename
-        if not path.is_file() or path.is_symlink():
-            raise web.HTTPNotFound()
-        return web.FileResponse(path)
+            raise FileNotFoundError
+        with directory(DATA / "art") as root:
+            return open_regular(root, filename)
+
+    async def art(request):
+        filename = request.match_info["file"]
+        try:
+            image = await asyncio.to_thread(open_art, filename)
+        except OSError:
+            raise web.HTTPNotFound() from None
+        # Stream the exact file we checked. FileResponse can reopen a path
+        # or substitute a compressed sibling that the host never selected.
+        return web.Response(body=image, content_type=mimetypes.guess_type(filename)[0])
 
     def snapshot():
         state = {"session": observe(sessions.current())}

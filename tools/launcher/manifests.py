@@ -3,35 +3,14 @@
 import hashlib
 import os
 import re
-import stat
-from contextlib import contextmanager
 
-_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-
-
-@contextmanager
-def _directory(path, *, parent=None):
-    handle = os.open(path, _DIRECTORY, dir_fd=parent)
-    try:
-        yield handle
-    finally:
-        os.close(handle)
+from tools.launcher.local_files import directory as _directory
+from tools.launcher.local_files import open_regular
 
 
 def _text(folder, filename, limit):
-    # A writable games folder can contain links, devices and named pipes.
-    # Pin each directory and open the leaf relative to that same descriptor.
-    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-    expected = os.stat(filename, dir_fd=folder, follow_symlinks=False)
-    if not stat.S_ISREG(expected.st_mode) or expected.st_nlink != 1:
-        return None
-    handle = os.open(filename, flags, dir_fd=folder)
-    try:
-        if not os.path.samestat(expected, os.fstat(handle)):
-            return None
-        return os.read(handle, limit).decode("utf-8", errors="replace")
-    finally:
-        os.close(handle)
+    with open_regular(folder, filename) as stream:
+        return stream.read(limit).decode("utf-8", errors="replace")
 
 
 def steam(directory, only=None):
@@ -72,8 +51,6 @@ def prism(directory, only=None, *, legacy=False):
                 with _directory(folder, parent=root) as instance:
                     text = _text(instance, "instance.cfg", 16384)
             except OSError:
-                continue
-            if text is None:
                 continue
             title = re.search(r"(?m)^name=([^\r\n]+)", text)
             if title:

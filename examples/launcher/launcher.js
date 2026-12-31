@@ -144,17 +144,60 @@ function icon(id) {
   svg.append(use)
   return svg
 }
+async function fetchArt(file, controller) {
+  const timer = setTimeout(() => controller.abort(), 12000)
+  try {
+    const response = await fetch('/art/' + encodeURIComponent(file), {headers, signal:controller.signal})
+    return response.ok ? URL.createObjectURL(await response.blob()) : null
+  } catch {
+    return null
+  } finally { clearTimeout(timer) }
+}
+function refreshArt(apps) {
+  if (!images.size) return
+  const used = new Set(apps.flatMap(item => [item.hero, item.icon, item.cover]))
+  for (const [file, entry] of images) {
+    if (!entry.failed && used.has(file)) continue
+    images.delete(file)
+    entry.controller.abort()
+    entry.ready.then(url => { if (url) URL.revokeObjectURL(url) })
+    // These two covers survive a normal grid render.
+    delete $('#hero').dataset.art
+    delete $('#now').dataset.session
+  }
+}
 function art(file, backup) {
   const img = element('img')
   img.alt = ''
   img.draggable = false
-  img.onerror = () => backup ? img.replaceWith(backup()) : img.remove()
+  let entry, timer, placeholder
+  const replace = () => {
+    if (backup && img.isConnected) {
+      placeholder = backup()
+      img.replaceWith(placeholder)
+    } else img.remove()
+  }
+  img.onerror = () => {
+    clearTimeout(timer)
+    if (entry) entry.failed = true
+    replace()
+  }
   if (file.startsWith('/') || file.startsWith('blob:')) img.src = file
   else {
-    if (!images.has(file)) images.set(file, fetch('/art/' + encodeURIComponent(file), {headers})
-      .then(async r => r.ok ? URL.createObjectURL(await r.blob()) : null)
-      .catch(() => null))
-    images.get(file).then(src => { if (src) img.src = src; else img.onerror() })
+    entry = images.get(file)
+    if (!entry) {
+      const controller = new AbortController()
+      entry = {controller, ready:fetchArt(file, controller)}
+      images.set(file, entry)
+    }
+    // Keep the game recognizable during slow downloads. A late image
+    // can replace its own placeholder, never a different game's cover.
+    if (backup) timer = setTimeout(replace, 350)
+    img.onload = () => {
+      clearTimeout(timer)
+      placeholder?.replaceWith(img)
+    }
+    entry.ready.then(src => { if (src) img.src = src; else img.onerror() })
   }
   return img
 }
@@ -1237,6 +1280,7 @@ async function load() {
   try {
     const result = await api('library')
     if (version !== current) return
+    refreshArt(result.apps)
     update(result)
     if (retry) (session ? $('#resume') : $('nav [aria-current]') || $('#query')).focus()
   } catch (e) {
