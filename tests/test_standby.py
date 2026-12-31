@@ -822,3 +822,69 @@ async def test_incompatible_prepared_encoder_is_discarded(monkeypatch):
     assert video.key is None
     assert send.await_args.args[-1] == 120
     assert "48M" in send.await_args.kwargs["encoder_args"]
+
+
+@pytest.mark.parametrize("fault", ["disconnect", "encoder", "guest"])
+async def test_other_library_keeps_private_controls_and_audio_during_failure(tmp_path, monkeypatch, fault):
+    """Real HTTP and Unix sockets with two simulated games in separate libraries."""
+    from tools.launcher.audio import PCM_HEADER, SILENCE
+
+    failed = asyncio.Event()
+    monkeypatch.setattr(vm_service, "CHECK_SECONDS", 0.03)
+    packets = [PCM_HEADER + bytes([i]) * (len(SILENCE) - len(PCM_HEADER)) for i in (1, 2)]
+
+    class Game(Machine):
+        def __init__(self, seat):
+            super().__init__()
+            self.seat = seat
+            self.controls = []
+
+        def running(self):
+            return self.seat or fault != "guest" or not failed.is_set()
+
+        async def stream(self, ws, **_settings):
+            await ws.send_bytes(packets[self.seat])
+            async for msg in ws:
+                if msg.type == WSMsgType.TEXT:
+                    if not self.seat and fault == "encoder" and failed.is_set():
+                        raise gamecast.EncoderUnavailable("test only")
+                    self.controls.append(msg.json())
+                    await ws.send_bytes(packets[self.seat])
+
+    left, right = Game(0), Game(1)
+    async with service(left) as (one, first), service(right) as (two, second):
+        assert one.directory != two.directory
+        for vm in (one, two):
+            await vm.claim(TICKET, 60)
+        a, b = first.session["sid"], second.session["sid"]
+        assert a != b
+        (tmp_path / "a").mkdir()
+        (tmp_path / "b").mkdir()
+        client, _ = app(tmp_path / "a", one)
+        peer, _ = app(tmp_path / "b", two)
+        async with (
+            client,
+            peer,
+            client.ws_connect("/stream/" + a, headers=ORIGIN) as ws,
+            peer.ws_connect("/stream/" + b, headers=ORIGIN) as other,
+            asyncio.timeout(3),
+        ):
+            for sock, packet in zip((ws, other), packets, strict=True):
+                await sock.send_str("private")
+                assert await sock.receive_bytes() == packet
+            await ws.send_json(["key", "KeyA", True])
+            assert await ws.receive_bytes() == packets[0]
+            failed.set()
+            if fault == "disconnect":
+                await ws.close()
+            elif fault == "encoder":
+                await ws.send_json(["key", "KeyA", False])
+            await wait_until(lambda: first.phase == ("ready" if fault == "guest" else "paused"))
+            assert not first.session if fault == "guest" else first.session["sid"] == a
+            assert second.phase == "playing" and second.session["sid"] == b
+            await other.send_json(["key", "KeyW", True])
+            assert await other.receive_bytes() == packets[1]
+            assert left.controls == [["key", "KeyA", True]]
+            assert right.controls == [["key", "KeyW", True]]
+            right.video.close.assert_not_awaited()
+            left.video.close.assert_awaited()
