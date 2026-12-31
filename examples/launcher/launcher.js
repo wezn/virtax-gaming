@@ -1,7 +1,7 @@
 import * as player from './player.js'
 import * as keyboard from './keyboard.js'
 import {browse} from './controls.js'
-import {cardKey, highlight} from './navigation.js'
+import {cardKey, highlight, reviewKey} from './navigation.js'
 import {saved, remember, temporary} from './preferences.js'
 
 const $ = selector => document.querySelector(selector)
@@ -1484,14 +1484,21 @@ function showAdded(next, ids, dialog) {
   added = new Set(ids)
   limit = batch
   update(next)
+  const pad = document.activeElement.classList.contains('pad-focus')
   dialog.close()
   const first = $('#games .game')
-  if (first && added.has(first.dataset.id)) first.querySelector('.card').focus()
+  if (first && added.has(first.dataset.id)) focusReview(first.querySelector('.card'), pad)
   toast(ids.length === 1 ? 'Game added to your library' : ids.length + ' games added to your library')
 }
 const filter = $('#discovery input[type=search]')
 const importButton = $('#discovery .accent')
+const scanButton = $('#scan')
+const foundStatus = $('#foundStatus')
 let scan
+function focusReview(target, pad = document.activeElement.classList.contains('pad-focus')) {
+  if (pad) highlight(target)
+  else target.focus()
+}
 function selectedGames() {
   return [...$$('#found input:checked')]
 }
@@ -1503,13 +1510,23 @@ function selectionChanged() {
 }
 function filterFound() {
   const query = fold(filter.value)
+  const focused = document.activeElement
+  const pad = focused.classList.contains('pad-focus')
   let shown = 0
   for (const row of $$('#found label')) {
     row.hidden = !row.querySelector('input').checked && !fold(row.textContent).includes(query)
     if (!row.hidden) shown++
   }
-  $('#foundStatus').textContent = shown ? shown + (shown === 1 ? ' new game' : ' new games') :
+  const hint = !importButton.disabled && (pad || focused.matches('#found input:focus-visible')) ?
+    ' · → to Add selected' : ''
+  foundStatus.textContent = shown ? shown + (shown === 1 ? ' new game' : ' new games') + hint :
     query ? 'No matching games. Try a different name.' : 'No new games in the approved folders.'
+  // Selected rows stay visible through filtering. Unchecking the last
+  // non-match can hide the very checkbox that held focus.
+  if (focused.closest('#found label[hidden]')) {
+    const next = $('#found label:not([hidden]) input:enabled')
+    focusReview(next || (pad ? scanButton : filter), pad)
+  }
 }
 async function findGames() {
   const controller = scan = new AbortController()
@@ -1517,8 +1534,9 @@ async function findGames() {
   filter.value = ''
   $('#found').replaceChildren()
   $('#discovery .error').textContent = ''
-  $('#foundStatus').textContent = 'Checking approved folders…'
-  $('#scan').disabled = true
+  foundStatus.textContent = 'Checking approved folders…'
+  if (document.activeElement === scanButton) focusReview(foundStatus)
+  scanButton.disabled = true
   selectionChanged()
   try {
     const {games, missing} = await api('discover', {}, controller.signal)
@@ -1545,24 +1563,20 @@ async function findGames() {
     }
   } catch (error) {
     if (controller !== scan) return
-    $('#foundStatus').textContent = error.message
-    $('#scan').disabled = false
-    $('#scan').focus()
-    return
+    foundStatus.textContent = error.message
+    scanButton.disabled = false
+    return focusReview(scanButton)
   }
-  $('#scan').disabled = false
+  scanButton.disabled = false
+  if (document.activeElement === foundStatus) focusReview($('#found input') || scanButton)
 }
 $('#find').onclick = () => {
   discovery.showModal()
   findGames()
 }
-$('#scan').onclick = findGames
+scanButton.onclick = findGames
+discovery.onkeydown = reviewKey
 filter.oninput = filterFound
-filter.onkeydown = e => {
-  if (e.key !== 'Enter' || e.isComposing) return
-  e.preventDefault()
-  $('#found label:not([hidden]) input:not(:disabled)')?.focus()
-}
 discovery.onclose = () => {
   scan?.abort()
   scan = null
@@ -1573,7 +1587,9 @@ $('#discovery form').onsubmit = async e => {
   const chosen = selectedGames()
   if (!chosen.length || importButton.disabled) return
   const entries = Object.fromEntries(chosen.map(box => [box.value, box.nextElementSibling.textContent]))
-  importButton.disabled = $('#scan').disabled = true
+  foundStatus.textContent = 'Adding selected games…'
+  if (document.activeElement === importButton || document.activeElement.closest('#found')) focusReview(foundStatus)
+  importButton.disabled = scanButton.disabled = true
   for (const box of $$('#found input')) box.disabled = true
   const current = scan
   try {
@@ -1582,9 +1598,10 @@ $('#discovery form').onsubmit = async e => {
   } catch (error) {
     if (current === scan) {
       $('#discovery .error').textContent = error.message
-      $('#scan').disabled = false
+      scanButton.disabled = false
       selectionChanged()
-      $('#scan').focus()
+      filterFound()
+      focusReview(scanButton)
     }
   }
 }

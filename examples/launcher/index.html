@@ -404,9 +404,10 @@
     <form>
       <div class="heading"><h2 id="findTitle">Find games</h2><button type="button" class="icon close" aria-label="Close"><svg><use href="#i-x"/></svg></button></div>
       <p id="reviewHint">Choose up to 10 games from the folders approved on the host. Adding a shortcut won’t start the game.</p>
-      <div id="foundStatus" role="status"></div>
+      <div id="foundStatus" role="status" tabindex="-1"></div>
       <input type="search" aria-label="Filter games found" placeholder="Filter games" autocomplete="off" maxlength="80" hidden>
-      <div id="found" role="group" aria-label="New games"></div>
+      <div id="found" role="group" aria-label="New games"
+           aria-description="Use Up and Down to browse. After selecting a game, press Right to focus Add selected."></div>
       <div class="error" role="alert"></div>
       <div class="row">
         <button type="button" class="subtle" id="scan">Check again</button>

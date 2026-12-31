@@ -74,6 +74,42 @@ function adjust(select, delta) {
   select.dispatchEvent(new Event('change', {bubbles:true}))
 }
 
+// The review list scrolls independently. Offscreen rows can share screen
+// coordinates with the footer, so follow list order inside this dialog.
+function reviewStep(current, x, y) {
+  const close = $('#discovery .close')
+  const scan = $('#scan:enabled')
+  const add = $('#discovery .accent:enabled')
+  const boxes = [...document.querySelectorAll('#found label:not([hidden]) input:enabled')]
+  if (current === close) return y > 0 ? boxes[0] || scan : null
+  if (current === scan || current === add) {
+    if (y < 0) return boxes.find(box => box.checked) || boxes.at(-1) || close
+    return x > 0 ? add : x < 0 ? scan : null
+  }
+  if (x) return x > 0 ? add : scan
+  return boxes[boxes.indexOf(current) + y] || (y < 0 ? close : add || scan)
+}
+
+export function reviewKey(event) {
+  if (event.isComposing) return
+  const filter = $('#discovery input[type=search]')
+  if (event.target === filter && event.key === 'Enter') {
+    event.preventDefault()
+    return $('#found label:not([hidden]) input:enabled')?.focus()
+  }
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+  if (event.repeat && event.key === 'Enter') return event.preventDefault()
+  if (event.target === filter && event.key !== 'ArrowDown') return
+  const x = (event.key === 'ArrowRight') - (event.key === 'ArrowLeft')
+  const y = (event.key === 'ArrowDown') - (event.key === 'ArrowUp')
+  if (!x && !y) return
+  event.preventDefault()
+  const target = event.target === filter ? $('#found label:not([hidden]) input:enabled') :
+    reviewStep(event.target, x, y)
+  if (y < 0 && target?.matches('.close') && !filter.hidden) return filter.focus()
+  target?.focus()
+}
+
 export function navigate({x, y, accept, cancel, tab, favorite, settings}, dialog) {
   if (!dialog && !$('#player').hidden) {
     if (cancel) $('#leave').click()
@@ -118,5 +154,6 @@ export function navigate({x, y, accept, cancel, tab, favorite, settings}, dialog
     return
   }
   if (x && current.tagName === 'SELECT') return adjust(current, x)
+  if (dialog?.id === 'discovery' && (x || y)) return highlight(reviewStep(current, x, y))
   highlight(adjacent(items, current, x, y))
 }

@@ -290,6 +290,73 @@ async def touch_only(browser, frame):
         assert host.machines["range"].session is original and len(host.streams) == 2
 
 
+async def review_games(browser, frame):
+    async with studio("discovery", frame) as (host, url), visit(browser, url) as page:
+        for number in range(7, 86):
+            path = host.library.config.parent / "steamapps" / f"appmanifest_{number}.acf"
+            path.write_text(f'"name" "Game {number}"')
+        keyboard = page.keyboard
+        await tab_to(page, "nav [data-tab=library]")
+        await keyboard.press("Enter")
+        await tab_to(page, "#find")
+        await keyboard.press("Enter")
+        await expect(page.locator("#found input")).to_have_count(86)
+        first = page.get_by_role("checkbox", name="Moon Harbor Steam")
+        add = page.locator("#discovery .accent")
+        await keyboard.press("Tab")
+        await expect(page.locator("#discovery input[type=search]")).to_be_focused()
+        await keyboard.press("ArrowDown")
+        await expect(first).to_be_focused()
+        await keyboard.press("Space")
+        await keyboard.press("ArrowRight")
+        await expect(add).to_be_focused()
+        await keyboard.press("ArrowUp")
+        await expect(first).to_be_focused()
+        await keyboard.press("ArrowUp")
+        await keyboard.type("Mistral")
+        await keyboard.press("ArrowDown")
+        await expect(first).to_be_focused()
+        # A checked title stays visible until it is unchecked, even when
+        # it does not match the filter. Focus should follow the remaining row.
+        await keyboard.press("Space")
+        await expect(page.get_by_role("checkbox", name="Café Mistral Steam")).to_be_focused()
+        await keyboard.press("ArrowLeft")
+        await expect(page.locator("#scan")).to_be_focused()
+        await keyboard.press("Enter")
+        await expect(first).to_be_focused()
+        for index in range(10):
+            if index:
+                await keyboard.press("ArrowDown")
+            await keyboard.press("Space")
+        await expect(page.locator("#found :checked")).to_have_count(10)
+        await expect(page.locator("#found input:disabled")).to_have_count(76)
+        await keyboard.press("ArrowDown")
+        await expect(add).to_be_focused()
+        await keyboard.press("Escape")
+        await expect(page.locator("#find")).to_be_focused()
+        assert not host.streams and not host.desktop and not host.library.state.exists()
+
+    for width, height, directions in [(1920, 1080, (15, 12, 15)), (320, 568, (12,))]:
+        async with studio("discovery", frame) as (host, url), visit(browser, url, pad=True) as page:
+            await page.set_viewport_size({"width": width, "height": height})
+            await neutral(page)
+            await press(page, 5)
+            for button in directions:
+                await press(page, button)
+            await expect(page.locator("#find")).to_be_focused()
+            await press(page, 0)
+            await expect(page.locator("#found input")).to_have_count(7)
+            for button in (13, 0, 15):
+                await press(page, button)
+            add = page.locator("#discovery .accent")
+            await expect(add).to_be_focused()
+            await expect(add).to_be_in_viewport()
+            assert not host.library.state.exists()
+            await press(page, 0)
+            await expect(page.locator(".game[data-id=steam-1] .card.pad-focus")).to_be_focused()
+            assert not host.streams and not host.desktop and not host.library.describe()["recent"]
+
+
 async def controller_setup(browser, frame):
     async with studio("empty", frame) as (host, url), visit(browser, url, pad=True) as page:
         for width, height in ((1920, 1080), (320, 568)):
