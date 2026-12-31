@@ -39,7 +39,7 @@ kbd{font:500 13px Manrope;border:1px solid #ffffff21;padding:0 6px;border-radius
 #online span{max-width:14ch;overflow:hidden;text-overflow:ellipsis}
 #online{gap:9px;white-space:nowrap;color:#c8ceda;font-size:13px;font-weight:650}
 i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#ffb774}
-.live i,#now i{background:var(--mint);box-shadow:0 0 10px #6ff6bb44}
+.live i{background:var(--mint);box-shadow:0 0 10px #6ff6bb44}
 .icon{width:40px;height:40px;color:#cdd1db}
 .icon:hover,.subtle:hover,.bar button:hover{color:#fff;background:#ffffff17}
 .settings{margin:0 -8px 0 -9px}
@@ -79,11 +79,41 @@ main{padding:clamp(20px,2.3vw,36px) 0 70px}
 }
 #empty>svg{width:52px;height:52px;margin-bottom:12px}
 #empty h2{color:white}
-#now{margin-bottom:20px;gap:17px;padding:15px 21px;background:#142524;border:1px solid #74f0c636;border-radius:15px}
-#now div{flex:1;min-width:0}
-#now strong,#now small{display:block;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
-#now small{color:var(--mint);font-size:12px}
-#now strong{font-size:17px}
+#pendingLaunch{color:var(--mint);margin-bottom:18px;overflow-wrap:anywhere}
+#recovery,#now{margin-bottom:20px;gap:18px;padding:18px 22px;border-radius:16px}
+#recovery{display:flex;align-items:center;background:#2b211c;border:1px solid #ffbd784d}
+#recovery div,.sessionCopy{flex:1;min-width:0;overflow-wrap:anywhere}
+#recovery strong{color:#ffc893}
+#recovery p,#sessionHint{font-size:14px;color:#d8dfed;margin-top:4px;line-height:1.55}
+#recovery .icon{flex:none}
+#now{background:linear-gradient(105deg,#142c2d,#122329);border:1px solid #74f0c636}
+#sessionArt{position:relative;flex:none;overflow:hidden;width:clamp(116px,13vw,192px);aspect-ratio:16/9;border-radius:11px}
+#sessionArt .scene{display:block;width:100%;height:100%}
+#sessionArt svg{width:100%;height:100%;stroke:none}
+#now small,#sessionTitle{display:block}
+#now small{color:var(--mint);font-size:13px;font-weight:750}
+#sessionTitle{font:700 clamp(22px,2vw,32px)/1.2 Space,Manrope,sans-serif;letter-spacing:-.035em;margin-top:3px}
+#sessionHint{max-width:58ch;color:#bbd2d4}
+.sessionActions{display:flex;gap:12px;align-items:center}
+#now .end{color:#d6dee6;background:transparent}
+#now .end:hover{background:#ffffff0d}
+#now .end svg{width:16px}
+#confirmTitle,#confirmDetail{overflow-wrap:anywhere}
+@media(max-width:1040px){
+  .sessionActions{flex-direction:column;gap:4px}
+  .sessionActions button{width:100%}
+  #sessionArt{width:110px}
+}
+@media(max-width:720px){
+  #now,#recovery{display:grid;gap:12px;padding:16px}
+  #now{grid-template-columns:minmax(0,1fr)}
+  #sessionArt{display:none}
+  .sessionActions{flex-flow:row wrap;gap:8px}
+  .sessionActions button{flex:auto;width:auto;font-size:14px;padding:0 12px;min-height:44px}
+  #recovery{grid-template-columns:1fr auto}
+  #recovery .icon{grid-area:1/2;align-self:start}
+  #recoverAction{justify-self:start;max-width:100%}
+}
 #otherPaused{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:-4px 0 24px}
 #otherPaused>span{font-size:14px;color:#b9c4d9;margin-right:4px}
 #otherPaused button{max-width:100%;height:36px;padding:0 14px;font-size:13px}
@@ -438,7 +468,6 @@ canvas{width:min(100cqw,177.77778cqh);aspect-ratio:16/9;outline:none;touch-actio
   .heading{margin-bottom:14px}h2{font-size:20px}#games{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:21px}
   .caption strong{font-size:15px}.caption small{font-size:12px}.card .caption{margin-top:9px}
   .artwork{border-radius:11px}.game>.icon{width:30px;height:30px;top:7px;right:7px}
-  #now{padding:12px;gap:8px}#now button{padding:0 10px;font-size:13px;height:37px}#now .end span{display:none}
   .bar{height:48px;padding:0 6px;gap:1px}.bar button{padding:0 6px}.bar strong{font-size:13px;margin-left:3px}
   #player:has(#action:not([hidden]),#microsoft:not([hidden])) #playing{display:none}
   #action{margin-right:auto;max-width:44vw}
