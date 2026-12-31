@@ -4,12 +4,27 @@ import os
 import stat
 import tarfile
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-# The game archive and extracted files coexist briefly on the 4 GiB guest disk.
+# Without a game volume, the archive and the extracted files coexist briefly on
+# the 4 GiB guest disk. See game_volume.py for the limits of larger games.
 MAX_BYTES = 512 << 20
 MAX_FILES = 8192
+
+UNPACK = """tar --no-same-owner -xf portable.tar -C launch
+rm portable.tar
+"""
+# The VMM maps the game volume privately. This VM can change its files freely.
+# A mount made here would be invisible to the game, which has its own namespace.
+ATTACH = """mountpoint -q /data
+rmdir launch
+ln -s /data/game launch
+"""
+PUBLISH = """test -f "launch/$1"
+printf '%s' "$1" > name
+mv name portable"""
 
 
 def component(value):
@@ -47,18 +62,26 @@ class Portable:
             raise ValueError("Set shader_cache to true or false")
         return cls(exe, tuple(include), cache)
 
-    def pack(self, destination):
+    def entries(self, *, max_bytes=None, max_files=None):
+        """Yield (path, name, stat) for each selected file and empty folder.
+
+        Only names chosen by the host can appear. The walk reads metadata,
+        so it is also the check that a prepared copy is still current.
+        """
+        max_bytes = MAX_BYTES if max_bytes is None else max_bytes
+        max_files = MAX_FILES if max_files is None else max_files
         root = self.executable.parent.resolve(strict=True)
+        root_dev = root.stat().st_dev
         seen = set()
         total = 0
 
-        def add(path):
+        def walk(path):
             nonlocal total
             name = path.relative_to(root).as_posix()
             info = path.lstat()
             if not component(path.name) or path.resolve(strict=True) != path or info.st_dev != root_dev:
                 raise ValueError("Hidden files, links and mounted directories cannot enter a game")
-            if name.casefold() in seen or len(seen) >= MAX_FILES:
+            if name.casefold() in seen or len(seen) >= max_files:
                 raise ValueError("Duplicate game files or too many entries")
             seen.add(name.casefold())
             if stat.S_ISDIR(info.st_mode):
@@ -68,43 +91,58 @@ class Portable:
                 if not children:
                     # Files imply their parents. Also keep empty folders
                     # a game expects to write into on its first launch.
-                    member = tarfile.TarInfo(name)
-                    member.type = tarfile.DIRTYPE
-                    member.mode = 0o755
-                    archive.addfile(member)
+                    yield path, name, info
                 for child in children:
-                    add(child)
+                    yield from walk(child)
                 return
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise ValueError("Use regular, unlinked game files")
-            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
-                opened = os.fstat(src.fileno())
-                if not os.path.samestat(info, opened):
-                    raise ValueError("A game file changed during preparation")
-                if path == root / self.executable.name:
-                    if src.read(2) != b"MZ":
-                        raise ValueError("Expected a Windows executable")
-                    src.seek(0)
-                total += opened.st_size
-                if total > MAX_BYTES:
-                    raise ValueError("The portable game exceeds 512 MiB")
-                member = tarfile.TarInfo(name)
-                member.size = opened.st_size
-                member.mode = 0o644
-                archive.addfile(member, src)
+            total += info.st_size
+            if total > max_bytes:
+                raise ValueError(f"The portable game exceeds {max_bytes >> 20} MiB")
+            yield path, name, info
 
-        root_dev = root.stat().st_dev
+        for chosen in (self.executable.name, *self.include):
+            yield from walk(root / chosen)
+
+    @contextmanager
+    def reading(self, path, info):
+        """Open exactly the inspected file. Fail if it changes while being copied."""
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+            opened = os.fstat(source.fileno())
+            if not os.path.samestat(info, opened) or opened.st_size != info.st_size:
+                raise ValueError("A game file changed during preparation")
+            if path.name == self.executable.name and path.parent == self.executable.parent.resolve():
+                if source.read(2) != b"MZ":
+                    raise ValueError("Expected a Windows executable")
+                source.seek(0)
+            yield source
+            after = os.fstat(source.fileno())
+            if (after.st_size, after.st_mtime_ns) != (info.st_size, info.st_mtime_ns):
+                raise ValueError("A game file changed during preparation")
+
+    def pack(self, destination):
         with tarfile.open(destination, "w") as archive:
-            for chosen in (self.executable.name, *self.include):
-                add(root / chosen)
+            for path, name, info in self.entries():
+                member = tarfile.TarInfo(name)
+                if stat.S_ISDIR(info.st_mode):
+                    member.type = tarfile.DIRTYPE
+                    member.mode = 0o755
+                    archive.addfile(member)
+                    continue
+                member.size = info.st_size
+                member.mode = 0o644
+                with self.reading(path, info) as source:
+                    archive.addfile(member, source)
 
-    def stage(self, worker, vm, *, archive=None, build=False, shaders=None):
-        if archive is None:
+    def stage(self, worker, vm, *, archive=None, volume=None, build=False, shaders=None):
+        if archive is None and volume is None:
             with tempfile.TemporaryDirectory(dir=worker.home) as tmp:
                 local = Path(tmp) / "game.tar"
                 self.pack(local)
                 return self.stage(worker, vm, archive=local, build=build, shaders=shaders)
-        worker.write(vm, archive, "/opt/venus/portable.tar")
+        if volume is None:
+            worker.write(vm, archive, "/opt/venus/portable.tar")
         # The guest waits for the final atomic rename of "portable". Never
         # open a player connection while preparing a game's shader cache.
         if build or shaders:
@@ -118,12 +156,7 @@ class Portable:
                 shaders.stage(worker, vm)
         worker.script(
             vm,
-            """cd /opt/venus
-tar --no-same-owner -xf portable.tar -C launch
-rm portable.tar
-test -f "launch/$1"
-printf '%s' "$1" > name
-mv name portable""",
+            "cd /opt/venus\n" + (UNPACK if volume is None else ATTACH) + PUBLISH,
             "stage portable game",
             self.executable.name,
         )

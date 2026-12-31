@@ -431,6 +431,7 @@ async def run():
         await settings.unavailable(browser, frame)
         await settings.slow_keyboards(browser, frame)
         await navigation.keyboard_only(browser, frame)
+        await navigation.shelf_focus(browser, frame)
         await navigation.touch_only(browser, frame)
         await navigation.controller_only(browser, frame)
         await navigation.controller_safety(browser, frame)
