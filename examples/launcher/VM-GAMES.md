@@ -50,7 +50,16 @@ The command preloads two games in parallel. It uses a temporary library with its
 | Vector Range | Move to aim, click to fire, R to reset | Right stick, right trigger or bottom button, top button to reset | Drag to aim, tap or use Fire |
 | Slipstream | R to start, WASD or arrows to steer, Space to boost | Start, left stick or D-pad, right trigger or bottom button | Start flight, drag the stick, hold Boost |
 
-In **VM games** use the D-pad or left stick to highlight a card and the bottom button to play. In either built-in game, the left bumper opens **Switch** when another game is ready. The right face button cancels the switch. Back or View returns to the library. Release the controls between selections.
+Use the D-pad or left stick to highlight a card and the bottom button to play.
+On **Home**, the bottom button resumes a focused paused game. The bumpers
+change library tabs. The left face button toggles a card's favorite and the
+top one opens settings. **Move here** starts with **Cancel** selected. Move
+across to confirm. Release the controls between selections.
+
+In either built-in game, the left bumper opens **Switch** when another game
+is ready. The right face button cancels the switch. Back or View returns to
+the library. With a keyboard use **Ctrl+Shift+L**, then **Enter**. On touch,
+tap the handle at the top in fullscreen, then the back arrow.
 
 Open the controller icon for the controls guide. Press Esc to release the mouse. In fullscreen, move to the top edge for the toolbar. A hidden tab pauses the VM and tries to resume it when visible. Closing a tab also leaves a played VM paused. Screenshots for the switcher stay in that tab and cover only the two built-in games.
 

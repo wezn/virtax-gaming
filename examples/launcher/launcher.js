@@ -1,6 +1,7 @@
 import * as player from './player.js'
 import * as keyboard from './keyboard.js'
 import {browse} from './controls.js'
+import {cardKey} from './navigation.js'
 import {saved, remember, temporary} from './preferences.js'
 
 const $ = selector => document.querySelector(selector)
@@ -172,6 +173,7 @@ function recover(title, detail, {label = 'Refresh library', run = refresh, id, f
   $('#recovery p').textContent = detail
   const action = $('#recoverAction')
   action.textContent = label
+  action.dataset.pad = label === 'Start VM' ? padMode(id, true) : 'refresh'
   action.onclick = () => {
     recovery.hidden = true
     run()
@@ -270,6 +272,9 @@ function otherScreen() {
   if (!session || !$('#player').hidden) return false
   return session.virtual ? !!data.standby?.[session.app]?.viewer : !!data.desktopInUse
 }
+function padMode(id, virtual) {
+  return virtual && ['range','slipstream'].includes(id) ? 'play' : 'pointer'
+}
 function sessionBanner(active) {
   const panel = $('#now')
   panel.hidden = !active
@@ -289,6 +294,7 @@ function sessionBanner(active) {
   const action = away ? (active.virtual ? 'Move here' : 'Refresh') : 'Resume'
   $('#sessionTitle').textContent = active.name
   $('#resume span').textContent = action
+  $('#resume').dataset.pad = action === 'Refresh' ? 'refresh' : padMode(item.id, active.virtual)
   $('#resume').setAttribute('aria-label', action + (action === 'Refresh' ? ' session status' : ' ' + active.name))
   $('#resume svg').toggleAttribute('hidden', away && !active.virtual)
   $('#now .end').hidden = away
@@ -327,6 +333,7 @@ function showPaused() {
   row.replaceChildren(element('span', '', 'Also paused'))
   for (const {session:game} of others) {
     const resume = element('button', 'subtle')
+    resume.dataset.pad = padMode(game.app, true)
     resume.append(icon('play'), element('span', '', game.name))
     resume.setAttribute('aria-label', 'Resume ' + game.name)
     resume.onclick = () => launch(app(game.app) || {id:game.app, name:game.name}, game)
@@ -367,6 +374,7 @@ $('#switchGame').onclick = () => {
     const text = element('span', 'choice')
     text.append(element('strong', '', item.name), element('small', '', label + ' · ' + vm.height + 'p'))
     choice.dataset.id = item.id
+    choice.dataset.pad = padMode(item.id, true)
     choice.append(cover ? art(cover, () => fallback(item)) : fallback(item), text, icon('play'))
     choice.onclick = () => {
       switcher.close()
@@ -556,6 +564,7 @@ async function launch(item, selected = null, switching = false) {
   recovery.hidden = true
   const controller = new AbortController()
   const {signal} = controller
+  const keyboardLaunch = document.activeElement.matches(':focus-visible:not(.pad-focus)') && $('#padHint').hidden
   launching = {controller, item, waitingForVM:!resumeGame && virtual}
   $('#player .end').hidden = true
   let claimed
@@ -596,7 +605,8 @@ async function launch(item, selected = null, switching = false) {
     signal.throwIfAborted()
     if (!session || !same(item)) throw new Error('The game did not stay open. Check its installation.')
     const hint = session.virtual && item.id === 'range' ? 'Click to shoot. Move the mouse to aim. Press R to reset.' : item.hint
-    player.watch(session, token, hint, text => back(text || 'The session ended.'), claimed?.ws)
+    const message = keyboardLaunch ? [hint, 'Ctrl+Shift+L for Library.'].filter(Boolean).join(' ') : hint
+    player.watch(session, token, message, text => back(text || 'The session ended.'), claimed?.ws)
   } catch (error) {
     claimed?.ws.close()
     player.leave()
@@ -617,7 +627,16 @@ async function launch(item, selected = null, switching = false) {
   }
 }
 function returnFocus(id, preferResume = false) {
-  if (!$('#player').hidden || document.activeElement !== document.body || $('dialog[open]')) return
+  if (!$('#player').hidden || $('dialog[open]')) return
+  // The browser keeps the rest of the document inert until fullscreen
+  // actually exits, which can be later than the library response.
+  if (document.fullscreenElement === $('#player')) {
+    document.addEventListener('fullscreenchange', () => returnFocus(id, preferResume), {once:true})
+    return
+  }
+  if (document.activeElement !== document.body && !document.activeElement.closest('#player')) return
+  if (!$('#notice').hidden) return $('#notice button')?.focus()
+  if (!recovery.hidden) return $('#recoverAction').focus()
   const selector = '[data-id="' + CSS.escape(id) + '"]'
   const target = preferResume && session?.app === id ? $('#resume') :
     $('.game' + selector + ' .card, .platform' + selector)
@@ -684,7 +703,8 @@ function favorite(button, item) {
   button.setAttribute('aria-label', button.title)
   button.setAttribute('aria-pressed', String(saved))
   button.onclick = async () => {
-    const focused = button === document.activeElement
+    const fromCard = button.parentElement.querySelector('.card') === document.activeElement
+    const focused = fromCard || button === document.activeElement
     const index = [...$$('.game .favorite')].indexOf(button)
     button.disabled = true
     try {
@@ -692,7 +712,7 @@ function favorite(button, item) {
       const next = button.id === 'save' ? button : $('.game[data-id="' + item.id + '"] .favorite')
       if (focused && document.activeElement === document.body) {
         const cards = $$('.game .card')
-        const target = next || cards[Math.min(index, cards.length - 1)] || $('#empty button')
+        const target = (!fromCard && next) || cards[Math.min(index, cards.length - 1)] || $('#empty button')
         target.focus({preventScroll:true})
       }
     } catch (e) { toast(e.message) }
@@ -820,6 +840,7 @@ function fallback(item) {
 }
 function platform(item) {
   const button = element('button', 'platform')
+  button.dataset.pad = 'pointer'
   button.dataset.id = item.id
   const issue = problem(item)
   button.classList.toggle('needs-setup', !!issue)
@@ -836,6 +857,7 @@ function card(item) {
   const holder = element('div', 'game')
   holder.dataset.id = item.id
   const button = element('button', 'card')
+  button.dataset.pad = padMode(item.id, usesVM(item))
   button.title = item.name
   button.onclick = () => launch(item)
   const picture = element('span', 'artwork')
@@ -889,6 +911,7 @@ function card(item) {
 function updatePlay() {
   const item = app($('#hero').dataset.game)
   if (item) {
+    $('#play').dataset.pad = padMode(item.id, usesVM(item))
     $('#play span').textContent = playLabel(item)
     $('#play').setAttribute('aria-label', playLabel(item) + ' ' + item.name)
     const label = $('#via span')
@@ -912,6 +935,7 @@ function updatePlay() {
     const status = source(game), label = playLabel(game)
     holder.classList.toggle('needs-setup', !!problem(game))
     caption.textContent = status
+    holder.querySelector('.card').dataset.pad = padMode(game.id, usesVM(game))
     holder.querySelector('.card').setAttribute('aria-label', label + ' ' + game.name + ' · ' + status)
     const action = holder.querySelector('.vm-play span')
     if (action) action.textContent = label
@@ -962,9 +986,10 @@ function render() {
   $('#welcome').hidden = !welcome
   $('#hero').hidden = !home || !!session
   if (home && !session) slide(featured)
+  $('#viewTitle').hidden = !$('#hero').hidden
   const vms = view === 'vm'
   $('#vmHelp').hidden = !vms
-  browse(vms)
+  browse(true)
   $('#games').classList.toggle('vm-games', vms)
   const pool = vms ? data.apps.filter(item => machine(item)) : data.apps
   const words = query.split(/\s+/)
@@ -1025,8 +1050,10 @@ function render() {
 }
 function unavailable(error) {
   online(false)
+  browse(true)
   recovery.hidden = true
   const notice = $('#notice')
+  $('#viewTitle').hidden = false
   notice.hidden = false
   const retry = element('button','subtle','Try again')
   retry.onclick = load
@@ -1111,6 +1138,7 @@ for (const button of $$('[data-tab]')) button.onclick = () => {
 $('#query').oninput = () => { limit = batch; render() }
 window.addEventListener('keydown', e => {
   if (!$('#player').hidden || $('dialog[open]') || e.isComposing) return
+  cardKey(e)
   if ((e.key === '/' && e.target !== $('#query')) || ((e.metaKey || e.ctrlKey) && e.key === 'k')) {
     e.preventDefault()
     if (e.target !== $('#query')) searchOrigin = document.activeElement
@@ -1136,6 +1164,20 @@ $('#next').onclick = () => slide(featured + 1)
 $('#resume').onclick = resume
 $('#leave').onclick = () => back()
 $('#loadInLibrary').onclick = () => back()
+$('#showBar').addEventListener('click', () => $('#leave').focus({preventScroll:true}))
+// A menu shortcut lets keyboard users reach Library without taking Tab,
+// Escape or any unmodified game key away from the player.
+window.addEventListener('keydown', event => {
+  const panel = $('#player')
+  if (event.code !== 'KeyL' || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey ||
+      event.isComposing || panel.hidden || $('dialog[open]') || document.pointerLockElement) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.repeat) return
+  const toolbar = !!document.activeElement.closest('.bar')
+  panel.classList.toggle('reveal', !toolbar)
+  $(toolbar ? 'canvas' : '#leave').focus({preventScroll:true})
+}, true)
 for (const button of $$('.end')) button.onclick = () => end()
 $('#action').onclick = async () => {
   if (!session || busy) return
