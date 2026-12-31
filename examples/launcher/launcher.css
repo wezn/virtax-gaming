@@ -33,7 +33,7 @@ nav button[aria-current]::after{content:"";position:absolute;bottom:-1px;left:0;
   background:#181b22;border:var(--line);border-radius:11px;padding:0 11px;color:var(--muted)}
 .search svg{width:18px}
 .search input{border:0;outline:none;min-width:0;width:100%;background:none;font-size:13px;padding:0}
-.search input::placeholder{color:var(--muted)}
+input::placeholder{color:var(--muted);opacity:1}
 kbd{font:500 13px Manrope;border:1px solid #ffffff21;padding:0 6px;border-radius:5px;color:#adb3c1}
 .search:focus-within kbd,.search:has(input:not(:placeholder-shown)) kbd{display:none}
 #online span{max-width:14ch;overflow:hidden;text-overflow:ellipsis}
@@ -147,10 +147,11 @@ h1{margin:12px 0 clamp(24px,2.35vw,38px);font:800 clamp(52px,5.25vw,84px)/1.12 M
 #play{min-width:152px;font-size:17px}
 #play svg{width:22px;height:22px}
 #save{width:52px}
-#save,.round,.artwork+.icon,.game>.icon{color:#fff;border:1px solid #ffffff42;background:rgba(16,22,33,.42);backdrop-filter:blur(18px)}
+#save,.round,.artwork+.icon,.game>.icon{color:#fff;border:1px solid #ffffff42;background:rgba(16,22,33,.72);backdrop-filter:blur(18px)}
 #save svg{width:23px;height:23px}
-#save:hover,.round:hover,.game>.icon:hover{background:#ffffff2e;border-color:#ffffff90}
+#save:hover,.round:hover,.game>.icon:hover{background:#30394b;border-color:#ffffff90}
 .favorite[aria-pressed=true] svg{fill:var(--mint);color:var(--mint)}
+:is(#save,.round,.game>.icon):focus-visible{box-shadow:0 0 0 6px #0b111d}
 .standby{color:#eff3fc;border:1px solid #ffffff47;background:#111625ab;backdrop-filter:blur(15px)}
 .standby:hover:not(:disabled){background:#30384b;border-color:#ffffff80}
 .standby[aria-pressed=true]{color:var(--mint);background:#102d2aee;border-color:#74f0c65c}
@@ -175,7 +176,7 @@ h1{margin:12px 0 clamp(24px,2.35vw,38px);font:800 clamp(52px,5.25vw,84px)/1.12 M
 .round{border-radius:50%;height:40px;width:40px}
 .round svg{width:19px}
 main section:not(:first-child):not(#hero){margin-top:clamp(28px,2.5vw,42px)}
-#hero[hidden]+section,#platforms[hidden]+#collection{margin-top:0}
+#hero[hidden]~#platforms[hidden]+#collection{margin-top:0}
 .heading{justify-content:space-between;gap:10px;margin-bottom:17px}
 h2{font-size:clamp(21px,1.63vw,26px);font-weight:800;line-height:1.35;letter-spacing:-.045em}
 .heading #all{font-size:14px;color:#b4bccd;gap:5px;letter-spacing:-.15px}
@@ -231,7 +232,7 @@ h2{font-size:clamp(21px,1.63vw,26px);font-weight:800;line-height:1.35;letter-spa
 .scene.palette-3{color:#b3b4ff;background:linear-gradient(160deg,#342859,#9467cb 55%,#c87083)}
 .scene.palette-4{color:#ffc8ec;background:linear-gradient(160deg,#362c62,#9561be 54%,#ef968c)}
 .scene.palette-5{color:#b9eeff;background:linear-gradient(135deg,#243456,#528ea6 50%,#ffad84)}
-.artwork .scene>svg,#gameChoices .scene>svg{width:100%;height:100%;transform:none;filter:none;stroke:none}
+.artwork .scene>svg,#gameChoices .scene>svg,#backdrop .scene>svg{width:100%;height:100%;transform:none;filter:none;stroke:none}
 .artwork .scene::after{display:none}
 [data-id=mahjongg] .fallback{background:radial-gradient(at 30% 13%,#72d9b1,#13866b 56%,#084641)}
 [data-id=sudoku] .fallback{background:linear-gradient(135deg,#a191ff,#5544ae)}
@@ -427,7 +428,7 @@ canvas{width:min(100cqw,177.77778cqh);aspect-ratio:16/9;outline:none;touch-actio
   #responseNote{margin:3px 0 8px}
   #measure{height:32px}
 }
-@media (hover:none){.game>.icon{opacity:1}}
+@media (hover:none){.game>.icon{opacity:1}.card .caption strong{display:block}}
 @media(max-width:1310px){
   .bar:has(#action:not([hidden]),#microsoft:not([hidden])) #stats{display:none}
 }
@@ -541,6 +542,15 @@ canvas{width:min(100cqw,177.77778cqh);aspect-ratio:16/9;outline:none;touch-actio
 #vmTab.has-ready::before{content:"";position:absolute;top:calc(50% - 3px);right:0;width:6px;height:6px;border-radius:50%;background:var(--mint)}
 #hero[data-game=slipstream] #backdrop img{width:84%;margin-left:25%;object-position:center}
 #hero[data-game=slipstream] #backdrop::after{background:linear-gradient(90deg,#151527 25%,#151527dc 34%,#19193440 55%,transparent 74%),linear-gradient(0deg,#0a102055,transparent 60%)}
+/* Local covers can be bright behind the title and source. Keep the shade
+   through the full text area and leave the far side for the artwork. */
+#backdrop .scene{position:absolute;inset:0 0 0 27%}
+#hero.custom-art #backdrop::after{background:linear-gradient(90deg,#0f1926 27%,#0f1926dd 39%,#0f1926b3 62%,#0f192614 91%)}
+#hero.long-title h1{font-size:clamp(30px,3.35vw,54px);letter-spacing:-.04em;-webkit-line-clamp:3}
+#via span{min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+@media(min-width:681px){
+  #hero.custom-art:has(.slider:not([hidden])) .intro{margin-bottom:62px}
+}
 #vmHelp{margin:0 0 25px;color:#abb3c5;line-height:1.7;max-width:76ch}
 #vmHelp strong{color:#e5eaf4}
 #padHint{font-size:14px;line-height:1.6;color:var(--mint);margin:0 0 20px}
@@ -589,6 +599,9 @@ canvas{width:min(100cqw,177.77778cqh);aspect-ratio:16/9;outline:none;touch-actio
   nav:has(#vmTab:not([hidden])){gap:clamp(14px,5vw,28px)}
   #hero[data-game=slipstream] #backdrop img{margin:0;width:100%;height:84%}
   #hero[data-game=slipstream] #backdrop::after{background:linear-gradient(0deg,#0e1724 14%,#0e1724da 29%,#0e172454 57%,transparent 83%)}
+  #backdrop .scene{inset:0}
+  #hero.long-title h1{font-size:clamp(23px,6.4vw,34px)}
+  #hero.custom-art #backdrop::after{background:linear-gradient(0deg,#0e1724 14%,#0e1724bc 69%,#0e172414 100%)}
   #games.vm-games{grid-template-columns:minmax(0,1fr)}
   #vmHelp{font-size:14px;margin-bottom:18px}
   .vm-play{padding:9px 18px;font-size:14px}

@@ -435,6 +435,7 @@ async def run():
         await navigation.touch_only(browser, frame)
         await navigation.controller_only(browser, frame)
         await navigation.controller_safety(browser, frame)
+        await navigation.covers(browser, frame)
         await navigation.accessibility(browser, frame)
         await browser.close()
     print("Offline library journeys passed in Chromium with a simulated desktop and VMs")

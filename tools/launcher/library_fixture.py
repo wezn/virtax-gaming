@@ -154,6 +154,24 @@ class Studio:
         self.primary_presses = 0
         self.library = Library(directory / "library.json", directory / "shelf.json")
         settings = catalog(case)
+        if case == "bright":
+            art = directory / "art"
+            art.mkdir()
+            (art / "white.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270">'
+                '<rect fill="white" width="480" height="270"/></svg>'
+            )
+            settings = {
+                "apps": [
+                    game(
+                        "travel",
+                        "The Long Bright Road Through the Mountains",
+                        hero="white.svg",
+                        cover="white.svg",
+                    ),
+                    game("night", "Night Train", hero="missing.svg"),
+                ]
+            }
         if case == "discovery":
             settings["apps"].append(game("prism", "Prism", kind="launcher"))
             steam = directory / "steamapps"
