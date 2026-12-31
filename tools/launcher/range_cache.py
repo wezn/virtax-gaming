@@ -36,10 +36,10 @@ def copy_files(source, dest):
     )
 
 
-def supports_private_boot(vmm):
+def features(vmm):
     """Older staged VMMs still have the ordinary detached-copy path."""
     try:
-        help_text = subprocess.run(
+        return subprocess.run(
             [vmm, "--help"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -48,8 +48,31 @@ def supports_private_boot(vmm):
             timeout=3,
         ).stdout
     except (OSError, subprocess.SubprocessError):
-        return False
-    return b"--gamecast-base " in help_text
+        return b""
+
+
+def ticket(image):
+    """Name one read-only image by identity. The VMM refuses any other file."""
+    info = image.lstat()
+    if not image.is_absolute() or image.is_symlink() or info.st_mode & 0o777 != 0o400:
+        raise PermissionError("Expected a read-only game image")
+    seconds, ns = divmod(info.st_mtime_ns, 1_000_000_000)
+    stamp = f"VIRTAX-GAMECAST-1\n{info.st_dev}:{info.st_ino}:{info.st_size}:{seconds}:{ns}\n"
+    return stamp.encode("ascii").ljust(512, b"\0")
+
+
+def boot_wrapper(home, vmm, base, data=None):
+    """Point this private worker's next VMs at the images. Replace it atomically."""
+    command = [str(vmm), "--gamecast-base", str(base)]
+    if data:
+        command += ["--gamecast-data", str(data)]
+    wrapper = home / "boot-vmm"
+    staged = home / "boot-vmm.new"
+    with staged.open("x") as file:
+        file.write(f'#!/bin/sh\nexec {shlex.join(command)} "$@"\n')
+    staged.chmod(0o700)
+    os.replace(staged, wrapper)
+    return wrapper
 
 
 def private_boot(source, disk, vmm):
@@ -60,20 +83,11 @@ def private_boot(source, disk, vmm):
     without changing any already-open mapping.
     """
     base = source / "volume.ext4"
-    info = base.lstat()
-    if not base.is_absolute() or base.is_symlink() or info.st_mode & 0o777 != 0o400:
-        raise PermissionError("Expected a read-only game template")
-    seconds, ns = divmod(info.st_mtime_ns, 1_000_000_000)
-    stamp = f"VIRTAX-GAMECAST-1\n{info.st_dev}:{info.st_ino}:{info.st_size}:{seconds}:{ns}\n"
+    stamp = ticket(base)
     shutil.copyfile(source / "config.json", disk / "config.json")
     with (disk / "volume.ext4").open("xb") as file:
-        file.write(stamp.encode("ascii").ljust(512, b"\0"))
-    wrapper = disk.parent.parent / "boot-vmm"
-    command = shlex.join([str(vmm), "--gamecast-base", str(base)])
-    with wrapper.open("x") as file:
-        file.write(f'#!/bin/sh\nexec {command} "$@"\n')
-    wrapper.chmod(0o700)
-    return wrapper
+        file.write(stamp)
+    return boot_wrapper(disk.parent.parent, vmm, base)
 
 
 class Template:
@@ -93,7 +107,9 @@ class Template:
         binary = binaries / "virtax-vmm"
         fast = os.access(wrapper, os.X_OK) and os.access(binary, os.X_OK)
         self.vmm = wrapper if fast else vx.VMM
-        self.private_boot = fast and supports_private_boot(wrapper)
+        found = features(wrapper) if fast else b""
+        self.private_boot = b"--gamecast-base " in found
+        self.game_volumes = self.private_boot and b"--gamecast-data " in found
         self.version = {
             "format": 2,
             "files": [
@@ -163,6 +179,19 @@ class Template:
                 self.path / "version.json",
                 {"version": self.version, "disk": [fingerprint(self.path / f) for f in FILES]},
             )
+
+    def attach_game(self, worker, image, name="game"):
+        """Give this worker's next VMs a private data disk over one game volume."""
+        if not self.game_volumes:
+            raise RuntimeError("This VMM cannot share a game volume")
+        disk = worker.home / "disks" / name
+        disk.mkdir(mode=0o700)
+        with (disk / "volume.ext4").open("xb") as file:
+            file.write(ticket(image))
+        size = -(-image.stat().st_size >> 20)
+        write(disk / "config.json", {"name": name, "size_mib": size, "image": None, "created": 0})
+        boot_wrapper(worker.home, self.vmm, self.path / "volume.ext4", image)
+        return name
 
     @contextmanager
     def worker(self):

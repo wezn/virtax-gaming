@@ -11,9 +11,12 @@ import logging
 import os
 import secrets
 import subprocess
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 
 from tools import venus
+from tools.launcher import portable
+from tools.launcher.game_volume import Games, archive_identity
+from tools.launcher.game_volume import available as volumes_available
 from tools.launcher.portable_shaders import ShaderCache, Shaders
 from tools.launcher.range_cache import HELPERS, RENDERER, Template
 from tools.launcher.range_video import RangeVideo
@@ -101,6 +104,11 @@ class WindowsMachine:
         self.program = program
         self.memory = 4096 if program else 2048
         self.archive = None
+        self.volume = None
+        self.data = None
+        # Identical for the same executable name and file contents, on any
+        # host. Caches can use it to recognize one build of a game.
+        self.build_id = None
         self.shaders = None
         self.hits = 0
         self.worker = None
@@ -142,28 +150,58 @@ class WindowsMachine:
         args = venus.arguments([])
         vx = gpu_tools("venus_vm")
         self.template = Template(vx, runtime)
+        self.workers = self.stack.enter_context(ExitStack())
         if self.template.valid():
-            self.worker = self.stack.enter_context(self.template.worker())
-            self.disk = vx.VM
-            self.cached = True
+            self.use_template()
             fcntl.flock(self.build_lock, fcntl.LOCK_UN)
             return
         args.vmm = self.template.vmm
-        self.worker = self.stack.enter_context(venus.guest(vx, args))
+        self.worker = self.workers.enter_context(venus.guest(vx, args))
         self.builder = vx.VM
         self.worker.write(self.builder, runtime, "/opt/venus/runtime.tar.zst")
         self.worker.script(self.builder, venus.START, "Wine initialization", timeout=120)
+
+    def use_template(self):
+        self.worker = self.workers.enter_context(self.template.worker())
+        self.disk = self.template.vx.VM
+        self.cached = True
 
     def prepare(self):
         if not self.cached:
             self.prepare_disk()
         if self.program:
-            # Freeze the exact host-selected files for this reservation.
-            # Clean copies after End never include a previous game's saves.
-            self.archive = self.worker.home / "portable.tar"
-            self.program.pack(self.archive)
+            self.prepare_game()
             if self.program.shader_cache:
                 self.prepare_shaders()
+
+    def prepare_game(self):
+        # Freeze the exact host-selected files for this reservation. Clean
+        # copies after End never include a previous game's saves.
+        if self.template.game_volumes and volumes_available():
+            if not self.cached and self.template.valid():
+                # The builder's own worker has a full disk, not a ticket.
+                self.workers.close()
+                self.use_template()
+            if self.cached and self.prepare_volume():
+                return
+        self.archive = self.worker.home / "portable.tar"
+        self.program.pack(self.archive)
+        self.build_id = archive_identity(self.archive, self.program.executable.name)
+
+    def prepare_volume(self):
+        games = Games(venus.LAB / "portable-games")
+        try:
+            self.volume = self.stack.enter_context(closing(games.prepare(self.program)))
+        except (OSError, subprocess.SubprocessError):
+            # Small games can still use an archive inside the guest.
+            sizes = (info.st_size for _, _, info in self.program.entries(max_bytes=1 << 62))
+            if sum(sizes) > portable.MAX_BYTES:
+                raise
+            logging.warning("Will copy this game into each VM instead", exc_info=True)
+            return False
+        self.data = self.template.attach_game(self.worker, self.volume.image)
+        self.build_id = self.volume.identity
+        return True
 
     def prepare_disk(self):
         worker, vm = self.worker, self.builder
@@ -190,7 +228,7 @@ class WindowsMachine:
 
     def prepare_shaders(self):
         cache = ShaderCache(
-            venus.LAB / "portable-shaders", self.program, self.archive, self.template.version
+            venus.LAB / "portable-shaders", self.program, self.build_id, self.template.version
         )
         self.shaders = cache.load()
         if self.shaders:
@@ -227,6 +265,7 @@ class WindowsMachine:
             {
                 "name": vm,
                 "disk": vm,
+                **({"data": self.data} if self.data else {}),
                 "network": "graphics",
                 "cpus": 2,
                 "memory_mib": self.memory,
@@ -241,7 +280,9 @@ class WindowsMachine:
         )
         self.vm = vm
         if self.program:
-            self.program.stage(worker, vm, archive=self.archive, build=build, shaders=self.shaders)
+            self.program.stage(
+                worker, vm, archive=self.archive, volume=self.volume, build=build, shaders=self.shaders
+            )
 
     def create(self):
         """Boot a clean copy. prime() verifies it before it can be paused or offered."""

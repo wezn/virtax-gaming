@@ -53,12 +53,10 @@ def test_shader_cache_round_trip_and_invalidation(tmp_path):
         assert call.args[0] == "fresh"
         assert call.args[2] == cache.GUEST + "/" + call.args[1].name
         assert not call.args[1].exists()
-    archive = tmp_path / "game.tar"
-    archive.write_bytes(b"first version")
     game = Portable(tmp_path / "game.exe", (), True)
 
-    def store(driver=42):
-        return cache.ShaderCache(tmp_path / "shaders", game, archive, {"driver": driver})
+    def store(driver=42, build="first version"):
+        return cache.ShaderCache(tmp_path / "shaders", game, build, {"driver": driver})
 
     saved = store()
     assert saved.load() is None
@@ -66,8 +64,7 @@ def test_shader_cache_round_trip_and_invalidation(tmp_path):
     assert saved.path.stat().st_mode & 0o077 == 0
     assert store().load() == compiled
     assert store(43).load() is None
-    archive.write_bytes(b"newer version")
-    assert store().load() is None
+    assert store(build="newer version").load() is None
     with zipfile.ZipFile(saved.path, "a") as f:
         f.writestr("unrelated.log", "unexpected file")
     assert saved.load() is None

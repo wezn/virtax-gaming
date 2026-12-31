@@ -768,12 +768,40 @@ def test_private_boot_pins_a_read_only_template_without_copying_it(tmp_path):
 
 def test_private_boot_requires_explicit_vmm_support(tmp_path):
     binary = tmp_path / "vmm"
-    assert not range_cache.supports_private_boot(binary)
+    assert b"--gamecast-base" not in range_cache.features(binary)
     binary.write_text("#!/bin/sh\necho 'Options: --ram-file PATH'\n")
     binary.chmod(0o700)
-    assert not range_cache.supports_private_boot(binary)
+    assert b"--gamecast-base" not in range_cache.features(binary)
     binary.write_text('#!/bin/sh\ntest "$1" = --help && echo "  --gamecast-base PATH"\n')
-    assert range_cache.supports_private_boot(binary)
+    assert b"--gamecast-base " in range_cache.features(binary)
+
+
+def test_game_volume_becomes_a_data_disk_without_copying_it(tmp_path):
+    template = object.__new__(range_cache.Template)
+    template.path, template.vmm = tmp_path / "template", tmp_path / "vmm"
+    worker = SimpleNamespace(home=tmp_path / "worker")
+    (worker.home / "disks").mkdir(parents=True)
+    image = tmp_path / "game.ext4"
+    image.write_bytes(b"game contents" * 100_000)
+    image.chmod(0o400)
+    template.game_volumes = False
+    with pytest.raises(RuntimeError, match="cannot share"):
+        template.attach_game(worker, image)
+    template.game_volumes = True
+    template.vmm.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    template.vmm.chmod(0o700)
+    base = template.path / "volume.ext4"
+    range_cache.boot_wrapper(worker.home, template.vmm, base)
+    assert template.attach_game(worker, image) == "game"
+    disk = worker.home / "disks/game"
+    assert (disk / "volume.ext4").read_bytes() == range_cache.ticket(image)
+    assert range_cache.read(disk / "config.json")["size_mib"] == 2
+    found = range_cache.subprocess.check_output([worker.home / "boot-vmm", "--orders"], text=True)
+    assert found.splitlines() == ["--gamecast-base", str(base), "--gamecast-data", str(image), "--orders"]
+    link = tmp_path / "link"
+    link.symlink_to(image)
+    with pytest.raises(PermissionError):
+        range_cache.ticket(link)
 
 
 @pytest.mark.parametrize("codec", ["av1", "h264"])

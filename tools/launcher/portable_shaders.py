@@ -80,12 +80,11 @@ class ShaderCache:
         key = hashlib.sha256(os.fsencode(program.executable)).hexdigest()
         return directory / (key + ".zip")
 
-    def __init__(self, directory, program, game_tar, version):
+    def __init__(self, directory, program, build, version):
         self.path = self.location(directory, program)
-        # The tar has a deterministic order and contains the chosen .exe
-        # and assets. New game files, runtime or driver invalidate the pair.
-        with game_tar.open("rb") as archive:
-            digest = hashlib.file_digest(archive, "sha256")
+        # The build ID covers the chosen .exe and assets. New game files,
+        # runtime or driver invalidate the pair.
+        digest = hashlib.sha256(build.encode())
         digest.update(json.dumps(version, sort_keys=True).encode())
         self.tag = digest.hexdigest().encode("ascii")
 
