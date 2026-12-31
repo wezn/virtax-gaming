@@ -268,10 +268,101 @@ async def host_switch(browser, frame):
             await first.locator("#leave").click()
             await expect(first.locator("#resume")).to_have_text("Resume")
             await second.reload()
+            # Even a complete resume/pause cycle while a Switch prompt is
+            # open invalidates its permission to end the old desktop.
+            await second.locator(".platform").click()
+            await first.locator("#resume").click()
+            await expect(first.locator("canvas")).to_be_focused()
+            await first.locator("#leave").click()
+            await expect(first.locator("#resume")).to_be_focused()
+            await second.locator("#confirmAction").click()
+            await expect(second.locator("#recovery")).to_be_visible()
+            assert host.desktop is desktop and len(host.streams) == 3
+            await second.reload()
             await second.locator(".platform").click()
             await second.locator("#confirmAction").click()
             await expect(second.locator("canvas")).to_be_focused()
-            assert len(host.streams) == 3 and host.desktop["app"] == "steam"
+            assert len(host.streams) == 4 and host.desktop["app"] == "steam"
+
+
+async def check_before_end(browser, frame):
+    async with studio("paused", frame) as (host, url), visit(browser, url) as page:
+        await page.keyboard.press("Enter")
+        await expect(page.locator("canvas")).to_be_focused()
+        original = host.machines["range"].session
+        end = page.locator("#player .end")
+        confirm = page.locator("#confirmAction")
+        waiting, release = asyncio.Event(), asyncio.Event()
+
+        async def delayed(route):
+            if waiting.is_set():
+                await route.continue_()
+                return
+            waiting.set()
+            await release.wait()
+            await route.abort()
+
+        await page.route("**/api/status", delayed)
+        try:
+            await end.click()
+            await asyncio.wait_for(waiting.wait(), timeout=3)
+            await expect(page.locator("#confirm .close")).to_be_focused()
+            await expect(confirm).to_be_disabled()
+            await page.keyboard.press("Escape")
+            await end.click()
+            await expect(confirm).to_be_enabled()
+        finally:
+            release.set()
+            await page.unroute_all(behavior="wait")
+        # A late reply to a canceled prompt cannot close the new one.
+        await expect(confirm).to_be_visible()
+        await page.keyboard.press("Escape")
+        await page.route("**/api/status", lambda route: route.abort())
+        await end.click()
+        await expect(page.locator("#tip")).to_contain_text("Check your connection before ending it")
+        await expect(page.locator("#confirm")).to_be_hidden()
+        assert host.machines["range"].session is original and len(host.streams) == 1
+
+
+async def delayed_stop(browser, frame, *, vm, pause_again):
+    """A late End must not discard play on another screen, even after a second pause."""
+    async with studio("other", frame) as (host, url), visit(browser, url) as first:
+        await first.locator("#play" if vm else ".game[data-id=chess] .card").click()
+        await expect(first.locator("canvas")).to_be_focused()
+        original = host.machines["range"].session if vm else host.desktop
+        sent, deliver = asyncio.Event(), asyncio.Event()
+
+        async def hold(route):
+            sent.set()
+            await deliver.wait()
+            await route.continue_()
+
+        await first.route("**/api/stop", hold)
+        try:
+            await first.locator("#player .end").click()
+            await first.locator("#confirmAction").click()
+            await asyncio.wait_for(sent.wait(), timeout=3)
+            async with visit(browser, url) as second:
+                await expect(second.locator("#resume")).to_have_text("Resume")
+                await second.locator("#resume").click()
+                await expect(second.locator("canvas")).to_be_focused()
+                if pause_again:
+                    await second.locator("#leave").click()
+                    await expect(second.locator("#resume")).to_be_focused()
+                async with first.expect_response("**/api/stop") as stop:
+                    deliver.set()
+                assert (await stop.value).status == 409
+                await expect(first.locator("#recovery")).to_contain_text("was resumed")
+                await expect(first.locator("#recoverAction")).to_be_focused()
+                assert len(host.streams) == 2
+                assert (host.machines["range"].session if vm else host.desktop) is original
+                if pause_again:
+                    await second.keyboard.press("Enter")
+                    await expect(second.locator("canvas")).to_be_focused()
+                await expect(second.locator("#player")).to_be_visible()
+        finally:
+            deliver.set()
+            await first.unroute_all(behavior="wait")
 
 
 async def background_host(browser, frame):
@@ -504,6 +595,10 @@ async def run():
         await reservations(browser, frame)
         await resume_and_move(browser, frame)
         await host_switch(browser, frame)
+        await check_before_end(browser, frame)
+        for vm in (False, True):
+            for pause_again in (False, True):
+                await delayed_stop(browser, frame, vm=vm, pause_again=pause_again)
         await background_host(browser, frame)
         await switch(browser, frame)
         await connection(browser, frame)
