@@ -226,7 +226,11 @@ with `ssh -N -L 7928:127.0.0.1:7928 user@host`.
 
 The library can also start without a catalog. **Add your first game** explains
 both ways to play. Open **Library → Setup guide** to revisit the instructions.
-Use **Refresh library** after adding a host program. When adding or removing
+Choose **Local game**, **Steam** or **Prism** for an example. **Copy JSON**
+copies the displayed template only. If copying is unavailable, the text is
+selected for you. Adjust the example paths on the host and merge the entries
+into your existing catalog. Use **Refresh library** after saving. For Steam
+or Prism, choose **Find games** to start the review. When adding or removing
 VMs, restart the launcher when idle to load the new VM list.
 
 **Needs setup** opens a specific repair step. After fixing the host, use

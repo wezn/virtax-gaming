@@ -38,6 +38,7 @@ def test_preview_is_explicit_private_and_does_not_start_anything(shelf, tmp_path
     with monkeypatch.context() as strict:
         strict.setattr(manifests, "_directory", Mock(side_effect=AssertionError("unexpected scan")))
         assert shelf.describe()["discovery"]
+        assert shelf.describe()["discoverySources"] == ["steam", "prism"]
         assert set(shelf.load()[1]) == {"steam", "prism"}
     result = shelf.preview()
     assert not shelf.state.exists()
@@ -75,6 +76,7 @@ def test_stale_or_invented_import_cannot_change_any_entry(shelf, tmp_path):
     del settings["discovery"]
     write(shelf.config, settings)
     assert not shelf.describe()["discovery"]
+    assert shelf.describe()["discoverySources"] == []
     with pytest.raises(ValueError):
         shelf.preview()
     with pytest.raises(ValueError):
@@ -111,6 +113,7 @@ def test_missing_review_folders_report_only_the_launcher(shelf, tmp_path):
     settings = read(shelf.config)
     settings["discovery"] = {"steamapps": str(tmp_path / "private"), "instances": "relative"}
     write(shelf.config, settings)
+    assert shelf.describe()["discoverySources"] == ["steam"]
     assert shelf.preview() == {"games": [], "missing": ["steam", "prism"]}
 
 

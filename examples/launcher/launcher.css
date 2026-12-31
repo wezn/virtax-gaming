@@ -61,12 +61,23 @@ main{padding:clamp(20px,2.3vw,36px) 0 70px}
 .paths strong{font-size:21px;letter-spacing:-.035em;color:var(--text)}
 .paths .step{display:flex;align-items:center;gap:5px;color:var(--mint);margin-top:auto;padding-top:12px;font-weight:800}
 .paths .step svg{width:16px}
-#setup{width:min(490px,94vw)}
+#setup{width:min(510px,94vw)}
 #setup .heading{margin-bottom:9px}
-#setupOther{width:100%}
+#setupOther{width:100%;margin-top:10px}
 #setup strong{color:var(--text)}
 #setup code,#setup pre{color:var(--mint);font:500 13px/1.55 monospace;overflow-wrap:anywhere}
-#setup pre{background:#101319;white-space:pre-wrap;border-radius:10px;padding:14px}
+#setup code span{white-space:nowrap}
+#setup pre{background:#101319;white-space:pre-wrap;border-radius:0 0 10px 10px;padding:12px 14px;margin:0;user-select:text}
+#setupExamples,.sampleBar{display:flex;align-items:center;gap:4px;border-radius:10px;background:#101319}
+#setupExamples{padding:4px}
+#setupExamples button,#copyExample{min-height:44px;font-size:14px;padding:0 8px;-webkit-tap-highlight-color:#74f0c614}
+#setupExamples button{flex:1;white-space:normal;color:#bcc5d4}
+#setupExamples button:hover,#copyExample:hover{background:#ffffff0f}
+#setupExamples button[aria-pressed=true]{color:var(--mint);background:#213737}
+.sampleBar{justify-content:space-between;border-bottom:var(--line);padding:0 6px 0 14px;
+  border-radius:10px 10px 0 0;font-size:13px;color:#bbc5d7;font-weight:650}
+#copyExample{color:var(--mint)}
+#afterSetup:empty{display:none}
 #setupDetail{color:var(--text)}
 @media(max-width:600px){
   .paths{grid-template-columns:1fr;margin-bottom:18px}

@@ -255,6 +255,10 @@ async def scenarios(browser, frame, out):
         if out and await page.locator("#setupHost").is_visible():
             await page.locator("#setupHost").tap()
             await shot(page, out, "setup-host")
+            if await page.locator("#setupExamples").is_visible():
+                for launcher in ("steam", "prism"):
+                    await page.locator(f"[data-example={launcher}]").tap()
+                    await shot(page, out, "setup-" + launcher)
             await page.locator("#setupOther").tap()
             await shot(page, out, "setup-vm")
     async with studio("large", frame) as (_, url), visit(browser, url) as page:
