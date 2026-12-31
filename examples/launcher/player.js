@@ -679,8 +679,10 @@ document.addEventListener('pointerlockchange', () => {
 })
 document.addEventListener('fullscreenchange', () => {
   previousPoint = null
-  panel.classList.remove('reveal')
   const full = !!document.fullscreenElement
+  // Ctrl+Shift+L can already have focused the toolbar by the time this
+  // event arrives. Hiding it now would send the next key to the page.
+  if (!full || !document.activeElement?.closest('.bar')) panel.classList.remove('reveal')
   const label = full ? 'Exit fullscreen' : 'Fullscreen'
   $('#full').title = label
   $('#full').setAttribute('aria-label', label)

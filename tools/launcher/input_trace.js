@@ -119,6 +119,21 @@ async () => {
   mouse('mousemove', 500, 0)
   save('coalesced flick')
 
+  // The fullscreen notification can arrive after the toolbar shortcut.
+  const panel = document.querySelector('#player'), leave = document.querySelector('#leave')
+  document.dispatchEvent(new Event('pointerlockchange'))
+  Object.defineProperty(document, 'fullscreenElement', {configurable:true, value:panel})
+  panel.classList.add('reveal')
+  leave.focus()
+  document.dispatchEvent(new Event('fullscreenchange'))
+  if (document.activeElement !== leave || !panel.classList.contains('reveal')) {
+    throw Error('Lost toolbar focus on late fullscreenchange')
+  }
+  canvas.focus()
+  document.dispatchEvent(new Event('fullscreenchange'))
+  if (panel.classList.contains('reveal')) throw Error('Unexpected toolbar during fullscreen play')
+  delete document.fullscreenElement
+
   await start('range')
   locked = true
   document.dispatchEvent(new Event('pointerlockchange'))
