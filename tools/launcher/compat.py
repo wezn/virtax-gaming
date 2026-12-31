@@ -13,9 +13,11 @@ import json
 import os
 import re
 import statistics
+import struct
 import sys
 import tempfile
 import time
+import zlib
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -109,6 +111,7 @@ class Result:
     failed: str = ""
     detail: str = ""
     logs: str = ""
+    frame: bytes | None = None
     metrics: dict = field(default_factory=dict)
 
     @property
@@ -165,6 +168,20 @@ def blocks(frame):
     return [rgb(frame, i * BLOCK + BLOCK // 2, BLOCK // 2) for i in range(22)]
 
 
+def png(frame, step=4):
+    """A reduced copy of one frame, to see what a game drew instead."""
+    rows = b"".join(
+        b"\0" + bytes(c for x in range(0, WIDTH, step) for c in rgb(frame, x, y))
+        for y in range(0, HEIGHT, step)
+    )
+    size = struct.pack(">IIBBBBB", WIDTH // step, HEIGHT // step, 8, 2, 0, 0, 0)
+    parts = ((b"IHDR", size), (b"IDAT", zlib.compress(rows)), (b"IEND", b""))
+    return b"\x89PNG\r\n\x1a\n" + b"".join(
+        struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        for kind, data in parts
+    )
+
+
 def colors_match(cells):
     return all(
         abs(actual - wanted) <= 6
@@ -203,6 +220,8 @@ class Screen:
     def __init__(self, reader, requests):
         self.reader, self.requests = reader, requests
         self.buffer = bytearray(FRAME)
+        # The last frame of a failed check, for the private logs.
+        self.stuck = None
 
     def receive(self):
         view = memoryview(self.buffer)
@@ -227,6 +246,7 @@ class Screen:
             if accept(blocks(frame)):
                 return frame
             if time.monotonic() > end:
+                self.stuck = frame
                 raise Stopped(message)
 
 
@@ -269,6 +289,27 @@ async def controls(screen, keys):
     await send(keys.switch, "button", 1, 1)
     await send(keys.switch, "button", 1, 0)
     await wait(3, True, "The mouse click did not reach the game")
+
+
+async def hits(keys, speaker, count=3):
+    """Each click after a silence must be heard. Return the delays in ms."""
+    delays = []
+    for _ in range(count):
+        for _ in range(12):
+            speaker.peak = 0
+            await asyncio.sleep(0.3)
+            if speaker.peak < 500:
+                break
+        start = time.monotonic()
+        keys.switch("button", 1, 1)
+        keys.switch("button", 1, 0)
+        await keys.writer.drain()
+        while speaker.peak <= 4000:
+            if time.monotonic() - start > 3:
+                raise Stopped(f"A hit after silence made no sound (heard {len(delays)} of {count})")
+            await asyncio.sleep(0.005)
+        delays.append(round((time.monotonic() - start) * 1000))
+    return delays
 
 
 async def sustain(machine, screen, seconds):
@@ -345,6 +386,7 @@ async def session(machine, result, seconds):
                 await asyncio.sleep(0.05)
             else:
                 raise Stopped(f"The hit sound peaked at {speaker.peak} of 32767")
+            result.metrics["sound_ms"] = await hits(keys, speaker)
             result.passed.append("audio")
             result.failed = "sustained"
             result.metrics |= await sustain(machine, screen, seconds)
@@ -353,6 +395,7 @@ async def session(machine, result, seconds):
             result.metrics |= frame_summary(await leave(machine, keys))
             result.passed.append("exit")
         finally:
+            result.frame = screen.stuck
             listening.cancel()
             await asyncio.gather(listening, return_exceptions=True)
             if isinstance(requests, venus.FrameRequests):
@@ -447,6 +490,8 @@ async def main(args):
         if args.logs and result.logs:
             args.logs.mkdir(mode=0o700, parents=True, exist_ok=True)
             (args.logs / f"{name}.txt").write_text(result.logs)
+            if result.frame:
+                (args.logs / f"{name}.png").write_bytes(png(result.frame))
     if args.out:
         args.out.write_text(json.dumps(rows, indent=1) + "\n")
     print(table(rows))

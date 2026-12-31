@@ -41,6 +41,20 @@ if [[ ! -f "$out/deps/.ready" || ! -f "$headers/Xdamage.h" || ! -f "$headers/Xco
         touch .ready
     )
 fi
+gl=$out/deps/opengl
+if [[ -z "$arm" && ! -f "$gl/.ready" ]]; then
+    # Native Mesa for OpenGL games. Box64 calls it directly, and its Zink
+    # driver draws through the same Vulkan device as DXVK.
+    rm -rf "$gl"
+    mkdir "$gl"
+    (
+        cd "$gl"
+        apt-get download libegl1 libegl-mesa0 libglvnd0 libgl1 libglx0 libglx-mesa0 libgles2 libgbm1 mesa-libgallium libllvm20
+        for package in ./*.deb; do dpkg-deb -x "$package" .; done
+        rm ./*.deb
+        touch .ready
+    )
+fi
 tmp=$(mktemp -d "$out/build-XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
@@ -99,7 +113,20 @@ if [[ -n "$arm" ]]; then
 else
     runtime=(-C "$ow" wine-11.0-staging-amd64-wow64/{bin,lib,share} box64/x64lib build/box64)
 fi
-if [[ -d dxvk ]]; then runtime=(dxvk "${runtime[@]}"); fi
+if [[ -d dxvk ]]; then
+    mkdir opengl
+    lib=$gl/usr/lib/aarch64-linux-gnu
+    cp -L "$lib"/lib{EGL,GL,GLX,GLESv2,GLdispatch,EGL_mesa,GLX_mesa}.so.[0-9] "$lib"/libgallium-*.so opengl/
+    cp "$gl/usr/share/glvnd/egl_vendor.d/50_mesa.json" opengl/
+    LD_LIBRARY_PATH="$lib" ldd opengl/*.so* > dependencies
+    if grep 'not found' dependencies >&2; then exit 1; fi
+    awk '$2 == "=>" && $3 ~ /^\// {print $3}' dependencies | sort -u | while read -r path; do
+        name=${path##*/}
+        case "$name" in libc.so.6|libpthread.so.0|libdl.so.2|libm.so.6) continue ;; esac
+        [[ -e "opengl/$name" ]] || cp -L "$path" opengl/
+    done
+    runtime=(dxvk opengl "${runtime[@]}")
+fi
 tar -cf - game audio launch app relay fonts "${runtime[@]}" |
     zstd -q -T1 -3 -o runtime.tar.zst
 mv runtime.tar.zst "$out/runtime.tar.zst"

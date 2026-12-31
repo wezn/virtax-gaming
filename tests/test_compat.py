@@ -1,6 +1,8 @@
 """The compatibility harness must not mistake a running process for a playable game."""
 
 import array
+import struct
+import zlib
 
 import pytest
 
@@ -67,6 +69,17 @@ def test_one_wrong_color_or_shader_patch_fails_the_picture(wrong):
 )
 def test_diagnosis_names_the_actionable_cause(logs, reason):
     assert compat.diagnose(logs, "trace\ntimed out") == reason
+
+
+def test_failed_frame_becomes_a_small_picture():
+    data = compat.png(nv12([WHITE, (255, 0, 0)]))
+    assert data.startswith(b"\x89PNG\r\n\x1a\n")
+    size = struct.unpack(">II", data[16:24])
+    assert size == (480, 270)
+    start = data.index(b"IDAT")
+    rows = zlib.decompress(data[start + 4 : start + 4 + struct.unpack(">I", data[start - 4 : start])[0]])
+    assert len(rows) == 270 * (1 + 480 * 3)
+    assert rows[1:4] == b"\xff\xff\xff" and rows[1 + 9 * 3] > 250 and rows[2 + 9 * 3] < 5
 
 
 def test_only_a_complete_run_or_the_expected_stop_is_ok():
