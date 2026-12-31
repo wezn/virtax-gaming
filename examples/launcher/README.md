@@ -421,6 +421,9 @@ requires the private link. Keep Funnel off. To remove this route, run
 
 ## Verify a checkout
 
+See the [library comparison and recovery checks](LIBRARY-TESTS.md) for
+before and after results, startup costs and the separate VM smoke test.
+
 Run `.venv/bin/python -m tools.launcher.library_test` with Playwright Chromium and
 FFmpeg with libaom for the offline library tests. No GPU or game is required.
 Use `.venv/bin/python -m tools.launcher.library_measure --runs 9 --out .build/library`
