@@ -20,7 +20,7 @@ static void report(const char *s) {
         }                                                                                              \
     } while (0)
 static float state[12];
-static bool closing;
+static bool closing, restarted;
 static unsigned seed = 177;
 static float offset(void) {
     seed = seed * 1664525 + 1013904223;
@@ -59,6 +59,7 @@ static void toggle_menu(HWND h) {
 }
 #endif
 static void key(unsigned code, bool down) {
+    restarted |= down && code == 'R';
     if (down && code == 'R')
         state[0] = state[1] = state[2] = state[3] = state[8] = 0;
     if (code == VK_SPACE)
@@ -163,10 +164,59 @@ static const char source[] =
     "i==3?float3(1,0,0):i==4?float3(0,1,0):i==5?float3(0,0,1):i==6?hot:aqua;}"
 #endif
     "}return float4(c,1);}";
-static ID3DBlob *compile(const char *entry, const char *profile) {
+// Optional backgrounds which appear as the player scores. Their order matches
+// the bits in VIRTAX_EFFECTS and tools/launcher/community.py. The targets,
+// crosshair and score stay on top. They are a separate source so that the
+// opening shaders, and their DXVK cache keys, never change.
+static const char effects_source[] =
+    "cbuffer data:register(b0){float4 pos;float4 fx;float4 stats;};"
+    "float hash(float2 p){float3 q=frac(p.xyx*float3(.1031,.1030,.0973));"
+    "q+=dot(q,q.yzx+33.33);return frac((q.x+q.y)*q.z);}"
+    "float noise(float2 p){float2 i=floor(p);float2 f=frac(p);f=f*f*(3-2*f);"
+    "return lerp(lerp(hash(i),hash(i+float2(1,0)),f.x),"
+    "lerp(hash(i+float2(0,1)),hash(i+1),f.x),f.y);}"
+    "float layers(float2 p){float sum=0;float gain=.5;"
+    "[unroll]for(int i=0;i<5;i++){sum+=gain*noise(p);"
+    "p=float2(p.x*1.6+p.y*1.2,p.y*1.6-p.x*1.2)+float2(3.1,1.7);gain*=.5;}return sum;}"
+    "float3 hud(float2 q,float3 c){"
+    "float3 aqua=float3(.2,1,.85);float3 hot=float3(1,.35,.16);"
+    "float d=length(q+pos.xy-pos.zw);float r=length(q);"
+    "c+=hot*.27*saturate(1-d/110);"
+    "if(d<45)c=hot*(.75+.25*saturate(1-d/45));"
+    "if(abs(d-32)<2||d<6)c=float3(1,.94,.81);if(abs(d-52)<1.5)c=hot;"
+    "if(abs(r-16)<1.4||r<2.5||(r<27&&r>10&&min(abs(q.x),abs(q.y))<1.5))c=1;"
+    "if(abs(r-34)<3)c+=fx.z;"
+    "float2 limit=stats.zw-float2(80,75);"
+    "if(abs(q.y+limit.y)<5&&abs(q.x)<295&&frac((q.x+295)/59)<.88)"
+    "c=(q.x+295)/59<stats.x?aqua:float3(.13,.23,.29);"
+    "c+=aqua*fx.w*.45*saturate(r/850);"
+    "float lamp=length(float2(abs(q.x)-320,q.y+limit.y));"
+    "if(lamp<10)c=lamp>=8?aqua*.65:(fx.y>0?float3(1,1,1):float3(.03,.08,.11));return c;}"
+    // Slow, folded sheets of light.
+    "float4 nebula(float4 p:SV_POSITION):SV_TARGET{"
+    "float2 q=p.xy-stats.zw;float2 u=(q+pos.xy*.35)/900;float3 c=float3(.012,.02,.06);"
+    "[unroll]for(int i=0;i<6;i++){float z=1+i*.32;"
+    "float2 v=u*z+float2(i*3.7,i*1.9);float fold=layers(v*1.7+fx.x*.02);"
+    "float ribbon=1-abs(sin(v.x*3+fold*7+v.y));"
+    "c+=pow(saturate(ribbon),6)*lerp(float3(.1,.9,.6),float3(.6,.15,1),i/6.)*.3*(.5+layers(v*4));}"
+    "c+=step(.997,hash(floor(q+pos.xy)/3))*.6;return float4(hud(q,c),1);}"
+    // A lit cloud deck below a grid of sparks.
+    "float4 ember(float4 p:SV_POSITION):SV_TARGET{"
+    "float2 q=p.xy-stats.zw;float2 u=(q+pos.xy*.35)/700;float3 c=float3(.05,.015,.02);float through=1;"
+    "[unroll]for(int i=0;i<7;i++){float2 v=u*(1.2+i*.21)+float2(i*.8,-i*.5-fx.x*.03);"
+    "float d=smoothstep(.42,.72,layers(v*2));float shade=smoothstep(.3,.8,layers(v*2+float2(.14,.21)));"
+    "c+=through*d*lerp(float3(.95,.38,.1),float3(.16,.04,.07),shade)*.42;through*=1-d*.42;}"
+    "[unroll]for(int k=1;k<4;k++){float2 v=(q+pos.xy*.5)/(60*k)+float2(0,fx.x*k*.4);"
+    "float2 cell=frac(v)-.5-(float2(hash(floor(v)),hash(floor(v)+7))-.5)*.7;"
+    "c+=float3(1,.6,.2)*saturate(.03/(dot(cell,cell)*40+.01)-.05)*.5;}return float4(hud(q,c),1);}";
+enum { EffectCount = 2 };
+static const struct {
+    const char *entry;
+    int from, until;
+} effects[EffectCount] = {{"nebula", 3, 5}, {"ember", 7, 9}};
+static ID3DBlob *compile(const char *text, SIZE_T length, const char *entry, const char *profile) {
     ID3DBlob *out = NULL, *err = NULL;
-    HRESULT hr =
-        D3DCompile(source, sizeof source - 1, NULL, NULL, NULL, entry, profile, 0, 0, &out, &err);
+    HRESULT hr = D3DCompile(text, length, NULL, NULL, NULL, entry, profile, 0, 0, &out, &err);
     if (FAILED(hr)) {
         if (err)
             report(ID3D10Blob_GetBufferPointer(err));
@@ -211,6 +261,71 @@ static void publish(ID3D11DeviceContext *ctx, ID3D11Texture2D *image, ID3D11Text
     __atomic_store_n(&surface->consumed[range_slot(serial)], consumed, __ATOMIC_RELAXED);
     // A full barrier separates the completed copy from the next slot.
     InterlockedExchange((LONG *)&surface->serial, (LONG)serial);
+}
+
+// The finished bytecode is an ordinary game file, as in a shipped game. The
+// offline builder writes it once. It says nothing about the GPU or its driver.
+static BYTE bytecode[256 << 10];
+static DWORD load_bytecode(unsigned i) {
+    char path[64];
+    DWORD size = 0, written = 0;
+    wsprintfA(path, "C:\\VirtaxShaders\\%s.dxbc", effects[i].entry);
+    HANDLE file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        bool complete = ReadFile(file, bytecode, sizeof bytecode, &size, NULL);
+        CloseHandle(file);
+        if (complete && size && size < sizeof bytecode)
+            return size;
+    }
+    ID3DBlob *built = compile(effects_source, sizeof effects_source - 1, effects[i].entry, "ps_5_0");
+    size = ID3D10Blob_GetBufferSize(built);
+    if (size >= sizeof bytecode)
+        ExitProcess(8);
+    __movsb(bytecode, ID3D10Blob_GetBufferPointer(built), size);
+    ID3D10Blob_Release(built);
+    file = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (file != INVALID_HANDLE_VALUE) {
+        WriteFile(file, bytecode, size, &written, NULL);
+        CloseHandle(file);
+    }
+    return size;
+}
+static ID3D11PixelShader *effect_shader(ID3D11Device *dev, unsigned i) {
+    ID3D11PixelShader *shader;
+    DWORD size = load_bytecode(i);
+    CHECK(ID3D11Device_CreatePixelShader(dev, bytecode, size, NULL, &shader));
+    return shader;
+}
+
+// Frame intervals since the last reset, in tenths of a millisecond. Only a
+// game with effects keeps them, and only R prints them.
+static struct {
+    unsigned bins[1000], frames, slow33, slow50;
+    LONGLONG worst, last;
+} pace;
+static void pace_frame(LONGLONG now, LONGLONG frequency) {
+    if (pace.last) {
+        LONGLONG us = (now - pace.last) * 1000000 / frequency;
+        ++pace.bins[us / 100 < 999 ? us / 100 : 999];
+        ++pace.frames;
+        pace.slow33 += us > 33000;
+        pace.slow50 += us > 50000;
+        if (us > pace.worst)
+            pace.worst = us;
+    }
+    pace.last = now;
+}
+static void pace_report(void) {
+    unsigned seen = 0, bin = 0;
+    while (bin < 999 && (seen += pace.bins[bin]) * 100ull < pace.frames * 99ull)
+        ++bin;
+    char line[128];
+    wsprintfA(line, "Pace frames %u p99 %u worst %u over33 %u over50 %u\n", pace.frames,
+              (bin + 1) * 100, (unsigned)pace.worst, pace.slow33, pace.slow50);
+    report(line);
+    LONGLONG last = pace.last;
+    __stosb((BYTE *)&pace, 0, sizeof pace);
+    pace.last = last;
 }
 
 static DWORD WINAPI prepare_output(void *mapping) {
@@ -284,7 +399,8 @@ void start(void) {
     }
     ID3D11RenderTargetView *target;
     CHECK(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)image, NULL, &target));
-    ID3DBlob *a = compile("vert", "vs_5_0"), *b = compile("frag", "ps_5_0");
+    ID3DBlob *a = compile(source, sizeof source - 1, "vert", "vs_5_0");
+    ID3DBlob *b = compile(source, sizeof source - 1, "frag", "ps_5_0");
     ID3D11VertexShader *vs;
     ID3D11PixelShader *ps;
     CHECK(ID3D11Device_CreateVertexShader(dev, ID3D10Blob_GetBufferPointer(a),
@@ -300,6 +416,29 @@ void start(void) {
     ID3D11DeviceContext_PSSetShader(ctx, ps, NULL, 0);
     ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &buf);
     ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    // Absent for the ordinary game. Otherwise a set of variants to prepare.
+    char mask[4];
+    DWORD given = GetEnvironmentVariableA("VIRTAX_EFFECTS", mask, sizeof mask);
+    bool weather = given == 1 && mask[0] >= '0' && mask[0] < '0' + (1 << EffectCount);
+    static ID3D11PixelShader *variants[EffectCount];
+    for (unsigned i = 0; weather && i < EffectCount; ++i) {
+        if (!((mask[0] - '0') >> i & 1))
+            continue;
+        // Draw and read back once, so the driver has finished this pipeline.
+        // The opening frame replaces the picture before anyone can see it.
+        variants[i] = effect_shader(dev, i);
+        ID3D11DeviceContext_PSSetShader(ctx, variants[i], NULL, 0);
+        ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &target, NULL);
+        ID3D11DeviceContext_Draw(ctx, 3, 0);
+        if (direct) {
+            D3D11_MAPPED_SUBRESOURCE pixels;
+            ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)readback, (ID3D11Resource *)image);
+            CHECK(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)readback, 0, D3D11_MAP_READ, 0,
+                                          &pixels));
+            ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)readback, 0);
+        }
+    }
+    ID3D11DeviceContext_PSSetShader(ctx, ps, NULL, 0);
     if (output) {
         if (WaitForSingleObject(output, 5000) != WAIT_OBJECT_0)
             ExitProcess(7);
@@ -320,6 +459,8 @@ void start(void) {
     // any player connects. Release the D3D objects so DXVK flushes its cache.
     bool prepare = GetEnvironmentVariableA("VIRTAX_PREPARE", flag, sizeof flag) == 1 && flag[0] == '1';
     // Keep the lab's timing and color strip out of the library stream.
+    for (unsigned i = 0; prepare && weather && i < EffectCount; ++i)
+        load_bytecode(i);
     if (GetEnvironmentVariableA("VIRTAX_PLAYER", flag, sizeof flag) == 1 && flag[0] == '1')
         state[9] = -1;
     unsigned frames = 0;
@@ -354,6 +495,22 @@ void start(void) {
         state[6] *= .85f;
         state[7] *= .94f;
         ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)buf, 0, NULL, state, 0, 0);
+        unsigned active = 0, met = 0;
+        LONGLONG before = 0, created = 0;
+        if (weather) {
+            for (unsigned i = 0; i < EffectCount; ++i)
+                if (state[8] >= effects[i].from && state[8] <= effects[i].until)
+                    active = i + 1;
+            if (active && !variants[active - 1]) {
+                QueryPerformanceCounter(&t);
+                before = t.QuadPart;
+                variants[active - 1] = effect_shader(dev, active - 1);
+                QueryPerformanceCounter(&t);
+                created = t.QuadPart;
+                met = active;
+            }
+            ID3D11DeviceContext_PSSetShader(ctx, active ? variants[active - 1] : ps, NULL, 0);
+        }
         ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &target, NULL);
         ID3D11DeviceContext_Draw(ctx, 3, 0);
         ++frames;
@@ -361,12 +518,32 @@ void start(void) {
             publish(ctx, image, readback, surface, frames);
         else
             CHECK(IDXGISwapChain_Present(swap, 0, 0));
+        if (weather) {
+            static bool reset;
+            QueryPerformanceCounter(&t);
+            if (met) {
+                // The readback above waited for this first draw to finish.
+                char line[96];
+                wsprintfA(line, "Found effect %u create %u draw %u\n", met,
+                          (unsigned)((created - before) * 1000000 / freq.QuadPart),
+                          (unsigned)((t.QuadPart - created) * 1000000 / freq.QuadPart));
+                report(line);
+            }
+            pace_frame(t.QuadPart, freq.QuadPart);
+            if (restarted && !reset)
+                pace_report();
+            reset = restarted;
+            restarted = false;
+        }
         if (prepare && frames == 30)
             break;
     }
     ID3D11DeviceContext_ClearState(ctx);
     ID3D11DeviceContext_Flush(ctx);
     ID3D11Buffer_Release(buf);
+    for (unsigned i = 0; i < EffectCount; ++i)
+        if (variants[i])
+            ID3D11PixelShader_Release(variants[i]);
     ID3D11PixelShader_Release(ps);
     ID3D11VertexShader_Release(vs);
     ID3D10Blob_Release(a);

@@ -98,8 +98,9 @@ def runtime_path(program=None):
 class WindowsMachine:
     """Synchronous worker operations. Call serially, away from the HTTP loop."""
 
-    def __init__(self, *, markers=False, program=None):
+    def __init__(self, *, markers=False, program=None, effects=None):
         self.stack = ExitStack()
+        self.effects = effects
         self.markers = markers
         self.program = program
         self.memory = 4096 if program else 2048
@@ -149,7 +150,7 @@ class WindowsMachine:
         fcntl.flock(self.build_lock, fcntl.LOCK_EX)
         args = venus.arguments([])
         vx = gpu_tools("venus_vm")
-        self.template = Template(vx, runtime)
+        self.template = Template(vx, runtime, self.effects)
         self.workers = self.stack.enter_context(ExitStack())
         if self.template.valid():
             self.use_template()
@@ -205,7 +206,8 @@ class WindowsMachine:
 
     def prepare_disk(self):
         worker, vm = self.worker, self.builder
-        result = worker.script(vm, PREPARE, "shader preparation", timeout=80)
+        chosen = "" if self.effects is None else f"echo {int(self.effects)} > /opt/venus/effects\n"
+        result = worker.script(vm, chosen + PREPARE, "shader preparation", timeout=80)
         if (
             "Finished shader pass" not in result
             or "Found device: Virtio-GPU Venus (NVIDIA" not in result

@@ -91,9 +91,9 @@ def private_boot(source, disk, vmm):
 
 
 class Template:
-    def __init__(self, vx, runtime):
+    def __init__(self, vx, runtime, effects=None):
         self.vx = vx
-        self.path = runtime.parent / "range-template"
+        self.path = runtime.parent / ("range-template" if effects is None else f"range-effects-{effects}")
         self.host = None
         binaries = runtime.parent
         helpers = []
@@ -112,6 +112,7 @@ class Template:
         self.game_volumes = self.private_boot and b"--gamecast-data " in found
         self.version = {
             "format": 2,
+            **({} if effects is None else {"effects": effects}),
             "files": [
                 fingerprint(p)
                 for p in (
