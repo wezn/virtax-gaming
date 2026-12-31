@@ -211,19 +211,29 @@ async function api(path, body, signal) {
   const init = body === undefined ? {headers} : {
     method:'POST', headers:{...headers, 'Content-Type':'application/json'}, body:JSON.stringify(body)
   }
-  let r
-  try { r = await fetch('/api/' + path, {...init, signal}) }
-  catch (error) {
+  // Bound library reads, including the response body. Launch and stop
+  // requests can take longer and must never be repeated automatically.
+  const controller = body === undefined && !signal ? new AbortController() : null
+  const timer = controller && setTimeout(() => controller.abort(), 12000)
+  let response, result
+  try {
+    response = await fetch('/api/' + path, {...init, signal:controller?.signal || signal})
+    if (response.status !== 401 && response.status !== 403) result = await response.json()
+  } catch (error) {
+    if (controller?.signal.aborted) throw new Error('The game host took too long to respond. Check your connection and try again.')
     if (error.name === 'AbortError') throw error
+    if (error instanceof SyntaxError) throw new Error('Unexpected reply from the host. Check the launcher and your private link.')
     throw new Error('Can’t reach the game host. Check your connection and that the launcher is running.')
+  } finally {
+    if (controller) clearTimeout(timer)
   }
-  if (r.status === 401 || r.status === 403) {
+  if (response.status === 401 || response.status === 403) {
     const error = new Error('Access expired. Open your full private link, including the part after #, or sign in with the approved account.')
     error.access = true
     throw error
   }
-  if (!r.ok) throw new Error((await r.json().catch(() => null))?.error || 'Could not reach the game host.')
-  return r.json()
+  if (!response.ok) throw new Error(result?.error || 'Could not reach the game host.')
+  return result
 }
 // Only the host keyboard needs this catalog. Let the library and VMs
 // open independently, even when the host cannot supply any layouts.
@@ -260,6 +270,7 @@ function update(next) {
   version++
   online(true)
   $('#notice').hidden = true
+  $('header').inert = false
   $('#vmTab').hidden = !data.standby
   if (!data.standby && view === 'vm') view = 'home'
   setSession(next.session)
@@ -343,7 +354,7 @@ function showPaused() {
 function prepareConnection() {
   const available = session ? session.virtual && machine({id:session.app})?.phase === 'paused' :
     Object.values(data?.standby || {}).some(reservation)
-  player.preconnect(token, data?.fastPlay && (switcher.open || (available && ($('#player').hidden || launching?.waitingForVM))))
+  player.preconnect(token, $('#notice').hidden && data?.fastPlay && (switcher.open || (available && ($('#player').hidden || launching?.waitingForVM))))
 }
 function rememberFrame() {
   if (!session?.virtual) return
@@ -1050,16 +1061,32 @@ function render() {
 }
 function unavailable(error) {
   online(false)
+  player.preconnect(token, false)
+  for (const dialog of $$('dialog[open]')) dialog.close()
+  $('header').inert = true
   browse(true)
   recovery.hidden = true
   const notice = $('#notice')
   $('#viewTitle').hidden = false
   notice.hidden = false
   const retry = element('button','subtle','Try again')
-  retry.onclick = load
-  notice.replaceChildren(error.message, retry)
-  if (document.activeElement === document.body) retry.focus()
+  const detail = element('p', '', error.message)
+  detail.id = 'noticeDetail'
+  retry.setAttribute('aria-describedby', 'noticeDetail')
+  retry.onclick = () => {
+    if (retry.hasAttribute('aria-disabled')) return
+    retry.setAttribute('aria-disabled', 'true')
+    retry.textContent = 'Connecting…'
+    load()
+  }
+  notice.replaceChildren(detail, retry)
+  retry.focus()
 }
+// Opening a corrected loopback bookmark in the same tab can be a fragment-only
+// navigation. Reopen the library with the new credential only while blocked.
+window.addEventListener('hashchange', () => {
+  if ($('#notice button') && !$('#notice').hidden && $('#player').hidden && location.hash.slice(1) !== token) location.reload()
+})
 async function load() {
   const retry = document.activeElement.closest('#notice')
   const current = ++version
@@ -1067,7 +1094,7 @@ async function load() {
     const result = await api('library')
     if (version !== current) return
     update(result)
-    if (retry) (session ? $('#resume') : $('nav [aria-current]'))?.focus()
+    if (retry) (session ? $('#resume') : $('nav [aria-current]') || $('#query')).focus()
   } catch (e) {
     if (version === current) unavailable(e)
   }
@@ -1137,7 +1164,7 @@ for (const button of $$('[data-tab]')) button.onclick = () => {
 }
 $('#query').oninput = () => { limit = batch; render() }
 window.addEventListener('keydown', e => {
-  if (!$('#player').hidden || $('dialog[open]') || e.isComposing) return
+  if (!$('#player').hidden || !$('#notice').hidden || $('dialog[open]') || e.isComposing) return
   cardKey(e)
   if ((e.key === '/' && e.target !== $('#query')) || ((e.metaKey || e.ctrlKey) && e.key === 'k')) {
     e.preventDefault()

@@ -79,6 +79,12 @@ export function navigate({x, y, accept, cancel, tab, favorite, settings}, dialog
     if (cancel) $('#leave').click()
     return
   }
+  if (!dialog && !$('#notice').hidden) {
+    const retry = $('#notice button')
+    if (accept && retry && document.activeElement === retry) retry.click()
+    else highlight(retry)
+    return
+  }
   if (cancel) {
     if (dialog) return dialog.close()
     if ($('#query').value) {
