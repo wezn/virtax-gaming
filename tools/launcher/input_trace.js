@@ -3,13 +3,15 @@ async () => {
   const canvas = document.querySelector('canvas')
   const pad = {connected:true, index:0, mapping:'standard', axes:[0,0,0,0],
     buttons:Array.from({length:17}, () => ({pressed:false}))}
-  Object.defineProperty(navigator, 'getGamepads', {value:() => [pad]})
+  const spare = {...structuredClone(pad), index:1}
+  Object.defineProperty(navigator, 'getGamepads', {value:() => [pad,spare]})
   let now = 0, locked = false, packets, expected, decoder
   Object.defineProperty(document, 'pointerLockElement', {get:() => locked ? canvas : null})
   canvas.setPointerCapture = () => {}
   canvas.getBoundingClientRect = () => ({left:0, top:0, width:960, height:540})
   const frames = new Map()
-  let id = 0
+  performance.now = () => now
+  let id = 1000000
   window.requestAnimationFrame = f => { frames.set(++id, f); return id }
   window.cancelAnimationFrame = n => frames.delete(n)
   function tick(t) {
@@ -34,15 +36,17 @@ async () => {
       if (['move','key','button','release'].includes(event[0])) packets.push([now,...event])
     }
   }
-  // Advance only the toolbar Escape timer, even across a new connection.
+  // Drive pad polls on explicit ticks. Keep the toolbar Escape timeout
+  // separate so it can be fired after a reconnect.
   const timers = new Map(), schedule = window.setTimeout, cancel = window.clearTimeout
   window.setTimeout = (f, ms, ...args) => {
+    if (ms === 4) return window.requestAnimationFrame(f)
     if (ms !== 50) return schedule(f, ms, ...args)
     timers.set(--timer, f)
     return timer
   }
   let timer = 0
-  window.clearTimeout = n => timers.delete(n) || cancel(n)
+  window.clearTimeout = n => timers.delete(n) || frames.delete(n) || cancel(n)
   const player = await import('/player.js')
   async function start(app) {
     locked = false
@@ -155,6 +159,10 @@ async () => {
       clientX:x, clientY:30, bubbles:true, cancelable:true}))
     now++
   }
+  function claimed(target) {
+    return !target.dispatchEvent(new Event('touchstart', {bubbles:true, cancelable:true}))
+  }
+  if (!claimed(canvas) || !claimed(document.querySelector('#trigger'))) throw Error('Unclaimed touch')
   touch('pointerdown', 30)
   touch('pointermove', 31)
   expect('move', 10, 0)
@@ -197,6 +205,18 @@ async () => {
   expect('button', 0, false)
   save('stick, dead zone and trigger')
 
+  // Four short polls give the same 16 ms of diagonal travel.
+  await start('range')
+  tick(16)
+  pad.axes[2] = pad.axes[3] = 1
+  for (const [i, d] of [3,4,4,4].entries()) {
+    tick(20 + i * 4)
+    expect('move', d, d)
+  }
+  pad.axes[2] = pad.axes[3] = 0
+  tick(36)
+  save('fast diagonal polls')
+
   await start('range')
   click()
   for (let i=0; i<8; i++) {
@@ -210,6 +230,7 @@ async () => {
   save('deferred mousemove', 1000)
 
   await start('slipstream')
+  if (claimed(canvas) || !claimed(document.querySelector('#stick'))) throw Error('Touch leaked across games')
   tick(16)
   pad.axes = [.8,-.8,0,0]
   tick(32)
@@ -225,11 +246,23 @@ async () => {
   tick(64)
   expect('key','Space',true)
   key('Space', true)
+  spare.buttons[7].pressed = true
   pad.connected = false
   tick(80)
   expect('key','ArrowLeft',false)
   expect('key','ArrowDown',false)
   key('Space', false)
+  expect('key','Space',false)
+  // A held trigger on a replacement cannot leak through on handoff.
+  tick(96)
+  tick(112)
+  spare.buttons[7].pressed = false
+  tick(128)
+  spare.buttons[7].pressed = true
+  tick(144)
+  expect('key','Space',true)
+  spare.buttons[7].pressed = false
+  tick(160)
   expect('key','Space',false)
   save('flight disconnect')
 
@@ -243,5 +276,9 @@ async () => {
   key('Escape', false)
   expect('key','Escape',false)
   save('reconnect')
+  player.pauseForSwitch()
+  if (claimed(canvas) || claimed(document.querySelector('#trigger')) || frames.size) {
+    throw Error('Active controls after disconnect')
+  }
   return traces
 }
