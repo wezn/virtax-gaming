@@ -67,6 +67,9 @@ else
         "$mingw"/lib/lib{kernel32,user32,d3d11,dxguid,d3dcompiler_47,winmm}.a /out:portable-check.exe
     mv portable-check.exe "$out/"
     cp "$ow"/dxvk-3.2.1/x64/{dxgi,d3d11}.dll game/
+    # The builder installs these in its Wine prefix for imported games.
+    mkdir dxvk
+    cp -r "$ow"/dxvk-3.2.1/{x64,x32} dxvk/
 fi
 cc -std=c11 -O3 -Wall -Wextra -Werror -I"$out/deps/usr/include" "$root/tools/windows/venus.c" \
     -l:libX11.so.6 -l:libXext.so.6 -l:libXtst.so.6 -l:libXfixes.so.3 -l:libXdamage.so.1 -l:libXcomposite.so.1 -l:libyuv.so.0 -o relay
@@ -96,6 +99,7 @@ if [[ -n "$arm" ]]; then
 else
     runtime=(-C "$ow" wine-11.0-staging-amd64-wow64/{bin,lib,share} box64/x64lib build/box64)
 fi
+if [[ -d dxvk ]]; then runtime=(dxvk "${runtime[@]}"); fi
 tar -cf - game audio launch app relay fonts "${runtime[@]}" |
     zstd -q -T1 -3 -o runtime.tar.zst
 mv runtime.tar.zst "$out/runtime.tar.zst"
