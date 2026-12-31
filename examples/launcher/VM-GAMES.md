@@ -177,6 +177,11 @@ socket. The Python relay writes real guest packets to a simulated transport.
 The report compares the ordered packets, displacement and shot positions
 with the script, including a delayed compatibility mousemove, touch lift,
 disconnect and a new session while the toolbar Escape key is down.
+The replacement controller must return to neutral before it can take over.
+The test compares diagonal travel over 16 ms with four 4 ms polls. The
+player requests this shorter interval only during focused play with a
+standard controller. Browser scheduling and device update rates can limit
+the actual frequency. Menus still use animation frames.
 
 Mouse rates of 125, 500 and 1,000 Hz, 60 and 120 fps presentation ticks and
 0 or 40 ms one-way delay are simulated. Each tick drains the writer in order.

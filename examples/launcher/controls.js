@@ -9,7 +9,7 @@ const stick = $('#stick'), knob = $('#stick span'), trigger = $('#trigger')
 const show = $('#showTouch'), help = $('#flightHelp'), keyboardHelp = help.textContent
 const held = new Map()
 let send, flight, gameWidth, drag, steer, fire, pad, animation, last, dx, dy, neutral
-let browsing = false
+let browsing = false, pollTimer
 
 function hold(owner, type, code, down) {
   const key = type + code
@@ -53,6 +53,13 @@ show.onchange = () => {
   showTouch()
 }
 
+// With only pointer handlers, Chromium can defer incoming video while it
+// waits to see whether a new touch starts a scroll. Claim only touches on
+// the active game surfaces. Pointer capture still handles all input.
+function claimTouch(e) {
+  if (e.cancelable) e.preventDefault()
+}
+
 export function start(active, transmit) {
   if (!active.virtual || !['slipstream','range'].includes(active.app)) return
   send = transmit
@@ -61,6 +68,9 @@ export function start(active, transmit) {
   // The stream may drop to 360p on Wi-Fi. Its CSS size and the game's
   // mouse coordinate system stay the same through every video change.
   gameWidth = active.height * 16 / 9
+  trigger.addEventListener('touchstart', claimTouch, {passive:false})
+  const surface = flight ? stick : canvas
+  surface.addEventListener('touchstart', claimTouch, {passive:false})
   $('#controls').hidden = false
   $('#flyGuide').hidden = !flight
   $('#aimGuide').hidden = flight
@@ -80,7 +90,11 @@ export function release() {
   last = null
 }
 export function stop() {
+  trigger.removeEventListener('touchstart', claimTouch)
+  stick.removeEventListener('touchstart', claimTouch)
+  canvas.removeEventListener('touchstart', claimTouch)
   send = pad = null
+  clearTimeout(pollTimer)
   cancelAnimationFrame(animation)
   $('#controls').hidden = touch.hidden = true
   if (guide.open) guide.close()
@@ -104,6 +118,7 @@ function findPad() {
   animation = requestAnimationFrame(readPad)
 }
 function dropPad() {
+  clearTimeout(pollTimer)
   cancelAnimationFrame(animation)
   pad = null
   $('#padHint').hidden = $('#padGuide').hidden = true
@@ -130,21 +145,31 @@ function menu(device, pressed, dialog) {
   if (accept && (x || y || tab || favorite || settings)) return
   navigate({x, y, accept, cancel, tab, favorite, settings}, dialog)
 }
-function readPad(now) {
+function readPad() {
   let device
   try { device = navigator.getGamepads()[pad] } catch { /* Access revoked. */ }
-  if (!device?.connected || device.mapping !== 'standard') return dropPad()
-  animation = requestAnimationFrame(readPad)
-  if (document.hidden || !document.hasFocus()) {
-    if (!send) neutral = true
+  if (!device?.connected || device.mapping !== 'standard') {
+    // Polling can see removal before gamepaddisconnected. Release this
+    // owner's controls before looking for an already connected replacement.
+    dropPad()
+    if (send) findPad()
     return
   }
+  const focused = !document.hidden && document.hasFocus()
   const pressed = index => !!device.buttons[index]?.pressed
   const dialog = $('dialog[open]')
-  if (dialog || (browsing && (!$('#shell').hidden || (!send && !$('#connecting').hidden)))) {
-    return menu(device, pressed, dialog)
+  const inMenu = dialog || (browsing && (!$('#shell').hidden || (!send && !$('#connecting').hidden)))
+  if (!focused || inMenu || !send || document.activeElement !== canvas) {
+    animation = requestAnimationFrame(readPad)
+    if (!focused && !send) neutral = true
+    if (focused && inMenu) menu(device, pressed, dialog)
+    return
   }
-  if (!send || document.activeElement !== canvas) return
+  // A 60 Hz browser can skip an entire 120 Hz game tick between polls.
+  // Only sample faster in focused play. Keep the existing curve in units
+  // per millisecond, independent of the poll and display rates.
+  pollTimer = setTimeout(readPad, 4)
+  const now = performance.now()
   const dt = last == null ? 0 : Math.min(32, now - last)
   last = now
   const axis = flight ? 0 : 2
