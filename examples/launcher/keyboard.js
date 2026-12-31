@@ -16,7 +16,7 @@ const fallback = {us:{name:'US · QWERTY', levels:[
   ['~!@#$%^&*()_+', 'QWERTYUIOP{}|', 'ASDFGHJKL:"', '>ZXCVBNM<>?']
 ]}}
 let layouts = fallback, candidates = [], active = 'us', layer = 0, online = false
-let send, tip, altGraph = false
+let send, tip, escapeTimer, altGraph = false
 const held = new Set()
 
 export function init(transmit, showTip) {
@@ -97,7 +97,12 @@ export function failed(request, id) {
   if (!panel.hidden) render()
 }
 
-export function release() { held.clear(); altGraph = false }
+export function release() {
+  clearTimeout(escapeTimer)
+  escapeTimer = null
+  held.clear()
+  altGraph = false
+}
 export function disconnect() {
   online = false
   layer = 0
@@ -130,6 +135,15 @@ export function physical(event, playing) {
   const down = event.type === 'keydown'
   const code = event.key === 'AltGraph' ? 'AltRight' : event.code
   if (!code) return
+  if (code === 'Escape' && escapeTimer) {
+    // Transfer the toolbar's press to the physical key until its keyup.
+    if (down) {
+      clearTimeout(escapeTimer)
+      escapeTimer = null
+      held.add(code)
+    }
+    return
+  }
   if (code === 'AltRight') altGraph = down && (event.key === 'AltGraph' || event.getModifierState('AltGraph'))
   if (down) {
     // Windows browsers can emit an artificial left Control before AltGr.
@@ -218,8 +232,12 @@ $('#hideKeys').onclick = () => { hide(); canvas.focus() }
 // enough for a game that only checks it once per frame.
 export function escape() {
   canvas.focus()
+  if (held.has('Escape') || escapeTimer) return
   send('key', 'Escape', true)
-  setTimeout(() => send('key', 'Escape', false), 50)
+  escapeTimer = setTimeout(() => {
+    escapeTimer = null
+    send('key', 'Escape', false)
+  }, 50)
 }
 $('#esc').onclick = escape
 select.onchange = async () => {

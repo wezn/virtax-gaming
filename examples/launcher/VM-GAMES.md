@@ -129,6 +129,24 @@ End personal sessions and release unused machines first. Install Playwright Chro
 
 The idle test waits for the one-minute encoder timeout. Use `vm_idle_test --expiry` to also wait for the full 30-minute VM timeout. It verifies that a played game can still resume with its score.
 
+### Replay synthetic input without a VM
+
+Run `.venv/bin/python -m tools.launcher.input_trace --out .build/input.json` with
+Playwright Chromium installed. The isolated page uses the launcher player,
+synthetic DOM events, a standard gamepad double, a fake decoder and a recording
+socket. The Python relay writes real guest packets to a simulated transport.
+The report compares the ordered packets, displacement and shot positions
+with the script, including a delayed compatibility mousemove, touch lift,
+disconnect and a new session while the toolbar Escape key is down.
+
+Mouse rates of 125, 500 and 1,000 Hz, 60 and 120 fps presentation ticks and
+0 or 40 ms one-way delay are simulated. Each tick drains the writer in order.
+A missing sample can indicate later coalescing even when final aim is correct.
+These checks cover delivery to the guest interface. They cannot measure a
+physical device or prove that a sub-frame press was visible in a game.
+For the guest queue and its reserved release slot, also run
+`.venv/bin/python -m pytest tests/test_vm_opening.py` with the guest headers staged.
+
 ### Measure performance
 
 See the [measurements on the development host](MEASUREMENTS.md) for results and limitations. The benchmark runs in local Chromium. Use `--game slipstream` for the flight game, `--h264` for a browser without AV1, or `--mbps 100 --delay 40` for a simulated 100 Mbps link with 40 ms of extra delay in **each** direction.

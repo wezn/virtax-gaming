@@ -250,14 +250,19 @@ export function touchAim(e) {
         scale:Math.min(4, gameWidth / canvas.getBoundingClientRect().width)}
     }
   } else if (drag?.id === e.pointerId) {
-    if (e.type === 'pointermove') {
+    // A finger can lift between move samples. Apply its final position
+    // before classifying a tap, but never aim or shoot on cancellation.
+    if (e.type === 'pointermove' || e.type === 'pointerup') {
       const x = e.clientX - drag.x, y = e.clientY - drag.y
-      if (!drag.moved && Math.hypot(x,y) < 4) return true
-      drag.moved = true
-      drag.x += Math.round(x * drag.scale) / drag.scale
-      drag.y += Math.round(y * drag.scale) / drag.scale
-      send('move', Math.round(x * drag.scale), Math.round(y * drag.scale))
-    } else {
+      if (drag.moved || Math.hypot(x,y) >= 4) {
+        drag.moved = true
+        const mx = Math.round(x * drag.scale), my = Math.round(y * drag.scale)
+        drag.x += mx / drag.scale
+        drag.y += my / drag.scale
+        if (mx || my) send('move', mx, my)
+      }
+    }
+    if (e.type !== 'pointermove') {
       if (e.type === 'pointerup' && !drag.moved) {
         action('tap', true)
         action('tap', false)
