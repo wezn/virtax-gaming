@@ -90,9 +90,7 @@ class LocalStandby(PlayerStandby):
         self.rooms = rooms
 
     async def enable(self, *, fps=60, codec="av1", quality="balanced", keep=True):
-        async with self.capacity.lock:
-            if len(self.capacity.count()) >= self.capacity.settings.max_vms:
-                raise ValueError("Every game machine is in use. Try again later.")
+        async with self.capacity.admit(self.player):
             if self.state()["phase"] != "off":
                 raise ValueError("The VM is already starting or in use.")
             self.directory.mkdir(mode=0o700, exist_ok=True)
@@ -106,7 +104,7 @@ class LocalStandby(PlayerStandby):
 
 
 class Stack:
-    def __init__(self, folder, frame=b"", *, max_vms=4):
+    def __init__(self, folder, frame=b"", *, max_vms=4, max_vms_per_player=None):
         self.folder = Path(folder)
         self.frame = frame
         # Tests move server time forward with offset. The provider keeps real time.
@@ -140,12 +138,16 @@ class Stack:
         self.accounts = Accounts(
             self.folder / "accounts.sqlite3", players=self.folder / "players", clock=self.clock
         )
-        self.settings = Settings(self.origin, self.issuer, CLIENT, SECRET, str(self.ca), max_vms, False)
+        self.settings = Settings(
+            self.origin, self.issuer, CLIENT, SECRET, str(self.ca), max_vms, False, max_vms_per_player
+        )
         # Short paths keep each VM's Unix socket within the kernel's limit.
         self.vms = Path(tempfile.mkdtemp(prefix="vxp", dir="/tmp"))
         self.rooms = {}
         self.capacity = Capacity(
-            self.settings, count=lambda: list(self.vms.glob("*/state.json")), owner=lambda: False
+            self.settings,
+            count=lambda: [f"virtax-player-{p.parent.name}" for p in self.vms.glob("*/state.json")],
+            owner=lambda: False,
         )
         self.runner = None
         self.idp = None

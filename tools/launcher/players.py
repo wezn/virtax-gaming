@@ -58,6 +58,7 @@ class Settings:
     ca_file: str | None = None
     max_vms: int = 1
     yield_to_owner: bool = True
+    max_vms_per_player: int | None = None
 
     @property
     def host(self):
@@ -86,6 +87,9 @@ def load_settings(path=CONFIG / "accounts.json"):
     max_vms = config.get("max_vms", 1)
     if type(max_vms) is not int or not 0 <= max_vms <= 8:
         raise ValueError("Set max_vms to a number of player VMs from 0 to 8")
+    per_player = config.get("max_vms_per_player")
+    if "max_vms_per_player" in config and (type(per_player) is not int or not 1 <= per_player <= 8):
+        raise ValueError("Set max_vms_per_player to a number of VMs from 1 to 8")
     return Settings(
         origin.rstrip("/"),
         provider["issuer"],
@@ -94,6 +98,7 @@ def load_settings(path=CONFIG / "accounts.json"):
         provider.get("ca_file"),
         max_vms,
         config.get("yield_to_owner", True) is not False,
+        per_player,
     )
 
 
@@ -185,6 +190,26 @@ class Capacity:
         self.owner = owner
         self.lock = asyncio.Lock()
 
+    @contextlib.asynccontextmanager
+    async def admit(self, player):
+        # Hold the same lock until the new service has published its state.
+        # Count reservations, including paused games, across devices and
+        # server restarts. No per-browser counter can track their lifetime.
+        async with self.lock:
+            if self.settings.yield_to_owner and self.owner():
+                raise ValueError("The host is playing right now. Try again later.")
+            machines = self.count()
+            if len(machines) >= self.settings.max_vms:
+                raise ValueError("Every game machine is in use. Try again later.")
+            limit = self.settings.max_vms_per_player
+            if limit is not None:
+                prefix = f"virtax-player-{player}-"
+                if sum(name.startswith(prefix) for name in machines) >= limit:
+                    raise ValueError(
+                        "Your VM limit is full. Resume a game or release a VM to start another."
+                    )
+            yield
+
 
 class PlayerStandby(Standby):
     def __init__(self, player, game, capacity, **kwargs):
@@ -192,12 +217,7 @@ class PlayerStandby(Standby):
         self.capacity = capacity
 
     async def enable(self, **kwargs):
-        capacity = self.capacity
-        async with capacity.lock:
-            if capacity.settings.yield_to_owner and capacity.owner():
-                raise ValueError("The host is playing right now. Try again later.")
-            if len(capacity.count()) >= capacity.settings.max_vms:
-                raise ValueError("Every game machine is in use. Try again later.")
+        async with self.capacity.admit(self.player):
             await super().enable(**kwargs)
 
 

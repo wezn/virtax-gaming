@@ -51,8 +51,19 @@ set it up yourself.
    `"listen": {"socket": true}` instead of a certificate to serve on
    `$XDG_RUNTIME_DIR/virtax-gaming/players.sock` behind an HTTPS proxy you
    run. Keep that proxy separate from the owner's Tailscale Serve socket.
-   `max_vms` caps player VMs on the GPU. With `yield_to_owner`, new
-   player games wait while the owner is playing.
+   `max_vms` caps all invited players' resident VMs together. To prevent a
+   single account from filling the pool, set `max_vms_per_player` to an
+   integer from 1 to 8. For example, a pool of two and a per-player limit
+   of one leave room for a second person. Omit the per-player setting to
+   keep only the pool limit. With `yield_to_owner`, the server refuses new
+   starts while the owner is playing.
+
+   Each preload and paused game occupies a place until released. Resuming
+   a game uses its existing place. Opening another browser or restarting
+   the player server does not reset the count. Limits apply to new starts
+   and never evict an existing game. Choose the pool size from
+   [repeated measurements of the expected workload](CAPACITY.md). Any
+   shared Linux account limit configured on the VM services also applies.
 3. Start the server: `python -m tools.launcher.players serve`. It runs
    until stopped and refuses to start twice.
 

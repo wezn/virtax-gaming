@@ -353,3 +353,104 @@ async def test_capacity_limits_player_vms_across_accounts():
         assert (await alice.api("standby", {"id": "range", "enabled": True}))[0] == 200
         status, data = await bob.api("standby", {"id": "range", "enabled": True})
         assert status == 409 and "in use" in data["error"]
+
+
+@pytest.mark.parametrize("limit", [True, None, -1, 0, 9, 1.0, "1"])
+def test_invalid_player_limit_fails_closed(tmp_path, limit):
+    path = tmp_path / "accounts.json"
+    config = {
+        "enabled": True,
+        "origin": "https://games.example",
+        "provider": {"issuer": "https://id.example", "client_id": "sample"},
+        "max_vms": 2,
+        "max_vms_per_player": limit,
+    }
+    write(path, config)
+    with pytest.raises(ValueError, match="max_vms_per_player"):
+        players.load_settings(path)
+    write(path, config | {"max_vms_per_player": 1})
+    assert players.load_settings(path).max_vms_per_player == 1
+    del config["max_vms_per_player"]
+    write(path, config)
+    assert players.load_settings(path).max_vms_per_player is None
+
+
+async def test_per_player_limit_counts_paused_games_across_devices_and_restarts():
+    async with (
+        stack(b"card", max_vms=2, max_vms_per_player=1) as s,
+        Browser(s) as first,
+        Browser(s) as second,
+        Browser(s) as other,
+    ):
+        await first.sign_in("alice", invite=s.invite(name="Alice"))
+        await second.sign_in("alice")
+        await other.sign_in("bob", invite=s.invite(name="Bob"))
+        status, state, ws = await first.launch("range")
+        assert status == 200 and await frame(ws)
+        sid = state["session"]["sid"]
+        await ws.close()
+        async with asyncio.timeout(3):
+            while (await second.library())[1]["standby"]["range"]["phase"] != "paused":  # noqa: ASYNC110
+                await asyncio.sleep(0.02)
+        await s.stop()
+        await s.start()
+        status, data = await second.api("standby", {"id": "slipstream", "enabled": True, "keep": False})
+        assert status == 409 and "Your VM limit" in data["error"]
+        status, _, other_ws = await other.launch("range")
+        assert status == 200 and await frame(other_ws)
+        # The existing machine can still resume even with both places occupied.
+        resumed = await second.stream(sid)
+        assert await frame(resumed)
+        assert len(list(s.vms.glob("*/state.json"))) == 2
+        await resumed.close()
+        await other_ws.close()
+
+
+async def test_releasing_a_preload_returns_the_players_place():
+    async with stack(b"card", max_vms=2, max_vms_per_player=1) as s, Browser(s) as user:
+        await user.sign_in("alice", invite=s.invite(name="Alice"))
+        assert (await user.api("standby", {"id": "range", "enabled": True}))[0] == 200
+        ready = await user.ready("range")
+        claim = {"id": "slipstream", "enabled": True}
+        assert (await user.api("standby", claim))[0] == 409
+        release = {"id": "range", "enabled": False, "ticket": ready["ticket"]}
+        assert (await user.api("standby", release))[0] == 200
+        async with asyncio.timeout(3):
+            while list(s.vms.glob("*/state.json")):  # noqa: ASYNC110
+                await asyncio.sleep(0.02)
+        assert (await user.api("standby", claim))[0] == 200
+
+
+async def test_competing_starts_check_the_limit_after_the_first_state_is_published():
+    settings = players.Settings("https://games.example", "id", "app", max_vms=2, max_vms_per_player=1)
+    machines = []
+    policy = players.Capacity(settings, count=lambda: list(machines), owner=lambda: False)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def first():
+        async with policy.admit("abc"):
+            entered.set()
+            await release.wait()
+            machines.append("virtax-player-abc-range")
+
+    async def second():
+        async with policy.admit("abc"):
+            pytest.fail("Exceeded the account limit during boot")
+
+    async with asyncio.timeout(3):
+        starting = asyncio.create_task(first())
+        await entered.wait()
+        waiting = asyncio.create_task(second())
+        await asyncio.sleep(0)
+        assert not waiting.done()
+        release.set()
+        await starting
+        with pytest.raises(ValueError, match="Your VM limit"):
+            await waiting
+    # Only the exact identity matches, including the unit separator.
+    async with policy.admit("ab"):
+        pass
+    policy.owner = lambda: True
+    with pytest.raises(ValueError, match="host is playing"):
+        async with policy.admit("another"):
+            pytest.fail("Lost the owner's priority")
