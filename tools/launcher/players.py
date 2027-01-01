@@ -183,6 +183,10 @@ def player_reservations():
     return [p.name for p in RUNTIME.glob(f"{identity.PREFIX}*/")]
 
 
+async def stop_unit(name):
+    await server.run("systemctl", "--user", "stop", f"{name}.service")
+
+
 def player_vms():
     # Admission can be conservative. Orphan cleanup still needs published state.
     return [p.parent.name for p in RUNTIME.glob(f"{identity.PREFIX}*/state.json")]
@@ -319,6 +323,8 @@ def application(
     capacity=None,
     config=CONFIG / "library.json",
     clock=time.time,
+    units=player_vms,
+    stop=stop_unit,
 ):
     capacity = capacity or Capacity(settings)
     tenants = {}
@@ -707,7 +713,7 @@ def application(
 
         async def sweep():
             # A player revoked while this server was stopped may still hold a VM.
-            await release_orphans(accounts)
+            await release_orphans(accounts, units, stop)
             while True:
                 revoked = accounts.revoked_users()
                 for user_id in [u for u in tenants if u in revoked]:
@@ -745,13 +751,18 @@ def application(
     return app
 
 
-async def release_orphans(accounts):
-    """Stop VM units whose player was revoked or no longer exists."""
+async def release_orphans(accounts, units=player_vms, stop=stop_unit):
+    """Stop VM units whose player was revoked or no longer exists.
+
+    units lists the player units this server owns. Only the host's real server
+    may pass the default. Tests and trials with their own account store pass
+    their own units, or they would stop every other player's VM on the host.
+    """
     active = {u["id"] for u in accounts.users() if not u["revoked"]}
-    for name in player_vms():
+    for name in units():
         player = identity.owner(name)
         if player not in active:
-            await server.run("systemctl", "--user", "stop", f"{name}.service")
+            await stop(name)
 
 
 def listener(config, settings):

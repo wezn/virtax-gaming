@@ -480,3 +480,25 @@ async def test_runtime_reservation_counts_even_if_the_service_has_not_published(
     alice_unit.rmdir()
     async with policy.admit(alice):
         pass
+
+
+async def test_test_stacks_never_stop_the_hosts_player_vms(tmp_path, monkeypatch):
+    # A real player's VM on this host, unknown to the stack's empty account store.
+    unit = players.identity.unit("u" + "a" * 12, "range")
+    (tmp_path / unit).mkdir()
+    (tmp_path / unit / "state.json").write_text("{}")
+    monkeypatch.setattr(players, "RUNTIME", tmp_path)
+    stopped = []
+
+    async def record(*args):
+        stopped.append(args)
+        return 0
+
+    monkeypatch.setattr(players.server, "run", record)
+    async with stack(b"card") as s:
+        await asyncio.sleep(0.2)
+        assert s.units() == []
+    assert stopped == []
+    # The host's own server still releases players it doesn't know.
+    await players.release_orphans(Accounts(tmp_path / "a.sqlite3", players=tmp_path / "p"))
+    assert stopped == [("systemctl", "--user", "stop", f"{unit}.service")]

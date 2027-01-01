@@ -22,7 +22,7 @@ from unittest.mock import AsyncMock, patch
 from aiohttp import ClientSession, CookieJar, WSMsgType, web
 from yarl import URL
 
-from tools.launcher import server
+from tools.launcher import identity, server
 from tools.launcher.accounts import Accounts
 from tools.launcher.library import write
 from tools.launcher.oidc import Provider
@@ -152,6 +152,15 @@ class Stack:
         self.runner = None
         self.idp = None
 
+    def units(self):
+        """Only this stack's simulated VMs, never the host's real player units."""
+        return [identity.PREFIX + p.parent.name for p in self.vms.glob("*/state.json")]
+
+    async def stop_unit(self, name):
+        for (player, game), (room, _) in list(self.rooms.items()):
+            if identity.unit(player, game) == name:
+                room.stop()
+
     def standby(self, player, game):
         return LocalStandby(player, game, self.capacity, self.vms, self.frame, self.rooms)
 
@@ -185,6 +194,8 @@ class Stack:
             capacity=self.capacity,
             config=self.config,
             clock=self.clock,
+            units=self.units,
+            stop=self.stop_unit,
         )
         self.runner = web.AppRunner(self.app, access_log=None, shutdown_timeout=2)
         await self.runner.setup()
