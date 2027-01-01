@@ -403,3 +403,14 @@ async def test_binary_change_during_measurement_disqualifies_session(tmp_path, m
     with path.open("x") as output:
         assert await cli.run(args, output) == 1
     assert json.loads(path.read_text().splitlines()[-1])["status"] == "unmatched"
+
+
+async def test_field_client_rejects_headless_chromium_even_with_fullscreen():
+    cdp = SimpleNamespace(send=AsyncMock())
+    for version in ({}, {"userAgent": "Mozilla/5.0 HeadlessChrome/159.0.0.0"}):
+        cdp.send.return_value = version
+        with pytest.raises(timing.Invalid):
+            await viewer.check_window(cdp)
+    cdp.send.return_value = {"userAgent": "Mozilla/5.0 Chrome/159.0.0.0"}
+    await viewer.check_window(cdp)
+    cdp.send.assert_called_with("Browser.getVersion")

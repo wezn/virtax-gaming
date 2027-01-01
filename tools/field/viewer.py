@@ -79,6 +79,8 @@ class Native:
     def frame(self, playback, picture, timing, received, drawn):
         present = now()
         player = playback.player
+        if not self.job["headless"] and hasattr(self, "start") and not player.lib.vx_focused(player.handle):
+            raise Invalid("native window lost focus")
         if self.info(player.handle, self.numbers) != 0:
             raise Invalid("missing decoded picture")
         serial, scored, fmt, width, height = self.numbers
@@ -261,6 +263,14 @@ async def browser(headless):
                 await instance.close()
 
 
+async def check_window(cdp):
+    # A headless shell may report fullscreen and dispatch animation callbacks.
+    # Never count its virtual screen as a window on the field device.
+    version = await cdp.send("Browser.getVersion")
+    if not version.get("userAgent") or "HeadlessChrome/" in version["userAgent"]:
+        raise Invalid("remote trial needs a full Chromium window")
+
+
 async def chromium(job, access, nonce):
     script = (HERE / "observe.js").read_text() + "\n" + (ROOT / "clients/native/hit_sync.js").read_text()
     config = {k: job[k] for k in ("game", "fps", "codec", "seconds", "hits", "simulate", "headless")}
@@ -269,6 +279,8 @@ async def chromium(job, access, nonce):
         errors = []
         page.on("pageerror", lambda _: errors.append(True))
         cdp = await instance.new_browser_cdp_session()
+        if not job["headless"]:
+            await check_window(cdp)
         features = (await cdp.send("SystemInfo.getInfo"))["gpu"]["featureStatus"]
         gpu = all(str(features.get(k)).startswith("enabled") for k in ("2d_canvas", "gpu_compositing"))
         media = await page.context.new_cdp_session(page)

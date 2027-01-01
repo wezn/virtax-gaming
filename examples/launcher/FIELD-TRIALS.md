@@ -25,6 +25,8 @@ microphone, packet body or text typed by a player.
   (`.venv/bin/playwright install chromium`) or set `VIRTAX_TEST_CHROMIUM` to
   the absolute path of a trusted build with the requested decoder. Keep the
   browser sandbox enabled. Use a full Chromium build for a real display.
+  The field client rejects headless Chromium even if its virtual screen
+  advertises fullscreen. Keep the window focused for the timed block.
 * The client needs a C compiler, pkg-config, SDL2 (at least 2.0.18), Opus and
   FFmpeg development libraries with libavcodec, libavutil, libswscale and
   dav1d. For the Mac use the hardware and FFmpeg build that supports the

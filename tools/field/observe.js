@@ -102,7 +102,11 @@
     if (active) ticks.push(time)
     requestAnimationFrame(tick)
   }
-  if (!job.headless) requestAnimationFrame(tick)
+  if (!job.headless) {
+    requestAnimationFrame(tick)
+    window.addEventListener('blur', () => { if (active) videoOK = false })
+    document.addEventListener('fullscreenchange', () => { if (active) videoOK = false })
+  }
   document.addEventListener('visibilitychange', () => { if (active && document.hidden) videoOK = false })
 
   function change(down) {
@@ -131,6 +135,7 @@
     await sync(nonce)
   }
   window.fieldMeasure = async ([nonce, schedule]) => {
+    if (!job.headless && (!document.hasFocus() || !document.fullscreenElement)) videoOK = false
     active = true
     let nextSync = 10000
     data.start = now()
