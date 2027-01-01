@@ -164,3 +164,7 @@ The [paired replay and measurement notes](MEASUREMENTS.md) include exact
 commands, results for both codecs, accounting boundaries and limitations.
 These tests use generated packets and a temporary library. They do not need
 access to a real game or credentials.
+
+On a prepared GB10, the [disposable VM comparison](VM-TRIALS.md) runs an
+invited sign-in test or alternating real VM sessions for the two viewers.
+It requires the existing shared hardware lock.
