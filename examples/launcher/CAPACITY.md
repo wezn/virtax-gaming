@@ -172,6 +172,14 @@ memory high limit, an 8 GiB maximum, six cores of CPU quota and a 180 s
 lifetime. The guard stops above 5 GiB charged or on a pressure event. The
 trial timeout is 140 s plus cleanup. Keep the normal driver limits in place.
 
+A monitored task can exit between the driver's context list and the service
+process list. The guard pins previously seen test processes with Linux
+process descriptors and checks their service membership before sampling.
+It accepts a disappearance only on proof of exit during the sample and
+a second safe GPU reading with no unexplained contexts. The interval's
+`verified_exits` records these events. Unknown or live external tasks
+still stop the trial.
+
 ## Read the report
 
 `setup` reports the service's preparation time and the time from opening

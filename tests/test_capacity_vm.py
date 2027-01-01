@@ -539,3 +539,58 @@ def test_cgroup_file_charge_already_includes_temporary_files(tmp_path):
     sample = host.group_usage(tmp_path)
     assert sample["charged_mib"] == 12
     assert sample["tmpfs_mib"] == 5 and sample["other_file_mib"] == 2 and sample["anon_mib"] == 4
+
+
+def test_only_owned_exits_between_reads_have_a_signal(tmp_path):
+    import subprocess
+    import sys
+
+    from tools.launcher import capacity_host as host
+
+    group = tmp_path / "cgroup.procs"
+    with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as child:
+        group.write_text(str(child.pid))
+        with host.watch_exits({child.pid}, [tmp_path]) as exited:
+            assert exited() == set()
+            group.write_text("")
+            with host.watch_exits({child.pid}, [tmp_path]) as foreign:
+                child.communicate(b"exit\n", timeout=5)
+                assert exited() == {child.pid}
+                assert foreign() == set()
+        with host.watch_exits({child.pid}, [tmp_path]) as later:
+            assert later() == set()
+
+
+@pytest.mark.parametrize("case", ["exited", "new", "live", "listed", "other", "hot"])
+def test_gpu_sampling_race_needs_positive_exit_and_second_safe_read(tmp_path, monkeypatch, case):
+    from unittest.mock import Mock
+
+    from tools.launcher import capacity_host as host
+
+    monitor = host.Monitor(tmp_path, set())
+    monitor.baseline = {1}
+    monitor.owned_contexts = {2, 3}
+    seen = {1, 2, 3, 4} if case == "new" else {1, 2, 3}
+    monkeypatch.setattr(host, "host_sample", lambda: ({"gpu_c": 45}, seen))
+    monkeypatch.setattr(host, "members", lambda group: {3})
+    monkeypatch.setattr(host, "group_usage", lambda group: {})
+    current = {"listed": {1, 2, 3}, "other": {1, 3, 4}}.get(case, {1, 3})
+    read = Mock(return_value=({"gpu_c": 80 if case == "hot" else 46}, current))
+    monkeypatch.setattr(host, "gpu_sample", read)
+
+    def check(usage, **kwargs):
+        if usage["gpu_c"] >= 75:
+            raise host.Refused("thermal headroom")
+
+    monkeypatch.setattr(host, "check", check)
+    exited = Mock(return_value=set() if case == "live" else {2})
+    if case == "exited":
+        result = monitor._read(False, False, exited)
+        assert result["verified_exits"] == result["trial_context_pids"] == 1
+        assert monitor.owned_contexts == {3}
+        assert monitor.baseline == {1}
+    else:
+        with pytest.raises(host.Refused, match="thermal" if case == "hot" else "foreign"):
+            monitor._read(False, False, exited)
+        assert not monitor.samples
+    assert read.call_count == int(case not in ("live", "new"))
