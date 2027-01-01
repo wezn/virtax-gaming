@@ -82,7 +82,7 @@ def test_never_accept_a_welcome_screen_or_unbounded_guest_state(slot, bad):
     assert not (slot.storage / "saves").exists()
 
 
-def test_twenty_exact_round_trips_through_a_new_store_each_time(slot):
+def test_twenty_exact_round_trips_through_a_new_store_and_guest_each_time(slot, guest):
     revision = ""
     markers = set()
     for i in range(20):
@@ -95,6 +95,7 @@ def test_twenty_exact_round_trips_through_a_new_store_each_time(slot):
         revision = info["revision"]
         result = reopened.load(revision)
         assert result == flight
+        guest(result)
         markers.add(result[-16:])
         assert flight[-16:].hex() not in json.dumps(info)
     assert len(markers) == 20
@@ -279,7 +280,8 @@ def test_reject_links_shared_files_and_nonprivate_storage(slot, tmp_path, unsafe
     assert outside.read_bytes() == b"private"
 
 
-def test_guest_protocol_round_trips_exact_bits_and_refuses_rewind(tmp_path):
+@pytest.fixture
+def guest(tmp_path):
     # Actual C import/export code on a socket pair. No VM or renderer.
     binary = tmp_path / "test"
     subprocess.run(
@@ -295,13 +297,23 @@ int main(void) {
 }
 """,
     )
-    for flight, success in ((race(), True), (race(x=float("nan")), False), (bytes(64), False)):
+
+    def restore(flight, *, success=True):
         a, b = socket.socketpair()
         with a, b, subprocess.Popen([binary], stdin=b) as child:
-            a.sendall(flight)
+            b.close()
+            a.settimeout(2)
+            a.sendall(flight * 2)  # Import, then try to overwrite a played guest.
             assert child.wait(timeout=2) == (0 if success else 1)
             reply = b"VXF1 " + flight.hex().encode() + b"\n"
             assert a.recv(2048) == b"VXF1 \n" + (reply * 3 if success else b"")
+
+    return restore
+
+
+def test_guest_protocol_refuses_invalid_flights(guest):
+    guest(race(x=float("nan")), success=False)
+    guest(bytes(64), success=False)
 
 
 async def test_guest_exchange_requires_exact_receipt_and_rejects_wrong_build():
