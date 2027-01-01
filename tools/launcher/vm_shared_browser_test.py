@@ -47,14 +47,13 @@ async def play(shared, seconds, shot=None):
         return {"shared": shared, "start": session["machine"]["start"], "gates": gates}
 
 
-async def run(args):
+async def check(args):
     if STORE.root.exists():
         raise RuntimeError("This checkout already has shared starts. Use a separate checkout.")
     rows = []
 
     async def step(work):
-        with turn(args.lock):
-            rows.append(await work)
+        rows.append(await work)
         print(json.dumps(rows[-1]), flush=True)
         return rows[-1]
 
@@ -79,6 +78,12 @@ async def run(args):
             raise RuntimeError("The next player did not get the shared start")
     finally:
         discard(STORE.root)
+
+
+async def run(args):
+    # About a minute and a half in total.
+    with turn(args.lock):
+        await check(args)
 
 
 def main():

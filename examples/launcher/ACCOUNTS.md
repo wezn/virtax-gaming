@@ -168,15 +168,42 @@ Player accounts never collect, share or store anyone's store passwords.
 
 ## Identity contract
 
-Every layer agrees on one identity:
+[`tools/launcher/identity.py`](../../tools/launcher/identity.py) defines one
+contract that every layer checks:
 
-- `players/<id>/identity.json` (mode 600) holds
-  `{"player", "role", "games"}` for that player's library instance.
-- Player VM units are named `virtax-player-<id>-<game>` and started with
-  `VIRTAX_PLAYER_ID=<id>`. `vm_service` writes that ID as `"player"`
-  into its `state.json`.
-- The library refuses a VM whose `state.json` names another player. It
-  reports it as unavailable instead of streaming it.
+- **Accounts and persistence**: each player has a stable internal ID
+  (`u` plus 12 hex digits) with the explicit role `player`.
+  `players/<id>/identity.json` (mode 600) holds only
+  `{"player", "role", "games"}`. Provider issuers, subjects, names and
+  emails stay in `accounts.sqlite3`.
+- **Library**: the player's library instance reads only their own storage.
+  It offers a VM only when that VM's `state.json` names the same player, and
+  reports anyone else's VM as unavailable.
+- **VM units**: a player's VM must use the unit
+  `virtax-player-<id>-<game>`, started with `VIRTAX_PLAYER_ID=<id>` and
+  never as a temporary test unit.
+- **Native services**: `vm_service` refuses to start before opening a worker
+  if `VIRTAX_PLAYER_ID` and its runtime directory don't match, or if a player
+  directory has no ID. If isolation can't be confirmed, no VM runs. It
+  records the ID in `state.json`.
+- **Guests and the GPU worker** receive no identity. Player VMs start from
+  shared, read-only builder images and shader caches that only builders that
+  never took input can publish. Every player gets a new disk, so no
+  progress, store session or profile crosses between players.
+
+## Audit of the owner launcher
+
+The player server reuses the owner's launcher code, so each owner-side module
+was checked for what a player could reach:
+
+| Module | Owner behaviour | For players |
+| --- | --- | --- |
+| `server.py` | A bookmark token in the fragment, `Bearer` on APIs, the token as the first stream message, strict `Origin`, Tailscale headers trusted only on the owner's Unix socket | Each player library listens on loopback TCP with its own random token, so `trusted_owner` never applies. The player server sets `Host`, `Origin` and `Bearer` itself and forwards only `Content-Type` and `Accept`. It proxies only `library`, `status`, `keyboards`, `standby`, `start`, `stop`, `shelf`, art and streams. Claims, `moveFrom` transfers and `switchFrom` resumes only reach that player's own machines. |
+| `library.py` | Host apps, commands, discovery, shortcuts, imports, art | `PlayerLibrary` keeps only granted VM games, strips commands and actions, hides discovery and shortcuts, refuses previews, and allows only favorite and played edits. Art is served only for games in that filtered library. |
+| `session.py` | The single host desktop session and its X input | Replaced with `HostOnly`, which refuses every desktop start and control. |
+| `standby.py` | Per-game VM units | Per-player units from the identity contract, with capacity and owner-yield checks before any unit starts. A VM owned by someone else is reported as unavailable. |
+| `vm_service.py` | The VM lifecycle and the stream relay | Refuses a player VM outside its own unit and records the player. Capacity-trial markers and temporary-owner following never apply to players. |
+| `launcher.js` | Reads the token from the fragment and keeps it in memory. It never stores it. | With no fragment it asks `/account/session` for a per-session CSRF value, kept in memory only. It sends that value as `X-Virtax-CSRF` and as the first stream message. A 401 or stream close 4401 returns to sign-in. No credential is written to `localStorage` or `sessionStorage`; only display preferences from `preferences.js` are. |
 
 ## Test it
 
@@ -193,3 +220,37 @@ restarts. It also checks invite reuse, cross-player isolation, temporary
 sessions, lost-device removal with reauthentication, revocation during play
 and an uninvited account. The VMs in these tests are simulated. They are not
 GPU trials.
+
+### On a prepared GPU host
+
+After [preparing the host](VM-GAMES.md#prepare-a-host) for Slipstream, run
+this while idle:
+
+```sh
+.venv/bin/python -m tools.launcher.accounts_vm_test --rounds 2
+```
+
+Each round plays a real Slipstream VM twice in Chromium, once through the
+owner's bookmark library and once as an invited player through this server.
+The rounds alternate the order. Player rounds also check the `state.json`
+identity, that a second player is refused while the only VM slot is in use,
+and that revoking the player during play returns them to sign-in and releases
+the VM. Pass `--lock <file>` to share the host with other GPU trials.
+
+On the GB10 development host (Ubuntu 24.04 ARM64, 720p60 AV1, 3 alternating
+rounds, 2026-12-31):
+
+| | Owner bookmark | Invited player |
+| --- | --- | --- |
+| VM ready | 4.5–4.7 s | 4.6–4.9 s |
+| Play to stream stats | 1339–1349 ms | 1350–1358 ms |
+| First frame | 27–30 ms | 34–39 ms |
+| Flight input delay | 20–21 ms | 19–22 ms |
+| Frame time | 18–19 ms | 18–19 ms |
+| Bitrate | 7.9 Mbps | 7.9–8.2 Mbps |
+
+The player's extra loopback hop added about 7 ms to the first frame. It made
+no measurable difference to input delay or frame time. In every player round
+the VM recorded the right player, the second player got
+"Every game machine is in use", and revoking the first player sent them to
+sign-in within 129–543 ms and released the VM within 1.2 s.

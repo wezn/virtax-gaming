@@ -309,3 +309,162 @@ async def test_cleanup_attempts_every_unit_even_if_one_disappears(monkeypatch):
     with pytest.raises(host.Refused):
         await vm_capacity.cleanup([1, 2, 3])
     assert sorted(visited) == [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["--compute-only"],
+        ["--pause-expiry"],
+        ["--hardware", "--compute-only", "--profile", "range120"],
+        ["--hardware", "--compute-only", "--players", "2"],
+        ["--hardware", "--compute-only", "--worker-pss"],
+        ["--hardware", "--compute-only", "--pause-expiry"],
+        ["--hardware", "--pause-expiry", "--players", "2"],
+    ],
+)
+def test_compute_and_extended_pause_are_separate_bounded_hardware_modes(options):
+    from tools.launcher import vm_capacity
+
+    with pytest.raises(SystemExit):
+        vm_capacity.arguments([*options, "--lock", "existing", "--out", "new"])
+
+
+def test_check_prepared_sources_before_boot_and_reject_a_fresh_fallback(monkeypatch):
+    from unittest.mock import Mock
+
+    from tools.launcher import capacity_host, flight_cache, vm_capacity, vm_check
+
+    image = Mock(private_boot=True)
+    monkeypatch.setattr(vm_check, "windows", lambda: image)
+    monkeypatch.setattr(flight_cache, "current", lambda: None)
+    image.valid.return_value = False
+    for profile in PROFILES.values():
+        with pytest.raises(capacity_host.Refused, match="prepare"):
+            vm_capacity.prepared(profile)
+    image.valid.return_value = True
+    image.private_boot = False
+    with pytest.raises(capacity_host.Refused, match="copy-on-write"):
+        vm_capacity.prepared(PROFILES["range60"])
+    image.private_boot = True
+    monkeypatch.setattr(flight_cache, "current", lambda: object())
+    for profile in PROFILES.values():
+        vm_capacity.prepared(profile)
+        session = {"machine": {"start": "fresh boot"}, "preparationMs": 1234}
+        with pytest.raises(capacity_host.Refused, match="fell back"):
+            vm_capacity.preparation(profile, session)
+        session["machine"]["start"] = (
+            "Clean graphics checkpoint"
+            if profile.game == "slipstream"
+            else "Copy-on-write disk · 2 shader hits"
+        )
+        assert vm_capacity.preparation(profile, session) == 1234
+
+
+async def test_compute_diagnostic_has_no_viewer_or_player_credit(tmp_path, monkeypatch):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from tools import stage
+    from tools.launcher import capacity_host as host
+    from tools.launcher import vm_capacity, vm_contention_test
+    from tools.launcher.capacity import curve
+
+    binary = tmp_path / ".build/measurements/gpu_load"
+    binary.parent.mkdir(parents=True)
+    monkeypatch.setattr(stage, "ROOT", tmp_path)
+    monitor = SimpleNamespace(scope=tmp_path, samples=[])
+    with pytest.raises(host.Refused, match="gpu_load"):
+        await vm_capacity.compute(monitor)
+    binary.touch(mode=0o700)
+    stopped = []
+
+    @asynccontextmanager
+    async def compete(path, iterations, batch):
+        assert (path, iterations, batch) == (binary, 2500, 4)
+        try:
+            yield {"kernels": 42}
+        finally:
+            stopped.append(True)
+
+    async def sample(seconds):
+        assert seconds == 6
+        monitor.samples.append({"gpu_pct": 100})
+
+    monkeypatch.setattr(vm_contention_test, "compete", compete)
+    monkeypatch.setattr(vm_capacity.asyncio, "sleep", sample)
+    monkeypatch.setattr(
+        host, "group_usage", Mock(side_effect=[{"cpu_s": 1}, {"cpu_s": 2, "peak_mib": 234}])
+    )
+    monkeypatch.setattr(host, "device_summary", lambda samples: samples[0])
+    result = await vm_capacity.compute(monitor)
+    assert stopped and result["players"] == [] and result["capacity"] is None
+    assert result["cost"]["gpu_pct"] == 100 and result["scope_cpu_s"] == 1
+    with pytest.raises(ValueError):
+        curve(PROFILES["range60"], [result])
+
+
+@pytest.mark.parametrize("phase", ["paused", "off"])
+async def test_pause_expiry_stays_guarded_through_the_final_sample_and_teardown(
+    tmp_path, monkeypatch, phase
+):
+    import os
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from tools.launcher import capacity_host as host
+    from tools.launcher import vm_capacity as harness
+    from tools.launcher import vm_service
+
+    monitor = SimpleNamespace(samples=[{"driver": "test"}], units=set(), sample=Mock())
+    monkeypatch.setattr(host, "Monitor", lambda *a, **kw: monitor)
+    monkeypatch.setattr(harness, "prepared", Mock())
+    monkeypatch.setattr(harness, "measure", AsyncMock(return_value={"chromium": "test"}))
+    monkeypatch.setattr(harness, "cleanup", AsyncMock())
+    monkeypatch.setattr(harness, "resting", AsyncMock(return_value={"seats": [{"encoder_processes": 0}]}))
+    delays = []
+
+    async def delay(seconds):
+        delays.append(seconds)
+
+    monkeypatch.setattr(harness.asyncio, "sleep", delay)
+    vm = SimpleNamespace(
+        unit="virtax-range-test-unit", owner_pid=os.getpid(), state=lambda: {"phase": phase}
+    )
+    retired = []
+
+    @asynccontextmanager
+    async def library(games):
+        try:
+            yield None, None, {"range": vm}, None
+        finally:
+            retired.append(True)
+
+    monkeypatch.setattr(harness.vm_demo, "isolated", library)
+    args = harness.arguments(["--hardware", "--pause-expiry", "--lock", "existing", "--out", "new"])
+    if phase == "paused":
+        result = await harness.trial(args, tmp_path)
+        assert result["paused_late"]["seats"][0]["encoder_processes"] == 0
+    else:
+        with pytest.raises(host.Refused, match="left pause"):
+            await harness.trial(args, tmp_path)
+    assert delays[-1] > vm_service.RESUME_SECONDS
+    assert retired == [True]
+    harness.cleanup.assert_awaited_once_with([vm])
+
+
+@pytest.mark.parametrize("profile", PROFILES.values())
+def test_response_splits_end_at_the_same_packet_and_reject_queued_pictures(profile):
+    data = simulate(profile)
+    result = score(profile, 0, data)
+    assert result["response_decode_draw_p95_ms"] == 3
+    # Only this fixture has a constant decode delay.
+    assert result["input_to_packet_p95_ms"] == pytest.approx(result["input_p95_ms"] - 3)
+    picture = next(row for row in data["frames"] if row[2])
+    picture[4] = picture[0] - data["edges"][0][0] + 1
+    failure = score(profile, 0, data)
+    assert failure["failures"] == ["input response"]
+    assert failure["responses"] == EDGES - 1
+    assert failure["input_max_ms"] < profile.p95_ms

@@ -16,13 +16,14 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from tools.launcher import identity
 from tools.launcher.library import DATA, ID
 
 DATABASE = DATA / "accounts.sqlite3"
 PLAYERS = DATA / "players"
 # Explicit roles. Owners never appear here: the owner keeps the private bookmark.
 ROLES = frozenset({"player"})
-USER = re.compile("u[0-9a-f]{12}")
+USER = identity.PLAYER
 INVITE = re.compile(r"([0-9a-f]{8})\.([A-Za-z0-9_-]{43})")
 
 MINUTE, HOUR, DAY = 60, 3600, 86400
