@@ -88,7 +88,8 @@ async def test_worker_skips_base_only_after_staging_a_checkpoint(tmp_path, monke
     renderer = tmp_path / "monitor"
     operations = []
 
-    def prepare(machine, chosen, *, restore):
+    def prepare(machine, chosen, *, restore, driver_cache):
+        assert driver_cache == tmp_path / "cache"
         assert machine is vm and chosen == renderer
         if restore:
             point.stage.assert_called_once()
@@ -99,7 +100,7 @@ async def test_worker_skips_base_only_after_staging_a_checkpoint(tmp_path, monke
     monkeypatch.setattr(worker, "scratch", lambda _: tmp_path)
     monkeypatch.setattr(worker, "available_mib", lambda: 32768)
     monkeypatch.setattr(worker, "prepare_monitor", prepare)
-    async with worker.flight_worker(renderer, point=point) as home:
+    async with worker.flight_worker(renderer, point=point, driver_cache=tmp_path / "cache") as home:
         assert operations == [restore]
         if restore:
             point.stage.assert_called_once_with(home)

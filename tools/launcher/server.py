@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from aiohttp import ClientError, ClientSession, UnixConnector, WSMsgType, web
 
 from tools.launcher.audio import Audio
+from tools.launcher.community import configured as shared_shaders
 from tools.launcher.keyboard import LAYOUTS, Keyboard, catalog
 from tools.launcher.library import (
     ART,
@@ -718,6 +719,7 @@ def configured_games(settings, apps, *, config=CONFIG / "library.json"):
     if settings.get("virtax_range") is True and "range" in apps:
         standby.append(Standby())
     if "slipstream" in apps and not apps["slipstream"].command:
+        shared_shaders(settings)
         standby.append(Standby(game="slipstream"))
     for key, app in apps.items():
         if app.portable:

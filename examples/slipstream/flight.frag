@@ -17,6 +17,77 @@ float terrain(vec3 p){
     float top=4.+noise(p.xz*.037)*26.+noise(p.xz*.21)*2.;
     return max(p.y-top,-cut-p.y*-.21+.45*sin(p.y*2.+p.z*.4));
 }
+// Weather is off in the ordinary flight. The guest defines one name when it
+// builds a variant, so the opening program never changes.
+#if defined(AURORA) || defined(TEMPEST)
+float volume(vec3 p){
+    vec3 i=floor(p),f=fract(p); f=f*f*(3.-2.*f);
+    vec2 a=i.xy+i.z*vec2(37.,17.);
+    vec2 u=a+f.xy;
+    return mix(noise(u),noise(u+vec2(37.,17.)),f.z);
+}
+float layers(vec3 p){
+    float sum=0.,gain=.5;
+    for(int i=0;i<5;i++){
+        sum+=gain*volume(p);
+        p=mat3(0.,.8,.6,-.8,.36,-.48,-.6,-.48,.64)*p*2.03+vec3(3.1,1.7,.4);
+        gain*=.5;
+    }
+    return sum;
+}
+#endif
+#ifdef AURORA
+// Curtains of light above the canyon, folded by two scales of noise.
+vec3 weather(vec3 ro,vec3 rd,vec3 col,float far){
+    if(rd.y<.015||far<165.)return col;
+    float dusk=smoothstep(.015,.3,rd.y);
+    col=mix(col,vec3(.012,.025,.085)+col*.16,dusk);
+    vec2 star=floor(rd.xz/max(.05,rd.y)*90.);
+    col+=vec3(.7,.8,1.)*step(.9965,hash(star))*dusk;
+    vec3 glow=vec3(0.);
+    for(int i=0;i<28;i++){
+        float h=40.+float(i)*3.2;
+        vec3 p=ro+rd*(h/rd.y);
+        vec2 q=p.xz*.0065;
+        float fold=layers(vec3(q*1.7,ro.z*.004));
+        float ribbon=abs(sin(q.x*3.+fold*6.+q.y*.6));
+        float ray=.55+.45*noise(vec2(q.x*46.+fold*11.,ro.z*.02));
+        float light=pow(1.-ribbon,7.)*ray*exp(-float(i)*.085);
+        glow+=light*mix(vec3(.1,1.,.52),vec3(.62,.2,1.),float(i)/28.);
+    }
+    return col+glow*.42*dusk;
+}
+#endif
+#ifdef TEMPEST
+// A lit cloud deck, slanted rain and lightning placed along the course.
+vec3 weather(vec3 ro,vec3 rd,vec3 col,float far){
+    float strike=step(.72,hash(vec2(floor(ro.z/9.),4.)))*fract(-ro.z/9.);
+    col=mix(col,vec3(.09,.11,.16),.62);
+    if(rd.y>.01&&far>=165.){
+        float through=1.;
+        vec3 lit=vec3(0.);
+        for(int i=0;i<20;i++){
+            vec3 p=ro+rd*((26.+float(i)*2.1)/rd.y);
+            vec3 q=vec3(p.xz*.022,float(i)*.11+ro.z*.006).xzy;
+            float d=smoothstep(.36,.74,layers(q));
+            float shade=smoothstep(.3,.8,layers(q+vec3(.22,.31,.12)));
+            vec3 c=mix(vec3(.31,.34,.42),vec3(.05,.06,.1),shade);
+            c+=strike*vec3(.75,.8,1.)*exp(-.0007*dot(p.xz-ro.xz-vec2(30,140),p.xz-ro.xz-vec2(30,140)));
+            lit+=through*d*c*.34;
+            through*=1.-d*.34;
+        }
+        col=mix(col,lit+col*through,smoothstep(.01,.12,rd.y));
+    }
+    float rain=0.;
+    for(int i=1;i<5;i++){
+        vec2 q=rd.xy/rd.z*float(i)*vec2(38.,3.2)+vec2(ro.y*.4,ro.z*.31*float(i));
+        q.x+=q.y*.6;
+        q.y+=17.*hash(vec2(floor(q.x),float(i)));
+        rain+=step(.93,hash(floor(q)))*smoothstep(.5,.1,abs(fract(q.x)-.5))*.16/float(i);
+    }
+    return col+rain*vec3(.6,.7,.85)+strike*vec3(.05,.06,.09);
+}
+#endif
 void main(){
     vec2 uv=(gl_FragCoord.xy-vec2(640,360))/720.;
     uv.y=-uv.y;
@@ -57,6 +128,9 @@ void main(){
         }
         t+=max(.06,d*.48);
     }
+#if defined(AURORA) || defined(TEMPEST)
+    col=weather(ro,rd,col,far);
+#endif
     // Luminous segmented timing gates, back to front.
     for(int j=3;j>=0;j--){
         float id=floor(ro.z/55.)+float(j);
