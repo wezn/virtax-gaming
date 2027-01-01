@@ -182,7 +182,21 @@ Slipstream already switched without a long pause and did not change, at 52 to 56
 
 Ten more Range runs, with two drops each, found the limit of that result. Eight again had a longest gap of 72 to 74 ms. In the other two, one on each of two builds, one of the drops still paused for 343 or 381 ms.
 
-The check meant to spare long routes sometimes blocked the early switch on this 30 ms route too. Its cutoff fell in the middle of normal readings. The sender now leaves out its own pauses instead, so the length of the route no longer matters. In 12 alternating runs per build, 2 of 24 drops paused for 373 and 380 ms before this change and none of 24 after, when the longest gap was 74 ms. In 12 further traced runs the old check would have blocked the first attempt at 12 of 22 early switches. One of their 24 drops still paused for 314 ms while the host was busier. A queue which stalls before the next encoder is ready can still cause that.
+The check meant to spare long routes sometimes blocked the early switch on this 30 ms route too. Its cutoff fell in the middle of normal readings. The sender now leaves out its own pauses instead, so the length of the route no longer matters. In 12 alternating runs per build, 2 of 24 drops paused for 373 and 380 ms before this change and none of 24 after, when the longest gap was 74 ms. In 12 further traced runs the old check would have blocked the first attempt at 12 of 22 early switches. One of their 24 drops still paused for 314 ms while the host was busier.
+
+Traced replays explain that last pause. The player had already chosen the smaller stream, but the old one reached its limit of 170 ms before the next encoder was ready, which takes about 340 ms. While old pictures keep arriving, they may now be up to 0.5 s late until the smaller stream takes over. A link which stops delivering still reaches the old limit.
+
+With the previous encoder settings, 13 of 30 replays with one early drop to 12 Mbps paused for 273 to 300 ms before this change and none of 30 after. The [sharper pictures](#picture-quality) came out while this was being tested. They also removed the regular keyframes, and that drop no longer pauses on either build. These replays use the current encoder settings and compare the build without and with this change.
+
+| One early drop | Runs | Replays with a pause over 150 ms | Longest gap, median | Input, 99th percentile |
+| --- | ---: | ---: | ---: | ---: |
+| To 14 Mbps, 60 ms round trip | 8 / 8 | 8 → 0 | 327 → 96 ms | 509 → 208 ms |
+| To 14 Mbps, 30 ms round trip | 8 / 8 | 0 → 0 | 65 → 70 ms | 134 → 121 ms |
+| To 12 Mbps, 30 ms round trip | 15 / 15 | 0 → 0 | 68 → 69 ms | 139 → 143 ms |
+| To 11 Mbps, 30 ms round trip | 8 / 8 | 0 → 0 | 70 → 70 ms | 155 → 165 ms |
+| To 9 or 10 Mbps, 30 ms round trip | 16 / 16 | 16 → 16 | 307 to 319 → 307 to 316 ms | 183 to 210 → 182 to 207 ms |
+
+At 9 or 10 Mbps the old stream still reaches its limit before the player notices the drop. Older replay results above used clips with the previous encoder settings. The replay now records new clips whenever those settings change.
 
 After a stall, the sender measures how fast the last frames arrived and picks a size that fits. It used to count its own pauses as slow delivery. On a route with 136 ms of added delay, a 15 Mbps link could measure as 3.6 Mbps and fall to 540p. It now counts only the time frames were on the way. Traces of the Slipstream H.264 network test showed 540p or lower at 9 or 12 Mbps in 2 of 8 runs before and 0 of 8 after.
 
@@ -200,7 +214,7 @@ The table compares sound before all of these changes with the current build, as 
 | Short Wi-Fi holds, 30 to 90 ms | 111 → 99 ms | 5.5 → 2.7 | 65 → 64 ms |
 | Longer Wi-Fi holds | 958 → 817 ms | 15.1 → 6.9 | 221 → 211 ms |
 
-An earlier version of this report said that total silence rose on drops to 12 Mbps. The early switch has since reversed that. Gaps there are fewer but the longest is 15 ms longer. One of the three replays with a single early drop still paused its picture for 301 ms.
+An earlier version of this report said that total silence rose on drops to 12 Mbps. The early switch has since reversed that. Gaps there are fewer but the longest is 15 ms longer.
 
 Some early H.264 replays stopped for about 6 seconds. The replay tool was recording a missing clip during play. It now records every clip first, and 12 H.264 runs in VMs never stopped that way. All links here are simulated on one machine. They do not reproduce packet loss, a radio or a phone's decoder.
 

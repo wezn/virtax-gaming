@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -93,3 +94,41 @@ async def test_a_requested_mode_interrupts_the_wait():
     with pytest.raises(gamecast.PlaybackStalled):
         await window.submit(19, 30_000, 120)
     assert time.monotonic() - start < 0.4
+
+
+async def replacing(interval, *, lowering=True):
+    """Queue old video while the encoder for a smaller stream never gets ready."""
+    window = await playing()
+    window.recovery = SimpleNamespace(
+        choice=(120, "economy", 720),
+        lowering=lowering,
+        receipt=lambda *args: None,
+        observe=lambda *args: None,
+        falling=lambda *args: None,
+    )
+    window.switch_ready = lambda *choice: False
+    start = time.monotonic()
+
+    async def trickle():
+        while window.frames:
+            await asyncio.sleep(interval)
+            # Keep the oldest frame waiting, as a queue that never recovers would.
+            window.history.append((time.monotonic(), 30_000))
+            window.confirmed.set()
+
+    task = asyncio.create_task(trickle())
+    try:
+        with pytest.raises(gamecast.PlaybackStalled):
+            await window.submit(19, 30_000, 120)
+    finally:
+        task.cancel()
+    return time.monotonic() - start
+
+
+async def test_arriving_video_plays_until_the_smaller_stream_is_ready():
+    # Without the pending change this queue stalls about 0.14 s from here.
+    assert 0.4 < await replacing(0.02) < 0.65
+
+
+async def test_only_a_smaller_stream_extends_the_deadline():
+    assert await replacing(0.02, lowering=False) < 0.3
