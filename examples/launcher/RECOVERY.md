@@ -61,9 +61,12 @@ during play. The guest paused on disconnect. Another process opened
 the same test account database and found the original VM. The recovered
 flight matched all 64 bytes, with 1 hit through 1 gate at
 (1.9445170164108276, 5, 80.54285430908203). Its first picture took
-30.2 ms and boost appeared at 60.1 ms from Resume. This run used a
-fresh process. The `--matrix` row above recreates the server objects
-and database connection inside one test process.
+30.2 ms and boost appeared at 60.1 ms from Resume. The original table
+used server objects recreated inside one process. The current
+`--matrix` test reconnects through a separate player server and
+terminates that test process during play. Look for `process_loss` in
+the report for the subsequent Resume. The provider, browser and VM
+service keep running through the test.
 
 ### Comparison with the previous launcher
 
