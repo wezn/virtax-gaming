@@ -66,6 +66,8 @@ class Probe:
         self.warm = asyncio.Event()
         self.done = asyncio.Event()
         self.audio_packets = 0
+        self.hits = []
+        self.probe = None
 
     def frame(self, playback, picture, timing, received, drawn):
         row = {
@@ -81,6 +83,8 @@ class Probe:
             },
         }
         self.frames.append(row)
+        if self.probe:
+            self.probe.picture(playback.player, row["draw"])
         if self.config["colors"] and picture.sequence in self.config["colors"]:
             mode = playback.game.mode
             self.colors += [
@@ -121,6 +125,9 @@ class Probe:
             }
         )
 
+        if self.probe:
+            self.probe.audio(packet, self.sound[-1]["start"])
+
     async def change(self, playback, down):
         self.changed.clear()
         self.edge = (down, CLOCK())
@@ -155,6 +162,11 @@ class Probe:
                 await self.change(playback, i % 2 == 0)
         self.end = len(self.frames)
         self.usage = meter.finish()
+        if cfg.get("hits"):
+            from .hit_sync import Hits
+
+            self.probe = Hits()
+            self.hits = await self.probe.exercise(playback, cfg["hits"])
         if cfg["replay"]:
             await asyncio.sleep(0.06)
 
@@ -180,6 +192,7 @@ async def native(config, access, ca):
                 "begin": probe.begin,
                 "end": probe.end,
                 "inputs": probe.inputs,
+                "hits": probe.hits,
                 "usage": probe.usage,
                 "renderer": player.renderer,
                 "backend": player.backend,
@@ -206,6 +219,8 @@ async def chromium(config, bookmark):
     script = (HERE / "observe.js").read_text()
     if not config["replay"]:
         script += "\n" + (HERE.parents[1] / "tools/launcher/vm_bench.js").read_text()
+    if config.get("hits"):
+        script += "\n" + (HERE / "hit_sync.js").read_text()
     if config["codec"] != "av1":
         script += """
         {
@@ -253,6 +268,7 @@ async def chromium(config, bookmark):
                 config["samples"],
             )
             usage = meter.finish()
+        hits = await page.evaluate("n => measureHits(n)", config["hits"]) if config.get("hits") else []
         result = await page.evaluate("sample")
         if errors:
             raise RuntimeError("Browser reported a playback error")
@@ -260,6 +276,7 @@ async def chromium(config, bookmark):
             begin=begin,
             end=end,
             inputs=inputs,
+            hits=hits,
             usage=usage,
             backend="WebCodecs",
             renderer="canvas",

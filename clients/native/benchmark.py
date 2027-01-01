@@ -80,6 +80,16 @@ def score(record, config):
         samples["decode_queue"] = [r["queued"] for r in rows]
         samples["submit_to_output_ms"] = [r["decoded"] - r["submit"] for r in rows]
         samples["draw_call_ms"] = [r["draw"] - r["decoded"] for r in rows]
+    if count := config.get("hits"):
+        hits = record["hits"]
+        if len(hits) != count or any(r["draw"] <= r["at"] for r in hits):
+            raise Invalid("Incomplete Range hit check")
+        audible = [r for r in hits if r["sound"] is not None]
+        if any(r["sound"] < r["at"] for r in audible):
+            raise Invalid("Sound preceded its trigger")
+        samples["click_to_score_ms"] = [r["draw"] - r["at"] for r in hits]
+        samples["click_to_sound_ms"] = [r["sound"] - r["at"] for r in audible]
+        samples["sound_minus_score_ms"] = [r["sound"] - r["draw"] for r in audible]
     audio = record["audio"]
     samples["audio_queue_ms"] = [
         s["queued"] for s in audio if rows[0]["draw"] <= s["start"] <= rows[-1]["draw"]

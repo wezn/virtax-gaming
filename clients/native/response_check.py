@@ -52,6 +52,16 @@ async def delayed(client, game, mode, pictures):
                         presses.append(pressed)
                         await asyncio.sleep(HOLD_MS / 1000)
                         down = pressed
+                    case ["key", "KeyR", True]:
+                        down = False
+                    case ["button", 0, True]:
+                        await asyncio.sleep(HOLD_MS / 1000)
+                        down = True
+                        await asyncio.sleep(HOLD_MS / 1000)
+                        # A single synthetic impulse 5 ms into a PCM block.
+                        await ws.send_bytes(
+                            b"\x02\0" + bytes(960) + struct.pack("<hh", 8192, 8192) + bytes(956)
+                        )
         finally:
             sender.cancel()
             with suppress(asyncio.CancelledError, ConnectionError):
@@ -67,6 +77,7 @@ async def delayed(client, game, mode, pictures):
         replay=False,
         colors=False,
         samples=SAMPLES,
+        hits=0 if flight else 3,
     )
     async with library_fixture.studio("normal", b"") as (_, link):
         with patch.object(server, "bridge", bridge):
@@ -76,6 +87,14 @@ async def delayed(client, game, mode, pictures):
         raise Invalid("Expected one opening cycle followed by alternating inputs")
     if min(report["samples"]["input_ms"]) < HOLD_MS - 1:
         raise Invalid("Clock stopped before the simulated response")
+    if not flight:
+        data = report["samples"]
+        if (
+            len(data["sound_minus_score_ms"]) != config["hits"]
+            or min(data["click_to_score_ms"]) < HOLD_MS - 1
+            or min(data["click_to_sound_ms"]) < 2 * HOLD_MS + 5 - 1
+        ):
+            raise Invalid("Missing or early score or sound")
     return len(report["samples"]["input_ms"])
 
 
@@ -86,6 +105,8 @@ async def run(codec):
         for client in ("native", "chromium"):
             count = await delayed(client, game, mode, pictures)
             print("Simulation", game, client, count, "transitions included", HOLD_MS, "ms", flush=True)
+            if game == "range":
+                print("Verified three delayed scores and PCM impulses", flush=True)
 
 
 def main():

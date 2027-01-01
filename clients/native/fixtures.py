@@ -23,6 +23,10 @@ def pattern(mode, card=False):
         ",drawbox=x=iw/3-14:y=ih*75/1080-14:w=28:h=28:color=black:t=fill"
         ",drawbox=x=iw/3-14:y=ih*75/1080-14:w=28:h=28:color=white:t=fill:enable='mod(n,2)'"
     )
+    if card and mode.height == 1080:
+        # The first score cell of Vector Range. Only the simulated guest
+        # needs this second marker, at the same location as the real HUD.
+        source += ",drawbox=x=678:y=63:w=24:h=24:color=white:t=fill:enable='mod(n,2)'"
     return source
 
 
