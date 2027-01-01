@@ -210,3 +210,10 @@ game. Six subsequent transitions must each include the delay, allowing
 Both clients passed all 48 measured transitions across the two game formats
 and two codecs. This checks the endpoints only. It does not measure the
 response of a game, OS input dispatch or physical display.
+
+The simulated Range also checks three clicks after the timing window.
+It waits 50 ms before lighting the score marker, then another 50 ms before
+sending a 10 ms stereo PCM block with an impulse 5 ms in. The test requires
+both the draw and the scheduled sample to include their respective delays.
+For [real VM trials](VM-TRIALS.md), the optional hit and RGB checks are
+separate from the timed Space responses.

@@ -53,8 +53,9 @@
     stats.height = frame.displayHeight
     stats.width = frame.displayWidth
     stats.frames.push({...row, decoded: start, draw: end})
+    window.hitProbe?.picture(this, end)
     if (window.checkColors && window.checkColors.includes(frame.timestamp)) {
-      // Untimed pass on a synthetic pattern only.
+      // Untimed pass on a test pattern or disposable built-in game.
       const pixels = this.getImageData(0, 0, stats.width, stats.height).data
       for (let y = 4; y < stats.height; y += 8) {
         for (let x = 4; x < stats.width; x += 8) {
@@ -70,6 +71,7 @@
     const t = now()
     const ahead = 1000 * (at - this.context.currentTime)
     const result = play.call(this, at, ...rest)
+    window.hitProbe?.audio(this, t + ahead)
     stats.audio.push({index: stats.audioPackets, start: t + ahead, queued: ahead})
     return result
   }
