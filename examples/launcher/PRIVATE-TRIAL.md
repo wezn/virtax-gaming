@@ -34,6 +34,10 @@ trial_players games
 trial_players list
 ```
 
+See the [provider support matrix](PLAYER-PROVIDERS.md) before enabling
+any launcher. The only player launcher prototype is an offline Slipstream
+simulation. It is off by default.
+
 ## Invite each friend separately
 
 For a two-hour visit with an hour to accept each invitation, use two new
@@ -110,10 +114,10 @@ these additional limits.
 revoked record if the same provider identity must stay blocked even when
 it acquires another invitation. Purge only when the player and operator
 are finished with the data. This permanently discards private favorites,
-saved flights, sessions, device grants, the redeemed invitation and the
-local link to the provider identity. It cannot undo purchases, close a
-provider account, remove app credentials from an offline device or erase
-backups. It makes no claim of physical secure erasure.
+saved flights, simulated launcher profiles, sessions, device grants,
+the redeemed invitation and the local link to the provider identity.
+It cannot undo purchases, close a provider account, remove app
+credentials from an offline device or erase backups. It makes no claim of physical secure erasure.
 
 1. Check the exact player ID and label with `trial_players list`. Use
    `trial_players revoke "$alice"` even if access has expired. Allow the

@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, WSMsgType, web
 
-from tools.launcher import device_grants, flight_save, identity, server
+from tools.launcher import device_grants, flight_save, identity, player_profile, server
 from tools.launcher.accounts import AccessDenied, Accounts
 from tools.launcher.library import CONFIG, PLAY, ROOT, RUNTIME, Library, read
 from tools.launcher.local_files import private_bytes, publish
@@ -63,6 +63,10 @@ class Settings:
     yield_to_owner: bool = True
     max_vms_per_player: int | None = None
     native_pairing: bool = False
+    player_launcher: str = "off"
+
+    def __post_init__(self):
+        player_profile.configured(self.player_launcher)
 
     @property
     def host(self):
@@ -112,6 +116,7 @@ def load_settings(path=CONFIG / "accounts.json"):
         config.get("yield_to_owner", True) is not False,
         per_player,
         config.get("native_pairing") is True,
+        config.get("player_launcher", "off"),
     )
 
 
@@ -127,9 +132,10 @@ def vm_games(settings, apps, *, config=CONFIG / "library.json"):
 class PlayerLibrary(Library):
     """A player's view of the host catalog: granted VM games, private favorites."""
 
-    def __init__(self, user, storage, config=CONFIG / "library.json"):
+    def __init__(self, user, storage, config=CONFIG / "library.json", *, launcher=None):
         super().__init__(config, Path(storage) / "shelf.json")
         self.user = user
+        self.launcher = launcher
 
     def read_shelf(self):
         with identity.locked(self.state.parent, self.user.id) as (_, folder):
@@ -148,6 +154,7 @@ class PlayerLibrary(Library):
         apps = {
             key: replace(
                 app,
+                via=player_profile.LABEL if self.launcher and key == player_profile.GAME else app.via,
                 command=(),
                 action=(),
                 action_name="",
@@ -274,11 +281,14 @@ class PlayerStandby(Standby):
 class Tenant:
     """A player's private launcher instance on a loopback port with its own key."""
 
-    def __init__(self, user, storage, capacity, *, config=CONFIG / "library.json", standby=None):
+    def __init__(
+        self, user, storage, capacity, *, config=CONFIG / "library.json", standby=None, launcher="off"
+    ):
         self.user = user
         self.games = user.games
         self.token = secrets.token_urlsafe(32)
-        self.library = PlayerLibrary(user, storage, config)
+        launcher = player_profile.configured(launcher)
+        self.library = PlayerLibrary(user, storage, config, launcher=launcher)
         self.guard = contextlib.ExitStack()
         settings, apps = self.library.catalog()
         allowed = [key for key in vm_games(settings, apps, config=config) if key in user.games]
@@ -287,12 +297,16 @@ class Tenant:
         else:
             make = lambda key: PlayerStandby(user.id, key, capacity, config=config)  # noqa: E731
         self.machines = [make(key) for key in allowed]
-        if settings.get("virtax_slipstream_saves") is True and "slipstream" in allowed:
-            flight = next(vm for vm in self.machines if vm.game == "slipstream")
+        for flight in self.machines:
+            if flight.game != player_profile.GAME:
+                continue
+            if launcher:
+                flight.profile = player_profile.Profile(storage, user.id)
             # Old guest builds and all other titles keep the ordinary VM path.
-            with contextlib.suppress(OSError):
-                if build := flight_save.build_id():
-                    flight.saves = flight_save.Slot(Path(storage), user.id, build)
+            if settings.get("virtax_slipstream_saves") is True:
+                with contextlib.suppress(OSError):
+                    if build := flight_save.build_id():
+                        flight.saves = flight_save.Slot(Path(storage), user.id, build)
         self.socket = socket.socket()
         self.socket.bind(("127.0.0.1", 0))
         self.port = self.socket.getsockname()[1]
@@ -486,7 +500,9 @@ def application(
                 path = storage(player)
             except (OSError, ValueError):
                 raise web.HTTPServiceUnavailable() from None
-            tenant = Tenant(user, path, capacity, config=config, standby=standby)
+            tenant = Tenant(
+                user, path, capacity, config=config, standby=standby, launcher=settings.player_launcher
+            )
             try:
                 await tenant.start()
                 if user != accounts.user(player) or not accounts.alive(session.id):

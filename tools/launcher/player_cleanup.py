@@ -5,7 +5,7 @@ import os
 import re
 from contextlib import ExitStack
 
-from tools.launcher import flight_save, identity
+from tools.launcher import flight_save, identity, player_profile
 from tools.launcher.local_files import directory, private, private_entry
 
 ROOT_FILES = {identity.FILE, identity.STAGING, "shelf.json", "shelf.tmp"}
@@ -65,11 +65,13 @@ def plan(stack, storage, player, folder):
             raise ValueError("Refusing to cross a player storage boundary.")
         fcntl.flock(child, fcntl.LOCK_EX | fcntl.LOCK_NB)
         folders.append((name, info))
+        if name == "profiles":
+            player_profile.validate_files(child, player)
         for entry in os.listdir(child):
             record(child, entry)
             if name == "saves":
                 verify_flight(storage, player, child, entry)
-            else:
+            elif entry not in (player_profile.FILE, player_profile.STAGING):
                 raise ValueError("Unsupported profile data. Inspect it privately.")
     return files, folders, private_entry(folder, identity.FILE)
 

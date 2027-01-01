@@ -57,7 +57,9 @@ def library_engine(home):
     return Virtax(home, screen=LIBRARY_SCREEN)
 
 
-async def boot(engine, *, library=False, effects=None):
+async def boot(engine, *, library=False, effects=None, profile=None):
+    if profile and (not library or effects is not None):
+        raise ValueError("Private profiles require the unshared library game")
     vm = engine.reserve("s")
     if library:
         extra = ("--library",) if effects is None else ("--library", "--effects", str(effects))
@@ -66,9 +68,12 @@ async def boot(engine, *, library=False, effects=None):
         await engine.boot(vm, None, None, ())
     for name, dest in LIBRARY_GAME if library else ((n, n) for n in ("game", "flight.frag")):
         await engine.send(vm, GAME / name, "/opt/quay/" + dest)
+    runtime = LIBRARY_RUNTIME if library else INSTALL_RUNTIME
+    if profile:
+        runtime += await profile.stage(engine, vm)
     renderer = await engine.script(
         vm,
-        (LIBRARY_RUNTIME if library else INSTALL_RUNTIME)
+        runtime
         + """
 cd /opt/quay
 chmod 755 game
