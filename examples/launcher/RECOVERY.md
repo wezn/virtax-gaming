@@ -85,6 +85,25 @@ leaves that charge in place. Stopping the test service removed the VM,
 its scratch storage and its cgroup. The charge includes the worker and
 host video processes. It does not measure a change in whole-host free RAM.
 
+### Saving and freeing a VM slot
+
+One more GB10 run used the optional private boot mapping on both workers,
+720p60 AV1 and a one-VM account limit. The player had **Keep ready**
+enabled. Cancelling **Save and release** left the same flight paused.
+An injected no-space error at the account server also kept that exact
+flight live. The disk error was simulated. Both guests were real.
+
+On retry the service closed in 573 ms from confirmation. Its cgroup
+disappeared. Just before saving it was charged 787 MiB, including
+318 MiB of anonymous memory and 451 MiB on tmpfs. The only persistent
+game record used 112 bytes. **Load saved flight** started a fresh worker
+on demand and showed 1 hit through 1 gate at 2,829 ms of race time.
+The guest matched every byte, including the private marker and position
+(1.2882072925567627, 5, 76.22528076171875). The first saved picture
+took 2,072 ms from Load and boost appeared at 2,101 ms. These timings
+include the encoder change in #73. Run `vm_save_test --release` to
+repeat the cancellation, storage failure, confirmed release and reload.
+
 ### Disposable disk check
 
 `vm_disk_test` wrote different random markers to the same path in two
