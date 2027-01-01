@@ -27,21 +27,26 @@ class NoDesktop:
 
 
 def personal_game_active():
+    # systemd creates RuntimeDirectory before the service writes state.json
+    # and keeps it through cleanup. Avoid opening another player's state.
     return (
         (PLAY / "current.json").exists()
-        or any(Standby(game=k).state()["phase"] != "off" for k in GAMES)
-        or any(RUNTIME.glob("virtax-win-*/state.json"))
-        # Invited players' VMs are live sessions too.
-        or any(RUNTIME.glob(f"{identity.PREFIX}*/state.json"))
+        or any((RUNTIME / f"virtax-{game}").is_dir() for game in GAMES)
+        or any(RUNTIME.glob("virtax-win-*/"))
+        or any(RUNTIME.glob(f"{identity.PREFIX}*/"))
+    )
+
+
+def other_disposable_active(owned=()):
+    return any(
+        path.name not in owned
+        for pattern in ("virtax-*-test-*/", "virtax-*-demo-*/")
+        for path in RUNTIME.glob(pattern)
     )
 
 
 def check_idle():
-    if (
-        personal_game_active()
-        or any(RUNTIME.glob("virtax-*-test-*/state.json"))
-        or any(RUNTIME.glob("virtax-*-demo-*/state.json"))
-    ):
+    if personal_game_active() or other_disposable_active():
         raise RuntimeError(
             "End the current game and release reserved VMs before opening an isolated library."
         )

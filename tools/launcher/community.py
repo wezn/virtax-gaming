@@ -97,6 +97,8 @@ class Store:
     variants = ()
     files = ()
     build_seconds = 240
+    # Whether a generation without any variants is better than an ordinary start.
+    startup = True
     generation = Generation
 
     def __init__(self, root):
@@ -142,6 +144,7 @@ class Store:
                 "format": FORMAT,
                 "title": self.title,
                 "variants": self.variants,
+                "files": self.files,
                 "game": self.game_build(),
                 "gpu": graphics_cards(),
                 "kernel": os.uname().release,
@@ -403,7 +406,7 @@ class Store:
         with self.pinned() as current:
             ready = current.effects if current else None
         for mask in (known | found, known):
-            if ready is not None and mask | ready == ready:
+            if (ready is not None and mask | ready == ready) or not (mask or self.startup):
                 return None
             if state["failed"].get(self.attempt(build, mask), 0) < ATTEMPTS:
                 # The first generation can be a startup-only one. It gives

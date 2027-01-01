@@ -13,7 +13,7 @@ from serve.game import PPM_HEADER, PPM_SIZE, ROOT
 from serve.storage import InUse, atomic_json
 from serve.virtax import IMAGE, boot_spec
 from tools import slipstream
-from tools.launcher import community, flight_cache, flight_shared, flight_vm, identity, standby
+from tools.launcher import community, flight_cache, flight_shared, flight_vm, identity, standby, worker
 from tools.launcher.flight_shared import FlightStore
 from tools.launcher.library import Library, read, write
 from tools.launcher.server import configured_games
@@ -70,9 +70,16 @@ def host(tmp_path, monkeypatch):
             },
         )
         pictures = {n: n[0] * 64 for n in store.names(effects)}
-        return store.save(
-            lambda path: flight_cache.copy(source, path, 0o400), name, "a" * 64, effects, expected, pictures
-        )
+        cache = source / "cache/GLCache"
+        cache.mkdir(parents=True)
+        for file in ("a.bin", "a.toc", "other"):
+            (cache / file).write_bytes(b"driver")
+
+        def fill(path):
+            flight_cache.copy(source, path, 0o400)
+            flight_shared.pack(source / "cache", path / flight_shared.DRIVER)
+
+        return store.save(fill, name, "a" * 64, effects, expected, pictures)
 
     store.produce = produce
     return store
@@ -200,17 +207,42 @@ async def test_each_generation_adds_discoveries_and_sessions_keep_theirs(host):
     assert not list((flight_shared.STORE.root / "hints").iterdir())
     for path in flight_shared.STORE.generations():
         assert path.stat().st_mode & 0o777 == 0o500
-        assert all((path / f).stat().st_mode & 0o777 == 0o400 for f in flight_cache.FILES)
+        assert all((path / f).stat().st_mode & 0o777 == 0o400 for f in FlightStore.files)
 
 
 async def test_a_worker_gets_private_writable_copies(host, tmp_path):
     await flight_shared.STORE.build()
     with flight_shared.STORE.pinned() as point:
-        point.stage(tmp_path / "worker")
-        copy = tmp_path / "worker/points" / point.name
+        cache = point.stage(tmp_path / "temp/local")
+        # The driver's files are beside the worker's own catalog, never in it.
+        assert cache == tmp_path / "temp/driver"
+        assert sorted(p.name for p in cache.rglob("*.*")) == ["a.bin", "a.toc"]
+        (cache / "GLCache/a.bin").write_bytes(b"player")
+        copy = tmp_path / "temp/local/points" / point.name
         assert {p.name for p in copy.iterdir()} == set(flight_cache.FILES)
         (copy / "ram.raw").write_bytes(b"player")
     assert current() == ("g000001", 0)
+
+
+def test_an_oversized_driver_cache_is_not_published(tmp_path, monkeypatch):
+    (tmp_path / "a.bin").write_bytes(b"12345")
+    monkeypatch.setattr(flight_shared, "DRIVER_BYTES", 4)
+    with pytest.raises(RuntimeError, match="driver"):
+        flight_shared.pack(tmp_path, tmp_path / "driver.tar")
+
+
+@pytest.mark.parametrize("choice,expected", [(None, "shipped"), (False, False), ("own", "own")])
+async def test_a_session_gets_the_shipped_driver_cache_unless_told_otherwise(monkeypatch, choice, expected):
+    point = Mock(stage=Mock(return_value="shipped"))
+    prepare = Mock()
+    monkeypatch.setattr(worker, "prepare_monitor", prepare)
+    monkeypatch.setattr(worker, "available_mib", lambda: 1 << 20)
+    tools = Mock()
+    tools.Worker.return_value.cleanup.return_value = []
+    monkeypatch.setattr(worker, "gpu_tools", lambda name: tools)
+    async with worker.flight_worker("renderer", point=point, driver_cache=choice):
+        assert prepare.call_args.kwargs["driver_cache"] == expected
+        assert prepare.call_args.kwargs["restore"] is True
 
 
 @pytest.mark.parametrize("stage", ["produce", "rehearse", "publish"])

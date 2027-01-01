@@ -207,6 +207,14 @@ export WINEDLLOVERRIDES="$native"
 if [[ -e "$lab/prepare-range" || -e "$lab/range-copy" ]]; then
     export DXVK_SHADER_CACHE=1 DXVK_SHADER_CACHE_PATH='C:\VirtaxShaders'
     export VIRTAX_RANGE_SURFACE=1
+    if [[ -s "$lab/effects" ]]; then
+        # The host lists the backgrounds to prepare before Ready. A second
+        # number asks a disposable test VM to report its pictures.
+        read -r VIRTAX_EFFECTS review < "$lab/effects"
+        [[ "$VIRTAX_EFFECTS" =~ ^[0-3]$ ]]
+        export VIRTAX_EFFECTS
+        if [[ -n "$review" ]]; then export VIRTAX_REVIEW=$review; fi
+    fi
     shaders=$WINEPREFIX/drive_c/VirtaxShaders
     if [[ -e "$lab/prepare-range" ]]; then
         if [[ -d "$lab/dxvk" ]]; then

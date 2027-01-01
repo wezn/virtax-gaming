@@ -274,10 +274,11 @@ class Assets:
 
 async def trial(arm, driver, assets):
     """One new worker and one VM. The clock starts before the worker does."""
+    # Shared starts bring their own cache. Turn it off unless this is its trial.
     warm = assets.driver if driver == "warm" else None
     with tempfile.TemporaryDirectory(prefix="shader-driver-") as scratch:
         # Each worker writes to its own copy, so no arm can warm a later one.
-        cache = Path(scratch) / "gl" if warm else None
+        cache = Path(scratch) / "gl" if warm else None if driver == "shipped" else False
         if warm:
             shutil.copytree(warm, cache)
         started = time.monotonic()
@@ -321,7 +322,7 @@ FIELDS = (
 
 def summary(rows):
     out = {}
-    for driver in ("none", "warm"):
+    for driver in ("none", "warm", "shipped"):
         for arm in ARMS:
             good = [r for r in rows if r["arm"] == arm and r["driver"] == driver and "error" not in r]
             if not good:
@@ -359,11 +360,12 @@ async def run(args):
         save()
         order = random.Random(args.seed)
         for block in range(args.runs):
-            cells = [(arm, driver) for arm in ARMS for driver in ("none", "warm")]
+            cells = [(arm, driver) for arm in args.arms for driver in ("none", "warm")]
+            cells += [(arm, "shipped") for arm in args.arms if arm.startswith("fork")]
             order.shuffle(cells)
-            for part in range(0, len(cells), 4):
+            for part in range(0, len(cells), 6):
                 with turn(args.lock):
-                    for arm, driver in cells[part : part + 4]:
+                    for arm, driver in cells[part : part + 6]:
                         try:
                             async with asyncio.timeout(120):
                                 row = await trial(arm, driver, assets)
@@ -385,6 +387,7 @@ async def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs", type=int, default=6, choices=range(1, 21))
+    parser.add_argument("--arms", nargs="+", choices=ARMS, default=ARMS)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--lock", type=Path, help="An existing lock file shared with other GPU trials")
     parser.add_argument("--out", type=Path, required=True)

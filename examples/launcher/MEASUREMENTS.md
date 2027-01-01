@@ -99,7 +99,7 @@ These runs last 45 seconds with constant steering, shooting and timed key presse
 
 The remaining gap is the hold itself. No picture can arrive during it. One of the six Range runs started on a reduced stream and never had the full rate at a hold. That did not happen again in the next five runs and the cause is unknown. The Range runs were on different builds hours apart on a shared host, so treat the change in median input as noise.
 
-Real drops in speed gain less. Each row compares three Range runs per build.
+Real drops in speed gained less from that change. Each row compares three Range runs per build.
 
 | Link | Frozen time per minute | Longest gap | Input, 99th percentile |
 | --- | ---: | ---: | ---: |
@@ -107,11 +107,20 @@ Real drops in speed gain less. Each row compares three Range runs per build.
 | 80 Mbps, 2 Mbps for 6 of every 22 s | 2.70 → 2.82 s | 135 → 136 ms | 529 → 939 ms |
 | Unlimited loopback | 0 → 0 s | 17 → 24 ms | 41 → 42 ms |
 
+A later change removes most of the pause at 12 Mbps. Old video kept trickling in for about 0.7 s before the player reacted, and then the next encoder started from cold. Seven slow frames out of eight now start the smaller stream while the old one still plays. These medians compare the build before that change with the current one.
+
+| Drops to 12 Mbps, Range | Runs | Pictures per second | Frozen time per minute | Longest gap | Input, 99th percentile |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AV1 | 6 / 4 | 115.4 → 117.8 | 1.22 → 0.27 s | 390 → 72 ms | 358 → 146 ms |
+| H.264 | 2 / 2 | 116.0 → 118.0 | 1.15 → 0.26 s | 377 → 61 ms | 318 → 133 ms |
+
+Slipstream already switched without a long pause and did not change, at 52 to 56 ms. Results for Wi-Fi holds, a link just above the video rate, falls to 2 Mbps and the local link also stayed level. Routes with a long round trip keep the slower check, because the sender's own limit there can look like a slow link.
+
 The fall to 2 Mbps is no better in a VM. Each one still leaves roughly a second of old video to drain. The last column there depends on one or two key presses per run which happened to fall in that second. Three earlier pairs of runs showed the same delay in both builds.
 
 The next encoder now starts while the stalled one exits. Uncompressed sound also gives way when it would use most of a collapsed link. The [replay](#repeat-the-sustained-tests) plays recorded video with a constant tone and tests sound without a VM. In three runs per build, falls to 2 Mbps previously disconnected the player four times per run and afterwards never did. Silence fell from 9.6 to 2.5 s per minute. On the drops to 12 Mbps there were half as many audible gaps, but total silence rose from 0.43 to 0.64 s per minute. After a hold, sound that has fallen behind the picture now catches up at 1.5% faster playback.
 
-H.264 replays were inconclusive. Both builds sometimes stopped for about 6 seconds, which may come from the recorded clips. The live H.264 network test passed. All links here are simulated on one machine. They do not reproduce packet loss, a radio or a phone's decoder.
+Some early H.264 replays stopped for about 6 seconds. The replay tool was recording a missing clip during play. It now records every clip first, and 12 H.264 runs in VMs never stopped that way. All links here are simulated on one machine. They do not reproduce packet loss, a radio or a phone's decoder.
 
 ### Repeat the sustained tests
 
@@ -156,49 +165,60 @@ Alice meets the aurora. Bob starts from a snapshot prepared for it and then meet
 
 | Player | Slowest frame, sharing | Frames over 50 ms | Slowest frame, control | Frames over 50 ms |
 | --- | ---: | ---: | ---: | ---: |
-| Alice | 286.3 ms | 1 | 287.2 ms | 1 |
-| Bob | 277.1 ms | 1 | 268.4 ms | 2 |
-| Carol | 9.9 ms | 0 | 269.0 ms | 2 |
+| Alice | 284.3 ms | 1 | 275.2 ms | 1 |
+| Bob | 308.5 ms | 1 | 286.2 ms | 2 |
+| Carol | 10.5 ms | 0 | 285.0 ms | 2 |
 
-Every player started with zero gates and time. Carol's guest compiled nothing during play. The 99th percentile stayed between 8.8 and 9.4 ms for everyone, because two slow frames in about 2,000 do not reach it. The gain is two missing freezes of about a quarter of a second. It is not a higher frame rate.
+Every player started with zero gates and time. Carol's guest compiled nothing during play. Carol had control after 1.52 s, and after 1.55 s in the control group. The 99th percentile stayed between 9.0 and 9.4 ms for everyone, because two slow frames in about 2,000 do not reach it. The gain is two missing freezes of about a quarter of a second. It is not a higher frame rate.
 
-Each build took 8 to 10 s, its two test forks 4 to 6 s and publication 0.2 s. Alice's discovery was ready for Bob 14.6 s after she met the aurora. Bob's took 346 s because the builder waited for its turn on the shared GPU. A generation uses about 0.85 GB of disk.
+Each build took 8 to 9 s, its two test forks about 4 s and publication 0.2 s. Alice's discovery was ready for Bob 12.9 s after they met the aurora. Bob's took 116 s because the builder waited for its turn on the shared GPU. A generation uses about 0.85 GB of disk.
 
 Two forks of one snapshot ran at the same time on separate networks without internet. They had different names, addresses, random bytes and UUIDs. A random marker written to one fork's memory and disk was found only there. It was absent from the sibling, the files staged for both, the shared generation and a later fork.
 
 ### What the fork adds
 
-Each row is the median of three new workers, in random order within a block. Time to first control starts before the private worker does and ends when a frame which includes the first input is on the guest's monitor. All 36 starts showed the same opening frame, byte for byte, and none failed.
+Each row is the median of six new workers, in random order within a block. Time to first control starts before the private worker does and ends when a frame which includes the first input is on the guest's monitor. These starts used no driver cache. All 72 starts in this section showed the same opening frame, byte for byte, and none failed.
 
 | Start | Effects prepared | First control | Slowest frame | Frames over 33 / 50 ms | Private files |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Cold boot | No | 3.74 s | 300.8 ms | 2 / 2 | 982 MiB |
-| Cold boot | Yes | 4.47 s | 9.9 ms | 0 / 0 | 984 MiB |
-| Warmed disk copy | No | 2.35 s | 250.7 ms | 2 / 2 | 1373 MiB |
-| Warmed disk copy | Yes | 2.79 s | 9.8 ms | 0 / 0 | 1373 MiB |
-| VM fork, startup only | No | 1.85 s | 273.2 ms | 2 / 2 | 1740 MiB |
-| **VM fork, shared effects** | Yes | **2.47 s** | **10.3 ms** | **0 / 0** | 1763 MiB |
+| Cold boot | No | 3.76 s | 292.6 ms | 2 / 2 | 982 MiB |
+| Cold boot | Yes | 4.56 s | 9.9 ms | 0 / 0 | 983 MiB |
+| Warmed disk copy | No | 2.37 s | 253.4 ms | 2 / 2 | 1373 MiB |
+| Warmed disk copy | Yes | 2.81 s | 10.0 ms | 0 / 0 | 1373 MiB |
+| VM fork, startup only | No | 1.87 s | 277.7 ms | 2 / 2 | 1740 MiB |
+| **VM fork, shared effects** | Yes | **2.49 s** | **10.3 ms** | **0 / 0** | 1763 MiB |
 
 - **Preparing the effects removes the freezes.** It works the same way in a fork, a cold boot or a disk copy.
-- **Forking saves startup time.** With the same effects prepared, a fork was 2.0 s faster than a cold boot and 0.3 s faster than a warmed disk.
-- **It has costs.** Preparing two effects added 0.6 s to a fork's start, because the host compiles them again while it replays the snapshot. A fork also has the largest private files. They include all 384 MiB of guest memory and are full copies. Resident memory outside those files was 128 to 142 MiB per worker for every start.
+- **Forking saves startup time.** With the same effects prepared, a fork was 2.1 s faster than a cold boot and 0.3 s faster than a warmed disk.
+- **It has costs.** Preparing two effects added 0.6 s to a fork's start, because the host compiles them again while it replays the snapshot. The [driver cache](#the-drivers-cache) removes this cost. A fork also has the largest private files. They include all 384 MiB of guest memory and are full copies. Resident memory outside those files was 128 to 142 MiB per worker for every start.
 
 The warmed disk holds Mesa's own shader cache from a builder which drew both effects. That cache alone did not prevent the freezes.
 
 ### The driver's cache
 
-The worker keeps no NVIDIA shader files, so the table above is cold at the driver. We repeated all six starts with a private copy of a cache filled by a clean, unattended VM.
+An ordinary worker keeps no NVIDIA shader files. We repeated all six starts with a private copy of a cache filled by a clean, unattended VM which had drawn both effects.
 
 | Start | Effects prepared | First control | Slowest frame |
 | --- | --- | ---: | ---: |
-| Cold boot | No | 3.47 s | 62.7 ms |
-| Cold boot | Yes | 3.58 s | 10.2 ms |
-| Warmed disk copy | No | 2.34 s | 254.6 ms |
-| Warmed disk copy | Yes | 2.77 s | 10.3 ms |
-| VM fork, startup only | No | 1.49 s | 67.7 ms |
-| VM fork, shared effects | Yes | 1.58 s | 11.6 ms |
+| Cold boot | No | 3.50 s | 62.8 ms |
+| Cold boot | Yes | 3.59 s | 9.9 ms |
+| Warmed disk copy | No | 2.34 s | 257.7 ms |
+| Warmed disk copy | Yes | 2.85 s | 10.0 ms |
+| VM fork, startup only | No | 1.53 s | 68.9 ms |
+| VM fork, shared effects | Yes | 1.60 s | 10.4 ms |
 
-A filled driver cache shortens a freeze but leaves it over 50 ms. It would also make a prepared fork 0.9 s faster. The library does not ship one yet.
+A filled driver cache shortens a freeze but leaves it over 50 ms, so it does not replace preparing the effects. It does speed up a prepared fork.
+
+A shared start therefore includes the cache its own builder filled, about 0.3 MB. A second run compared forks with and without it.
+
+| VM fork | Driver cache | First control, median | Range | Starts |
+| --- | --- | ---: | ---: | ---: |
+| Startup only | None | 1.92 s | 1.84 to 2.00 s | 6 |
+| Startup only | Shipped with the start | 1.56 s | 1.48 to 1.70 s | 6 |
+| Shared effects | None | 2.52 s | 2.49 to 2.60 s | 6 |
+| **Shared effects** | Shipped with the start | **1.53 s** | 1.46 to 1.60 s | 6 |
+
+With its cache, a start prepared for both effects opens as quickly as one prepared for none. The startup-only cache holds no optional effects, so its freezes stay at about 290 ms.
 
 ```sh
 .venv/bin/python -m tools.launcher.vm_community_test --out .build/story.json
@@ -207,6 +227,34 @@ A filled driver cache shortens a freeze but leaves it over 50 ms. It would also 
 ```
 
 The first two use temporary shared starts. The third plays through an isolated library in Chromium and needs a checkout without shared starts of its own. Add `--lock FILE` if other GPU trials on the host share a lock file.
+
+### Vector Range clean disks
+
+These are fresh boots from a private copy-on-write disk, not VM forks. Scripted players hit ten targets at 120 fps on the [dedicated Range runtime](../../tools/windows/RANGE.md), on 1 January 2027.
+
+| Player | Slowest frame, sharing | Frames over 50 ms | Slowest frame, control | Frames over 50 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Alice | 300.0 ms | 1 | 315.6 ms | 1 |
+| Bob | 454.8 ms | 1 | 400.1 ms | 2 |
+| Carol | 10.4 ms | 0 | 376.4 ms | 2 |
+
+A build took 29 to 30 s, its test boots 6 to 7 s and publication 0.2 s. Each discovery was ready 36 to 37 s after the game ended, because the builder ran next. A file written to one player's disk never reached a second running copy, the shared disk or a later copy.
+
+To see which cache matters, we changed one thing at a time. Each row is the median of five new VMs, in random order within a block. The 99th percentile was 9.7 ms in every row.
+
+| Start | DXVK shaders on disk | Pipelines made before play | First control | Slowest frame | Frames over 50 ms |
+| --- | --- | --- | ---: | ---: | ---: |
+| Ordinary disk | Startup only | Startup only | 2.43 s | 371.4 ms | 2 |
+| Shared disk, not prepared | All | Startup only | 2.39 s | 319.2 ms | 2 |
+| Ordinary disk, prepared | Startup only | All | 3.10 s | 10.7 ms | 0 |
+| **Shared disk** | All | All | **3.01 s** | **10.8 ms** | **0** |
+
+Creating the Vulkan pipelines before play removes the freezes. DXVK's saved shaders alone do not. They shorten a prepared start by only 0.1 s. In this small game, most of the benefit comes from knowing which effects to prepare. Each effect took about as long to draw first on every fresh boot, so no driver cache carried over between VMs. Each worker's processes used about 205 MiB of anonymous memory and 430 to 440 MiB of private files.
+
+```sh
+.venv/bin/python -m tools.launcher.range_community_test --out .build/range.json
+.venv/bin/python -m tools.launcher.vm_shared_browser_test --game range
+```
 
 ## Earlier measurements
 

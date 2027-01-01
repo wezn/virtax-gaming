@@ -446,7 +446,19 @@ def main():
             else:
                 result.update(profile=asdict(PROFILES[args.profile]), requested=args.players)
         elif args.curve:
-            result = curve(PROFILES[args.profile], [json.loads(f.read_text()) for f in args.curve])
+            try:
+                reports = [json.loads(f.read_text()) for f in args.curve]
+            except (OSError, ValueError):
+                print("A curve input is missing, incomplete or invalid JSON.", file=sys.stderr)
+                return 2
+            try:
+                result = curve(PROFILES[args.profile], reports)
+            except (KeyError, TypeError, AttributeError, ArithmeticError):
+                print("Missing or invalid capacity evidence.", file=sys.stderr)
+                return 2
+            except ValueError as exc:
+                print(exc, file=sys.stderr)
+                return 2
         else:
             result = dry_run(PROFILES[args.profile], args.players)
         print(json.dumps(result, indent=2, allow_nan=False), file=output)

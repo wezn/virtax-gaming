@@ -177,14 +177,21 @@ def owner_playing():
     return False
 
 
+def player_reservations():
+    # RuntimeDirectory exists before the first state and through unit cleanup.
+    # A restarted server must count these places even while state is absent.
+    return [p.name for p in RUNTIME.glob(f"{identity.PREFIX}*/")]
+
+
 def player_vms():
+    # Admission can be conservative. Orphan cleanup still needs published state.
     return [p.parent.name for p in RUNTIME.glob(f"{identity.PREFIX}*/state.json")]
 
 
 class Capacity:
     """One host GPU. Admit a new player VM only below the host's limit."""
 
-    def __init__(self, settings, *, count=player_vms, owner=owner_playing):
+    def __init__(self, settings, *, count=player_reservations, owner=owner_playing):
         self.settings = settings
         self.count = count
         self.owner = owner

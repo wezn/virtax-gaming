@@ -113,13 +113,21 @@ class LiveVideo:
         if pending.inflight * 8e-6 / rate < 0.03:
             return False
         if choice := pending.recovery.reduce(rate):
-            hz, quality, scaled = choice
-            self.prediction = (
-                hz,
-                scaled,
-                scaled_rate(scaled, hz) if scaled else STREAMS[height][hz][quality],
-            )
+            self.prediction = self.target(height, *choice)
             self.ready(*choice, overlap=True)
+        return True
+
+    def target(self, height, hz, quality, scaled):
+        return hz, scaled, scaled_rate(scaled, hz) if scaled else STREAMS[height][hz][quality]
+
+    def chosen(self, pending, height):
+        """Keep an encoder already starting for this drop if the queue stalls first."""
+        recovery = pending.recovery
+        if not self.starting or self.retiring or pending.selection:
+            return False
+        if not recovery or not recovery.choice or not recovery.lowering:
+            return False
+        self.prediction = self.target(height, *recovery.choice)
         return True
 
     async def send(self, codec, ws, fps, pending, size, **kwargs):
@@ -134,7 +142,7 @@ class LiveVideo:
             await self.joined()
         self.prediction = self.exiting = None
         current = self.video
-        stalled = False
+        stalled = keep = False
         try:
             await current.send(*self.args, codec, ws, fps, pending, size, **kwargs)
         except gamecast.PlaybackStalled:
@@ -147,7 +155,8 @@ class LiveVideo:
                 self.video, self.starting, self.next = self.next, None, None
             else:
                 stalled = True
-                if not self.starting:
+                keep = self.chosen(pending, size[1])
+                if keep or not self.starting:
                     # Closing FFmpeg takes about as long as draining the
                     # queue. Use that time to start its replacement.
                     current.detach()
@@ -157,7 +166,8 @@ class LiveVideo:
         finally:
             if current is self.video and not (stalled and self.retiring):
                 await current.close()
-            await self.abandon()
+            if not keep:
+                await self.abandon()
             if stalled:
                 pending.during_drain = partial(self.anticipate, pending, fps, size[1], kwargs["bitrate"])
 

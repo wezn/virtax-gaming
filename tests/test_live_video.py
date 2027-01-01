@@ -242,6 +242,36 @@ async def test_the_next_encoder_starts_while_the_stalled_one_is_still_exiting():
     before.send.assert_awaited_once()
 
 
+async def test_a_stall_keeps_the_encoder_already_starting_for_the_drop():
+    window = gamecast.FrameWindow()
+    preparing, allow = asyncio.Event(), asyncio.Event()
+    ws = SimpleNamespace(closed=False, send_bytes=AsyncMock())
+
+    async def prime(video, **settings):
+        preparing.set()
+        await allow.wait()
+        video.key = "720p"
+
+    async def sending(*args, **kw):
+        window.recovery.choice, window.recovery.lowering = (120, "economy", 720), True
+        assert not window.changing()
+        await preparing.wait()
+        # The old queue stalls before the next encoder is ready.
+        asyncio.get_running_loop().call_soon(allow.set)
+        raise gamecast.PlaybackStalled
+
+    before, after = encoder(sending), encoder()
+    make = Mock(return_value=after)
+    live = LiveVideo(before, (), make, prime, "av1")
+    async with asyncio.timeout(2):
+        await live.capture(ws, 120, window, (1920, 1080), quality="balanced", on_tune=None)
+    make.assert_called_once()
+    before.detach.assert_called_once()
+    before.close.assert_awaited_once()
+    assert after.send.await_args.kwargs["height"] == 720
+    after.close.assert_awaited()
+
+
 async def test_a_reused_encoder_waits_for_its_own_exit():
     window = gamecast.FrameWindow()
     exited = asyncio.Event()
