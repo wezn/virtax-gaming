@@ -276,6 +276,7 @@ class FrameWindow:
         self.clock = clock
         self.frames = {}
         self.history = deque(maxlen=48)
+        self.idle = deque(maxlen=48)
         self.round_trips = deque(maxlen=24)
         self.drained = asyncio.Event()
         self.drained.set()
@@ -399,6 +400,10 @@ class FrameWindow:
         # the window quickly when the link starts to drain.
         self.round_trips.append(now - sent)
         self.best = min(self.round_trips)
+        # A frame sent after a pause arrives late however fast the link is.
+        # Remember how much of the gap before it was the sender's own.
+        earlier = self.history[-1][0] if self.history else now
+        self.idle.append(max(0, min(now, sent + self.best) - earlier))
         self.history.append((now, size))
         if self.recovery:
             self.recovery.receipt(sequence, size, micros, now - sent - self.best)
@@ -427,6 +432,7 @@ class FrameWindow:
         self.first_delta = max(self.frames, default=1) + 1
         self.frames.clear()
         self.history.clear()
+        self.idle.clear()
         self.inflight = 0
         self.drained.set()
         return True
@@ -472,8 +478,9 @@ class FrameWindow:
                 if attempt or self.inflight == before:
                     return None
         # Exclude the first frame's bytes. Its arrival starts the clock.
-        draws = list(self.history)
+        draws, idle = list(self.history), list(self.idle)
         self.history.clear()
+        self.idle.clear()
         self.round_trips.clear()
         self.best = 1
         self.first_delta = 2
@@ -482,12 +489,13 @@ class FrameWindow:
         measured = sum(size for _, size in draws[1:]) * 8e-6 / duration
         # Following a bandwidth drop, most of the history can still be
         # from the faster link. Also measure the tail of the drained queue.
-        start = len(draws) - 3
-        while start > 0 and draws[-1][0] - draws[start][0] < 0.12:
-            start -= 1
-        if start:
-            recent = sum(size for _, size in draws[start + 1 :])
-            measured = min(measured, recent * 8e-6 / (draws[-1][0] - draws[start][0]))
+        # Count only the time its frames were on the way.
+        recent = busy = 0
+        for i in range(len(draws) - 1, 0, -1):
+            recent += draws[i][1]
+            busy += draws[i][0] - draws[i - 1][0] - idle[i]
+            if busy >= 0.12 and i < len(draws) - 1:
+                return min(measured, recent * 8e-6 / busy)
         return measured
 
 
