@@ -8,12 +8,12 @@ OUT := .build/media.so
 
 .PHONY: all test lint clean
 all: $(OUT)
-$(OUT): media.c Makefile
+$(OUT): media.c present.c sound.c media.h Makefile
 	pkg-config --atleast-version=2.0.18 sdl2
 	pkg-config --print-errors --exists $(PKGS)
 	mkdir -p .build
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) -shared -fPIC -Wl,-z,defs $(LDFLAGS) \
-	    $$(pkg-config --cflags $(PKGS)) media.c $$(pkg-config --libs $(PKGS)) -o $@
+	    $$(pkg-config --cflags $(PKGS)) media.c present.c sound.c $$(pkg-config --libs $(PKGS)) -lm -o $@
 lint:
 	$(ROOT)/.venv/bin/ruff check .
 	$(ROOT)/.venv/bin/ruff format --check .
