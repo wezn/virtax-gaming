@@ -33,7 +33,9 @@ actual IVF and Annex B packet readers, wraps the payloads in VM messages
 and checks the marker on every decoded RGB surface. No sign-in, VM, GPU,
 personal library, recording or sound device is needed. The tests also
 exercise a dummy SDL window and sound device, both video headers, encoder
-changes, malformed messages, PCM and Opus.
+changes, malformed messages, PCM and Opus. They start the real CLI on dummy
+SDL drivers to verify private input, reconnect and transfer handling. A
+virtual gamepad test skips hosts with controllers already attached.
 
 The smoke test's unpaced median includes parsing, a padded packet copy,
 software decoding and conversion to an offscreen SDL surface. Frames are
@@ -118,8 +120,11 @@ use the normal browser. Never disable these protections.
 Leave out `--game` to select a VM game in the terminal. Use the browser
 for desktop games, settings, invitations and ending a game. A new VM is
 requested without a standing reservation. A paused game resumes in place.
-Moving an active game requires typing `MOVE` in the terminal for that
-particular viewer. A newer attachment cancels the request. A dropped
+The client checks its decoder and display before requesting a VM. The
+window stays hidden during preparation and transfer confirmation, including
+with `--fullscreen`. Moving an active game requires typing `MOVE` in the
+terminal for that particular viewer. Redirected credentials cannot approve
+a move. A newer attachment cancels the request. A dropped
 connection retries only the same session and stops if another viewer
 has played, access was removed, or the game ended. Closing the window
 releases controls, leaves the VM paused and attempts to sign out the

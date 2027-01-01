@@ -68,7 +68,7 @@ void vx_close(Player *p) {
     free(p);
 }
 
-Player *vx_open(int width, int height, int headless, int vsync, int audio) {
+Player *vx_open(int width, int height, int headless, int vsync, int audio, int hidden) {
     Player *p = calloc(1, sizeof(*p));
     if (!p)
         return NULL;
@@ -81,8 +81,11 @@ Player *vx_open(int width, int height, int headless, int vsync, int audio) {
     if (!headless) {
         if (SDL_Init(SDL_INIT_VIDEO))
             goto fail;
+        uint32_t flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+        if (hidden)
+            flags |= SDL_WINDOW_HIDDEN;
         p->window = SDL_CreateWindow("Virtax Gaming", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                     width, height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+                                     width, height, flags);
         if (!p->window)
             goto fail;
         p->renderer = SDL_CreateRenderer(p->window, -1, vsync ? SDL_RENDERER_PRESENTVSYNC : 0);
@@ -348,6 +351,11 @@ int vx_pad(Player *p, int flight, int *values) {
                                                         : SDL_CONTROLLER_BUTTON_Y);
     values[4] = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK);
     return 1;
+}
+
+void vx_show(Player *p) {
+    if (p->window)
+        SDL_ShowWindow(p->window);
 }
 
 int vx_focused(Player *p) {

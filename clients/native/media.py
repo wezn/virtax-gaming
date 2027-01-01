@@ -29,7 +29,8 @@ def library():
         raise MediaError("Build the desktop client with make -C clients/native") from None
     ptr, num, data, timing = ct.c_void_p, ct.c_int, ct.c_char_p, ct.POINTER(Timing)
     for name, result, *args in (
-        ("open", ptr, num, num, num, num, num),
+        ("open", ptr, num, num, num, num, num, num),
+        ("show", None, ptr),
         ("close", None, ptr),
         ("renderer", data, ptr),
         ("vsync", num, ptr),
@@ -49,16 +50,19 @@ def library():
         ("silence", None, ptr),
         ("audio", num, ptr, data, num, num),
     ):
-        function = getattr(lib, "vx_" + name)
+        try:
+            function = getattr(lib, "vx_" + name)
+        except AttributeError:
+            raise MediaError("Rebuild the desktop client with make -C clients/native") from None
         function.argtypes = args
         function.restype = result
     return lib
 
 
 class Player:
-    def __init__(self, mode, *, headless=False, decoder="cpu", vsync=False, audio=False):
+    def __init__(self, mode, *, headless=False, decoder="cpu", vsync=False, audio=False, hidden=False):
         self.lib = library()
-        self.handle = self.lib.vx_open(mode.width, mode.height, headless, vsync, audio)
+        self.handle = self.lib.vx_open(mode.width, mode.height, headless, vsync, audio, hidden)
         if not self.handle:
             raise MediaError("SDL could not open the display. Check the desktop session.")
         self.renderer = self.lib.vx_renderer(self.handle).decode("ascii")

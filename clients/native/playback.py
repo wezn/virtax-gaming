@@ -205,9 +205,10 @@ class Playback:
                         await self.send(["release"])
 
 
-async def play(api, game, player, *, muted=False, confirm=None):
+async def play(api, game, player, *, muted=False, command=None):
     """Retry only a proven attachment. The server retains ownership of the VM."""
-    command = await api.prepare(game, confirm=confirm)
+    if command is None:
+        command = await api.prepare(game)
     previous = None
     for attempt in range(4):
         playback = Playback(player, game, muted=muted)

@@ -89,6 +89,10 @@ async def player(stack, game):
                     await page.locator("#start").click()
                     await page.locator("#as-alice").click()
                     access = await account_session(page, stack.origin, wait_ms=8000)
+                    # Let the library complete its initial requests before
+                    # we close the context or sign this session out.
+                    await page.locator(".account").wait_for(state="visible")
+                    await page.locator("#notice").wait_for(state="hidden")
                     if not invite:
                         return access
                     async with Gateway(access, ca=stack.ca) as api:
