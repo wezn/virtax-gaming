@@ -642,6 +642,35 @@ def test_gpu_sampling_race_needs_positive_exit_and_second_safe_read(tmp_path, mo
     assert read.call_count == int(case not in ("live", "new"))
 
 
+@pytest.mark.parametrize("owned", [True, False])
+def test_encoder_started_during_exit_wait_needs_trial_membership(tmp_path, monkeypatch, owned):
+    from tools.launcher import capacity_host as host
+
+    monitor = host.Monitor(tmp_path, set())
+    monitor.baseline = {1}
+    monitor.owned_contexts = {2, 3}
+    group = {3}
+    monkeypatch.setattr(host, "host_sample", lambda: ({"gpu_c": 45}, {1, 2, 3}))
+    monkeypatch.setattr(host, "members", lambda _: set(group))
+    monkeypatch.setattr(host, "group_usage", lambda _: {})
+    monkeypatch.setattr(host, "gpu_sample", lambda: ({"gpu_c": 46}, {1, 3, 9}))
+    monkeypatch.setattr(host, "check", lambda *args, **kwargs: None)
+
+    def exited(expected):
+        if owned:
+            group.add(9)
+        return {2}
+
+    if owned:
+        monitor._read(False, False, exited)
+        # It was absent from the first reading, so the next sample adopts it.
+        assert 9 not in monitor.baseline and monitor.owned_contexts == {3}
+    else:
+        with pytest.raises(host.Refused, match="foreign"):
+            monitor._read(False, False, exited)
+        assert not monitor.samples
+
+
 @pytest.mark.parametrize(
     ("key", "value"),
     [
