@@ -33,6 +33,9 @@ def arguments(argv=None):
     parser.add_argument("--profile", choices=PROFILES, help="Fixed game workload (default range60)")
     parser.add_argument("--players", type=int, choices=range(1, MAX_PLAYERS + 1), default=1)
     parser.add_argument("--hardware", action="store_true", help="Use real VMs on an idle host")
+    parser.add_argument(
+        "--fault", choices=("viewer", "encoder", "guest"), help="Interrupt the first of two disposable VMs"
+    )
     parser.add_argument("--lock", type=Path, help="Existing hardware coordination file")
     parser.add_argument(
         "--pause-expiry", action="store_true", help="Sample one paused VM after the spare encoder expires"
@@ -52,6 +55,10 @@ def arguments(argv=None):
     )
     parser.add_argument("--out", type=Path, help="Create a new JSON report")
     args = parser.parse_args(argv)
+    if args.fault and (
+        args.previous or not args.hardware or args.players != 2 or args.compute_only or args.pause_expiry
+    ):
+        parser.error("The isolation diagnostic requires exactly two hardware VMs")
     if args.previous and (args.players < 2 or args.compute_only or args.curve):
         parser.error("Use previous game trials for one step above the first player")
     if args.hardware and args.players > capacity_step.MANUAL_MAX and not args.previous:
@@ -158,7 +165,7 @@ async def challenge(pages):
                 raise host.Refused("input crossed sessions")
 
 
-async def play(profile, rooms, browser, monitor):
+async def play(profile, rooms, browser, monitor, *, fault=None):
     playing = []
     setup = []
     for url, vm in rooms:
@@ -185,6 +192,11 @@ async def play(profile, rooms, browser, monitor):
         raise host.Refused("duplicate session")
     before = await asyncio.to_thread(host.snapshot, monitor, profile, "playing")
     first = len(monitor.samples)
+    if fault:
+        from tools.launcher.capacity_fault import exercise
+
+        result = await exercise(fault, profile, rooms, playing, sessions, monitor)
+        return {"setup": setup, **result}
     epoch = time.time() * 1000 + 1500
     data = await asyncio.gather(
         *(
@@ -234,7 +246,7 @@ async def resting(monitor, profile, phase):
     return {**after, "cost": host.interval(before, after, samples)}
 
 
-async def measure(stack, monitor, profile, rooms):
+async def measure(stack, monitor, profile, rooms, *, fault=None):
     from playwright.async_api import async_playwright
 
     from tools.launcher.vm_idle_test import encoder_group
@@ -261,7 +273,7 @@ async def measure(stack, monitor, profile, rooms):
         }
     )
     stack.push_async_callback(browser.close)
-    result = await play(profile, rooms, browser, monitor)
+    result = await play(profile, rooms, browser, monitor, fault=fault)
     return {"source": "hardware", "chromium": browser.version, "preloaded": preloaded, **result}
 
 
@@ -393,7 +405,7 @@ async def trial(args, scope, *, expected=None, projection=None):
             monitor.units.add(vm.unit)
 
         async def run():
-            result = await measure(stack, monitor, profile, rooms)
+            result = await measure(stack, monitor, profile, rooms, fault=args.fault)
             if args.pause_expiry:
                 from tools.launcher.vm_service import RESUME_SECONDS
 
@@ -495,6 +507,8 @@ def main():
                 result.update(source="compute-only", requested=0, players=[], capacity=None)
             else:
                 result.update(profile=asdict(PROFILES[args.profile]), requested=args.players)
+                if args.fault:
+                    result.update(source="isolation", fault=args.fault, capacity=None)
         elif args.previous:
             try:
                 _, result = capacity_step.read_step(PROFILES[args.profile], args.players, args.previous)

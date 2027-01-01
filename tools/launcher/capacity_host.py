@@ -345,6 +345,7 @@ class Monitor:
         self.scope = scope
         self.units = units
         self.groups = []
+        self.retiring = set()
         self.baseline = None
         self.owned_contexts = set()
         self.samples = []
@@ -378,7 +379,17 @@ class Monitor:
             exc.sample = {"idle": idle, "admit": admit, **host}
             raise
         groups = [self.scope, *self.groups]
-        group_pids = [members(g) for g in groups]
+        group_pids, usage = [], []
+        for group in groups:
+            try:
+                pids = members(group)
+                usage.append(group_usage(group))
+            except FileNotFoundError:
+                if group not in self.retiring or group.exists():
+                    raise
+            else:
+                # A removed group cannot establish live GPU ownership.
+                group_pids.append(pids)
         if idle and self.baseline is None:
             self.baseline = processes
         unknown = processes.difference(self.baseline, *group_pids)
@@ -399,7 +410,6 @@ class Monitor:
         self.owned_contexts = processes - self.baseline
         host["baseline_context_pids"] = len(self.baseline)
         host["trial_context_pids"] = len(self.owned_contexts)
-        usage = [group_usage(g) for g in groups]
         self.samples.append({**host, "groups": usage})
         return host
 

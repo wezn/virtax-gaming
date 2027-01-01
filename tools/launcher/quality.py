@@ -223,28 +223,25 @@ class Recovery:
             return floor, "economy", smaller
         return None
 
-    def falling(self, draws, trips):
+    def falling(self, draws, trips, idle):
         """See a clear drop in speed while the old video still trickles in.
 
         A pause in delivery is one long interval followed by a burst. Here
         almost every interval is long and the newest frame waited in a queue.
+        Time when the sender itself held back does not count.
         """
         if self.choice or len(draws) < 24 or len(trips) < 24:
             return
-        recent = [(after - before, size) for (before, _), (after, size) in pairwise(list(draws)[-9:])]
+        gaps = ((after - before, size) for (before, _), (after, size) in pairwise(list(draws)[-9:]))
+        recent = [(gap - held, size) for (gap, size), held in zip(gaps, list(idle)[-8:], strict=True)]
         if sum(wait > 1.6 / self.current[0] for wait, _ in recent) < 7:
             return
-        base = sorted(trips)[2]
-        if trips[-1] - base < 0.03:
+        if trips[-1] - sorted(trips)[2] < 0.03:
             return
         # The change itself can delay one frame. It says little about the
         # speed that follows.
         steady = sorted(recent)[:-1]
         delivered = sum(size for _, size in steady) * 8e-6 / sum(wait for wait, _ in steady)
-        # The sender holds back above 96 KiB in flight. On a long route that
-        # alone looks like a slow link, so leave it to the longer check.
-        if delivered * base > 0.7 * 96 * 1024 * 8e-6:
-            return
         if choice := self.reduce(delivered):
             self.choice = choice
             self.lowering = True

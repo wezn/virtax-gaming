@@ -161,20 +161,23 @@ class Standby:
 
     async def claim(self, ticket, fps, *, load=None):
         data = {"ticket": ticket, "fps": fps}
-        if load is not None:
-            if (
-                not self.saves
-                or not isinstance(load, str)
-                or not flight_save.REVISION.fullmatch(load)
-                or self.state().get("saveBuild") != self.saves.build
-            ):
-                raise ValueError("This saved flight is unavailable.")
-            try:
-                flight = await asyncio.to_thread(self.saves.load, load)
-            except OSError:
-                raise ValueError("Could not read the saved flight.") from None
-            data.update(build=self.saves.build, flight=flight.hex())
-        await self.request("claim", data)
+        if load is None:
+            return await self.request("claim", data)
+        if (
+            not self.saves
+            or not isinstance(load, str)
+            or not flight_save.REVISION.fullmatch(load)
+            or self.state().get("saveBuild") != self.saves.build
+        ):
+            raise ValueError("This saved flight is unavailable.")
+        try:
+            # A pending write from another library must not replace this
+            # revision between the read and the guest's import receipt.
+            with self.saves.pinned(load) as flight:
+                data.update(build=self.saves.build, flight=flight.hex())
+                await self.request("claim", data)
+        except OSError:
+            raise ValueError("Could not read the saved flight.") from None
 
     def progress(self, state):
         slot = self.saves
