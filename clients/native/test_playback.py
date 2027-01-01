@@ -10,7 +10,7 @@ from tools.launcher import accounts_fixture as fx
 
 from .access import Disconnected, Game, Gateway, Refused
 from .demo import card, run
-from .fixtures import authorized, simulated, video
+from .fixtures import authorized, video
 from .media import Player
 from .playback import Playback, play
 from .protocol import Mode, ProtocolError
@@ -34,7 +34,7 @@ async def test_transient_disconnect_resumes_only_the_same_game(monkeypatch):
 
     monkeypatch.setattr(Playback, "run", interrupt)
     with patch.object(fx.Machine, "stream", card):
-        async with simulated(frame=frames) as stack:
+        async with fx.stack(frame=frames) as stack:
             access = await authorized(stack, "alice", games=("slipstream",))
             async with Gateway(access, ca=stack.ca) as api:
                 game = (await api.games("av1", 60, "balanced"))["slipstream"]
