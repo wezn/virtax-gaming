@@ -7,13 +7,19 @@ import subprocess
 from tools import gamecast
 from tools.launcher import avc
 
+from .access import Access
+
 
 async def video(mode, count, *, flight=False, mbps=8, card=False):
     """Use the sender's own IVF/AVI readers. Never record a player's stream."""
     size = f"{mode.width}x{mode.height}"
     source = f"testsrc2=size={size}:rate={mode.fps}"
     if card:
-        source = f"color=black:size={size}:rate={mode.fps}"
+        source = (
+            f"color=c=0x0c182c:size={size}:rate={mode.fps}"
+            ",drawbox=x=iw/4:y=ih/4:w=iw/2:h=ih/2:color=0x314b6d:t=fill"
+            ",drawbox=x=iw/4:y=ih/4:w=iw/2:h=ih/2:color=0x13debd:t=fill:enable='mod(n,2)'"
+        )
     source += (
         ",drawbox=x=iw/3-14:y=ih*75/1080-14:w=28:h=28:color=black:t=fill"
         ",drawbox=x=iw/3-14:y=ih*75/1080-14:w=28:h=28:color=white:t=fill:enable='mod(n,2)'"
@@ -38,7 +44,7 @@ async def video(mode, count, *, flight=False, mbps=8, card=False):
         "-threads",
         "2",
         "-g",
-        str(2 * mode.fps),
+        str(1 if card else 2 * mode.fps),
         "-b:v",
         f"{mbps}M",
         "-colorspace",
@@ -63,3 +69,15 @@ async def video(mode, count, *, flight=False, mbps=8, card=False):
     finally:
         await frames.aclose()
     return packets
+
+
+async def authorized(stack, account, *, games=None):
+    from tools.launcher import accounts_fixture as fx
+
+    async with fx.Browser(stack) as browser:
+        result, _ = await browser.sign_in(
+            account, invite=stack.invite(games) if games else None, remember=False
+        )
+        if result != 302 or not browser.csrf:
+            raise RuntimeError("Local test sign-in failed")
+        return Access(stack.origin, browser.cookie().value, account=True)
