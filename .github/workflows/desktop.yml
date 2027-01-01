@@ -68,7 +68,7 @@ jobs:
           install: >-
             make diffutils mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-nasm
             mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-nsis mingw-w64-ucrt-x86_64-ffmpeg
+            mingw-w64-ucrt-x86_64-nsis mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-mesa patch
       - name: Install the locked Python environment
         shell: bash
         run: |
@@ -82,7 +82,7 @@ jobs:
             .build/prefix/include
             .build/prefix/lib
             .build/prefix/licenses
-          key: windows-${{ hashFiles('clients/native/packaging/libraries.sh', 'clients/native/packaging/downloads.json') }}
+          key: windows-${{ hashFiles('clients/native/packaging/libraries.sh', 'clients/native/packaging/downloads.json', 'clients/native/packaging/patches/*') }}
       - name: Build the pinned media libraries
         if: steps.libraries.outputs.cache-hit != 'true'
         run: PYTHON="$PWD/.venv/Scripts/python.exe" clients/native/packaging/libraries.sh .build/prefix
@@ -105,8 +105,12 @@ jobs:
           ls -la dist/new
       - name: Test
         run: |
-          cp .build/prefix/bin/*.dll clients/native/.build/
+          cp .build/prefix/bin/*.dll "$(dirname "$(command -v gcc)")"/lib{winpthread-1,gcc_s_seh-1}.dll clients/native/.build/
+          # The runner has no graphics card. Mesa beside Python stands in for its OpenGL driver.
+          python=$(cygpath -u "$(.venv/Scripts/python.exe -c 'import sys; print(sys.base_prefix)')")
+          cp "$(dirname "$(command -v gcc)")"/{opengl32,libgallium_wgl}.dll "$python/"
           .venv/Scripts/python.exe -m pytest -q -ra clients/native
+          rm "$python"/{opengl32,libgallium_wgl}.dll
       - name: Start Linux for the test library
         if: success() || failure()
         shell: pwsh
@@ -160,7 +164,7 @@ jobs:
             .build/prefix/include
             .build/prefix/lib
             .build/prefix/licenses
-          key: macos-${{ matrix.file }}-${{ hashFiles('clients/native/packaging/libraries.sh', 'clients/native/packaging/downloads.json') }}
+          key: macos-${{ matrix.file }}-${{ hashFiles('clients/native/packaging/libraries.sh', 'clients/native/packaging/downloads.json', 'clients/native/packaging/patches/*') }}
       - name: Build the pinned media libraries
         if: steps.libraries.outputs.cache-hit != 'true'
         run: PYTHON="$PWD/.venv/bin/python" clients/native/packaging/libraries.sh .build/prefix

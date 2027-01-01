@@ -22,6 +22,8 @@ async def pictures(path):
 
 
 async def serve(options):
+    from aiohttp import web_protocol
+
     from clients.native.desktop import fixture
     from tools.launcher import device_grants
 
@@ -33,6 +35,8 @@ async def serve(options):
         return token
 
     device_grants.Server.generate_token = note
+    # Version 1 of the Windows Subsystem for Linux refuses this on Unix sockets.
+    web_protocol.tcp_keepalive = lambda _: None
     frames = await pictures(options.frames)
     async with fixture.library(frames) as stack, await fixture.player(stack) as browser:
         while line := await asyncio.to_thread(sys.stdin.readline):

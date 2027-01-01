@@ -36,9 +36,8 @@ async def test_pipe_to_real_entry_point_reconnect_and_move(codec):
                 while True:
                     msg = await ws.receive_json(timeout=3)
                     if msg[0] == "ack":
-                        arguments.append(
-                            await asyncio.to_thread(Path("/proc", str(process.pid), "cmdline").read_bytes)
-                        )
+                        if (listing := Path("/proc", str(process.pid), "cmdline")).exists():
+                            arguments.append(await asyncio.to_thread(listing.read_bytes))
                         acknowledgements.append(msg[1])
                         break
                 # An unplanned interruption permits reconnect. Explicit move

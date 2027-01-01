@@ -688,6 +688,31 @@ API void vx_resize(Player *p, int width, int height) {
         SDL_SetWindowSize(p->window, width, height);
 }
 
+/* Give a new window the same apparent size on every display, and keep it on the screen. */
+API void vx_fit(Player *p) {
+    SDL_Rect room;
+    int w, h, top = 0, left = 0, bottom = 0, right = 0;
+    int display = p->window ? SDL_GetWindowDisplayIndex(p->window) : -1;
+    if (display < 0 || SDL_GetDisplayUsableBounds(display, &room))
+        return;
+    SDL_GetWindowSize(p->window, &w, &h);
+    double scale = 1;
+#ifdef _WIN32
+    // Only Windows measures windows in pixels at any display scale.
+    float dpi;
+    if (!SDL_GetDisplayDPI(display, NULL, &dpi, NULL))
+        scale = dpi / 96;
+#endif
+    SDL_GetWindowBordersSize(p->window, &top, &left, &bottom, &right);
+    scale = SDL_min(scale, (double)(room.w - left - right) / w);
+    scale = SDL_min(scale, (double)(room.h - top - bottom) / h);
+    w = SDL_max(320, (int)(w * scale));
+    h = SDL_max(180, (int)(h * scale));
+    SDL_SetWindowSize(p->window, w, h);
+    SDL_SetWindowPosition(p->window, room.x + (room.w - w - left - right) / 2 + left,
+                          room.y + (room.h - h - top - bottom) / 2 + top);
+}
+
 API void vx_hide(Player *p) {
     if (p->window)
         SDL_HideWindow(p->window);

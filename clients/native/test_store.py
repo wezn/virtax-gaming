@@ -10,7 +10,7 @@ import pytest
 
 from .desktop import store
 from .desktop.__main__ import Running, only
-from .desktop.store import Grants, Memory, Settings, Unavailable, folder
+from .desktop.store import NAME, Grants, Memory, Settings, Unavailable, folder
 
 ROOT = Path(__file__).parents[2]
 
@@ -40,7 +40,8 @@ def test_settings_from_a_newer_version_are_ignored(tmp_path):
 
 def test_folders():
     assert folder({"HOME": "/h"}, "linux") == Path("/h/.config/virtax-gaming-desktop")
-    assert folder({"HOME": "/h", "XDG_CONFIG_HOME": "/c"}, "linux") == Path("/c/virtax-gaming-desktop")
+    config = Path("/c").absolute()  # Windows adds a drive.
+    assert folder({"HOME": "/h", "XDG_CONFIG_HOME": str(config)}, "linux") == config / NAME
     assert folder({"HOME": "/h", "XDG_CONFIG_HOME": "relative"}, "linux").parts[1] == "h"
     assert folder({"HOME": "/h"}, "darwin") == Path("/h/Library/Application Support/Virtax Gaming")
 

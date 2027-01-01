@@ -78,6 +78,7 @@ def main():
             mode = Mode("h264", 720, 60, "balanced")
             with Player(mode, decoder="auto", vsync=settings.vsync, audio=True) as player:
                 player.lib.vx_title(player.handle, b"Virtax Gaming")
+                player.lib.vx_fit(player.handle)
                 player.lib.vx_icon(player.handle, ui.icon(64).tobytes(), 64)
                 player.lib.vx_controllers(player.handle)
                 asyncio.run(App(player, settings, directory, Grants(), formats=formats).run())

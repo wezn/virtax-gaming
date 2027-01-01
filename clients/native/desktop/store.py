@@ -254,55 +254,50 @@ class Keychain:
         ptr, text, size = ct.c_void_p, ct.c_char_p, ct.c_uint32
         api.SecKeychainAddGenericPassword.argtypes = ptr, size, text, size, text, size, text, ptr
         api.SecKeychainFindGenericPassword.argtypes = ptr, size, text, size, text, ptr, ptr, ptr
-        api.SecKeychainItemModifyAttributesAndData.argtypes = ptr, ptr, size, text
         api.SecKeychainItemDelete.argtypes = (ptr,)
         api.SecKeychainItemFreeContent.argtypes = ptr, ptr
         self.core.CFRelease.argtypes = (ptr,)
         self.core.CFRelease.restype = None
+        # Never ask for the keychain password. macOS would after every update of an app
+        # without a developer signature. The player signs in again instead.
+        api.SecKeychainSetUserInteractionAllowed.argtypes = (ct.c_ubyte,)
+        api.SecKeychainSetUserInteractionAllowed(0)
 
-    def find(self, origin):
-        account = origin.encode()
-        size, data, item = self.ct.c_uint32(), self.ct.c_void_p(), self.ct.c_void_p()
+    def find(self, origin, *outputs):
+        """Look up the entry. Without outputs for the secret, this needs no permission to read it."""
+        account, item = origin.encode(), self.ct.c_void_p()
+        outputs = outputs or (None, None)
         status = self.api.SecKeychainFindGenericPassword(
-            None,
-            len(self.SERVICE),
-            self.SERVICE,
-            len(account),
-            account,
-            self.ct.byref(size),
-            self.ct.byref(data),
-            self.ct.byref(item),
+            None, len(self.SERVICE), self.SERVICE, len(account), account, *outputs, self.ct.byref(item)
         )
         if status == -25300:  # errSecItemNotFound
-            return None, None
+            return None
         if status:
             raise Unavailable
-        secret = self.ct.string_at(data, size.value).decode()
-        self.api.SecKeychainItemFreeContent(None, data)
-        return secret, item
+        return item
 
     def get(self, origin):
-        secret, item = self.find(origin)
-        if item:
+        size, data = self.ct.c_uint32(), self.ct.c_void_p()
+        item = self.find(origin, self.ct.byref(size), self.ct.byref(data))
+        if not item:
+            return None
+        try:
+            return self.ct.string_at(data, size.value).decode()
+        finally:
+            self.api.SecKeychainItemFreeContent(None, data)
             self.core.CFRelease(item)
-        return secret
 
     def set(self, origin, secret):
-        _, item = self.find(origin)
+        # Replace the entry, since one from another copy of the app may not be writable.
+        self.delete(origin)
         account, data = origin.encode(), secret.encode()
-        if item:
-            status = self.api.SecKeychainItemModifyAttributesAndData(item, None, len(data), data)
-            self.core.CFRelease(item)
-        else:
-            status = self.api.SecKeychainAddGenericPassword(
-                None, len(self.SERVICE), self.SERVICE, len(account), account, len(data), data, None
-            )
-        if status:
+        if self.api.SecKeychainAddGenericPassword(
+            None, len(self.SERVICE), self.SERVICE, len(account), account, len(data), data, None
+        ):
             raise Unavailable
 
     def delete(self, origin):
-        _, item = self.find(origin)
-        if item:
+        if item := self.find(origin):
             status = self.api.SecKeychainItemDelete(item)
             self.core.CFRelease(item)
             if status:

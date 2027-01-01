@@ -77,6 +77,7 @@ class Desktop(journey.Desktop):
 
 class System:
     desktop = Desktop
+    keeps_sign_in = True
     settings = HOME / ".config" / NAME / "settings.json"
 
     async def trust(self, certificate):

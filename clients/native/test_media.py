@@ -1,3 +1,5 @@
+import sys
+
 """CPU-only checks. Including an SDL window without a display, GPU or sound device."""
 
 import pytest
@@ -99,7 +101,8 @@ async def test_window_audio_and_muting(monkeypatch):
             assert times.uploaded_bytes == 1280 * 720 * 3 // 2
         assert player.audio_ms == 0
         assert player.audio(Sound(bytes(1920), False))
-        assert player.audio(stream.parse(Opus().compress(bytes(1920)), 0))
+        if sys.platform == "linux":  # The server's encoder. Elsewhere the app's check covers decoding.
+            assert player.audio(stream.parse(Opus().compress(bytes(1920)), 0))
         assert not all(player.audio(Sound(bytes(1920), False)) for _ in range(50))
         assert 0 <= player.audio_ms <= 80
         player.silence()
@@ -108,6 +111,16 @@ async def test_window_audio_and_muting(monkeypatch):
             player.audio(Sound(b"\xff", True))
         with pytest.raises(MediaError):
             player.audio(Sound(bytes(99), False))
+
+
+def test_new_window_fits_the_screen(monkeypatch):
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")  # Its screen is 1024 by 768.
+    with Player(Mode("h264", 720, 60, "balanced")) as player:
+        player.lib.vx_fit(player.handle)
+        assert player.size[:2] == (1024, 576)
+        player.lib.vx_resize(player.handle, 640, 360)
+        player.lib.vx_fit(player.handle)
+        assert player.size[:2] == (640, 360)
 
 
 def test_sdl_virtual_controller_routing_and_hot_unplug(monkeypatch):

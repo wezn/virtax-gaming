@@ -99,6 +99,7 @@ class Windows(journey.Desktop):
 
 class WindowsSystem:
     desktop = Windows
+    keeps_sign_in = True
     folder = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / NAME
     program = folder / f"{NAME}.exe"
     settings = Path(os.environ.get("APPDATA", "")) / NAME / "settings.json"
@@ -196,6 +197,7 @@ class Mac(journey.Desktop):
 
 class MacSystem:
     desktop = Mac
+    keeps_sign_in = False  # Until releases have a developer signature. See store.Keychain.
     folder = Path(f"/Applications/{NAME}.app")
     program = folder / "Contents/MacOS" / NAME
     settings = Path.home() / "Library/Application Support" / NAME / "settings.json"

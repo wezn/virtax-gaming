@@ -39,6 +39,8 @@ meson setup out $quiet -Ddocs=disabled -Dtests=disabled -Dextra-programs=disable
 ninja -C out install
 
 unpack sdl2 LICENSE.txt
+patch -p1 <"$here/patches/sdl2.patch"
+cp "$here/patches/sdl2.patch" "$prefix/licenses/sdl2/"
 cmake -S . -B out -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib \
   -DSDL_STATIC=OFF -DSDL_SHARED=ON -DSDL_TEST=OFF -DCMAKE_MACOSX_RPATH=ON
 cmake --build out

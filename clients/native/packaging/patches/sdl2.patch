@@ -1,0 +1,20 @@
+Virtax Gaming's only change to SDL 2. The Metal renderer drew limited-range BT.709
+video with full-range numbers, so black came out grey and white came out dull.
+
+--- a/src/render/metal/SDL_render_metal.m
++++ b/src/render/metal/SDL_render_metal.m
+@@ -1630,10 +1630,10 @@
+     };
+ 
+     float decodetransformBT709[4*4] = {
+-        0.0, -0.501960814, -0.501960814, 0.0, /* offset */
+-        1.0000,  0.0000,  1.4020, 0.0,        /* Rcoeff */
+-        1.0000, -0.3441, -0.7141, 0.0,        /* Gcoeff */
+-        1.0000,  1.7720,  0.0000, 0.0,        /* Bcoeff */
++        -0.0627451017, -0.501960814, -0.501960814, 0.0, /* offset */
++        1.1644,  0.0000,  1.7927, 0.0,                  /* Rcoeff */
++        1.1644, -0.2132, -0.5329, 0.0,                  /* Gcoeff */
++        1.1644,  2.1124,  0.0000, 0.0,                  /* Bcoeff */
+     };
+ 
+     SDL_VERSION(&syswm.version);

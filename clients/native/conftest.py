@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import types
@@ -15,11 +16,30 @@ if sys.platform == "win32":
     for name in ("fcntl", "pwd", "grp"):
         sys.modules.setdefault(name, types.ModuleType(name))
     os.getuid = os.geteuid = lambda: 0
+    socket.AF_UNIX = None
 
     def pytest_configure():
         from tools.launcher import accounts_fixture
 
         accounts_fixture.stack = lambda *_, **__: pytest.skip("The library's server needs Linux")
+
+
+if sys.platform in ("win32", "darwin"):
+    # Measuring tools for the Linux GPU host. They read /proc, lock files and run VMs.
+    collect_ignore = [
+        f"test_{name}.py" for name in ("benchmark", "browser_fixture", "gpu_probe", "trial", "vm_colors")
+    ]
+
+
+def small_screen():
+    """macOS never makes a window larger than the screen, so drawn pixels can't be compared."""
+    if sys.platform != "darwin":
+        return False
+    import ctypes as ct
+
+    graphics = ct.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    graphics.CGDisplayPixelsWide.restype = ct.c_size_t
+    return graphics.CGDisplayPixelsWide(graphics.CGMainDisplayID()) < 1440
 
 
 @pytest.fixture(scope="session")

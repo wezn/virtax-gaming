@@ -116,8 +116,32 @@ def saved(certificate):
     return path
 
 
+async def sign_in(app, system, library):
+    codes, devices = library.codes, library.devices
+    await app.press("Up", "Return")  # Stay signed in
+    await app.shot("2-sign-in")
+    await app.press("Down", "Return")
+    await until(lambda: library.codes > codes, "a pairing code", library)
+    await asyncio.sleep(0.5)
+    await app.shot("3-code")
+    await app.press("Return")
+    await system.opened(library.origin + "/account")
+    await app.focus()
+    await library.ask("approve")
+    await until(lambda: library.devices > devices, "the device", library)
+    await asyncio.sleep(2)
+
+
+async def resume(app, library):
+    before = library.streams
+    await app.press("Return")
+    await until(lambda: library.streams > before, "the resumed game", library)
+    assert library.rooms == 1
+    await asyncio.sleep(1)
+
+
 async def journey(system, library, old, new, shots):
-    """system has: settings, desktop, trust, install, check, opened, readable, remove and left."""
+    """system has: keeps_sign_in, settings, desktop, trust, install, check, opened, readable, remove and left."""
     async with library:
         await system.trust(saved(library.ca))
         report(f"clean install of {await system.install(old)}")
@@ -130,18 +154,7 @@ async def journey(system, library, old, new, shots):
             await app.type(library.origin)
             await app.press("Return")
             await until(system.settings.exists, "the saved address")
-            await app.press("Up", "Return")  # Stay signed in
-            await app.shot("2-sign-in")
-            await app.press("Down", "Return")
-            await until(lambda: library.codes, "a pairing code", library)
-            await asyncio.sleep(0.5)
-            await app.shot("3-code")
-            await app.press("Return")
-            await system.opened(library.origin + "/account")
-            await app.focus()
-            await library.ask("approve")
-            await until(lambda: library.devices, "the device", library)
-            await asyncio.sleep(2)
+            await sign_in(app, system, library)
             await app.shot("4-library")
             report("signed in through the player's browser")
             await app.press("Return")
@@ -157,16 +170,25 @@ async def journey(system, library, old, new, shots):
         assert json.loads(system.settings.read_text())["origin"] == library.origin
         report("closed the app. No token is readable in the player's own files")
 
-        version, before = await system.install(new), library.streams
         async with system.desktop(shots) as app:
             await until(lambda: len(library.secrets) == 4, "the remembered device", library)
             await asyncio.sleep(2)
+            await resume(app, library)
+            assert library.devices == 1
+        report("opened it again. It stayed signed in and resumed the same paused game")
+
+        version = await system.install(new)
+        async with system.desktop(shots) as app:
+            if system.keeps_sign_in:
+                await until(lambda: len(library.secrets) == 6, "the remembered device", library)
+                await asyncio.sleep(2)
+            else:
+                await asyncio.sleep(2)
+                await sign_in(app, system, library)
             await app.shot("7-after-upgrade")
-            await app.press("Return")
-            await until(lambda: library.streams > before, "the resumed game", library)
-            assert library.rooms == 1 and library.devices == 1
-            await asyncio.sleep(1)
-        report(f"upgraded to {version}. It stayed signed in and resumed the same paused game")
+            await resume(app, library)
+        kept = "It stayed signed in" if system.keeps_sign_in else "It asked for one new sign-in"
+        report(f"upgraded to {version}. {kept} and resumed the same paused game")
 
         await system.remove()
         assert not system.left(), system.left()
