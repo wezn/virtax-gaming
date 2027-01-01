@@ -157,8 +157,11 @@ def score(profile, seat, data):
 
 def cohort(profile, players):
     """All seats must pass individually. Never pool inputs across players."""
-    if not 1 <= len(players) <= MAX_PLAYERS or sorted(p["seat"] for p in players) != list(
-        range(len(players))
+    seats = [p["seat"] for p in players]
+    if (
+        not 1 <= len(players) <= MAX_PLAYERS
+        or any(type(seat) is not int for seat in seats)
+        or sorted(seats) != list(range(len(players)))
     ):
         raise ValueError("Expected one result per independent seat")
     p95 = [p["input_p95_ms"] for p in players]
@@ -274,6 +277,37 @@ def measured_costs(runs):
     }
 
 
+def player_evidence(completed, minimum, worst):
+    """Trace extrema and failures to the same seat, trial and service counters."""
+    for trial, run in enumerate(completed, 1):
+        for player in run["players"]:
+            lowest = player["distinct_fps"] == minimum
+            slowest = worst is not None and player["input_p95_ms"] == worst
+            if not (lowest or slowest or player["failures"]):
+                continue
+            # Trace results can be in any order. Services follow launch order.
+            seat = player["seat"]
+            service = run["cost"]["seats"][seat]
+            yield {
+                "trial": trial,
+                "seat": seat,
+                "lowest_fps": lowest,
+                "highest_p95": slowest,
+                "failures": player["failures"],
+                "distinct_fps": player["distinct_fps"],
+                "responses": player["responses"],
+                "input_p95_ms": player["input_p95_ms"],
+                "input_to_packet_p95_ms": player.get("input_to_packet_p95_ms"),
+                "response_decode_draw_p95_ms": player.get("response_decode_draw_p95_ms"),
+                "gap_max_ms": player.get("gap_max_ms"),
+                "queued_input_bytes_max": player["queued_input_bytes_max"],
+                "decode_queue_max": player["decode_queue_max"],
+                "service_cpu_stall_pct": service.get("cpu_stall_pct"),
+                "service_io_stall_pct": service.get("io_stall_pct"),
+                "service_throttle_ms": service.get("throttle_ms"),
+            }
+
+
 def curve(profile, runs):
     """Summarize one matched hardware series. Each repetition must be independent."""
     attempts = {}
@@ -305,6 +339,8 @@ def curve(profile, runs):
         if count == (highest or 0) + 1 and passed >= 2 and passed == len(completed):
             highest = count
         p95 = [run["worst_p95_ms"] for run in completed]
+        worst = None if None in p95 else max(p95, default=None)
+        minimum = min((r["minimum_fps"] for r in completed), default=None)
         rows.append(
             {
                 "players": count,
@@ -312,8 +348,9 @@ def curve(profile, runs):
                 "passed": passed,
                 "stopped": len(group) - len(completed),
                 "cost": measured_costs(completed) if completed else None,
-                "minimum_fps": min((r["minimum_fps"] for r in completed), default=None),
-                "worst_p95_ms": None if None in p95 else max(p95, default=None),
+                "minimum_fps": minimum,
+                "worst_p95_ms": worst,
+                "player_evidence": list(player_evidence(completed, minimum, worst)),
                 "failures": sorted({f for r in completed for p in r["players"] for f in p["failures"]}),
             }
         )

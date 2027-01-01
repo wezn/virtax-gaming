@@ -1001,3 +1001,60 @@ def test_check_every_recorded_memory_peak_before_increasing_load(phase):
     runs[-1][phase]["seats"].pop()
     with pytest.raises(ValueError):
         project(PROFILES["range60"], 3, runs)
+
+
+def test_curve_attributes_extremes_to_their_own_player_service_and_trial():
+    from tools.launcher.capacity import curve
+
+    profile = PROFILES["range60"]
+    a, b = [measured_fixture(2, t) for t in ("a", "b")]
+    a["players"][0].update(distinct_fps=59.9, draws=1198)
+    a["minimum_fps"] = 59.9
+    b["players"][1].update(input_p95_ms=46, input_to_packet_p95_ms=37, response_decode_draw_p95_ms=11)
+    b["worst_p95_ms"] = 46
+    b["cost"]["seats"][1].update(cpu_stall_pct=1.2, io_stall_pct=0.01, throttle_ms=0)
+    b["players"].reverse()
+    stopped = {k: a[k] for k in ("source", "profile", "requested")} | dict(
+        trial="stopped", stopped="host load"
+    )
+    row = curve(profile, [a, stopped, b])["curve"][0]
+    low, slow = row["player_evidence"]
+    assert (low["trial"], low["seat"], low["lowest_fps"], low["highest_p95"]) == (1, 0, True, False)
+    assert (slow["trial"], slow["seat"], slow["lowest_fps"], slow["highest_p95"]) == (2, 1, False, True)
+    assert low["service_cpu_stall_pct"] is None
+    assert slow["service_cpu_stall_pct"] == 1.2
+    assert slow["service_io_stall_pct"] == 0.01 and slow["service_throttle_ms"] == 0
+    assert slow["input_p95_ms"] == 46
+    assert slow["input_to_packet_p95_ms"] == 37 and slow["response_decode_draw_p95_ms"] == 11
+    assert curve(profile, [stopped])["curve"][0]["player_evidence"] == []
+
+
+def test_curve_keeps_ties_and_failed_peer_without_substituting_another_latency():
+    from tools.launcher.capacity import curve
+
+    profile = PROFILES["range60"]
+    run = measured_fixture(3, "tied")
+    for player in run["players"]:
+        player["input_p95_ms"] = 45
+    run["worst_p95_ms"] = 45
+    tied = curve(profile, [run])["curve"][0]["player_evidence"]
+    assert len(tied) == 3 and all(p["lowest_fps"] and p["highest_p95"] for p in tied)
+    run["players"][0].update(distinct_fps=59.9, draws=1198)
+    run["players"][2].update(failures=["input response"], responses=0, input_p95_ms=None)
+    run.update(passed=False, minimum_fps=59.9, worst_p95_ms=None)
+    row = curve(profile, [run])["curve"][0]
+    low, lost = row["player_evidence"]
+    assert row["worst_p95_ms"] is None
+    assert not low["highest_p95"] and not lost["highest_p95"]
+    assert lost["seat"] == 2 and lost["responses"] == 0 and lost["input_p95_ms"] is None
+    assert lost["failures"] == ["input response"]
+
+
+@pytest.mark.parametrize("index", [True, 1.0])
+def test_numeric_alias_cannot_select_a_service(index):
+    from tools.launcher.capacity import curve
+
+    run = measured_fixture(2, "alias")
+    run["players"][1]["seat"] = index
+    with pytest.raises(ValueError, match="independent seat"):
+        curve(PROFILES["range60"], [run])

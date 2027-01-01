@@ -186,6 +186,16 @@ CPU are separate averages of per-trial totals. GPU and video engine peaks
 are whole-device samples. Unknown counters stay `null`, including service
 PSS if any process was unreadable. No cost is inferred for a stopped run.
 
+Use each row's `player_evidence` to distinguish a low frame rate from a
+late input. It includes every player tied for lowest fps or highest p95,
+plus anyone who failed a check. The two extremes can belong to different
+VMs. `trial` counts completed runs at that size in input order, starting
+at one. `seat` starts at zero. The response times, queue depths and
+service stalls in one entry all refer to that seat. If any player's p95
+is missing the row cannot name a highest p95. Missing counters stay
+`null`. A failed check identifies the first missed target on the ladder.
+Identifying its cause requires the accompanying resource samples.
+
 ## Screen the next trial
 
 The original manual ladder ends at four. For a trial at five through
