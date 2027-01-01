@@ -48,15 +48,15 @@ export function cardKey(event) {
 
 function targets(dialog) {
   if (dialog) {
-    // Cancel is the default on every confirmation. Only the positive
-    // screen transfer can be reached after a separate directional press.
+    // Cancel is the default on every confirmation. Positive actions
+    // need a separate directional press. End remains out of reach.
     if (dialog.id === 'confirm') return visible('#confirm .close, #confirmAction.accent')
     if (dialog.id === 'switcher') return visible('#gameChoices button[data-pad=play], #switcher .close')
     if (dialog.id === 'shortcut') return visible('#shortcut .close')
     return visible('dialog[open] button, dialog[open] select, dialog[open] input[type=checkbox]')
   }
   return visible('nav button, #settings, #notice button, #welcome button, #recoverAction, #dismissRecovery, ' +
-    '#resume, #otherPaused button, #play, .platform, #setupHelp, #find, #all, #games .card, #more, #empty button')
+    '#resume, #otherPaused button, #flightProgress button, #play, .platform, #setupHelp, #find, #all, #games .card, #more, #empty button')
 }
 
 function first(items) {

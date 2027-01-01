@@ -133,6 +133,14 @@
         </div>
       </div>
       <div id="otherPaused" hidden aria-label="Other paused games"></div>
+      <section id="flightProgress" aria-label="Slipstream save" hidden>
+        <span class="sessionCopy">
+          <strong>Slipstream</strong>
+          <small id="flightSlot" role="status"></small>
+        </span>
+        <button class="subtle" id="saveFlight" aria-describedby="flightSlot" hidden>Save flight</button>
+        <button class="accent" id="loadFlight" aria-describedby="flightSlot" hidden>Load saved flight</button>
+      </section>
       <section id="hero" aria-label="Featured games" hidden>
         <div id="backdrop"></div>
         <div class="intro">

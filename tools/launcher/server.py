@@ -360,6 +360,8 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                 "height": machine.spec.height,
                 **{k: vm[k] for k in ("phase", "ticket", "expires", "keep") if k in vm},
             }
+            if getattr(machine, "saves", None):
+                entry["progress"] = machine.progress(vm)
             if vm["session"]:
                 entry["session"] = observe(vm["session"], key)
                 if (
@@ -449,6 +451,19 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                     return True
                 await asyncio.sleep(0.005)
 
+    async def claim(machine, ticket, fps, command):
+        if "loadFlight" in command:
+            revision = command["loadFlight"]
+            if (
+                not getattr(machine, "saves", None)
+                or not isinstance(revision, str)
+                or not SID.fullmatch(revision)
+            ):
+                raise ValueError("Invalid saved flight")
+            await machine.claim(ticket, fps, load=revision)
+        else:
+            await machine.claim(ticket, fps)
+
     async def connect_vm(command, candidate):
         """Consume a reservation or resume an existing VM, never start a desktop."""
         nonlocal viewer
@@ -457,7 +472,7 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
             or not isinstance(command.get("quality"), str)
             or command.get("codec") not in ("av1", "h264", AVC_HIGH)
             or type(command.get("fps")) is not int
-            or ("sid" in command and ("id" in command or "ticket" in command))
+            or ("sid" in command and ("id" in command or "ticket" in command or "loadFlight" in command))
         ):
             raise ValueError("Invalid VM request")
         async with sessions.lock:
@@ -499,7 +514,7 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                 ):
                     if state["standby"][key].get("session") or key not in library.load()[1]:
                         raise ValueError("Game unavailable")
-                    await machines[key].claim(ticket, fps)
+                    await claim(machines[key], ticket, fps, command)
                     library.edit({"played": key})
                     state = snapshot()
                     active = state["standby"][key].get("session")
@@ -567,14 +582,28 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                         ticket = data["ticket"]
                         if not valid_ticket(key, h, ticket):
                             return error("Invalid Virtax VM launch.")
-                        await machines[key].claim(ticket, fps)
+                        await claim(machines[key], ticket, fps, data)
                     else:
-                        if not apps[key].command or h not in RATES:
+                        if "loadFlight" in data or not apps[key].command or h not in RATES:
                             return error("This game or display requires a Virtax VM.")
                         if not executable(apps[key].command[0]):
                             return error("This app is unavailable on the host.", 404)
                         await sessions.start(key, h, fps, apps[key].on_stop)
                     library.edit({"played": key})
+                case "save", {"sid": str(sid), "park": str(park), "revision": str(revision)} if (
+                    len(data) == 3
+                ):
+                    active = by_id(snapshot(), sid)
+                    if (
+                        not active
+                        or active["app"] != "slipstream"
+                        or not active.get("virtual")
+                        or not SID.fullmatch(park)
+                        or (revision and not SID.fullmatch(revision))
+                        or (viewer and viewer.sid == sid)
+                    ):
+                        raise ValueError("Pause the current flight before saving.")
+                    await machines["slipstream"].save(sid, park, revision)
                 case ("stop" | "action") as method, {"sid": str(sid)}:
                     active = by_id(snapshot(), sid)
                     if method == "stop" and active:

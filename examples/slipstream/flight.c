@@ -1,5 +1,6 @@
 // Slipstream. Simulation, controls and the entire world run in the guest.
 #define _GNU_SOURCE
+#include "flight_state.h"
 #include "platform.h"
 #include <arpa/inet.h>
 #include <errno.h>
@@ -59,7 +60,7 @@ static GLuint program(const char *source, const char *define) {
 enum { EFFECTS = 2 };
 static const struct {
     const char *define;
-    int from, until;
+    unsigned from, until;
 } weather[EFFECTS] = {{"#define AURORA\n", 4, 9}, {"#define TEMPEST\n", 12, 18}};
 static float clamp(float a, float lo, float hi) { return fminf(hi, fmaxf(lo, a)); }
 static void scene(GLuint prog, float x, float y, float z, float vx, float vy, float flash, float speed,
@@ -108,10 +109,8 @@ int main(int argc, char **argv) {
         fatal("input socket");
     // In the library the clean checkpoint includes the compiled program
     // and the first real scanout. No input connection exists at this point.
-    float x = 0, y = 5, z = 0, vx = 0, vy = 0, flash = 0, speed = 0;
-    int gates = 0, hits = 0, playing = preview;
-    unsigned hit_mask = 0;
-    double elapsed = 0;
+    struct flight race = start;
+    int playing = preview, parked = 0;
     GLuint variants[EFFECTS] = {0};
     unsigned found = 0;
     for (int i = 0; i < EFFECTS; i++) {
@@ -126,14 +125,17 @@ int main(int argc, char **argv) {
     }
     glUseProgram(prog);
     if (library)
-        draw(prog, fbo, x, y, z, vx, vy, flash, speed, 0);
+        draw(prog, fbo, 0, 5, 0, 0, 0, 0, 0, 0);
     FILE *ready = fopen("reply", "w");
     if (!ready)
         fatal("ready");
+    fprintf(ready, "%s", renderer);
+    if (library)
+        fputs(" (flight-save-v1)", ready);
     if (effects)
-        fprintf(ready, "%s (library 3 effects %u)\n", renderer, warm);
+        fprintf(ready, " (library 3 effects %u)\n", warm);
     else
-        fprintf(ready, "%s%s\n", renderer, library ? " (library 2)" : "");
+        fputs(library ? " (library 2)\n" : "\n", ready);
     fclose(ready);
     for (;;) {
         int fd = preview ? -1 : accept(server, NULL, NULL);
@@ -143,14 +145,10 @@ int main(int argc, char **argv) {
         // A viewer can leave or change video settings without restarting
         // this VM's race. The standalone viewer retains one race per link.
         if (!library) {
-            x = z = vx = vy = flash = speed = 0;
-            y = 5;
-            gates = hits = 0;
-            hit_mask = 0;
-            elapsed = 0;
+            race = start;
             playing = preview;
         }
-        int keys = 0, hz = 60, review = 0;
+        int keys = 0, hz = 60, review = 0, waiting = 0;
         double shown = now();
         double last = now(), deadline = last;
         // Little endian 32-bit sequence and held-key mask.
@@ -162,9 +160,14 @@ int main(int argc, char **argv) {
             last = t;
             if (!preview)
                 for (;;) {
-                    ssize_t n = recv(fd, (char *)input + used, sizeof input - used, MSG_DONTWAIT);
+                    // A newly connected viewer must verify the frozen flight
+                    // before the first tick. No network time advances the race.
+                    ssize_t n =
+                        recv(fd, (char *)input + used, sizeof input - used, parked ? 0 : MSG_DONTWAIT);
                     if (n < 0) {
-                        if (errno == EAGAIN || errno == EINTR)
+                        if (errno == EINTR)
+                            continue;
+                        if (errno == EAGAIN)
                             break;
                         goto done;
                     }
@@ -173,6 +176,26 @@ int main(int argc, char **argv) {
                     used += n;
                     if (used == sizeof input) {
                         used = 0;
+                        if (library && input[1] == FLIGHT_STATE) {
+                            if (input[0] == FIRST_PICTURE && !parked) {
+                                waiting = 0;
+                                continue;
+                            }
+                            if (exchange_flight(fd, &race, input[0]))
+                                goto done;
+                            playing = race.elapsed > 0 && race.gates < 24;
+                            parked = input[0] != PLAY;
+                            if (parked)
+                                goto done;
+                            // Keep rendering this exact tick while the encoder
+                            // starts. No race time is charged for reconnecting.
+                            waiting = playing;
+                            last = deadline = now();
+                            dt = 0;
+                            break;
+                        }
+                        if (parked)
+                            goto done;
                         // The library can retime the guest without releasing
                         // any keys or overwriting the last real input ID.
                         if (library && input[1] == 0x80000000u) {
@@ -183,47 +206,43 @@ int main(int argc, char **argv) {
                         // An offline builder compares each variant at a fixed
                         // place. The library never sends this record.
                         if (effects && input[1] == 0x80000001u) {
-                            if (input[0] <= EFFECTS && !playing && !gates)
+                            if (input[0] <= EFFECTS && !playing && !race.gates)
                                 review = input[0];
                             continue;
                         }
                         acknowledged = input[0];
                         keys = input[1] & 63;
                         if (keys & 32) {
-                            x = z = vx = vy = flash = speed = 0;
-                            y = 5;
-                            gates = hits = 0;
-                            hit_mask = 0;
-                            elapsed = 0;
+                            race = start;
                             playing = 1;
                         }
-                        if (keys && gates < 24)
+                        if (keys && race.gates < 24)
                             playing = 1;
                     }
                 }
-            if (playing) {
-                elapsed += dt;
-                speed += ((keys & 16 ? 48 : 29) - speed) * fminf(1, dt * 4);
-                vx += (((!!(keys & 2)) - (!!(keys & 1))) * 13 - vx) * fminf(1, dt * 10);
-                vy += (((!!(keys & 4)) - (!!(keys & 8))) * 9 - vy) * fminf(1, dt * 10);
-                x = clamp(x + vx * dt, -8, 8);
-                y = clamp(y + vy * dt, 1.5, 10);
-                z += dt * speed;
-                flash *= expf(-dt * 4);
-                if (z >= 55 * (gates + 1)) {
-                    float dx = x - 5.6f * sinf(gates * 1.73f),
-                          dy = y - (5 + 2.7f * sinf(gates * 2.37f));
+            if (playing && !waiting) {
+                race.elapsed += dt;
+                race.speed += ((keys & 16 ? 48 : 29) - race.speed) * fminf(1, dt * 4);
+                race.vx += (((!!(keys & 2)) - (!!(keys & 1))) * 13 - race.vx) * fminf(1, dt * 10);
+                race.vy += (((!!(keys & 4)) - (!!(keys & 8))) * 9 - race.vy) * fminf(1, dt * 10);
+                race.x = clamp(race.x + race.vx * dt, -8, 8);
+                race.y = clamp(race.y + race.vy * dt, 1.5, 10);
+                race.z += dt * race.speed;
+                race.flash *= expf(-dt * 4);
+                if (race.z >= 55 * (race.gates + 1)) {
+                    float dx = race.x - 5.6f * sinf(race.gates * 1.73f),
+                          dy = race.y - (5 + 2.7f * sinf(race.gates * 2.37f));
                     int hit = dx * dx + dy * dy < 2.45f * 2.45f;
-                    hits += hit;
-                    hit_mask |= (unsigned)hit << gates;
-                    flash = hit ? 1 : -1;
-                    if (++gates == 24)
+                    race.hits += hit;
+                    race.hit_mask |= (unsigned)hit << race.gates;
+                    race.flash = hit ? 1 : -1;
+                    if (++race.gates == 24)
                         playing = 0;
                 }
             }
             int active = playing ? 0 : review;
             for (int i = 0; effects && playing && i < EFFECTS; i++)
-                if (gates >= weather[i].from && gates < weather[i].until)
+                if (race.gates >= weather[i].from && race.gates < weather[i].until)
                     active = i + 1;
             GLuint chosen = prog;
             double building = 0;
@@ -239,8 +258,9 @@ int main(int argc, char **argv) {
             }
             if (effects)
                 glUseProgram(chosen);
-            draw(chosen, fbo, x, y, review && !playing ? weather[review - 1].from * 55 + 20 : z, vx, vy,
-                 flash, speed, frame);
+            draw(chosen, fbo, race.x, race.y,
+                 review && !playing ? weather[review - 1].from * 55 + 20 : race.z, race.vx, race.vy,
+                 race.flash, race.speed, frame);
             if (preview)
                 return 0;
             if (building) {
@@ -249,11 +269,12 @@ int main(int argc, char **argv) {
                 built = (now() - building) * 1e6;
             }
             char row[200];
-            int len = snprintf(row, sizeof row, "%u %u %d %d %d %d %d %d", frame & 65535, acknowledged,
-                               gates, hits, (int)(speed * 3.6), playing, keys, (int)(flash * 100));
+            int len = snprintf(row, sizeof row, "%u %u %u %u %d %d %d %d", frame & 65535, acknowledged,
+                               race.gates, race.hits, (int)(race.speed * 3.6), playing, keys,
+                               (int)(race.flash * 100));
             if (library)
-                len += snprintf(row + len, sizeof row - len, " %u %u", hit_mask,
-                                (unsigned)(elapsed * 1000));
+                len += snprintf(row + len, sizeof row - len, " %u %u", race.hit_mask,
+                                (unsigned)(race.elapsed * 1000));
             if (effects) {
                 double at = now();
                 len += snprintf(row + len, sizeof row - len, " %d %u %u %u", active, found, built,
@@ -265,7 +286,7 @@ int main(int argc, char **argv) {
                 break;
             deadline += 1. / hz;
             double delay = deadline - now();
-            if (delay > 0 && library && !playing && gates == 0) {
+            if (delay > 0 && library && !playing && race.gates == 0) {
                 // Wake an idle flight on its first control. Keep fixed pacing
                 // for the race and for the standalone viewer.
                 struct pollfd control = {.fd = fd, .events = POLLIN};
