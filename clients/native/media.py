@@ -13,27 +13,43 @@ class DecodeError(MediaError):
 
 
 class Timing(ct.Structure):
-    _fields_ = [
-        (name, ct.c_int64)
-        for name in ("packet_us", "decode_us", "download_us", "upload_us", "draw_us", "present_us")
-    ] + [
-        (name, ct.c_int)
-        for name in ("packet_bytes", "downloaded_bytes", "uploaded_bytes", "converted_bytes", "lamp")
-    ]
+    _fields_ = (
+        [
+            (name, ct.c_int64)
+            for name in ("packet_us", "decode_us", "download_us", "upload_us", "draw_us", "present_us")
+        ]
+        + [
+            (name, ct.c_int)
+            for name in (
+                "packet_bytes",
+                "downloaded_bytes",
+                "uploaded_bytes",
+                "converted_bytes",
+                "lamp",
+                "device_bytes",
+            )
+        ]
+        + [("wait_us", ct.c_int64), ("device_us", ct.c_int64)]
+    )
 
 
-def library():
+def library(direct=False):
+    module = "cuda-gl.so" if direct else "media.so"
     try:
-        lib = ct.CDLL(str(Path(__file__).parent / ".build/media.so"))
+        lib = ct.CDLL(str(Path(__file__).parent / ".build" / module))
     except OSError:
+        if direct:
+            raise MediaError("Build the optional presenter with make -C clients/native cuda-gl") from None
         raise MediaError("Build the desktop client with make -C clients/native") from None
     ptr, num, data, timing = ct.c_void_p, ct.c_int, ct.c_char_p, ct.POINTER(Timing)
     for name, result, *args in (
+        ("timing_size", num),
         ("open", ptr, num, num, num, num, num, num),
         ("show", None, ptr),
         ("close", None, ptr),
         ("renderer", data, ptr),
         ("vsync", num, ptr),
+        ("texture_support", num, ptr),
         ("configure", num, ptr, num, num, num, data),
         ("decode", num, ptr, data, num, num, timing),
         ("av1_matrix", num, ptr, data, num, num),
@@ -57,14 +73,24 @@ def library():
             raise MediaError("Rebuild the desktop client with make -C clients/native") from None
         function.argtypes = args
         function.restype = result
+    if lib.vx_timing_size() != ct.sizeof(Timing):
+        raise MediaError("Rebuild the requested media library for this version of the viewer")
     return lib
 
 
 class Player:
-    def __init__(self, mode, *, headless=False, decoder="cpu", vsync=False, audio=False, hidden=False):
-        self.lib = library()
+    def __init__(
+        self, mode, *, headless=False, decoder="cpu", vsync=False, audio=False, hidden=False, direct=False
+    ):
+        if direct:
+            if headless or decoder not in ("auto", "cuda"):
+                raise MediaError("The CUDA/OpenGL presenter requires a window and the CUDA decoder")
+            decoder = "cuda"
+        self.lib = library(direct)
         self.handle = self.lib.vx_open(mode.width, mode.height, headless, vsync, audio, hidden)
         if not self.handle:
+            if direct:
+                raise MediaError("Could not open the CUDA/OpenGL window. Try without --direct.")
             raise MediaError("SDL could not open the display. Check the desktop session.")
         self.renderer = self.lib.vx_renderer(self.handle).decode("ascii")
         self.vsync = bool(self.lib.vx_vsync(self.handle))

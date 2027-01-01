@@ -48,7 +48,12 @@ async def run(options):
             raise Refused("That VM is unavailable.")
         game = games[key]
         with Player(
-            game.mode, decoder=options.decoder, vsync=options.vsync, audio=key != "slipstream", hidden=True
+            game.mode,
+            decoder=options.decoder,
+            vsync=options.vsync,
+            audio=key != "slipstream",
+            hidden=True,
+            direct=options.direct,
         ) as player:
             # Validate the local display and decoder before reserving a VM.
             # Keep the terminal visible for the explicit transfer decision.
@@ -75,10 +80,13 @@ def main():
     parser.add_argument("--fps", type=int, choices=RATES, default=60)
     parser.add_argument("--quality", choices=TIERS, default="balanced")
     parser.add_argument("--decoder", choices=("cpu", "auto", "cuda", "vaapi"), default="auto")
+    parser.add_argument("--direct", action="store_true", help="Use the optional CUDA/OpenGL build")
     parser.add_argument("--fullscreen", action="store_true")
     parser.add_argument("--mute", action="store_true")
     parser.add_argument("--vsync", action="store_true")
     options = parser.parse_args()
+    if options.direct and options.decoder not in ("cuda", "auto"):
+        parser.error("--direct requires the CUDA decoder")
     private_process()
     try:
         asyncio.run(run(options))

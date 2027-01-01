@@ -9,6 +9,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef VX_CUDA_GL
+#include "cuda_gl.h"
+#endif
 
 enum { STEREO_SAMPLES = 480, AUDIO_BYTES = STEREO_SAMPLES * 4 };
 typedef struct {
@@ -23,6 +26,9 @@ typedef struct {
     SDL_Window *window;
     SDL_Renderer *renderer;
     SDL_Texture *texture;
+#ifdef VX_CUDA_GL
+    Direct *direct;
+#endif
     SDL_GameController *pad;
     SDL_AudioDeviceID sound;
     OpusDecoder *opus;
@@ -31,9 +37,17 @@ typedef struct {
 typedef struct {
     int64_t packet_us, decode_us, download_us, upload_us, draw_us, present_us;
     int packet_bytes, downloaded_bytes, uploaded_bytes, converted_bytes, lamp;
+    int device_bytes;
+    int64_t wait_us, device_us;
 } Timing;
 
+int vx_timing_size(void) { return sizeof(Timing); }
+
 static void reset_decoder(Player *p) {
+#ifdef VX_CUDA_GL
+    // Remove the graphics registrations while the decoder still owns its context.
+    direct_reset(p->direct);
+#endif
     avcodec_free_context(&p->codec);
     av_frame_unref(p->decoded);
     av_frame_unref(p->download);
@@ -62,6 +76,9 @@ void vx_close(Player *p) {
     av_frame_free(&p->download);
     av_frame_free(&p->decoded);
     av_packet_free(&p->packet);
+#ifdef VX_CUDA_GL
+    direct_close(p->direct);
+#endif
     if (p->renderer)
         SDL_DestroyRenderer(p->renderer);
     if (p->window)
@@ -86,15 +103,29 @@ Player *vx_open(int width, int height, int headless, int vsync, int audio, int h
         uint32_t flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
         if (hidden)
             flags |= SDL_WINDOW_HIDDEN;
+
+#ifdef VX_CUDA_GL
+        flags |= SDL_WINDOW_OPENGL;
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+#endif
         p->window = SDL_CreateWindow("Virtax Gaming", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
                                      width, height, flags);
         if (!p->window)
             goto fail;
+#ifdef VX_CUDA_GL
+        p->direct = direct_open(p->window, vsync);
+        if (!p->direct)
+            goto fail;
+#else
         p->renderer = SDL_CreateRenderer(p->window, -1, vsync ? SDL_RENDERER_PRESENTVSYNC : 0);
         if (!p->renderer)
             p->renderer = SDL_CreateRenderer(p->window, -1, SDL_RENDERER_SOFTWARE);
         if (!p->renderer)
             goto fail;
+#endif
     }
     if (audio && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         SDL_AudioSpec spec = {.freq = 48000, .format = AUDIO_S16LSB, .channels = 2, .samples = 256};
@@ -109,6 +140,10 @@ fail:
 }
 
 const char *vx_renderer(Player *p) {
+#ifdef VX_CUDA_GL
+    if (p->direct)
+        return "cuda-opengl";
+#endif
     SDL_RendererInfo info;
     if (p->renderer && !SDL_GetRendererInfo(p->renderer, &info))
         return info.name;
@@ -116,9 +151,27 @@ const char *vx_renderer(Player *p) {
 }
 
 int vx_vsync(Player *p) {
+#ifdef VX_CUDA_GL
+    if (p->direct)
+        return SDL_GL_GetSwapInterval() != 0;
+#endif
     SDL_RendererInfo info;
     return p->renderer && !SDL_GetRendererInfo(p->renderer, &info) &&
            (info.flags & SDL_RENDERER_PRESENTVSYNC);
+}
+
+// An unsupported YUV format lets SDL convert through another texture.
+// A listed format does not rule out conversion inside the driver.
+int vx_texture_support(Player *p) {
+    SDL_RendererInfo info;
+    Uint32 format;
+    if (!p->texture || !p->renderer || SDL_GetRendererInfo(p->renderer, &info) ||
+        SDL_QueryTexture(p->texture, &format, NULL, NULL, NULL))
+        return -1;
+    for (Uint32 i = 0; i < info.num_texture_formats; i++)
+        if (info.texture_formats[i] == format)
+            return 1;
+    return 0;
 }
 
 static enum AVPixelFormat choose_format(AVCodecContext *ctx, const enum AVPixelFormat *formats) {
@@ -162,6 +215,10 @@ int vx_configure(Player *p, int width, int height, int av1, const char *backend)
     p->codec->flags |= AV_CODEC_FLAG_LOW_DELAY;
     if (avcodec_open2(p->codec, decoder, NULL) < 0)
         return -1;
+#ifdef VX_CUDA_GL
+    if (p->direct)
+        return p->hardware == AV_PIX_FMT_CUDA ? 0 : -1;
+#endif
     if (!p->renderer) {
         p->surface = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, SDL_PIXELFORMAT_BGRA32);
         if (!p->surface)
@@ -235,6 +292,12 @@ int vx_decode(Player *p, const uint8_t *data, int length, int offset, Timing *t)
     t->decode_us = decoded - copied;
     if (src->width != p->width || src->height != p->height || src->decode_error_flags)
         return -1;
+#ifdef VX_CUDA_GL
+    if (p->direct) {
+        t->lamp = -1; // Avoid reading a pixel back from device memory.
+        return src->format == AV_PIX_FMT_CUDA ? 0 : -1;
+    }
+#endif
     if (p->hardware != AV_PIX_FMT_NONE) {
         av_frame_unref(p->download);
         if (src->format != p->hardware || av_hwframe_transfer_data(p->download, src, 0) < 0 ||
@@ -277,6 +340,18 @@ static SDL_Rect fit(int w, int h, int width, int height) {
 
 int vx_draw(Player *p, Timing *t) {
     int64_t start = av_gettime_relative();
+#ifdef VX_CUDA_GL
+    if (p->direct) {
+        int w, h;
+        SDL_GL_GetDrawableSize(p->window, &w, &h);
+        if (direct_draw(p->direct, p->decoded, fit(w, h, p->width, p->height), &t->wait_us,
+                        &t->device_us))
+            return -1;
+        t->device_bytes = p->width * p->height * 3 / 2;
+        t->draw_us = av_gettime_relative() - start - t->device_us - t->wait_us;
+        return 0;
+    }
+#endif
     AVFrame *src = pixels(p);
     if (!p->renderer) {
         if (surface_draw(p, src))
@@ -317,6 +392,14 @@ int vx_draw(Player *p, Timing *t) {
 }
 
 void vx_present(Player *p, Timing *t) {
+#ifdef VX_CUDA_GL
+    if (p->direct) {
+        int64_t start = av_gettime_relative();
+        SDL_GL_SwapWindow(p->window);
+        t->present_us = av_gettime_relative() - start;
+        return;
+    }
+#endif
     if (p->renderer) {
         int64_t start = av_gettime_relative();
         SDL_RenderPresent(p->renderer);

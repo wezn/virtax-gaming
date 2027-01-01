@@ -135,6 +135,7 @@ async def test_fullscreen_never_covers_transfer_consent(monkeypatch, approved):
         quality="balanced",
         decoder="cpu",
         fullscreen=True,
+        direct=False,
         vsync=False,
         mute=False,
     )

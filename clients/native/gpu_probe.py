@@ -1,0 +1,233 @@
+"""Time one synthetic presentation path on an idle GB10. No VM or player media."""
+
+import argparse
+import asyncio
+import ctypes as ct
+import hashlib
+import itertools
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+from tools.launcher import capacity_host as host
+from tools.launcher.quality import STREAMS
+
+from .bench_client import Meter
+from .benchmark import Invalid, distribution, errors
+from .fixtures import video
+from .login import private_process
+from .media import MediaError, Player
+from .protocol import Mode, Stream
+from .trial import bounded, hardware, supervise
+
+
+class Graphics:
+    """Confirm the renderer and sample a synthetic marker before timing."""
+
+    def __init__(self):
+        self.gl = gl = ct.CDLL("libGL.so.1")
+        gl.glGetString.argtypes = [ct.c_uint]
+        gl.glGetString.restype = ct.c_char_p
+        vendor = gl.glGetString(0x1F00) or b""
+        if b"NVIDIA" not in vendor:
+            raise Invalid("An NVIDIA OpenGL context is required for this comparison")
+        gl.glReadPixels.argtypes = [ct.c_int] * 4 + [ct.c_uint, ct.c_uint, ct.c_void_p]
+        gl.glReadPixels.restype = None
+
+    def pixel(self, mode, x, y):
+        pixel = (ct.c_uint8 * 4)()
+        # OpenGL uses a bottom-left origin.
+        self.gl.glReadPixels(
+            x,
+            mode.height - 1 - y,
+            1,
+            1,
+            0x1908,
+            0x1401,
+            ct.byref(pixel),
+        )
+        if self.gl.glGetError():
+            raise Invalid("OpenGL readback failed")
+        return pixel[:3]
+
+    def finish(self):
+        self.gl.glFinish()
+        if self.gl.glGetError():
+            raise Invalid("OpenGL completion check failed")
+
+
+def references(mode, packet):
+    # Uniform areas across all six bars of the original synthetic source.
+    # Spot chroma swaps or a wrong matrix that a white lamp cannot detect.
+    with Player(mode, headless=True) as cpu:
+        cpu.draw(cpu.decode(Stream(mode).parse(packet, 0)))
+        return {
+            (x, y): cpu.rgb(x, y)
+            for x in (mode.width * (2 * i + 1) // 12 for i in range(6))
+            for y in (mode.height * n // 16 for n in (5, 8, 11))
+        }
+
+
+def verify(marker, index):
+    if not (marker > 190 if index % 2 else 0 <= marker < 60):
+        raise Invalid("Incorrect decoded test marker")
+
+
+async def present(mode, packets, reference, args):
+    window = args.path != "surface"
+    direct = args.path == "direct"
+    if window:
+        os.environ.update(SDL_VIDEODRIVER="offscreen", SDL_RENDER_DRIVER="opengl")
+        vendor = "/usr/share/glvnd/egl_vendor.d/10_nvidia.json"
+        if await asyncio.to_thread(Path(vendor).is_file):
+            os.environ.setdefault("__EGL_VENDOR_LIBRARY_FILENAMES", vendor)
+    os.environ["__GL_SHADER_DISK_CACHE"] = "0"
+    stream = Stream(mode)
+    with Player(
+        mode,
+        decoder=args.decoder,
+        headless=not window,
+        vsync=args.vsync,
+        direct=direct,
+    ) as player:
+        if window and player.renderer != ("cuda-opengl" if direct else "opengl"):
+            raise Invalid("The requested graphics path is unavailable")
+        graphics = Graphics() if window else None
+        times = []
+        copies = {}
+        clock = time.perf_counter_ns
+        actual = []
+        start = clock()
+        for i, data in enumerate(packets):
+            due = start + round(i * 1e9 / mode.fps)
+            await asyncio.sleep(max(0, (due - clock()) / 1e9))
+            if i == mode.fps:
+                meter = Meter()
+            begin = clock()
+            timing = player.decode(stream.parse(data, begin))
+            player.draw(timing)
+            # Check actual drawn pixels during warmup only. Continue checking
+            # the luma already read by vx_decode on the transfer path.
+            if not direct:
+                verify(timing.lamp, i)
+            if i < 6:
+
+                def pixel(x, y):
+                    return graphics.pixel(mode, x, y) if graphics else player.rgb(x, y)
+
+                verify(pixel(mode.width // 3, mode.height * 75 // 1080)[0], i)
+                if not i:
+                    actual = [value for pos in reference for value in pixel(*pos)]
+            player.present(timing)
+            end = clock()
+            if args.finish:
+                graphics.finish()
+                finished = clock()
+            if i < mode.fps:
+                continue
+            times.append(
+                {
+                    "arrival_late": (begin - due) / 1e6,
+                    "parse_to_present_return": (end - begin) / 1e6,
+                    "return": (end - start) / 1e6,
+                    **{k[:-3]: getattr(timing, k) / 1000 for k, _ in timing._fields_ if k.endswith("_us")},
+                }
+            )
+            if args.finish:
+                times[-1]["parse_to_gl_finish"] = (finished - begin) / 1e6
+            traffic = {
+                k: getattr(timing, k)
+                for k, _ in timing._fields_
+                if k.endswith("_bytes") and k != "packet_bytes"
+            }
+            if copies and copies != traffic:
+                raise Invalid("Presentation path changed")
+            copies = traffic
+        usage = meter.finish()
+        texture = player.lib.vx_texture_support(player.handle)
+        changes = [b["return"] - a["return"] for a, b in itertools.pairwise(times)]
+        return {
+            "backend": player.backend,
+            "path": args.path,
+            "usage": usage,
+            "color_vs_cpu": errors(actual, [v for rgb in reference.values() for v in rgb]),
+            "renderer": player.renderer,
+            "renderer_lists_texture": bool(texture) if texture >= 0 else None,
+            "vsync_requested": args.vsync,
+            "vsync_reported": player.vsync,
+            "frames": len(times),
+            "bytes_per_frame": copies,
+            "long_gaps": sum(t > 1500 / mode.fps for t in changes),
+            "ms": {
+                "interval": distribution(changes),
+                **{k: distribution([s[k] for s in times]) for k in times[0] if k != "return"},
+            },
+        }
+
+
+async def run(args):
+    mode = Mode(args.codec, args.height, args.fps, "balanced")
+    target = STREAMS[mode.height][mode.fps][mode.quality]
+    packets = await video(mode, (args.seconds + 1) * mode.fps, mbps=target)
+    digest = hashlib.sha256()
+    for data in packets:
+        digest.update(len(data).to_bytes(4, "little"))
+        digest.update(data)
+    reference = references(mode, packets[0])
+    async with hardware(args.lock, wait=args.wait) as idle:
+        async with asyncio.timeout(30):
+            result = await supervise(None, lambda: present(mode, packets, reference, args))
+    return {
+        "synthetic": True,
+        "height": mode.height,
+        "fps": mode.fps,
+        "codec": mode.codec,
+        "target_mbps": target,
+        "video_sha256": digest.hexdigest(),
+        "idle": idle,
+        **result,
+    }
+
+
+def arguments(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--lock", type=Path, required=True, help="Existing hardware coordination file")
+    p.add_argument("--wait", type=int, default=0)
+    p.add_argument("--path", choices=("surface", "texture", "direct"), required=True)
+    p.add_argument("--decoder", choices=("cpu", "cuda"), default="cuda")
+    p.add_argument("--height", type=int, choices=(720, 1080), default=720)
+    p.add_argument("--fps", type=int, choices=(60, 120), default=60)
+    p.add_argument("--codec", choices=("av1", "h264"), default="av1")
+    p.add_argument("--seconds", type=int, default=3)
+    p.add_argument("--vsync", action="store_true")
+    p.add_argument("--finish", action="store_true", help="Also wait for GL completion every frame")
+    args = p.parse_args(argv)
+    if not (0 <= args.wait <= 900 and 1 <= args.seconds <= 10):
+        p.error("Use a lock wait of 0 to 900 seconds and a sample of 1 to 10 seconds")
+    if (args.vsync or args.finish) and args.path == "surface":
+        p.error("Swap interval and GL completion apply only to graphics paths")
+    if args.path == "direct" and args.decoder != "cuda":
+        p.error("Direct presentation requires CUDA")
+    return args
+
+
+def main():
+    private_process()
+    args = arguments()
+    try:
+        result = asyncio.run(bounded(run(args)))
+        print(json.dumps(result, allow_nan=False))
+        return 0
+    except (host.Refused, Invalid, MediaError) as e:
+        print(str(e), file=sys.stderr)
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        return 130
+    except Exception as e:
+        print("Presentation trial failed", type(e).__name__, file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
