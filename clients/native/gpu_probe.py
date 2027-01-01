@@ -35,6 +35,9 @@ class Graphics:
             raise Invalid("An NVIDIA OpenGL context is required for this comparison")
         gl.glReadPixels.argtypes = [ct.c_int] * 4 + [ct.c_uint, ct.c_uint, ct.c_void_p]
         gl.glReadPixels.restype = None
+        gl.glGetError.argtypes = gl.glFinish.argtypes = []
+        gl.glGetError.restype = ct.c_uint
+        gl.glFinish.restype = None
 
     def pixel(self, mode, x, y):
         pixel = (ct.c_uint8 * 4)()
@@ -91,10 +94,19 @@ async def present(mode, packets, reference, args):
         headless=not window,
         vsync=args.vsync,
         direct=direct,
+        hidden=window,
     ) as player:
         if window and player.renderer != ("cuda-opengl" if direct else "opengl"):
             raise Invalid("The requested graphics path is unavailable")
+        if window:
+            player.lib.vx_show(player.handle)
         graphics = Graphics() if window else None
+        # Exercise release and re-registration of live textures, as during a
+        # reconnect. Restart at a keyframe, before the one-second warmup.
+        first = player.decode(Stream(mode).parse(packets[0], 0))
+        player.draw(first)
+        player.present(first)
+        player.configure(mode)
         times = []
         copies = {}
         clock = time.perf_counter_ns
@@ -170,7 +182,7 @@ async def present(mode, packets, reference, args):
 async def run(args):
     mode = Mode(args.codec, args.height, args.fps, "balanced")
     target = STREAMS[mode.height][mode.fps][mode.quality]
-    packets = await video(mode, (args.seconds + 1) * mode.fps, mbps=target)
+    packets = await video(mode, (args.seconds + 1) * mode.fps, mbps=target, game_colors=args.game_colors)
     digest = hashlib.sha256()
     for data in packets:
         digest.update(len(data).to_bytes(4, "little"))
@@ -185,6 +197,7 @@ async def run(args):
         "fps": mode.fps,
         "codec": mode.codec,
         "target_mbps": target,
+        "matrix": "smpte170m" if args.game_colors else "bt709",
         "video_sha256": digest.hexdigest(),
         "idle": idle,
         **result,
@@ -201,6 +214,7 @@ def arguments(argv=None):
     p.add_argument("--fps", type=int, choices=(60, 120), default=60)
     p.add_argument("--codec", choices=("av1", "h264"), default="av1")
     p.add_argument("--seconds", type=int, default=3)
+    p.add_argument("--game-colors", action="store_true", help="Use the VM encoder color tags")
     p.add_argument("--vsync", action="store_true")
     p.add_argument("--finish", action="store_true", help="Also wait for GL completion every frame")
     args = p.parse_args(argv)

@@ -96,3 +96,13 @@ async def test_stop_synthetic_renderer_if_a_game_starts(tmp_path, monkeypatch):
         await trial.supervise(None, renderer)
     assert closed.is_set()
     assert (tmp_path / "virtax-range-demo-other").is_dir()
+
+
+@pytest.mark.parametrize("codec", ["av1", "h264"])
+async def test_synthetic_game_color_tags_match_the_server(codec):
+    from .vm_colors import PICKS, reference
+
+    mode = Mode(codec, 720, 60, "balanced")
+    packets = await video(mode, PICKS[-1], game_colors=True)
+    tags, _ = reference(mode, [packet[5:] for packet in packets])
+    assert tags == {"matrix": "smpte170m", "bt709_primaries": True, "srgb_transfer": True}

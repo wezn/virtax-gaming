@@ -344,8 +344,9 @@ int vx_draw(Player *p, Timing *t) {
     if (p->direct) {
         int w, h;
         SDL_GL_GetDrawableSize(p->window, &w, &h);
-        if (direct_draw(p->direct, p->decoded, fit(w, h, p->width, p->height), &t->wait_us,
-                        &t->device_us))
+        SDL_Rect rect = fit(w, h, p->width, p->height);
+        rect.y = h - rect.y - rect.h; // OpenGL counts from the bottom edge.
+        if (direct_draw(p->direct, p->decoded, rect, &t->wait_us, &t->device_us))
             return -1;
         t->device_bytes = p->width * p->height * 3 / 2;
         t->draw_us = av_gettime_relative() - start - t->device_us - t->wait_us;
