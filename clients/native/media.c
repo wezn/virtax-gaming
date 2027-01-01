@@ -121,6 +121,20 @@ int vx_vsync(Player *p) {
            (info.flags & SDL_RENDERER_PRESENTVSYNC);
 }
 
+// An unsupported YUV format lets SDL convert through another texture.
+// A listed format does not rule out conversion inside the driver.
+int vx_texture_support(Player *p) {
+    SDL_RendererInfo info;
+    Uint32 format;
+    if (!p->texture || !p->renderer || SDL_GetRendererInfo(p->renderer, &info) ||
+        SDL_QueryTexture(p->texture, &format, NULL, NULL, NULL))
+        return -1;
+    for (Uint32 i = 0; i < info.num_texture_formats; i++)
+        if (info.texture_formats[i] == format)
+            return 1;
+    return 0;
+}
+
 static enum AVPixelFormat choose_format(AVCodecContext *ctx, const enum AVPixelFormat *formats) {
     const Player *p = ctx->opaque;
     for (; *formats != AV_PIX_FMT_NONE; ++formats)

@@ -34,6 +34,7 @@ def library():
         ("close", None, ptr),
         ("renderer", data, ptr),
         ("vsync", num, ptr),
+        ("texture_support", num, ptr),
         ("configure", num, ptr, num, num, num, data),
         ("decode", num, ptr, data, num, num, timing),
         ("av1_matrix", num, ptr, data, num, num),
