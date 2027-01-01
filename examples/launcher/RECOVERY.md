@@ -68,6 +68,16 @@ terminates that test process during play. Look for `process_loss` in
 the report for the subsequent Resume. The provider, browser and VM
 service keep running through the test.
 
+With the private boot mapping, `--matrix --preload` recovered 1 hit
+through 1 gate at (1.2991193532943726, 5, 84.02430725097656) after the
+player server died. Resume took 182 ms to picture and 212 ms to boost.
+Later in the same flight the spare encoder expired after 60.31 s. Resume
+then took 412 ms and 441 ms. Finally the test saved 1 hit through 2
+gates at (1.299962043762207, 5, 123.54895782470703) and stopped the VM
+service. The replacement took 2,014 ms to prepare. Loading the save
+took another 61 ms to picture and 90 ms to boost. All three receipts
+matched, including the original marker.
+
 ### Comparison with the previous launcher
 
 On main at `625ae6f`, a matched run kept 1 hit across a refresh. The first

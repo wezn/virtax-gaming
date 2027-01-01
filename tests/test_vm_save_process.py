@@ -1,13 +1,39 @@
 """Lose a real disposable player server in mid-stream. The guest is simulated."""
 
 import asyncio
+import secrets
 import signal
+from types import SimpleNamespace
 
 import pytest
 
 from tools.launcher import accounts_fixture as fx
-from tools.launcher import vm_demo, vm_save_test
+from tools.launcher import flight_save, vm_demo, vm_save_test
 from tools.launcher.library import write
+
+
+def test_backup_trial_only_damages_its_disposable_second_generation(tmp_path):
+    owner = "u" + "2" * 12
+    players = tmp_path / "players"
+    slot = flight_save.Slot(players / owner, owner, "a" * 64)
+    slot.storage.mkdir(parents=True, mode=0o700)
+    data = flight_save.FLIGHT.pack(1, 5, 80, 3, 0, 0.2, 40, 1, 1, 1, 2.5, secrets.token_bytes(16))
+    revision = slot.save(data, "")
+    (original,) = (slot.storage / "saves").iterdir()
+    before = original.read_bytes()
+    stack = SimpleNamespace(folder=tmp_path / "elsewhere", accounts=SimpleNamespace(players=players))
+    with pytest.raises(ValueError, match="disposable"):
+        vm_save_test.damage_newer_test_copy(stack, slot, revision, data)
+    assert list(original.parent.iterdir()) == [original] and original.read_bytes() == before
+    stack.folder = tmp_path
+    invalid = vm_save_test.damage_newer_test_copy(stack, slot, revision, data)
+    assert slot.describe()["status"] == "backup" and slot.load(revision) == data
+    with pytest.raises(ValueError, match="changed"):
+        slot.load(invalid)
+    assert original.read_bytes() == before
+    fresh = slot.save(data, revision)
+    assert slot.describe()["status"] == "saved" and slot.load(fresh) == data
+    assert original.read_bytes() == before
 
 
 async def test_termination_unwinds_the_account_trial_and_restores_the_handler(monkeypatch):

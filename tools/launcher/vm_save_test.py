@@ -9,6 +9,7 @@ import asyncio
 import errno
 import json
 import os
+import secrets
 import signal
 import sys
 import tempfile
@@ -383,7 +384,78 @@ async def save_and_release(page, vm, expected):
     return round((time.monotonic() - start) * 1000, 1)
 
 
-async def run(*, baseline=False, extended=False, preload=False, h264=False, release=False):
+def damage_newer_test_copy(stack, slot, revision, expected):
+    """Add a synthetic generation. Preserve the verified guest record untouched."""
+    from tools.launcher.flight_save import RECORD
+
+    folder = slot.storage / "saves"
+    if (
+        slot.storage != stack.accounts.players / slot.player
+        or not folder.resolve().is_relative_to(stack.folder.resolve())
+        or slot.load(revision) != expected
+    ):
+        raise ValueError("Expected the disposable player's verified save")
+    (original,) = folder.iterdir()
+    newer = slot.save(expected[:-16] + secrets.token_bytes(16), revision)
+    # Only the newly created test generation is eligible for damage.
+    (target,) = set(folder.iterdir()) - {original}
+    with slot._folder(write=True) as directory:
+        fd = os.open(target.name, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "r+b") as file:
+            _, token, _, digest = RECORD.unpack(file.read(RECORD.size + 1))
+            if token.hex() != newer or os.fstat(fd).st_nlink != 1:
+                raise ValueError("Unexpected test generation")
+            file.seek(RECORD.size - 1)
+            file.write(bytes([digest[-1] ^ 1]))
+            file.flush()
+            os.fsync(fd)
+    assert slot.describe()["status"] == "backup" and slot.load(revision) == expected
+    return newer
+
+
+async def competing_restores(stack, page, vm, device, revision, expected):
+    stale = damage_newer_test_copy(stack, vm.saves, revision, expected)
+    ticket = vm.state()["ticket"]
+    try:
+        await vm.claim(ticket, 60, load=stale)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("The damaged revision claimed a VM")
+    assert vm.state()["phase"] == "ready" and vm.state()["ticket"] == ticket
+    pages = page, await device()
+    await asyncio.gather(*(refresh(p) for p in pages))
+    for p in pages:
+        await expect(p.locator("#flightSlot")).to_contain_text("One copy is damaged")
+        await expect(p.locator("#loadFlight")).to_be_visible()
+    # Read the guest receipt between claim and first attachment. Exactly one
+    # websocket may reach this point, even when both clients have the ticket.
+    receipts = []
+    bridge = server.bridge
+
+    async def connecting(*args, **kwargs):
+        receipts.append(await export(vm))
+        await bridge(*args, **kwargs)
+
+    with patch.object(server, "bridge", connecting):
+        await asyncio.gather(*(p.locator("#loadFlight").click() for p in pages))
+        async with asyncio.timeout(15):
+            while True:
+                painted = await asyncio.gather(*(p.evaluate("!!window.flightTiming") for p in pages))
+                if any(painted):
+                    break
+                await page.wait_for_timeout(20)
+        assert sum(painted) == 1
+        winner, other = pages[painted.index(True)], pages[painted.index(False)]
+        await expect(other.locator("#player")).to_be_hidden()
+        await expect(other.locator("#resume")).to_have_text("Move here")
+        assert receipts == [expected] and vm.state()["phase"] == "playing"
+        assert not await other.evaluate("!!window.flightTiming")
+        return winner
+
+
+async def run(*, baseline=False, extended=False, preload=False, h264=False, release=False, race=False):
+    preload = preload or race
     report = {"baseline": baseline}
     async with library(baseline, h264=h264) as (stack, page, vm, device):
         await page.locator("#vmTab").click()
@@ -461,7 +533,10 @@ async def run(*, baseline=False, extended=False, preload=False, h264=False, rele
             report["replacement"] = await timing(page)
             assert report["replacement"]["gates"] == report["replacement"]["ms"] == 0
         else:
-            await page.locator("#loadFlight").click()
+            if race:
+                page = await competing_restores(stack, page, vm, device, revision, expected)
+            else:
+                await page.locator("#loadFlight").click()
             report["restore"] = await timing(page, expected)
             session = vm.state()["session"]
             report["restore_private_boot"] = (session.get("machine") or {}).get("privateBoot", False)
@@ -471,6 +546,14 @@ async def run(*, baseline=False, extended=False, preload=False, h264=False, rele
             assert current[-16:] == expected[-16:] and FLIGHT.unpack(current)[2] > z
             assert vm.saves.load(revision) == expected
             report["marker_match"] = True
+            if race:
+                await page.locator("#saveFlight").click()
+                await page.locator("#confirmAction").click()
+                await expect(page.locator("#flightSlot")).to_contain_text("Saved flight")
+                info = vm.saves.describe()
+                assert info["status"] == "saved" and info["revision"] != revision
+                assert vm.saves.load(info["revision"]) == current
+                report.update(single_winner=True, backup_repaired=True)
             if extended:
                 await page.locator("#now .end").click()
                 if preload:
@@ -507,6 +590,7 @@ if __name__ == "__main__":
     mode.add_argument("--baseline", action="store_true")
     mode.add_argument("--matrix", action="store_true")
     mode.add_argument("--release", action="store_true", help="test Save and release with Keep ready on")
+    mode.add_argument("--race", action="store_true", help="race two browsers for a verified backup")
     args = parser.parse_args()
     os.umask(0o077)
     if args.test_server:
@@ -526,6 +610,7 @@ if __name__ == "__main__":
             preload=args.preload,
             h264=args.h264,
             release=args.release,
+            race=args.race,
         )
         asyncio.run(asyncio.wait_for(trial, 180))
         vm_demo.check_idle()
