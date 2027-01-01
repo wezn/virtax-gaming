@@ -138,16 +138,20 @@ temporary account session. End the VM in the library to discard progress.
 | Control | Action |
 | --- | --- |
 | F9 | Mute or enable sound |
-| F10 | Capture or free the Range mouse. For imported games, follow cursor visibility |
+| F10 | Capture or free the mouse. In supported imported games, follow cursor visibility |
 | Escape when captured | Release the pointer |
 | F11 | Toggle desktop fullscreen |
 | F12 or controller Back | Pause and exit |
 | Slipstream | R or Start to fly, arrows or left stick to steer, Space, A or right trigger to boost |
 | Vector Range | Move the mouse or right stick to aim, click, A or right trigger to fire, R or Y to reset |
 
-Physical keyboard positions match the web player. Imported games use
-absolute positions within the picture and relative motion when captured.
-A focus change releases held controls. Let the controller rest before
+Physical keyboard positions match the web player. For imported games with
+automatic mouse support, click inside the picture to aim. The guest uses
+the absolute position in menus and local movement for camera turns. F10
+also captures the pointer while the guest hides its cursor, so you can
+keep turning at a window edge. Escape frees a captured pointer. On older
+servers, F10 toggles capture manually. A focus change releases held controls
+and clears the click that enabled aiming. Let the controller rest before
 returning to play. Range and imported games can play 48 kHz stereo PCM
 or Opus. Slipstream is silent. No microphone input is requested.
 

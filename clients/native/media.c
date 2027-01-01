@@ -416,6 +416,10 @@ int vx_poll(Player *p, int *values) {
             }
             if (event.window.event == SDL_WINDOWEVENT_CLOSE)
                 return 6;
+            if (event.window.event == SDL_WINDOWEVENT_LEAVE ||
+                event.window.event == SDL_WINDOWEVENT_ENTER ||
+                event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)
+                return 8;
             break;
         case SDL_QUIT:
             return 6;

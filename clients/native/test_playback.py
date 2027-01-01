@@ -100,3 +100,82 @@ async def test_ack_after_draw_and_ordered_mode_change(monkeypatch):
         ]
         assert player.audio_ms == 0
         assert playback.changes == 1
+
+
+@pytest.mark.parametrize("automatic", [True, False])
+async def test_imported_guest_mouse_mode_selection_and_escape(automatic, monkeypatch):
+    from .access import Session
+
+    mode = Mode("av1", 1080, 60, "balanced")
+    game = Game("imported", mode, {})
+    changes = []
+
+    @asynccontextmanager
+    async def attach(_game, command):
+        yield None, Session("session", "viewer", auto_mouse=automatic)
+
+    async def check(self, _ws):
+        controls = self.controls
+        assert controls.automatic is automatic
+        self.cursor_hidden = False
+        assert await self.key(67, True) == [["release"]]  # F10
+        assert self.follow is automatic
+        assert controls.locked is not automatic
+        if automatic:
+            # Toggling follow while the cursor is visible must not grab it.
+            assert await self.key(67, True) == [["release"]]
+            assert not self.follow and not controls.locked
+            self.cursor_hidden = True
+            assert await self.key(67, True) == [["release"]]
+        assert controls.locked
+        assert controls.move(-1, -1, 512, 30, 800, 600) == [["move", 512, 30]]
+        assert await self.key(41, True) == [["release"]]  # Escape
+        assert not self.follow and not controls.locked
+        assert controls.move(400, 300, 8, -2, 800, 600) == [
+            ["point", 960, 540, 0, 0] if automatic else ["point", 960, 540]
+        ]
+
+    player = SimpleNamespace(lib=SimpleNamespace(vx_relative=lambda enabled: changes.append(enabled) or 0))
+    monkeypatch.setattr(Playback, "run", check)
+    await play(SimpleNamespace(attach=attach), game, player, command={})
+    assert changes == ([False, False, True, False] if automatic else [True, False])
+
+
+async def test_window_boundary_resets_travel_and_focus_loss_releases_all():
+    values = iter(
+        [
+            (3, [0, 1, 400, 300, 800, 600]),
+            (2, [401, 299, 1, -1, 800, 600]),
+            (8, []),  # Enter, leave or resize.
+            (2, [400, 300, -1, 1, 800, 600]),
+            (5, [0]),
+            (2, [401, 299, 1, -1, 800, 600]),
+            (5, [1]),
+            (2, [401, 299, 1, -1, 800, 600]),
+            (0, []),
+            (6, []),
+        ]
+    )
+
+    def poll(_, output):
+        kind, args = next(values)
+        output[: len(args)] = args
+        return kind
+
+    lib = SimpleNamespace(
+        vx_poll=poll, vx_focused=lambda _: 1, vx_relative=lambda _: 0, vx_pad=lambda *_: 0
+    )
+    game = Game("imported", Mode("av1", 1080, 60, "balanced"), {})
+    playback = Playback(SimpleNamespace(lib=lib, handle=0), game)
+    playback.controls.automatic = True
+    playback.ready.set()
+    playback.send = AsyncMock()
+    await playback.inputs()
+    assert [call.args[0] for call in playback.send.await_args_list] == [
+        ["point", 960, 540, 0, 0],
+        ["button", 0, True],
+        ["point", 962, 537, 1, -1],
+        ["point", 960, 540, 0, 0],
+        ["release"],
+        ["point", 962, 537, 0, 0],
+    ]
