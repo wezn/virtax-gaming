@@ -208,6 +208,34 @@ A filled driver cache shortens a freeze but leaves it over 50 ms. It would also 
 
 The first two use temporary shared starts. The third plays through an isolated library in Chromium and needs a checkout without shared starts of its own. Add `--lock FILE` if other GPU trials on the host share a lock file.
 
+### Vector Range clean disks
+
+These are fresh boots from a private copy-on-write disk, not VM forks. Scripted players hit ten targets at 120 fps on the [dedicated Range runtime](../../tools/windows/RANGE.md), on 1 January 2027.
+
+| Player | Slowest frame, sharing | Frames over 50 ms | Slowest frame, control | Frames over 50 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Alice | 300.0 ms | 1 | CTL_A | 1 |
+| Bob | 454.8 ms | 1 | CTL_B | 2 |
+| Carol | 10.4 ms | 0 | CTL_C | 2 |
+
+A build took 29 to 30 s, its test boots 6 to 7 s and publication 0.2 s. Each discovery was ready 36 to 37 s after the game ended, because the builder ran next. A file written to one player's disk never reached a second running copy, the shared disk or a later copy.
+
+To see which cache matters, we changed one thing at a time. Each row is the median of five new VMs, in random order within a block. The 99th percentile was 9.7 ms in every row.
+
+| Start | DXVK shaders on disk | Pipelines made before play | First control | Slowest frame | Frames over 50 ms |
+| --- | --- | --- | ---: | ---: | ---: |
+| Ordinary disk | Startup only | Startup only | 2.43 s | 371.4 ms | 2 |
+| Shared disk, not prepared | All | Startup only | 2.39 s | 319.2 ms | 2 |
+| Ordinary disk, prepared | Startup only | All | 3.10 s | 10.7 ms | 0 |
+| **Shared disk** | All | All | **3.01 s** | **10.8 ms** | **0** |
+
+Creating the Vulkan pipelines before play removes the freezes. DXVK's saved shaders alone do not. They shorten a prepared start by only 0.1 s. In this small game, most of the benefit comes from knowing which effects to prepare. Each effect took about as long to draw first on every fresh boot, so no driver cache carried over between VMs. Each worker's processes used about 205 MiB of anonymous memory and 430 to 440 MiB of private files.
+
+```sh
+.venv/bin/python -m tools.launcher.range_community_test --out .build/range.json
+.venv/bin/python -m tools.launcher.vm_shared_browser_test --game range
+```
+
 ## Earlier measurements
 
 The following results predate the dedicated runtime and opening-frame changes. They include longer tests of reservations, network changes, switching stream quality and the original Box64 player.

@@ -210,6 +210,9 @@ class WindowsMachine:
             self.use_template()
             fcntl.flock(self.build_lock, fcntl.LOCK_UN)
             return
+        if self.build is not None:
+            # This disk never becomes the ordinary one. Let players start.
+            fcntl.flock(self.build_lock, fcntl.LOCK_UN)
         args.vmm = self.template.vmm
         self.worker = self.workers.enter_context(venus.guest(vx, args))
         self.builder = vx.VM
