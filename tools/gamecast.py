@@ -409,7 +409,7 @@ class FrameWindow:
             self.recovery.receipt(sequence, size, micros, now - sent - self.best)
             self.recovery.observe(sequence, self.history, self.round_trips)
             if not self.draining:
-                self.recovery.falling(self.history, self.round_trips)
+                self.recovery.falling(self.history, self.round_trips, self.idle)
         if not self.frames:
             self.drained.set()
 
