@@ -15,6 +15,25 @@
     <h1 id="name">Account</h1>
     <p id="thisDevice"></p>
     <p id="status" role="status"></p>
+    <section id="pairing" hidden aria-labelledby="pairTitle">
+      <h2 id="pairTitle">Pair a desktop</h2>
+      <p class="hint">Enter the code shown in the Virtax app on your own screen. Never use a code someone sent you.</p>
+      <div id="pairEntry">
+        <label for="pairCode">Device code</label>
+        <div class="pairRow">
+          <input id="pairCode" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX">
+          <button id="review">Check code</button>
+        </div>
+      </div>
+      <div id="consent" hidden>
+        <p>Check that the app in front of you shows <strong id="compareCode"></strong>.</p>
+        <p id="access"></p>
+        <p class="hint" id="duration"></p>
+        <button id="approve" class="accent">Pair this desktop</button>
+        <button id="deny">Deny access</button>
+        <button id="switch">Use another account</button>
+      </div>
+    </section>
     <section aria-labelledby="devicesTitle">
       <h2 id="devicesTitle">Signed-in devices</h2>
       <p class="hint">Remove a lost or shared device. Its games pause and it must sign in again. Removing another device asks you to sign in again first.</p>

@@ -7,7 +7,7 @@ license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "aiohttp>=3.12,<4",
-    "authlib>=1.6,<2",
+    "authlib>=1.10,<2",
     "httpx2>=2.18,<3",
     "Pillow>=11,<13",
     "prometheus-client>=0.22,<1",

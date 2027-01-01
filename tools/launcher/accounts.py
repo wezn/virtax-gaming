@@ -86,6 +86,35 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE INDEX IF NOT EXISTS sessions_previous ON sessions(previous);
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS pairing (
+    device BLOB PRIMARY KEY,
+    code BLOB NOT NULL UNIQUE,
+    origin TEXT NOT NULL,
+    remember INTEGER NOT NULL,
+    expires INTEGER NOT NULL,
+    interval INTEGER NOT NULL,
+    next_poll INTEGER NOT NULL,
+    approved INTEGER,
+    approver TEXT REFERENCES sessions(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS pairing_attempts (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    started INTEGER NOT NULL,
+    attempts INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS native_devices (
+    session TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+    origin TEXT NOT NULL,
+    access BLOB NOT NULL UNIQUE,
+    access_until INTEGER NOT NULL,
+    rotations INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS refreshes (
+    digest BLOB PRIMARY KEY,
+    session TEXT NOT NULL REFERENCES native_devices(session) ON DELETE CASCADE,
+    used INTEGER
+);
+CREATE INDEX IF NOT EXISTS refreshes_session ON refreshes(session);
 """
 
 
@@ -165,7 +194,7 @@ class User:
         return {"player": self.id, "role": self.role, "games": list(self.games)}
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class Session:
     id: str
     user: User
@@ -175,9 +204,10 @@ class Session:
     expires: int
     # A replacement token when this request rotated the session.
     token: str | None = None
+    native: bool = False
 
     def recent(self, now):
-        return now - self.auth_time <= REAUTHENTICATE
+        return not self.native and 0 < self.auth_time <= now and now - self.auth_time <= REAUTHENTICATE
 
 
 class Accounts:
@@ -425,18 +455,25 @@ class Accounts:
             session_id, user, bool(remember), csrf, min(int(auth_time), now), now + limits["absolute"]
         )
 
-    def resolve(self, token, *, touch=True, rotate=True):
-        """Return the live session for a cookie token, rotating it when due."""
+    def resolve(self, token, *, touch=True, rotate=True, native_origin=None):
+        """Cookies and native tokens use disjoint lookups and lifetimes."""
         if not isinstance(token, str) or not 20 <= len(token) <= 64:
             return None
         now = self.now()
         hashed = digest(token)
+        native = native_origin is not None
+        if native:
+            clause = "n.access = ? AND n.origin = ? AND n.access_until > ?"
+            params = (hashed, native_origin, now)
+        else:
+            clause = "n.session IS NULL AND (digest = ? OR (previous = ? AND previous_until > ?))"
+            params = (hashed, hashed, now)
         with self.transaction() as db:
             row = db.execute(
                 "SELECT sessions.*, users.label, users.role, users.games, users.revoked AS user_revoked"
                 " FROM sessions JOIN users ON users.id = sessions.user_id"
-                " WHERE digest = ? OR (previous = ? AND previous_until > ?)",
-                (hashed, hashed, now),
+                " LEFT JOIN native_devices n ON n.session = sessions.id WHERE " + clause,
+                params,
             ).fetchone()
             if not row or row["revoked"] is not None or row["user_revoked"] is not None:
                 return None
@@ -446,7 +483,7 @@ class Accounts:
                 return None
             replacement = None
             current = secrets.compare_digest(row["digest"], hashed)
-            if rotate and current and now - row["rotated"] >= ROTATE_AFTER:
+            if not native and rotate and current and now - row["rotated"] >= ROTATE_AFTER:
                 replacement = secrets.token_urlsafe(32)
                 db.execute(
                     "UPDATE sessions SET digest = ?, previous = ?, previous_until = ?, rotated = ?, seen = ?"
@@ -464,6 +501,7 @@ class Accounts:
             row["auth_time"],
             row["absolute"],
             replacement,
+            native,
         )
 
     def alive(self, session_id):
@@ -472,8 +510,10 @@ class Accounts:
         with self.connect() as db:
             row = db.execute(
                 "SELECT sessions.absolute, sessions.revoked, users.revoked AS user_revoked"
-                " FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.id = ?",
-                (session_id,),
+                " FROM sessions JOIN users ON users.id = sessions.user_id"
+                " LEFT JOIN native_devices n ON n.session = sessions.id"
+                " WHERE sessions.id = ? AND (n.session IS NULL OR n.access_until > ?)",
+                (session_id, now),
             ).fetchone()
         return bool(
             row and row["revoked"] is None and row["user_revoked"] is None and now < row["absolute"]

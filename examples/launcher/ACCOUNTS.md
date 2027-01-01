@@ -126,6 +126,40 @@ closes its open streams within about a second.
 Signing in as someone else in the same browser ends the previous session
 first, so profiles never mix.
 
+## Pair a desktop app
+
+This optional extension requires the invite-only HTTPS player server. Set
+`"native_pairing": true` in `accounts.json` and start the server when idle.
+Use a client that implements the [device flow](PLAYER-INTERFACES.md).
+The separate owner bookmark accepts none of these credentials.
+
+1. Accept your own invitation in a trusted browser. Open **Account**.
+2. In the app, choose temporary use or a trusted device. Enter the eight
+   letters shown by your own app under **Pair a desktop** in the browser.
+   Codes expire in five minutes. **Never enter a code sent by someone else.**
+3. Check that the account, access period and code match. Choose **Use
+   another account** if necessary. Confirm with your provider if requested,
+   then enter the code again. Choose **Pair this desktop** or **Deny access**.
+4. When the app finishes pairing, its entry appears in **Signed-in devices**.
+   Refresh the list if needed. Remove a lost device here. Closing an app can
+   leave a trusted device paired. Signing out everywhere includes paired apps.
+
+Authlib handles the OAuth device authorization grant and refresh rotation.
+The app receives play access to your granted VM games and their saves. It
+cannot approve other devices or manage accounts. The browser cookie and
+the provider's credentials stay out of the app. If renewal fails, sign in
+again and remove the abandoned entry. An expired or revoked grant stops
+its stream even if the game is still running.
+
+The server allows up to 12 active app grants per player, 64 outstanding
+codes on the host and eight code checks or decisions per player per minute.
+To bound stored replay records, a grant also ends after 10,000 renewals.
+Turn off `native_pairing` and restart when idle to refuse all native access.
+This does not erase grants. Remove devices before re-enabling if they
+should stay signed out. The database adds separate tables and preserves
+existing browser sessions. An older server cannot use the new tokens as
+browser cookies.
+
 ## Save a Slipstream flight
 
 This option is off by default. It applies only to invited players who
@@ -286,6 +320,8 @@ disposable libraries. They need no real accounts or network access.
 ```sh
 uv run pytest tests/test_player_accounts.py
 uv run python -m tools.launcher.accounts_test   # two Chromium profiles, simulated VMs
+uv run pytest tests/test_device_grants.py
+uv run python -m tools.launcher.device_test     # Chromium consent, simulated native viewer and VMs
 ```
 
 `accounts_test` signs in once and launches three games across browser

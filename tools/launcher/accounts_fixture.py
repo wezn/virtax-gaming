@@ -104,7 +104,7 @@ class LocalStandby(PlayerStandby):
 
 
 class Stack:
-    def __init__(self, folder, frame=b"", *, max_vms=4, max_vms_per_player=None):
+    def __init__(self, folder, frame=b"", *, max_vms=4, max_vms_per_player=None, native_pairing=False):
         self.folder = Path(folder)
         self.frame = frame
         # Tests move server time forward with offset. The provider keeps real time.
@@ -139,7 +139,15 @@ class Stack:
             self.folder / "accounts.sqlite3", players=self.folder / "players", clock=self.clock
         )
         self.settings = Settings(
-            self.origin, self.issuer, CLIENT, SECRET, str(self.ca), max_vms, False, max_vms_per_player
+            self.origin,
+            self.issuer,
+            CLIENT,
+            SECRET,
+            str(self.ca),
+            max_vms,
+            False,
+            max_vms_per_player,
+            native_pairing,
         )
         # Short paths keep each VM's Unix socket within the kernel's limit.
         self.vms = Path(tempfile.mkdtemp(prefix="vxp", dir="/tmp"))

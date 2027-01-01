@@ -16,6 +16,11 @@ invitations or control the host.
 
 1. POST `client_id=virtax-native&scope=play` as
    `application/x-www-form-urlencoded` to `/oauth/device_authorization`.
+   Add `remember=false` for temporary use or `remember=true` (default)
+   to request a trusted device. The browser confirms the access and
+   duration. Neither OAuth form accepts cookies or Authorization. Omit
+   Origin on those two forms or send the exact player origin. HTTP 404
+   means pairing is off or unsupported.
    Keep `device_code` in memory. Show `user_code` only in the pairing UI
    with `verification_uri` (the same origin's `/account`). Never add the
    code to a URL. The player signs in with their own invitation or existing
@@ -32,10 +37,14 @@ invitations or control the host.
    `expires_in` in seconds, `scope=play` and a rotating `refresh_token`.
    Keep access tokens in memory. Persist only the refresh token, bound
    to this origin and local profile in a protected OS credential store.
-   Without secure storage, offer a temporary session only.
+   Without secure storage, offer a temporary session only. Keep its refresh
+   token in memory until sign-out. The access token lasts up to 600 seconds.
+   The grant uses the [same limits as browser sessions](ACCOUNTS.md#sessions-and-devices).
 4. Send `Authorization: Bearer <access_token>` and the exact HTTPS
    `Origin` on every API request and WebSocket handshake. GET
-   `/account/session` for the player role and in-memory `csrf`. Keep using
+   `/account/session` for `role=player`, `scope=play`, `name`, `player`,
+   `remembered`, `expires` (absolute Unix seconds) and in-memory `csrf`.
+   Fetch game art only under `/art/`. Bundle static assets locally. Keep using
    `X-Virtax-CSRF` on writes and send that value first on
    `/stream/ready`. Use the existing library, standby and stream protocol.
    Keep the last viewer precondition on resume and require confirmation
