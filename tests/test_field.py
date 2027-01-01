@@ -502,6 +502,7 @@ def test_attach_rejects_unrelated_encoder_records():
         "measured": 1,
         "split": 1,
         "packets": 1,
+        "held": 0,
     }
     assert frames[0] == {
         **frame,
@@ -553,3 +554,35 @@ async def test_real_encoder_counters_match_the_parsed_packets(tmp_path):
     assert result["packets"] == 11 and result["measured"] >= 1
     assert [f["ordinal"] for f in sent] == list(range(1, 12))
     assert not list(tmp_path.iterdir())
+
+
+def test_credit_experiment_is_limited_to_traced_range():
+    args = ["--local-vm", "--lock", "lock", "--out", "ignored", "--credits", "1"]
+    assert all(j["credits"] == 1 for j in cli.jobs(cli.arguments([*args, "--stages"])))
+    assert job()["credits"] is None
+    for bad in (args, [*args, "--stages", "--game", "slipstream"]):
+        with pytest.raises(SystemExit):
+            cli.arguments(bad)
+
+
+@pytest.mark.parametrize("credits", [1, 2])
+async def test_credit_experiment_changes_only_the_opening_request(credits):
+    from tools.field import service
+
+    async def packets():
+        for _ in range(3):
+            yield b"picture"
+
+    def requests():
+        sent = []
+        return SimpleNamespace(write=sent.append, drain=AsyncMock(), sent=sent)
+
+    relayed, opened = requests(), requests()
+    changes = service.limited(credits)
+    with changes[0], changes[1]:
+        await service.venus.relay(SimpleNamespace(send_bytes=AsyncMock()), 60, set(), packets(), relayed)
+        video = SimpleNamespace(opening=b"first", requests=opened, packets=packets())
+        shown = [p async for p in service.RangeVideo.from_opening(video, None)]
+        assert shown == [b"first", *[b"picture"] * 3]
+    assert video.requests is opened
+    assert relayed.sent == opened.sent == [b"f" * credits, b"f", b"f", b"f"]

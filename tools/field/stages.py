@@ -11,6 +11,7 @@ from threading import Thread
 from .timing import Invalid, finite
 
 ENCODERS = {"av1_nvenc", "h264_nvenc", "libx264", "libaom-av1"}
+CREDITS = "VIRTAX_FIELD_CREDITS"
 MAX_FRAMES = 120 * 800
 # FFmpeg counts an AV1 packet before the IVF muxer drops its temporal delimiter
 # and rewrites OBU sizes. NVENC packets of 46 to 467,876 bytes lost 1 to 3.
@@ -210,7 +211,7 @@ def attach(frames, rows):
             raise Invalid("ambiguous encoder frame")
         samples[key] = encoder, ordinal, length, parsed, capture, stamps
     encoders = set()
-    covered = split = 0
+    covered = split = held = 0
     last = None
     for frame in frames:
         key = frame["generation"], frame["id"]
@@ -225,6 +226,8 @@ def attach(frames, rows):
             raise Invalid("encoder sequence gap")
         last = frame["generation"], ordinal
         frame.update(parsed=parsed, ordinal=ordinal)
+        # Includes any wait for the viewer's receipts before the next credit.
+        held += frame["sent"] - parsed > 2
         if capture is not None:
             serial, captured = capture
             finite(captured)
@@ -246,4 +249,10 @@ def attach(frames, rows):
             covered += 1
     if len(encoders) != 1:
         raise Invalid("ambiguous encoder")
-    return {"encoder": encoders.pop(), "measured": covered, "split": split, "packets": len(frames)}
+    return {
+        "encoder": encoders.pop(),
+        "measured": covered,
+        "split": split,
+        "packets": len(frames),
+        "held": held,
+    }

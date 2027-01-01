@@ -127,6 +127,8 @@ async def synthetic(ws, mode, flight, cards):
 class DiagnosticPlayer(players.PlayerStandby):
     """Start the traced service in the same restricted unit as an ordinary game."""
 
+    credits = None
+
     async def enable(self, **kwargs):
         original = asyncio.create_subprocess_exec
         redirected = 0
@@ -137,6 +139,8 @@ class DiagnosticPlayer(players.PlayerStandby):
                 if args.count(SERVICE) != 1:
                     raise Invalid("unexpected game service")
                 args = [DIAGNOSTIC if arg == SERVICE else arg for arg in args]
+                if self.credits:
+                    args.insert(1, f"--setenv={stages.CREDITS}={self.credits}")
                 redirected += 1
             return await original(*args, **options)
 
@@ -147,7 +151,7 @@ class DiagnosticPlayer(players.PlayerStandby):
 
 
 @asynccontextmanager
-async def tenant(game, simulated, diagnostic=False):
+async def tenant(game, simulated, diagnostic=False, credits=None):
     """Grant one built-in game to a new local test identity. No owner library."""
     with tempfile.TemporaryDirectory(prefix="vxf", dir="/tmp") as tmp:
         root = Path(tmp)
@@ -167,7 +171,10 @@ async def tenant(game, simulated, diagnostic=False):
             if simulated:
                 return accounts_fixture.LocalStandby(uid, key, capacity, root, b"", rooms)
             kind = DiagnosticPlayer if diagnostic else players.PlayerStandby
-            return kind(uid, key, capacity, config=config)
+            vm = kind(uid, key, capacity, config=config)
+            if credits:
+                vm.credits = credits
+            return vm
 
         app = players.Tenant(user, db.storage(user.id), capacity, config=config, standby=standby)
         (vm,) = app.machines
@@ -202,7 +209,11 @@ async def run(job, cards, exchange):
     trace = {"frames": [], "edges": [], "generations": 0, "connections": 0, "changes": 0, "matched": True}
     original = server.bridge
 
-    async with tenant(game, cards is not None, job.get("stages", False)) as (app, vm, nonce):
+    async with tenant(game, cards is not None, job.get("stages", False), job.get("credits")) as (
+        app,
+        vm,
+        nonce,
+    ):
 
         async def bridge(ws, sid, settings, *, vm_socket):
             trace["connections"] += 1
@@ -255,6 +266,8 @@ async def serve(job, lock, wait, exchange):
         or type(job["simulate"]) is not bool
         or type(job.get("stages", False)) is not bool
         or (job.get("stages") and job["simulate"])
+        or job.get("credits") not in (None, 1, 2)
+        or (job.get("credits") and not (job.get("stages") and job["game"] == "range"))
     ):
         raise Invalid("invalid field request")
     meta = {

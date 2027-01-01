@@ -26,6 +26,7 @@ CONDITION = (
     "hits",
     "decoder",
     "stages",
+    "credits",
     "simulate",
 )
 BUILD = ("app", "worker")
