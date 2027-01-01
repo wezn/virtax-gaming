@@ -208,7 +208,13 @@ At 9 or 10 Mbps the old stream still reached its limit before the player noticed
 | To 9 Mbps | Range VM, H.264 | 2 / 2 | 2 → 0 | 356 → 68 ms | 478 → 201 ms |
 | To 8, 9 or 10 Mbps | Range VM, AV1 | 12 / 12 | 0 → 0 | 85 → 85 ms | 176 → 154 ms |
 
-Range with AV1 sends about 18 Mbps before the drop, so it never built up a long queue. Nothing improved there. At 6 Mbps four frames already take too long. Accepting three would fix that, but it took one short Wi-Fi hold for a slow link and no longer caught the drop to 10 Mbps. With four, 14 replays of Wi-Fi holds and steady links and 7 VM runs never changed the picture size.
+Range with AV1 sends about 18 Mbps before the drop, so it never built up a long queue. Nothing improved there. With that rule, 14 replays of Wi-Fi holds and steady links and 7 VM runs never changed the picture size.
+
+At 6 Mbps four frames already take too long. Three are now enough if each took at least 30 ms, which a single hold cannot imitate. Accepting any three slow frames was worse. It took one short Wi-Fi hold for a slow link. All 4 replays of a drop to 6 Mbps without this rule paused for about 278 ms. None of 7 with it paused for more than 92 ms. In three Slipstream VM runs per build, the longest gap fell from 273, 296 and 318 ms to 73, 74 and 153 ms. Range with AV1 stayed at about 100 ms.
+
+The same replays showed that some holds still restarted the stream and froze it for about 0.5 s. Wi-Fi had released the waiting frames in two bursts about 35 ms apart, and the limit passed between them. The sender took the first burst for a slow trickle. Several frames that arrive at once now count as the start of a burst. On six patterns of frequent holds, 6 of 24 replays restarted before this change and none of 24 after. In Slipstream VM runs it was 1 of 8 before and none of 8 after.
+
+Drops to 5 Mbps still pause for about 0.2 s, and some drops to 4 Mbps for 0.4 s. A frame then takes 50 to 60 ms, so the limit passes after only a few.
 
 Older replay results above used clips with the previous encoder settings. The replay now records new clips whenever those settings change.
 

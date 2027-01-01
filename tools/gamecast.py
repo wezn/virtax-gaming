@@ -365,9 +365,15 @@ class FrameWindow:
         A slow link instead trickles and needs a smaller stream at once.
         """
         start = self.clock()
-        if len(self.history) < 8 or start - self.history[-1][0] < self.FLOW_SECONDS:
+        if len(self.history) < 8:
             return False
         needed = sum(size for _, size in self.history) / len(self.history) * fps
+        if start - self.history[-1][0] < self.FLOW_SECONDS:
+            # Frames still arrive. On a slow link they come one at a time. Several
+            # at once are the first part of a burst, and the rest may follow.
+            (first, _), (_, one), (last, two) = list(self.history)[-3:]
+            if one + two < 2 * needed * (last - first):
+                return False
         end = start + self.HOLD_SECONDS
         while not self.changing():
             fresh = [draw for draw in self.history if draw[0] > start]

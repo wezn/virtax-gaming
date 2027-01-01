@@ -502,6 +502,10 @@ def test_a_clear_drop_lowers_quality_before_the_queue_stalls():
     deep = [(i / 120, 30_000) for i in range(1, 5)] + [(0.033 + 0.027 * i, 30_000) for i in range(1, 5)]
     assert result(deep, waited)[2] and not result([*deep[:-1], (0.117, 30_000)], waited)
     assert not result(deep, waited, held=0.012)
+    # Three very slow frames are enough, but not a hold next to two short waits.
+    quick = [(i / 120, 30_000) for i in range(1, 6)]
+    assert result([*quick, *((0.042 + 0.041 * i, 30_000) for i in range(1, 4))], waited)[2]
+    assert not result([*quick, (0.14, 30_000), (0.16, 30_000), (0.175, 30_000)], waited)
     # Too few slow frames, a game drawing slowly by itself and a Wi-Fi hold.
     assert not result(trickle[:6], waited)
     assert not result(trickle, [0.04] * 24)
