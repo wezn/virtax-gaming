@@ -272,6 +272,8 @@ class FlightMachine:
         return {
             "graphics": "OpenGL · VirGL",
             "start": start,
+            "privateBoot": isinstance(self.prepared, flight_cache.Checkpoint)
+            and self.prepared.vmm is not None,
             "memoryMiB": slipstream.LIBRARY_MEMORY,
             "cpus": 2,
         }
@@ -292,26 +294,34 @@ class FlightMachine:
             self.prepared = None
             point = await asyncio.to_thread(flight_cache.current)
         if point:
-            try:
-                await self.start_worker(point)
-                self.vm = self.engine.reserve("s")
-                self.clean = await point.clone(self.engine, self.vm)
-            except Exception:
-                logging.warning("Starting Slipstream from a fresh boot after restore failed", exc_info=True)
-                await self.stack.aclose()
-                self.lease.close()
-                self.prepared = None
-                if self.vm:
-                    await asyncio.to_thread(point.invalidate)
-                    self.vm = None
-            else:
-                # The clone owns its boot volume, RAM and graphics state.
-                # Drop only the staged point in this private worker. Failure
-                # here must never invalidate the builder's verified start.
-                await self.engine.api(f"points/{point.name}", delete=True)
-                self.prepared = point
-                self.cloned = True
-                return
+            for start in await asyncio.to_thread(flight_cache.restore_options, point):
+                try:
+                    await self.start_worker(start)
+                    self.vm = self.engine.reserve("s")
+                    self.clean = await start.clone(self.engine, self.vm)
+                except Exception:
+                    await self.stack.aclose()
+                    if start is not point:
+                        # A launch failure with the optional VMM says nothing
+                        # about the builder's copy. Retry in a new worker.
+                        logging.warning("Retrying Slipstream with a full private disk", exc_info=True)
+                        self.vm = None
+                        continue
+                    logging.warning(
+                        "Starting Slipstream from a fresh boot after restore failed", exc_info=True
+                    )
+                    self.lease.close()
+                    self.prepared = None
+                    if self.vm:
+                        await asyncio.to_thread(point.invalidate)
+                        self.vm = None
+                else:
+                    # All live state is now independent of the staged point.
+                    # Never invalidate the builder on private cleanup failure.
+                    await self.engine.api(f"points/{point.name}", delete=True)
+                    self.prepared = start
+                    self.cloned = True
+                    return
         await self.start_worker()
         effects = None if self.shared == "off" else 0
         self.vm = await slipstream.boot(self.engine, library=True, effects=effects)
