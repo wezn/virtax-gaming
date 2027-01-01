@@ -103,6 +103,15 @@ static void open_sound(void) {
 
 static IDirectInputDevice8A *keyboard;
 static void open_input(void) {
+    // Some games look for devices first and ignore input without them.
+    RAWINPUTDEVICELIST list[64];
+    UINT room = 64, found[2] = {0, 0}, n = GetRawInputDeviceList(list, &room, sizeof *list);
+    for (UINT i = 0; n != (UINT)-1 && i < n; ++i)
+        if (list[i].dwType <= RIM_TYPEKEYBOARD)
+            ++found[list[i].dwType];
+    if (!found[RIM_TYPEMOUSE] || !found[RIM_TYPEKEYBOARD])
+        fail(26, "input", "no mouse or keyboard is listed", (long)n);
+    say("Listed %u mouse and %u keyboard devices", found[RIM_TYPEMOUSE], found[RIM_TYPEKEYBOARD]);
     IDirectInput8A *input;
     CHECK("input", DirectInput8Create(GetModuleHandleA(NULL), DIRECTINPUT_VERSION, &IID_IDirectInput8A,
                                       (void **)&input, NULL));

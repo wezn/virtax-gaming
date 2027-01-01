@@ -34,7 +34,7 @@ Three negative controls must stop at the window stage. One lacks an asset, one i
 
 ## Results
 
-Tested on 31 December 2026 on the NVIDIA GB10 with Box64 v0.4.4, Wine Staging 11.0, DXVK 3.2.1, vkd3d-proton 3.2 and Mesa 26.3.3. Every row ran once with 5 seconds of sustained play.
+Tested on 1 January 2027 on the NVIDIA GB10 with Box64 v0.4.4, Wine Staging 11.0, DXVK 3.2.1, vkd3d-proton 3.2 and Mesa 26.3.3. Every row ran once with 5 seconds of sustained play.
 
 | Fixture | Last stage | Result |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ DXVK draws every Direct3D 8 to 11 row and vkd3d-proton draws Direct3D 12, for x6
 
 The virtual display has no vertical sync of its own. Mesa copies each picture to it in software, never reports one as shown and does not hold a game to the refresh rate. Direct3D games with vertical sync on would freeze after a few frames. [present.c](present.c) is a small Vulkan driver in front of Mesa's that hides the unusable wait and holds such games to 60 fps, the refresh rate Windows reports. Games with vertical sync off are not held. Set `VIRTAX_REFRESH_HZ` in the guest to try another rate.
 
-Without vertical sync, the median frame took 8.3 ms at the fixtures' 120 fps limit, with a 99th percentile of 8.9 to 10.0 ms. With it, the median was 16.7 ms and the 99th percentile 17.1 to 17.4 ms. Input took a median of 16 to 32 ms to show without vertical sync and 33 to 48 ms with it. The slowest frame is always one of the first: 18 to 125 ms, or 527 ms for Direct3D 8. Sound arrived 58 to 110 ms after a click.
+Without vertical sync, the median frame took 8.3 ms at the fixtures' 120 fps limit, with a 99th percentile of 8.8 to 10.1 ms. With it, the median was 16.7 ms and the 99th percentile 17.1 to 17.4 ms. Input took a median of 16 to 33 ms to show without vertical sync and 17 to 49 ms with it. The slowest frame is always one of the first: 17 to 53 ms, or 541 ms for Direct3D 8. Sound arrived 61 to 97 ms after a click.
 
 These programs draw simple scenes. A passing row shows that the graphics API, input, sound and lifecycle work together. It does not establish that a particular commercial game runs. Anti-cheat, online services, .NET and installers are outside this matrix.
 
@@ -86,6 +86,36 @@ Rows show the median of the three runs unless they say otherwise. Two causes exp
 - **DXVK's 32-bit memory saving.** It discards pipeline libraries that are not in use, then blocks the next frame that needs one. This saves address space in a real 32-bit process. Under Wine these libraries are on the 64-bit side, so the runtime turns it off.
 
 The first two frames are still slow while the first pipelines are built. Loading a texture on the game's main thread also still costs the frame that does it.
+
+## Start and memory
+
+An imported game now starts while the VM checks its GPU. That check is a small native program instead of a Windows one. Direct3D itself is tested once, when the template is built. Wine's PlugPlay and Eventlog services start only if something asks for them. The service manager, drive information, COM and the virtual mouse and keyboard stay.
+
+| Imported x64 tour, two runs each | Before | Now |
+| --- | --- | --- |
+| VM start to connected game, s | 6.33, 6.37 | 4.25, 4.32 |
+| Guest memory in use after two seconds, MiB | 1,024, 1,047 | 872, 922 |
+
+### Box64 and ARM64 Wine
+
+The optional [Range runtime](RANGE.md) runs the same x64 code with ARM64 Wine, FEX and ARM64X DXVK. It accepts only the built-in range. For this comparison the tour ran in the range's guest under both runtimes, with four CPUs, 4 GiB and no shader cache of its own. Three interleaved runs each, medians, before the faster start above.
+
+| | Box64 | ARM64 Wine and FEX |
+| --- | --- | --- |
+| Guest boot to loaded game, s | 4.8 | 1.4 |
+| Peak guest memory, MiB | 1,030 | 289 |
+| Guest CPU, of four | 39% | 33% |
+| Game and draw calls, median ms | 1.57 | 1.30 |
+| Median frame, ms | 8.33 | 8.34 |
+| 99th percentile frame, ms | 9.4 | 8.9 |
+| Average of the slowest 1%, fps | 95 | 97 |
+| Slowest frame in any run, ms | 24 | 55 |
+
+The sampled pictures were identical in all six runs. ARM64 Wine is not an option for imported games yet. Its runtime has no 32-bit, Direct3D 8 to 10, Direct3D 12 or OpenGL parts, and it leaves out the services that list the mouse and keyboard to games.
+
+### Cold and warm shaders
+
+Two interleaved runs each of the tour with `shader_cache` off and on showed no clear difference in the first frame (125 to 129 ms and 122 to 134 ms on x64) or the 99th percentile. The host driver keeps its own pipeline cache between VMs, which may hide the effect of a first ever launch. The cache costs about 12.5 s once per game build and about 1.1 s in each start.
 
 ## Try your own game
 

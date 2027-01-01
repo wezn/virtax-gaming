@@ -102,7 +102,7 @@ if [[ -e "$lab/check-textures" ]]; then
 fi
 if [[ -s "$lab/portable" ]]; then
     # Only this newly booted disk sees the host-selected game files. Test
-    # its own D3D device before starting the Windows program.
+    # its own GPU before starting the Windows program.
     test -e "$lab/range-copy"
     # The offline builder installed DXVK for Direct3D 8 to 11 and
     # vkd3d-proton for x64 Direct3D 12 in this prefix.
@@ -124,9 +124,9 @@ if [[ -s "$lab/portable" ]]; then
     # space, then stalls to build them again. Wine keeps them on its 64-bit
     # side, so discarding them would save nothing here.
     export DXVK_CONFIG="${DXVK_CONFIG:+$DXVK_CONFIG; }dxvk.trackPipelineLifetime = False"
-    box64 "$WINE" d3d11.exe >probe.log 2>&1 || exit 1
-    grep -F 'Found device: Virtio-GPU Venus (NVIDIA' probe.log
-    grep -F 'three 640x360 frames verified and presented' probe.log
+    # It opens no window, so the program can load meanwhile.
+    timeout -k 1 15 "$lab/present/gpu-check" >probe.log 2>&1 &
+    check=$!
     cd "$lab/launch"
     program=$(cat "$lab/portable")
     test -f "./$program"
@@ -147,11 +147,14 @@ if [[ -s "$lab/portable" ]]; then
         exec sleep infinity
     fi
     export VIRTAX_GAMECAST=1
-    "$lab/relay" --game &
-    relay=$!
     # Name a missing DLL or a wrong executable format in the private log.
     WINEDEBUG=-all,err+module box64 "$WINE" "./$program" >"$lab/program.log" 2>&1 &
     game=$!
+    # Nobody can connect before the relay starts.
+    wait "$check" || { cat "$lab/game/probe.log"; exit 1; }
+    grep -F 'Found device: Virtio-GPU Venus (NVIDIA' "$lab/game/probe.log"
+    "$lab/relay" --game &
+    relay=$!
     status=0
     wait -n -p ended "$audio" "$relay" "$game" || status=$?
     if [[ $ended == "$game" ]]; then echo "Game exit status $status" >>"$lab/program.log"; fi
@@ -228,6 +231,12 @@ if [[ -e "$lab/prepare-range" || -e "$lab/range-copy" ]]; then
             # surface in the same window would cover. Draw them in software.
             "${runner[@]}" "$WINE" reg add 'HKCU\Software\Wine\Direct3D' /v renderer /d gdi /f >registry.log 2>&1
             mkdir "$WINEPREFIX/drive_c/D3D12Shaders"
+            # Start these two only if something asks. Nothing is plugged in
+            # while a VM runs. Keep winebus, which lists the mouse and keyboard.
+            for service in PlugPlay Eventlog; do
+                "${runner[@]}" "$WINE" reg add "HKLM\\System\\CurrentControlSet\\Services\\$service" \
+                    /v Start /t REG_DWORD /d 3 /f >>registry.log 2>&1
+            done
             touch "$lab/dxvk/installed"
         fi
         mkdir -m 700 "$shaders"
