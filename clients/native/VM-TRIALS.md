@@ -57,7 +57,10 @@ Keep it separate from the comparison.
 
 The second command uses the two ordinary owner clients against separate
 fresh, preloaded copies of the same built-in game. Repeat for `slipstream`
-(720p) or `range` (1080p), `av1` or `h264`, and 60 or 120 fps. One round
+or `range` (both 1080p), `av1` or `h264`, and 60 or 120 fps. Above 60 fps the
+server sends H.264 at 720p. For AV1 the browser is held to the 8-bit format,
+since the desktop client cannot play 10-bit. On a busy host prefer two reports
+with `--rounds 2`. Each keeps a balanced order, and a lock timeout costs less. One round
 runs native then Chromium. Subsequent rounds alternate order. Balanced
 quality sets the same encoder target for both. Encoded bytes vary with
 the evolving game. Each run checks the server selection, game and dimensions

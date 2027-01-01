@@ -1,9 +1,108 @@
 # Experimental desktop viewer measurements
 
-Use the browser as the default. The Linux prototype saves time between delivery
-to the application and return from a software draw on this machine. The
-following comparison cannot tell when the monitor showed a pixel or when a
-speaker made sound. It also cannot predict performance on another client.
+Use the browser as the default. The Linux prototype is faster here but remains
+an experiment.
+
+| Question | Finding on this machine |
+| --- | --- |
+| Latency | Native led in all 20 real VM pairs. Its median key press to drawn picture was 4.3–9.7 ms shorter per mode, about a quarter to just over half of a 60 fps frame. |
+| Consistency | No clear difference in live play. Neither viewer missed a picture. Long gaps were rare in both and changed sides between series. |
+| Fidelity | No visible difference expected. Both were within two levels of each other on real game pictures, and Chromium was slightly closer to the reference. The browser can also use 10-bit AV1, which the desktop client lacks. |
+| Resources | Native used about a fifth to two fifths of the CPU of a whole headless browser, and far less memory. |
+
+Both viewers ran on the server with software decoding and drawing. Most of
+the gap is the time Chromium spends drawing to its canvas without a GPU. A
+browser with GPU drawing on a real client may close it. Nothing here tells
+when a monitor showed a pixel or when a speaker made sound, and it does not
+predict performance on another client.
+
+### Should it be maintained?
+
+Keep this directory as an experiment and a measurement tool. Do not package it
+or point players to it. Each change to the stream needs matching work here, as
+with the color tags, smaller pictures and 10-bit AV1. It also needs its own
+builds, drivers and sign-in support per platform. A few milliseconds measured
+before the display do not pay for that. Look again if a separate client with a
+GPU-drawn browser shows a gain of at least half a frame at p95, measured at
+the screen.
+
+## Real VM sessions
+
+These are complete reports from the [VM trials](VM-TRIALS.md). Each row covers
+four fresh VMs per viewer and 384 timed Space transitions, always in the order
+native, Chromium, Chromium, native. App `f855ee5`, worker `14c17a0`, 1080p
+Range and 720p Slipstream, 60 fps, balanced, software decoding, sandboxed
+Chromium 159 and IPv4 loopback. Response runs from the viewer's input handler
+to the return of the draw that shows the change. Values are p50 / p95 / p99
+in milliseconds.
+
+| Game | Viewer | Response | Packet to draw | Draw interval | Pictures | Gaps >25 ms | Cores | PSS MiB |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| Range AV1 | Native | 23.47 / 33.76 / 36.50 | 3.61 / 4.80 / 5.46 | 16.62 / 18.54 / 19.68 | 1,584 | 1 | 0.59 | 67 |
+|  | Chromium | 30.60 / 39.60 / 42.50 | 8.70 / 10.20 / 10.70 | 16.70 / 18.70 / 19.80 | 1,739 | 0 | 1.61 | 919 |
+| Range H.264 | Native | 22.56 / 33.85 / 35.23 | 2.12 / 2.67 / 2.84 | 16.65 / 18.41 / 19.35 | 1,567 | 1 | 0.26 | 65 |
+|  | Chromium | 29.50 / 39.40 / 42.10 | 7.60 / 9.10 / 9.80 | 16.60 / 18.90 / 20.50 | 1,710 | 4 | 1.22 | 900 |
+| Slipstream AV1 | Native | 21.22 / 28.99 / 30.28 | 2.67 / 3.47 / 3.72 | 16.64 / 18.11 / 18.93 | 1,524 | 1 | 0.40 | 51 |
+|  | Chromium | 25.50 / 33.60 / 34.50 | 5.60 / 6.70 / 7.10 | 16.70 / 18.30 / 19.20 | 1,613 | 0 | 1.41 | 838 |
+| Slipstream H.264 | Native | 20.91 / 28.05 / 29.95 | 2.13 / 2.89 / 3.00 | 16.66 / 18.15 / 19.01 | 1,514 | 0 | 0.22 | 48 |
+|  | Chromium | 25.60 / 33.30 / 34.50 | 5.70 / 7.00 / 7.30 | 16.70 / 18.40 / 19.20 | 1,625 | 1 | 1.17 | 836 |
+
+The stream arrived at the same bitrate in both viewers, within 0.2 Mbps, and
+no encoded picture went missing between first and last draw. Native had the
+lower median response in each of the 16 pairs, by 2.8–9.8 ms. Pairs on one
+shared host are repeats, not independent samples.
+
+Main then moved Slipstream to 1080p and changed the encoder settings. One
+further block per game on app `9698fb1` with worker `6610f78` gives 192
+responses per row. Both viewers used 8-bit AV1.
+
+| Game | Viewer | Response | Packet to draw | Gaps >25 ms | Cores | PSS MiB |
+| --- | --- | --- | --- | ---: | ---: | ---: |
+| Range AV1 | Native | 22.91 / 33.01 / 35.12 | 3.61 / 4.46 / 4.86 | 0 | 0.58 | 70 |
+|  | Chromium | 32.60 / 41.20 / 43.80 | 8.90 / 10.20 / 10.50 | 0 | 1.59 | 957 |
+| Slipstream AV1 | Native | 23.70 / 32.41 / 33.70 | 5.03 / 6.42 / 7.51 | 0 | 0.77 | 69 |
+|  | Chromium | 29.70 / 33.90 / 35.20 | 9.40 / 10.90 / 11.40 | 0 | 2.02 | 922 |
+
+Native led all four pairs, by 4.3–9.7 ms. At p95 Slipstream gained 1.5 ms.
+
+Left out are an early pilot pair, runs cut short by an interruption and a Range
+AV1 report that lost its eighth turn to a lock timeout after seven good runs.
+None was dropped for its results. The guard also refused to start several times
+while another game was active.
+
+### Hit sound
+
+Each Range run adds 12 clicks after the timing window. Both viewers scheduled a
+sound for every hit. The estimates end when sound is handed to the audio device
+or to Web Audio, not at a speaker. Values are p50 / p95 / p99.
+
+| Build | Codec | Viewer | Click to score | Click to sound | Sound minus score |
+| --- | --- | --- | --- | --- | --- |
+| `f855ee5` | AV1 | Native | 30.50 / 36.30 / 37.28 | 21.35 / 28.97 / 31.06 | −7.84 / 5.20 / 6.01 |
+|  |  | Chromium | 32.90 / 41.90 / 44.80 | 36.35 / 42.60 / 47.98 | 3.60 / 9.43 / 22.88 |
+| `f855ee5` | H.264 | Native | 26.75 / 36.47 / 38.98 | 20.25 / 27.93 / 33.79 | −7.12 / 6.47 / 8.84 |
+|  |  | Chromium | 32.60 / 39.10 / 40.90 | 36.23 / 43.64 / 46.44 | 3.33 / 12.35 / 22.37 |
+
+The desktop client schedules sound about 15 ms sooner and often before the
+picture. It gets there with a nearly empty queue, as the
+[replay](#synthetic-audio-timing) shows, which leaves less protection against
+dropouts on a real device.
+
+### Game picture conversion
+
+One second of each game's compressed pictures, captured once and decoded by both
+viewers. Errors are absolute RGB levels against a CPU decode. The guests tag
+BT.601 color with BT.709 primaries and the sRGB transfer curve.
+
+| Source | Native mean / max | Chromium mean / max | Between viewers mean / max |
+| --- | --- | --- | --- |
+| Range AV1 | 0.33 / 1 | 0.06 / 1 | 0.28 / 1 |
+| Range H.264 | 0.33 / 1 | 0.06 / 1 | 0.27 / 1 |
+| Slipstream AV1 | 0.35 / 1 | 0.12 / 1 | 0.35 / 1 |
+| Slipstream H.264 | 0.34 / 1 | 0.12 / 1 | 0.33 / 2 |
+
+The synthetic pattern [below](#synthetic-fidelity) favored native. Its saturated
+edges and incomplete color tags do not represent these game pictures.
 
 ## Reproduce a paired replay
 

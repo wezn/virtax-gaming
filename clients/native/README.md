@@ -4,6 +4,10 @@ This optional Linux client lives entirely in this directory. The normal
 [VM library](../../examples/launcher/VM-GAMES.md) runs in the browser as before.
 The server, worker and release package need no extra dependencies.
 
+**Use the browser to play.** This viewer responds a few milliseconds sooner in
+[tests on the server itself](MEASUREMENTS.md), which is not enough to justify a
+second supported player. It stays here as an experiment and a measurement tool.
+
 ## Build on Linux
 
 Use CPython 3.12 or 3.13, uv, a C11 compiler, pkg-config, SDL 2.0.18 or later,
@@ -155,7 +159,8 @@ and clears the click that enabled aiming. Let the controller rest before
 returning to play. Range and imported games can play 48 kHz stereo PCM
 or Opus. Slipstream is silent. No microphone input is requested.
 
-The initial stream is 60 fps balanced AV1. Try `--codec h264`, `--fps 120`,
+The initial stream is 60 fps balanced 8-bit AV1. The browser can use 10-bit
+AV1, which this client does not support. Try `--codec h264`, `--fps 120`,
 `--quality economy`, `--fullscreen`, `--vsync` or `--mute`. The default
 `--decoder auto` tries CUDA, VA-API and then software. Force `--decoder cpu`
 for a software client. Use `--decoder cuda` or `--decoder vaapi` to make a

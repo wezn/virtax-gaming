@@ -221,13 +221,15 @@ async def chromium(config, bookmark):
         script += "\n" + (HERE.parents[1] / "tools/launcher/vm_bench.js").read_text()
     if config.get("hits"):
         script += "\n" + (HERE / "hit_sync.js").read_text()
-    if config["codec"] != "av1":
-        script += """
-        {
+    # The web player prefers 10-bit AV1, which the desktop client cannot play.
+    # Hide the formats that would not match so both viewers get the same stream.
+    hidden = r"/^av01.*\.10$/" if config["codec"] == "av1" else "/^av01/"
+    script += f"""
+        {{
           const check = VideoDecoder.isConfigSupported.bind(VideoDecoder)
-          VideoDecoder.isConfigSupported = c => c.codec.startsWith('av01')
-            ? Promise.resolve({supported:false}) : check(c)
-        }"""
+          VideoDecoder.isConfigSupported = c => {hidden}.test(c.codec)
+            ? Promise.resolve({{supported:false}}) : check(c)
+        }}"""
     script += f"""
         localStorage.setItem("virtax-fps", "{config["fps"]}")
         localStorage.setItem("virtax-quality", "balanced")
