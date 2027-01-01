@@ -83,12 +83,31 @@ click-to-picture timings. The cgroup's anonymous and tmpfs charges show
 how much VM memory disappeared. Ordinary file cache is reported separately.
 Host-wide free memory can change as other applications run.
 
+## Measurements
+
+On 1 January 2027 the first GB10 trial captured a 1-hit race through
+1 gate at (1.4433283805847168, 5, 64.06224822998047). The comparison
+used all 64 bytes and the complete monitor picture. Capture and durable
+write took 1.16 s. The second worker passed the handoff checks in
+4.53 s total, including capture and write. Retiring the source took
+another 303 ms. Both source and verifier were gone before the final load.
+
+The archive occupied 805.3 MiB. The isolated cgroup peaked at 3.79 GiB
+during verification. Its anonymous and tmpfs charge fell by 1,091 MiB
+between the paused source and the disk-only measurement. The final
+worker showed the same scanout after 3.04 s and responded after 3.08 s.
+Reading the archive repopulated about 805 MiB of file cache. Cache
+eviction advice applies only to this test's archive and does not
+guarantee a cold drive.
+
 ## Limits
 
 This checks a single trusted game and a single host configuration.
 The archive depends on the worker, host kernel, VirGL implementation,
-GPU and driver. The graphics journal grows during play and the renderer
-can refuse capture. Replay can also fail even when capture succeeded.
+GPU and driver. The pinned worker's VirGL journal has a 512 MiB budget.
+The renderer can refuse capture when a live context has lost commands
+or depends on certain GPU queries. The test checks `checkpointable`
+before capture. Replay can also fail even when capture succeeded.
 Keep a working copy until a fresh worker has passed the checks.
 
 A full snapshot can contain every byte of a guest, including secrets.
