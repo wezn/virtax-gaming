@@ -135,6 +135,7 @@ class WindowsMachine:
         self.vm = None
         self.boot_id = None
         self.cached = False
+        self.published_range = False
         self.video = RangeVideo()
 
     @property
@@ -281,6 +282,7 @@ class WindowsMachine:
         if disk == vm and self.build is None:
             try:
                 self.template.save(worker)
+                self.published_range = not self.program and self.template.private_boot
             except (OSError, subprocess.SubprocessError):
                 logging.warning("Could not keep the offline template for next time", exc_info=True)
         fcntl.flock(self.build_lock, fcntl.LOCK_UN)
@@ -309,6 +311,19 @@ class WindowsMachine:
     def start_copy(self, *, build=False):
         if self.vm or not self.disk:
             raise RuntimeError("Expected one detached template and no player")
+        if self.published_range:
+            # An offline preparation ends before this point. For the first
+            # actual player, retire the full builder catalog and boot from
+            # the same private mapping that subsequent players will use.
+            self.published_range = False
+            fcntl.flock(self.build_lock, fcntl.LOCK_SH)
+            try:
+                if self.template.valid():
+                    self.worker = self.disk = None
+                    self.workers.close()
+                    self.use_template()
+            finally:
+                fcntl.flock(self.build_lock, fcntl.LOCK_UN)
         worker = self.worker
         vm = ("portable-" if self.program else "range-") + secrets.token_hex(6)
         subprocess.run(
