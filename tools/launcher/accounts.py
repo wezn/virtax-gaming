@@ -8,9 +8,11 @@ token. The database keeps its SHA-256 digest.
 
 import hashlib
 import json
+import os
 import re
 import secrets
 import sqlite3
+import stat
 import time
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -68,6 +70,9 @@ CREATE TABLE IF NOT EXISTS invites (
     redeemed INTEGER,
     user_id TEXT REFERENCES users(id),
     revoked INTEGER
+);
+CREATE TABLE IF NOT EXISTS pending_removals (
+    player TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS invite_terms (
     invite TEXT PRIMARY KEY REFERENCES invites(id) ON DELETE CASCADE,
@@ -240,8 +245,15 @@ class Accounts:
         self.clock = clock
         self.players = Path(players)
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.path.touch(mode=0o600, exist_ok=True)
-        self.path.chmod(0o600)
+        # Refuse a redirected database before modifying any permissions.
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid():
+                raise PermissionError("Unsafe player database")
+            os.fchmod(fd, 0o600)
+        finally:
+            os.close(fd)
         with self.connect() as db:
             db.executescript(SCHEMA)
 
@@ -442,17 +454,18 @@ class Accounts:
             row = db.execute("SELECT * FROM player_access WHERE id = ?", (user_id,)).fetchone()
             # Provision before committing the one-use invite. A filesystem
             # failure must leave it available to retry.
-            self.storage(user_id)
-        return self._user(row)
+            user = self._user(row)
+            self.storage(user_id, provision=user.contract())
+        return user
 
-    def storage(self, user_id):
-        """Protected per-player storage. Only the host account can read it."""
-        if not USER.fullmatch(user_id):
-            raise ValueError("Invalid player ID")
-        self.players.mkdir(mode=0o700, parents=True, exist_ok=True)
-        folder = self.players / user_id
-        folder.mkdir(mode=0o700, exist_ok=True)
-        folder.chmod(0o700)
+    def storage(self, user_id, *, provision=None):
+        """Open only the intended private namespace. Never repair a link."""
+        folder = self.players / identity.check(user_id)
+        if provision is not None:
+            identity.provision(self.players, identity.validate(provision, user_id))
+        else:
+            with identity.locked(folder, user_id) as (_, fd):
+                identity.contract_at(fd, user_id)
         return folder
 
     def grant(self, user_id, games):

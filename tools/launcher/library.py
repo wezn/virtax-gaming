@@ -281,9 +281,15 @@ class Library:
             apps[key] = app
         return settings, apps
 
+    def read_shelf(self):
+        return read(self.state, {"favorites": [], "recent": [], "shortcuts": {}})
+
+    def write_shelf(self, shelf):
+        write(self.state, shelf)
+
     def shelf(self):
         try:
-            shelf = read(self.state, {"favorites": [], "recent": [], "shortcuts": {}})
+            shelf = self.read_shelf()
         except (OSError, ValueError) as exc:
             raise ValueError("Check shelf.json on the host. Keep a backup before repairing it.") from exc
         if (
@@ -370,4 +376,4 @@ class Library:
                 shelf["recent"] = [key, *(i for i in shelf["recent"] if i != key and i in apps)][:12]
             case _:
                 raise ValueError("Unknown library action.")
-        write(self.state, shelf)
+        self.write_shelf(shelf)

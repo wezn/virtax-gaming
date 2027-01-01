@@ -103,3 +103,32 @@ the link unspent. Check private storage and remaining time before retrying.
 Before rolling back to software that predates quotas and deadlines, revoke
 affected accounts and cancel open invitations. Older servers cannot enforce
 these additional limits.
+
+## Remove a test player
+
+**Revocation retains the identity block. Purging removes it.** Keep a
+revoked record if the same provider identity must stay blocked even when
+it acquires another invitation. Purge only when the player and operator
+are finished with the data. This permanently discards private favorites,
+saved flights, sessions, device grants, the redeemed invitation and the
+local link to the provider identity. It cannot undo purchases, close a
+provider account, remove app credentials from an offline device or erase
+backups. It makes no claim of physical secure erasure.
+
+1. Check the exact player ID and label with `trial_players list`. Use
+   `trial_players revoke "$alice"` even if access has expired. Allow the
+   library to close and the VM to finish releasing. Bob can stay online.
+2. Preview with `trial_players purge "$alice"`. Check the player ID,
+   file count and byte count. A preview always has `removed: false`.
+3. Only after checking the target, use
+   `trial_players purge "$alice" --confirm "$alice"`. Check for
+   `removed: true`, then verify `trial_players list` still shows Bob.
+   An interrupted confirmed removal can be retried with the same ID.
+   Until removal finishes, sign-in remains blocked.
+
+A runtime directory, pending release or open library, profile or save
+blocks deletion. Retry after it closes. Unexpected contents, shared files,
+links, damaged saves and mismatched identities require private inspection.
+Never bypass the checks by deleting the players directory. Avoid restoring
+old account backups over a live store. They may restore old sessions and
+revoked or deleted data.

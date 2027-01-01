@@ -18,7 +18,7 @@ from pathlib import Path
 
 from tools import slipstream
 from tools.launcher import identity
-from tools.launcher.local_files import directory, open_regular
+from tools.launcher.local_files import directory, open_regular, private
 
 # examples/slipstream/flight_state.h, little endian. No native struct padding.
 FLIGHT = struct.Struct("<7f3Id16s")
@@ -93,12 +93,6 @@ def validate(data):
     return {"gates": gates, "hits": hits}
 
 
-def private(fd):
-    info = os.fstat(fd)
-    if info.st_uid != os.geteuid() or info.st_mode & 0o077:
-        raise PermissionError("Expected private player storage")
-
-
 @dataclass(frozen=True)
 class Record:
     number: int
@@ -131,6 +125,7 @@ class Slot:
     def _folder(self, *, write=False):
         with directory(self.storage) as owner:
             private(owner)
+            fcntl.flock(owner, fcntl.LOCK_SH | fcntl.LOCK_NB)
             if write:
                 try:
                     os.mkdir("saves", 0o700, dir_fd=owner)

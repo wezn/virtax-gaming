@@ -216,16 +216,18 @@ keep their existing behaviour.
   their new account. Favorites and progress inside player VMs don't carry
   over.
 - **Player shouldn't have access any more**: `revoke <player>`. Revoked
-  players can't sign in again, even with a new invite for the same account.
-  Revocation while the server is stopped takes effect on the next start,
-  which also stops any VM left behind.
+  players cannot sign in, even with another invitation, while their
+  revoked identity is retained. The server checks for leftover VMs on
+  restart. [Permanent cleanup](PRIVATE-TRIAL.md#remove-a-test-player)
+  also forgets that identity and allows a fresh enrollment.
 - **Host restart or server restart**: remembered sessions survive. Temporary
   sessions survive a server restart but not a browser restart. A paused VM
   game resumes where the player left it, unless the VM itself was stopped.
 - **Provider down**: players who are already signed in keep playing. New
   sign-ins and confirmations fail with a plain message until it returns.
-- **Database damaged**: stop the server and move `accounts.sqlite3` away.
-  Every player is signed out and needs a new invite. Protect the per-player
+- **Database damaged**: stop the server and preserve the database with
+  its SQLite journal, WAL and shared-memory files if present. Keep the
+  entire backup private. A new database signs everyone out. Protect the per-player
   folders in `~/.local/share/virtax-gaming/players/`. They can include
   saved flights. Restoring the matching private database backup preserves
   the ID binding. A new invitation does not transfer old saves.
