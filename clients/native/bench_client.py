@@ -194,9 +194,9 @@ async def native(config, access, ca):
 
 
 async def chromium(config, bookmark):
-    from playwright.async_api import async_playwright
+    from playwright.async_api import expect
 
-    from tools.launcher.library_fixture import SOFTWARE
+    from . import browser_fixture
 
     # Same local-only Playwright software fixture as the browser library tests.
     # No external origins, profile, test CA exceptions or sign-in are involved.
@@ -218,62 +218,54 @@ async def chromium(config, bookmark):
         localStorage.setItem("virtax-quality", "balanced")
         window.checkColors = {json.dumps(config["colors"])}
     """
-    async with async_playwright() as pw:
-        browser = await pw.chromium.launch(args=SOFTWARE)
-        try:
-            page = await browser.new_page(viewport={"width": 1456, "height": 864})
-            errors = []
-            page.on("pageerror", lambda _: errors.append(True))
-            await page.add_init_script(script)
-            await page.goto(bookmark)
-            await page.locator("#vmTab").click()
-            if not config["replay"]:
-                await page.evaluate("() => armStartup()")
-            await page.locator(f'.game[data-id="{config["game"]}"] .card').click()
-            if config["colors"]:
-                await page.wait_for_function(
-                    "n => sample.frames.length >= n", arg=config["fps"], timeout=8000
-                )
-                return {"colors": await page.evaluate("sample.colors")}
-            if config["replay"]:
-                begin = config["fps"]
-                await page.wait_for_function("n => sample.frames.at(-1)?.id >= n", arg=begin, timeout=6000)
-                meter = Meter()
-                end = config["frames"]
-                await page.wait_for_function("n => sample.pictures >= n", arg=end)
-                usage = meter.finish()
-                await page.wait_for_timeout(60)
-                inputs = []
-            else:
-                await page.wait_for_function(
-                    "document.querySelector('#stats').textContent.includes('fps')", timeout=12000
-                )
-                await page.wait_for_timeout(400)
-                meter = Meter()
-                begin, end, inputs = await page.evaluate(
-                    """async n => {
-                  const begin = sample.frames.length
-                  const result = await measureGame(n)
-                  return [begin, sample.frames.length, result.inputs]
-                }""",
-                    config["samples"],
-                )
-                usage = meter.finish()
-            result = await page.evaluate("sample")
-            if errors:
-                raise RuntimeError("Browser reported a playback error")
-            result.update(
-                begin=begin,
-                end=end,
-                inputs=inputs,
-                usage=usage,
-                backend="WebCodecs",
-                renderer="canvas",
-                chromium=browser.version,
+    async with browser_fixture.browser() as browser:
+        page = await browser.new_page(viewport={"width": 1456, "height": 864})
+        errors = []
+        page.on("pageerror", lambda _: errors.append(True))
+        await page.add_init_script(script)
+        await page.goto(bookmark)
+        await page.locator("#vmTab").click()
+        if not config["replay"]:
+            await page.evaluate("() => armStartup()")
+        await page.locator(f'.game[data-id="{config["game"]}"] .card').click()
+        if config["colors"]:
+            await page.wait_for_function("n => sample.frames.length >= n", arg=config["fps"], timeout=8000)
+            return {"colors": await page.evaluate("sample.colors")}
+        if config["replay"]:
+            begin = config["fps"]
+            await page.wait_for_function("n => sample.frames.at(-1)?.id >= n", arg=begin, timeout=6000)
+            meter = Meter()
+            end = config["frames"]
+            await page.wait_for_function("n => sample.pictures >= n", arg=end)
+            usage = meter.finish()
+            await page.wait_for_timeout(60)
+            inputs = []
+        else:
+            await expect(page.locator("#stats")).to_contain_text("fps", timeout=12000)
+            await page.wait_for_timeout(400)
+            meter = Meter()
+            begin, end, inputs = await page.evaluate(
+                """async n => {
+              const begin = sample.frames.length
+              const result = await measureGame(n)
+              return [begin, sample.frames.length, result.inputs]
+            }""",
+                config["samples"],
             )
-            return result
-        finally:
-            await browser.close()
+            usage = meter.finish()
+        result = await page.evaluate("sample")
+        if errors:
+            raise RuntimeError("Browser reported a playback error")
+        result.update(
+            begin=begin,
+            end=end,
+            inputs=inputs,
+            usage=usage,
+            backend="WebCodecs",
+            renderer="canvas",
+            chromium=browser.version,
+        )
+        return result
 
 
 async def main():

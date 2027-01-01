@@ -8,7 +8,7 @@ speaker made sound. It also cannot predict performance on another client.
 ## Reproduce a paired replay
 
 Start with the [native build and tests](README.md#build-on-linux). Chromium here
-is the project's Playwright test browser. These commands use only generated
+runs in a fresh sandboxed profile. These commands use only generated
 data, throwaway loopback libraries, software encoders and software decoders.
 
 ```sh
@@ -22,7 +22,11 @@ for height in 720 1080; do
 done
 ```
 
-Use a fresh output path each time. A report includes a digest of the ordered
+When the Playwright shell is unavailable under local sandbox policy, set
+`VIRTAX_TEST_CHROMIUM` to a trusted, sandbox-compatible Chromium headless
+shell as in the [test sign-in instructions](README.md#try-it-without-a-gpu-or-real-account).
+Use the same executable for replay and VM runs. Use a fresh output path each time.
+A report includes a digest of the ordered
 wire payloads, the mode, separate per-run timings, pooled distributions and
 image errors. An incomplete run may leave a partial file. Check the run counts.
 The script does not save frames, audio, URLs, account data, input text or
@@ -32,8 +36,8 @@ process identifiers.
 
 - Tested on the server itself, a shared Ubuntu 24.04 ARM64 GB10. No separate
   client display was available. Python 3.12.3, GCC 13.3, SDL 2.30.0, FFmpeg
-  6.1.1, Chromium 161.0.8219.4. Browser and launcher files match app main
-  `267c303`. No production web changes. Both viewers use the same IPv4
+  6.1.1, sandboxed Chromium 159.0.8154.112. Browser and launcher files match
+  app main `ff6f8f3`. No production web changes. Both viewers use the same IPv4
   loopback route, one at a time, with a fresh process tree for every run.
 - Generate one 7 s stream per mode with FFmpeg testsrc2 plus a flashing marker,
   8-bit 4:2:0 limited-range BT.709, no B frames. Replay identical compressed
@@ -52,34 +56,42 @@ process identifiers.
   99% (in that order, milliseconds). Never measure gaps across sessions.
   Count missing source IDs and gaps over 1.5 nominal periods separately.
   The number of pictures between application receive and draw peaked at one
-  in native and two in Chromium. This excludes the OS and transport queues.
+  in both clients. This excludes the OS and transport queues.
 - CPU is Linux user plus system seconds divided by elapsed seconds, in cores.
   Memory is proportional set size in MiB at the end of the measured window.
   Both include the test client. Chromium also includes Playwright, its driver
-  and the whole browser tree, nine processes here versus one native process.
-  These are harness costs, not estimates of incremental tab memory. The
-  launcher and encoder are excluded. Summary CPU and PSS use the middle
+  and the whole browser tree, ten processes here versus one native process.
+  These figures cover the full harness. Incremental tab memory is unknown.
+  The launcher and encoder are excluded. Summary CPU and PSS use the middle
   lower-ranked run out of four.
 
 ### Software replay at 60 fps
 
 | Source | Viewer | Packet to draw p50 / p95 / p99 | Draw interval p50 / p95 / p99 | Gaps >25 ms | Cores | PSS MiB |
 | --- | --- | --- | --- | ---: | ---: | ---: |
-| 720p AV1 | Native | 2.14 / 2.77 / 3.02 | 16.66 / 17.70 / 18.09 | 1 | 0.22 | 56 |
-| | Chromium | 5.10 / 6.20 / 6.50 | 16.70 / 18.00 / 18.50 | 0 | 0.99 | 797 |
-| 720p H.264 | Native | 0.93 / 1.39 / 1.63 | 16.61 / 17.57 / 18.03 | 2 | 0.09 | 47 |
-| | Chromium | 4.10 / 5.20 / 5.40 | 16.70 / 17.90 / 18.50 | 0 | 0.84 | 783 |
-| 1080p AV1 | Native | 4.18 / 5.45 / 5.87 | 16.67 / 18.07 / 18.66 | 1 | 0.43 | 76 |
-| | Chromium | 9.10 / 10.60 / 11.10 | 16.60 / 18.60 / 19.70 | 0 | 1.45 | 903 |
-| 1080p H.264 | Native | 2.01 / 2.84 / 2.97 | 16.68 / 17.74 / 18.37 | 0 | 0.17 | 56 |
-| | Chromium | 7.00 / 8.50 / 8.90 | 16.70 / 18.60 / 19.40 | 0 | 1.24 | 874 |
+| 720p AV1 | Native | 2.25 / 2.89 / 3.17 | 16.64 / 17.70 / 18.11 | 0 | 0.22 | 56 |
+|  | Chromium | 5.20 / 6.20 / 6.80 | 16.70 / 18.10 / 18.80 | 1 | 1.07 | 815 |
+| 720p H.264 | Native | 1.01 / 1.40 / 1.57 | 16.68 / 17.65 / 18.04 | 3 | 0.10 | 47 |
+|  | Chromium | 4.10 / 5.10 / 5.30 | 16.70 / 17.80 / 18.30 | 0 | 0.88 | 802 |
+| 1080p AV1 | Native | 4.31 / 5.66 / 6.07 | 16.68 / 18.03 / 18.60 | 2 | 0.43 | 76 |
+|  | Chromium | 8.80 / 10.30 / 10.90 | 16.70 / 18.80 / 20.00 | 0 | 1.46 | 921 |
+| 1080p H.264 | Native | 2.20 / 2.92 / 3.01 | 16.66 / 17.60 / 17.87 | 0 | 0.19 | 56 |
+|  | Chromium | 7.40 / 8.80 / 9.70 | 16.70 / 18.40 / 19.30 | 0 | 1.27 | 890 |
 
-Both drew all 5,760 measured pictures. Native saved 2.96–4.99 ms at the
-median. Its p99 intervals were slightly tighter, but all four gaps above
-25 ms were native. This is mixed evidence for consistency.
+Both drew all 5,760 measured pictures. Native saved 2.95–5.20 ms at the
+median, and had a lower median in each of the 16 pairs. Its p99 intervals
+were slightly tighter, but it had five gaps above 25 ms to Chromium's one.
+This is mixed evidence for consistency.
 
-At 1080p AV1, native median decode took 3.40 ms and conversion 0.47 ms.
-Chromium took 3.20 ms from decode submission to the output draw and 5.90 ms
+A preceding run with the project's standard Playwright software fixture
+(Chromium 161.0.8219.4) gave 2.96–4.99 ms and four such gaps, all native.
+The numbers above come from a separate repeat with the sandbox explicitly
+enabled, a different Chromium build and a new home per browser process.
+The four packet digests and sampled fidelity results were unchanged. These
+runs cannot isolate the effect of any one browser setting.
+
+At 1080p AV1, native median decode took 3.51 ms and conversion 1.13 ms.
+Chromium took 3.10 ms from decode submission to the output draw and 5.70 ms
 inside the canvas call. The larger difference was in software rendering.
 At both resolutions native makes one padded compressed packet copy and
 writes 3,686,400 or 8,294,400 bytes of BGRA per converted frame. It does no
@@ -98,10 +110,10 @@ not measure audible sync.
 
 | Source | Native estimated offset p50 / p95 / p99 | Chromium estimated offset p50 / p95 / p99 | Native queue empty on arrival |
 | --- | --- | --- | ---: |
-| 720p AV1 | 0.17 / 2.16 / 2.19 | 17.47 / 24.97 / 25.93 | 45.8% |
-| 720p H.264 | 0.14 / 2.78 / 8.80 | 15.00 / 24.87 / 26.23 | 60.6% |
-| 1080p AV1 | 0.21 / 2.22 / 14.83 | 12.97 / 19.70 / 20.53 | 23.3% |
-| 1080p H.264 | 0.19 / 2.16 / 14.84 | 16.30 / 25.20 / 29.33 | 46.1% |
+| 720p AV1 | 0.13 / 2.06 / 2.09 | 9.00 / 10.91 / 11.18 | 42.5% |
+| 720p H.264 | 0.16 / 2.20 / 3.45 | 9.71 / 11.68 / 11.88 | 61.2% |
+| 1080p AV1 | 0.19 / 4.80 / 27.64 | 8.38 / 28.14 / 30.07 | 21.4% |
+| 1080p H.264 | 0.19 / 2.18 / 2.23 | 10.14 / 19.59 / 20.25 | 39.3% |
 
 All 2,800 audio packets per mode and client were scheduled including warmup.
 The dummy SDL device often drained the queue completely. A later packet could
@@ -129,3 +141,24 @@ paths affect the results.
 The SDL surface was closer to this mathematical reference. The fixed sampling
 phase and synthetic pattern limit how far that observation carries. It does
 not establish a visible benefit on a desktop, a game, or a color-managed display.
+
+## Check the input clocks without a VM
+
+Use the same sandboxed browser setup and run
+
+```sh
+.venv/bin/python -m clients.native.response_check
+.venv/bin/python -m clients.native.response_check --codec h264
+```
+
+A simulated guest receives Space, waits 50 ms and changes the picture. On
+the Slipstream stream it acknowledges the input number before it sets the
+boost flag. For Range it changes the light in the encoded picture. The native
+probe and the browser's existing `tools/launcher/vm_bench.js` must both see
+the change on a drawn picture. The opening press and release prime each
+game. Six subsequent transitions must each include the delay, allowing
+1 ms for clock precision.
+
+Both clients passed all 48 measured transitions across the two game formats
+and two codecs. This checks the endpoints only. It does not measure the
+response of a game, OS input dispatch or physical display.
