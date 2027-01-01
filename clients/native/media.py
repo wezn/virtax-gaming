@@ -23,9 +23,12 @@ class Timing(ct.Structure):
     ]
 
 
+LIBRARY = {"win32": "media.dll", "darwin": "media.dylib"}.get(sys.platform, "media.so")
+
+
 def library():
     try:
-        lib = ct.CDLL(str(Path(__file__).parent / ".build/media.so"))
+        lib = ct.CDLL(str(Path(__file__).parent / ".build" / LIBRARY))
     except OSError:
         raise MediaError("Build the desktop client with make -C clients/native") from None
     ptr, num, data, timing = ct.c_void_p, ct.c_int, ct.c_char_p, ct.POINTER(Timing)

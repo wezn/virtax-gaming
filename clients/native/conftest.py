@@ -3,12 +3,26 @@
 import os
 import shutil
 import subprocess
+import sys
+import types
 
 import pytest
+
+if sys.platform == "win32":
+    # The library is a Linux server. Its offline fixture only imports these, for
+    # owner checks that the tests don't reach. The app itself needs none of them.
+    for name in ("fcntl", "pwd", "grp"):
+        sys.modules.setdefault(name, types.ModuleType(name))
 
 
 @pytest.fixture(scope="session")
 def virtual_display():
+    if sys.platform in ("win32", "darwin"):
+        # Only a disposable CI desktop may be used. There is no private display here.
+        if not os.environ.get("VIRTAX_TEST_DESKTOP"):
+            pytest.skip("Set VIRTAX_TEST_DESKTOP to open windows on this desktop")
+        yield None
+        return
     if not shutil.which("Xvfb"):
         pytest.skip("Install Xvfb for the window tests")
     reader, writer = os.pipe()
@@ -28,14 +42,14 @@ def virtual_display():
 
 @pytest.fixture
 def window(virtual_display, monkeypatch):
-    for name, value in {
-        "DISPLAY": virtual_display,
-        "SDL_VIDEODRIVER": "x11",
-        "SDL_AUDIODRIVER": "dummy",
-        "VIRTAX_SOFTWARE_GL": "1",
-        "LIBGL_ALWAYS_SOFTWARE": "1",
-        "__GLX_VENDOR_LIBRARY_NAME": "mesa",
-        "CUDA_VISIBLE_DEVICES": "",
-    }.items():
+    values = {"SDL_AUDIODRIVER": "dummy", "VIRTAX_SOFTWARE_GL": "1", "CUDA_VISIBLE_DEVICES": ""}
+    if virtual_display:
+        values |= {
+            "DISPLAY": virtual_display,
+            "SDL_VIDEODRIVER": "x11",
+            "LIBGL_ALWAYS_SOFTWARE": "1",
+            "__GLX_VENDOR_LIBRARY_NAME": "mesa",
+        }
+        monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    for name, value in values.items():
         monkeypatch.setenv(name, value)
-    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
