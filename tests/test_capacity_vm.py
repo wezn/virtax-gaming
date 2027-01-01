@@ -910,3 +910,45 @@ async def test_changed_previous_build_or_load_is_rejected_before_any_vm(change, 
             settings, tmp_path, expected=measured, projection={"estimated": {"trial_cpu_pct": 60}}
         )
     assert monitor.sample.call_count == 3
+
+
+async def test_allowed_step_runs_exactly_one_guarded_trial_and_keeps_its_failure(tmp_path, monkeypatch):
+    import json
+    from contextlib import contextmanager
+
+    from tools.launcher import vm_capacity as runner
+
+    trials = prior_costs(4)
+    files = []
+    for i, run in enumerate(trials):
+        path = tmp_path / f"previous-{i}"
+        path.write_text(json.dumps(run))
+        files.append(str(path))
+    args = runner.arguments(
+        ["--hardware", "--lock", "existing", "--out", "new", "--players", "5", "--previous", *files]
+    )
+    stages = []
+
+    @contextmanager
+    def lock(path, wait):
+        assert path == args.lock
+        stages.append("locked")
+        try:
+            yield
+        finally:
+            stages.append("released")
+
+    async def run(settings, scope, *, expected, projection):
+        assert stages == ["locked"]
+        assert settings.players == 5 and expected == trials[0]["build"]
+        assert not projection["blocked"] and projection["source"] == "projection"
+        stages.append("tested")
+        return {"source": "hardware", "passed": False}
+
+    monkeypatch.setattr(runner.asyncio.get_running_loop(), "add_signal_handler", lambda *_: None)
+    monkeypatch.setattr(runner.host, "exclusive", lock)
+    monkeypatch.setattr(runner, "trial", run)
+    result = await runner.hardware(args, tmp_path)
+    assert stages == ["locked", "tested", "released"]
+    assert not result["passed"] and result["source"] == "hardware"
+    assert result["projection"]["capacity"] is None
