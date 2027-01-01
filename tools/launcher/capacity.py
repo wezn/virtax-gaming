@@ -1,6 +1,7 @@
 """Fixed-workload scoring for the private VM player test. No worker or GPU access."""
 
 import math
+from bisect import bisect_right
 from dataclasses import asdict, dataclass
 
 from tools.launcher.quality import STREAMS
@@ -68,6 +69,9 @@ def score(profile, seat, data):
     previous, down = data["before"]
     edges = data["edges"]
     delays, gaps, decode, queue = [], [], [], []
+    to_packet, from_packet = [], []
+    sent_at = [edge[0] for edge in edges]
+    last_response = -1
     expected = schedule(seat)
     if len(edges) != len(expected) or any(
         not due <= at <= due + 50 or bool(i % 2) == pressed
@@ -103,10 +107,18 @@ def score(profile, seat, data):
         previous_at, previous = at, serial
         if down != lamp:
             down = lamp
-            if len(delays) < len(edges):
-                sent, pressed, sequence, _ = edges[len(delays)]
-                if sent <= at and pressed == down and (not flight or (sequence and sequence == ack)):
+            # A packet already waiting in the decoder cannot acknowledge
+            # a later dispatch. If one response is missing, do not pair all
+            # subsequent pictures with the wrong control.
+            received = at - latency
+            index = bisect_right(sent_at, received) - 1
+            if index > last_response:
+                sent, pressed, sequence, _ = edges[index]
+                if pressed == down and (not flight or (sequence and sequence == ack)):
+                    last_response = index
                     delays.append(at - sent)
+                    to_packet.append(received - sent)
+                    from_packet.append(latency)
                     continue
             unexpected += 1
     gaps.append(WINDOW_MS - previous_at)
@@ -130,6 +142,8 @@ def score(profile, seat, data):
         "unexpected": unexpected,
         "input_p95_ms": round(p95, 2) if p95 is not None else None,
         "input_max_ms": round(max(delays), 2) if delays else None,
+        "input_to_packet_p95_ms": round(percentile(to_packet), 2) if to_packet else None,
+        "response_decode_draw_p95_ms": round(percentile(from_packet), 2) if from_packet else None,
         "queued_input_bytes_max": max((e[3] for e in edges), default=0),
         "decode_draw_p95_ms": round(percentile(decode), 2) if decode else None,
         "decode_queue_max": max(queue, default=0),
