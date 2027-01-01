@@ -181,6 +181,8 @@ def safe_result(job, view, host):
         for name in ("measured", "split", "packets"):
             timing.finite(info[name])
             record["encoder_" + name] = info[name]
+        if not info["measured"]:
+            return {**record, "status": "untraced"}
     summary = timing.summarize(view, host, job["fps"])
     if len(summary["events"]) != len(viewer.schedule(job["seconds"])) or summary["hits"] != job["hits"]:
         raise timing.Invalid("incomplete playback")

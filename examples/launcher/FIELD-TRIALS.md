@@ -165,8 +165,10 @@ pool them with ordinary sessions, because tracing adds work on the host.
 The kit starts a traced copy of the game service in the same private unit.
 It reads FFmpeg's own frame counters, which contain a number and a size and
 no pixels. Each counter must match the index and byte count of the packet
-that reached the viewer. A damaged, missing or reordered counter leaves that
-frame's encoder times unknown.
+that reached the viewer. AV1 may differ by up to 8 bytes, because the muxer
+drops a delimiter that FFmpeg has already counted. A wrong size or order
+discards every encoder time in the session. A session with none left has the
+status `untraced`.
 
 * `to_encoder` runs from the input's arrival to the picture's entry into the
   encoder. It includes the input tunnel, the game, its frame schedule,

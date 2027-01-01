@@ -460,14 +460,33 @@ def counters(*lines):
 
 def test_encoder_boundaries_stay_unknown_unless_index_size_and_order_agree():
     c = counters((1, b"A_0_0_0"), (4, b"B_0_0_90"), (5, b"A_1_1_0"), (9, b"B_1_1_80"), (11, b"A_2_2_0"))
-    assert c.stages(0, 90, 5) == (1, 4)
+    assert c.stages(0, 5) == (1, 4)
     # A late completion notice leaves only the combined interval.
-    assert c.stages(1, 80, 8) == (5, None)
-    assert c.stages(0, 91, 5) is None and c.stages(2, 1, 20) is None
-    assert counters((1, b"A_0_0_0"), (1, b"B_0_0_90")).stages(0, 90, 5) is None
+    assert c.stages(1, 8) == (5, None)
+    assert c.stages(2, 20) is None
+    assert counters((1, b"A_0_0_0"), (1, b"B_0_0_90")).stages(0, 5) is None
     for bad in (b"A_2_2_0", b"A_1_7_0", b"B_0_0_1", b"garbage", b"A_-1_-1_0"):
         damaged = counters((1, b"A_0_0_0"), (2, b"B_0_0_90"), (3, bad))
-        assert damaged.damaged and damaged.stages(0, 90, 5) is None
+        assert damaged.damaged and damaged.stages(0, 5) is None
+
+
+@pytest.mark.parametrize(
+    "encoder,removed,valid",
+    [
+        ("av1_nvenc", 3, True),
+        ("av1_nvenc", 9, False),
+        ("av1_nvenc", -1, False),
+        ("h264_nvenc", 0, True),
+        ("h264_nvenc", 1, False),
+    ],
+)
+def test_one_wrong_packet_size_discards_the_encoder_trace(encoder, removed, valid):
+    c = stages.Counters(encoder)
+    for at, line in enumerate((b"A_0_0_0", b"B_0_0_900", b"A_1_1_0", b"B_1_1_800")):
+        c.line(line, at)
+    trace = stages.Trace(None, "range")
+    trace.rows = [(1, 1, c, 0, 900, 5, None), (1, 2, c, 1, 800 - removed, 6, None)]
+    assert [row[-1] for row in trace.snapshot()] == ([(0, 1), (2, 3)] if valid else [None, None])
 
 
 def test_attach_rejects_unrelated_encoder_records():

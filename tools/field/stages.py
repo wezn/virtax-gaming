@@ -12,6 +12,9 @@ from .timing import Invalid, finite
 
 ENCODERS = {"av1_nvenc", "h264_nvenc", "libx264", "libaom-av1"}
 MAX_FRAMES = 120 * 800
+# FFmpeg counts an AV1 packet before the IVF muxer drops its temporal delimiter
+# and rewrites OBU sizes. NVENC packets of 46 to 467,876 bytes lost 1 to 3.
+OVERHEAD = {"av1_nvenc": 8, "libaom-av1": 8}
 
 
 def now():
@@ -97,13 +100,19 @@ class Counters:
                 finally:
                     os.close(fd)
 
-    def stages(self, ordinal, size, parsed):
+    def check(self, ordinal, size):
+        """One wrong size means the indexes may be shifted. Then trust none of them."""
+        if ordinal in self.after:
+            extra = self.after[ordinal][1] - size
+            self.damaged |= not 0 <= extra <= OVERHEAD.get(self.encoder, 0)
+
+    def stages(self, ordinal, parsed):
         if self.damaged or ordinal not in self.after:
             return None
         before = self.before[ordinal]
-        after, actual_size = self.after[ordinal]
+        after, _ = self.after[ordinal]
         # Coalesced observations cannot measure the encoder independently.
-        if actual_size != size or not before < after or before > parsed:
+        if not before < after or before > parsed:
             return None
         # A completion notice can reach the observer after the packet
         # parser. In that case only the combined interval is available.
@@ -173,6 +182,8 @@ class Trace:
         return observed
 
     def snapshot(self):
+        for _, _, counters, ordinal, length, _, _ in self.rows:
+            counters.check(ordinal, length)
         result = []
         for generation, seq, counters, ordinal, length, parsed, capture in self.rows:
             result.append(
@@ -184,7 +195,7 @@ class Trace:
                     length,
                     parsed,
                     capture,
-                    counters.stages(ordinal, length, parsed),
+                    counters.stages(ordinal, parsed),
                 ]
             )
         return result
