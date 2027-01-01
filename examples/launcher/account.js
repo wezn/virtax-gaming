@@ -37,6 +37,7 @@ function show(element, text) {
 }
 
 async function signinPage() {
+  const account = new URLSearchParams(location.search).get("account") === "1"
   let invite = null
   if (location.pathname === '/invite' && location.hash.length > 1) {
     invite = decodeURIComponent(location.hash.slice(1))
@@ -53,13 +54,13 @@ async function signinPage() {
   }
   if (!invite) {
     const current = await fetch('/account/session', {cache:'no-store'})
-    if (current.ok) return location.replace('/')
+    if (current.ok) return location.replace(account ? '/account' : '/')
   }
   $('#start').onclick = async () => {
     $('#start').disabled = true
     show($('#problem'), '')
     try {
-      const {url} = await post('/account/start', {remember:$('#remember').checked, ...(invite ? {invite} : {})})
+      const {url} = await post('/account/start', {remember:$('#remember').checked, account, ...(invite ? {invite} : {})})
       invite = null
       location.assign(url)
     } catch (error) {
@@ -84,7 +85,7 @@ async function accountPage() {
     'This is a temporary sign-in. It ends when you close the browser.'
   if (new URLSearchParams(location.search).has('confirmed')) {
     history.replaceState(null, '', '/account')
-    status.textContent = 'Confirmed. For the next 10 minutes you can remove devices or sign out everywhere.'
+    status.textContent = 'Confirmed. You can now manage devices for the next 10 minutes.'
   }
   async function confirm(error) {
     if (!error.reauth) return status.textContent = error.message
@@ -122,7 +123,70 @@ async function accountPage() {
       return row
     }))
   }
-  render(await (await fetch('/account/devices', {cache:'no-store'})).json())
+  const refreshDevices = async () => render(await (await fetch('/account/devices', {cache:'no-store'})).json())
+  await refreshDevices()
+  if (me.pairing) {
+    const codeInput = $('#pairCode')
+    let code = ''
+    $('#pairing').hidden = false
+    function resetPairing() {
+      code = codeInput.value = $('#compareCode').textContent = ''
+      $('#pairEntry').hidden = false
+      $('#consent').hidden = true
+    }
+    window.addEventListener('pagehide', resetPairing)
+    $('#review').onclick = async () => {
+      const raw = codeInput.value.trim().toUpperCase().replace('-', '')
+      if (!/^[A-Z]{8}$/.test(raw)) {
+        status.textContent = 'Enter the eight letters shown on your desktop.'
+        return codeInput.focus()
+      }
+      const value = raw.slice(0, 4) + '-' + raw.slice(4)
+      $('#review').disabled = true
+      codeInput.disabled = true
+      try {
+        const review = await post('/account/pair', {code:value}, me.csrf)
+        status.textContent = ''
+        code = value
+        codeInput.value = ''
+        $('#compareCode').textContent = value
+        $('#access').textContent = 'This desktop can play games, move a running game, update favorites and manage game saves as ' + me.name + '.'
+        $('#duration').textContent = review.remember ?
+          'Trust this desktop for up to 30 days. Only pair a device you control. Remove it here at any time.' :
+          'Temporary access ends when the app signs out, after 2 hours without use or after 12 hours in total.'
+        $('#pairEntry').hidden = true
+        $('#consent').hidden = false
+        $('#deny').focus()
+      } catch (error) {
+        resetPairing()
+        confirm(error)
+      } finally {
+        $('#review').disabled = codeInput.disabled = false
+      }
+    }
+    codeInput.onkeydown = event => {
+      if (event.key === 'Enter') $('#review').click()
+    }
+    const decide = async approve => {
+      if (!code) return
+      const value = code
+      resetPairing()
+      try {
+        await post('/account/pair', {code:value, approve}, me.csrf)
+        status.textContent = approve ? 'Approved. Return to your desktop to finish pairing.' : 'Access denied.'
+        if (approve) setTimeout(() => refreshDevices().catch(() => {}), 6500)
+      } catch (error) { confirm(error) }
+    }
+    $('#approve').onclick = () => decide(true)
+    $('#deny').onclick = () => decide(false)
+    $('#switch').onclick = async () => {
+      resetPairing()
+      try {
+        const {url} = await post('/account/start', {choose:true, account:true}, me.csrf)
+        location.assign(url)
+      } catch (error) { confirm(error) }
+    }
+  }
   $('#signout').onclick = async () => {
     try { await post('/account/signout', {}, me.csrf) } finally { location.replace('/signin') }
   }

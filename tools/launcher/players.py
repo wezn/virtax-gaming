@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, WSMsgType, web
 
-from tools.launcher import flight_save, identity, server
+from tools.launcher import device_grants, flight_save, identity, server
 from tools.launcher.accounts import AccessDenied, Accounts
 from tools.launcher.library import CONFIG, PLAY, ROOT, RUNTIME, Library, read
 from tools.launcher.oidc import Provider, ProviderError
@@ -59,6 +59,7 @@ class Settings:
     max_vms: int = 1
     yield_to_owner: bool = True
     max_vms_per_player: int | None = None
+    native_pairing: bool = False
 
     @property
     def host(self):
@@ -76,7 +77,15 @@ def load_settings(path=CONFIG / "accounts.json"):
         return None
     origin = config.get("origin", "")
     parts = urlsplit(origin)
-    if parts.scheme != "https" or not parts.netloc or parts.path not in ("", "/") or parts.query:
+    if (
+        parts.scheme != "https"
+        or not parts.hostname
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+        or parts.username is not None
+        or parts.password is not None
+    ):
         raise ValueError("Set origin to the HTTPS address players open, such as https://games.example.org")
     provider = config.get("provider") or {}
     if not isinstance(provider.get("issuer"), str) or not isinstance(provider.get("client_id"), str):
@@ -99,6 +108,7 @@ def load_settings(path=CONFIG / "accounts.json"):
         max_vms,
         config.get("yield_to_owner", True) is not False,
         per_player,
+        config.get("native_pairing") is True,
     )
 
 
@@ -353,26 +363,56 @@ def application(
         age = max(0, session.expires - int(clock())) if session.remember else None
         secure_cookie(response, COOKIE, token, max_age=age)
 
+    async def oauth(request):
+        return await device_grants.exchange(request, accounts, settings.origin)
+
     @web.middleware
     async def protect(request, handler):
-        if request.host.lower() != settings.host:
+        if request.host.lower() != settings.host or len(request.headers.getall("Host", [])) != 1:
             raise web.HTTPForbidden()
         origin = request.headers.getall("Origin", [])
-        if origin or request.method != "GET" or request.path.startswith("/stream/"):
+        authorization = request.headers.getall("Authorization", [])
+        route = request.match_info.handler
+        if route is oauth:
+            # Public OAuth client, never a browser session. Allow no Origin
+            # only for these two cookie-free form endpoints.
+            if not settings.native_pairing:
+                raise web.HTTPNotFound()
+            if (origin and origin != [settings.origin]) or authorization or "Cookie" in request.headers:
+                raise web.HTTPForbidden()
+            return await handler(request)
+        streaming = route is stream
+        if origin or request.method != "GET" or streaming or authorization:
             if origin != [settings.origin]:
                 raise web.HTTPForbidden()
-        stream = request.path.startswith("/stream/")
-        session = accounts.resolve(request.cookies.get(COOKIE, ""), rotate=not stream)
+        if authorization:
+            # Deny any future account endpoint unless explicitly included.
+            if (
+                not settings.native_pairing
+                or route not in (whoami, signout, proxy, stream)
+                or "Cookie" in request.headers
+                or len(authorization) != 1
+            ):
+                raise web.HTTPForbidden()
+            match = device_grants.BEARER.fullmatch(authorization[0])
+            if not match or not (session := accounts.resolve(match[1], native_origin=settings.origin)):
+                raise web.HTTPUnauthorized()
+        else:
+            session = accounts.resolve(request.cookies.get(COOKIE, ""), rotate=not streaming)
         request[SESSION] = session
-        if request.method != "GET" and request.path != "/account/start":
+        if request.method != "GET" and route is not start:
             if not session:
                 raise web.HTTPUnauthorized()
-            if not secrets.compare_digest(request.headers.get(CSRF, "").encode(), session.csrf.encode()):
+            if not valid_csrf(request, session):
                 raise web.HTTPForbidden()
         response = await handler(request)
-        if session and session.token and not stream and not response.prepared:
+        if session and session.token and not response.prepared and COOKIE not in response.cookies:
             set_session_cookie(response, session.token, session)
         return response
+
+    def valid_csrf(request, session):
+        values = request.headers.getall(CSRF, [])
+        return len(values) == 1 and secrets.compare_digest(values[0].encode(), session.csrf.encode())
 
     async def headers(request, response):
         response.headers.update(
@@ -434,7 +474,7 @@ def application(
             return page("signin.html")
         if name == "account":
             if not request[SESSION]:
-                return redirect("/signin")
+                return redirect("/signin?account=1" if settings.native_pairing else "/signin")
             return page("account.html")
         if not (path := static_file(name)) or name.endswith(".html"):
             raise web.HTTPNotFound()
@@ -449,6 +489,8 @@ def application(
             "remembered": session.remember,
             "expires": session.expires,
             "recent": session.recent(int(clock())),
+            "scope": "play" if session.native else "browser",
+            "pairing": settings.native_pairing and not session.native,
         }
 
     async def whoami(request):
@@ -465,17 +507,22 @@ def application(
         remember = data.get("remember", False)
         invite = data.get("invite")
         reauth = data.get("reauth", False)
+        account = data.get("account", False)
+        choose = data.get("choose", False)
         if (
-            type(remember) is not bool
+            type(account) is not bool
+            or type(choose) is not bool
+            or (choose and (reauth or invite is not None))
+            or type(remember) is not bool
             or type(reauth) is not bool
             or (invite is not None and not isinstance(invite, str))
         ):
             return server.error("Invalid request.")
         session = request[SESSION]
+        if choose and (not session or not valid_csrf(request, session)):
+            raise web.HTTPUnauthorized()
         if reauth:
-            if not session or not secrets.compare_digest(
-                request.headers.get(CSRF, "").encode(), session.csrf.encode()
-            ):
+            if not session or not valid_csrf(request, session):
                 raise web.HTTPUnauthorized()
             remember = session.remember
         if invite is not None:
@@ -485,7 +532,11 @@ def application(
                 return server.error(str(exc), 410)
         try:
             url, binding = await provider.begin(
-                remember=remember, invite=invite, reauth=session.id if reauth else None
+                remember=remember,
+                invite=invite,
+                reauth=session.id if reauth else None,
+                account=account and settings.native_pairing,
+                choose=choose,
             )
         except ProviderError as exc:
             return server.error(str(exc), 503)
@@ -511,7 +562,7 @@ def application(
         except ProviderError as exc:
             return failed("expired" if "expired" in str(exc) else "provider")
         issuer, subject = claims["iss"], claims["sub"]
-        auth_time = int(claims.get("auth_time", claims["iat"]))
+        auth_time = int(claims.get("auth_time", 0))
         if pending.reauth:
             current = request[SESSION]
             if not current or current.id != pending.reauth:
@@ -556,7 +607,7 @@ def application(
             auth_time=auth_time,
             agent=request.headers.get("User-Agent", ""),
         )
-        response = redirect("/")
+        response = redirect("/account" if pending.account else "/")
         set_session_cookie(response, token, session)
         clear_cookie(response, LOGIN)
         return response
@@ -588,8 +639,28 @@ def application(
         accounts.end_session(session.id)
         await close_session_streams({session.id})
         response = web.json_response({"ok": True})
-        clear_cookie(response, COOKIE)
+        if not session.native:
+            clear_cookie(response, COOKIE)
         return response
+
+    async def pairing(request):
+        session = require(request)
+        if not settings.native_pairing:
+            raise web.HTTPNotFound()
+        if request.content_type != "application/json":
+            raise web.HTTPUnsupportedMediaType()
+        try:
+            data = await request.json()
+        except ValueError:
+            return server.error("Check the code or request a new one.")
+        if (
+            not isinstance(data, dict)
+            or not isinstance(data.get("code"), str)
+            or data.keys() - {"code", "approve"}
+            or type(data.get("approve", False)) is not bool
+        ):
+            return server.error("Check the code or request a new one.")
+        return device_grants.decide(accounts, session, settings.origin, data["code"], data.get("approve"))
 
     async def remove_device(request):
         session = require(request)
@@ -625,8 +696,11 @@ def application(
         session = require(request)
         if request.method == "POST" and request.match_info.get("method") not in PROXIED:
             return server.error("Only the host can do that.", 403)
-        tenant = await tenant_for(session)
         body = await request.read() if request.can_read_body else None
+        if body is not None and not accounts.alive(session.id):
+            # A client can hold an incomplete body through device removal.
+            raise web.HTTPUnauthorized()
+        tenant = await tenant_for(session)
         forward = {k: request.headers[k] for k in ("Content-Type", "Accept") if k in request.headers}
         try:
             async with tenant.client.request(
@@ -647,7 +721,7 @@ def application(
     async def stream(request):
         session = require(request)
         tenant = await tenant_for(session)
-        ws = web.WebSocketResponse(max_msg_size=512, heartbeat=10, compress=False)
+        ws = web.WebSocketResponse(max_msg_size=512, heartbeat=10, compress=False, timeout=1)
         await ws.prepare(request)
         tenant.streams[ws] = session.id
         try:
@@ -656,6 +730,9 @@ def application(
                 first.data.encode(), session.csrf.encode()
             ):
                 await ws.close(code=1008)
+                return ws
+            if not accounts.alive(session.id):
+                await ws.close(code=4401)
                 return ws
             async with tenant.client.ws_connect(
                 tenant.base + request.path_qs,
@@ -739,6 +816,9 @@ def application(
     app[TENANTS] = tenants
     app.on_response_prepare.append(headers)
     app.cleanup_ctx.append(watch)
+    app.router.add_post(device_grants.AUTHORIZE, oauth)
+    app.router.add_post(device_grants.TOKEN, oauth)
+    app.router.add_post("/account/pair", pairing)
     app.router.add_get("/", index)
     app.router.add_get("/account/session", whoami)
     app.router.add_post("/account/start", start)

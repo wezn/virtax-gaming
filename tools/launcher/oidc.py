@@ -38,6 +38,7 @@ class Pending:
     invite: str | None = None
     # A reauthentication must return the same account for this session.
     reauth: str | None = None
+    account: bool = False
     started: float = field(default_factory=time.time)
 
 
@@ -75,19 +76,21 @@ class Provider:
         for state in [s for s, p in self.pending.items() if now - p.started > PENDING_SECONDS]:
             del self.pending[state]
 
-    async def begin(self, *, remember, invite=None, reauth=None):
+    async def begin(self, *, remember, invite=None, reauth=None, account=False, choose=False):
         """Return the provider URL and a binding value for the browser's login cookie."""
         self._expire()
         if len(self.pending) >= PENDING_LIMIT:
             raise ProviderError("Too many sign-ins are in progress. Try again in a few minutes.")
-        extra = {"prompt": "login", "max_age": 0} if reauth else {}
+        extra = (
+            {"prompt": "login", "max_age": 0} if reauth else {"prompt": "select_account"} if choose else {}
+        )
         try:
             start = await self.client.create_authorization_url(self.redirect_uri, **extra)
         except (OAuthError, OSError, ValueError, RuntimeError) as exc:
             raise ProviderError("The sign-in provider is unavailable. Try again later.") from exc
         binding = secrets.token_urlsafe(32)
         self.pending[start["state"]] = Pending(
-            binding, start["code_verifier"], start["nonce"], bool(remember), invite, reauth
+            binding, start["code_verifier"], start["nonce"], bool(remember), invite, reauth, account
         )
         return start["url"], binding
 
@@ -117,12 +120,15 @@ class Provider:
         except (OAuthError, JoseError, OSError, ValueError, KeyError, RuntimeError) as exc:
             raise ProviderError("The sign-in could not be verified. Try again.") from exc
         metadata = await self.client.load_server_metadata()
-        if claims.get("iss") != metadata.get("issuer") or not isinstance(claims.get("sub"), str):
+        if not (
+            claims.get("iss") == metadata.get("issuer") == self.issuer
+            and isinstance(claims.get("sub"), str)
+        ):
             raise ProviderError("The sign-in could not be verified. Try again.")
         now = int(self.clock())
         auth_time = claims.get("auth_time", claims.get("iat"))
-        if not isinstance(auth_time, int):
+        if type(auth_time) is not int or auth_time > now + 60:
             raise ProviderError("The sign-in could not be verified. Try again.")
-        if pending.reauth and now - auth_time > 120:
+        if pending.reauth and ("auth_time" not in claims or now - auth_time > 120):
             raise ProviderError("Sign in again to confirm this change.")
         return claims, pending
