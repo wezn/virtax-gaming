@@ -78,6 +78,12 @@ service. The replacement took 2,014 ms to prepare. Loading the save
 took another 61 ms to picture and 90 ms to boost. All three receipts
 matched, including the original marker.
 
+The same command was repeated on main after #86 and passed every step.
+Resume after the killed server took 173 / 203 ms to picture and control.
+A device transfer took 496 / 526 ms, and a resume after the encoder
+expired at 60.32 s took 417 / 454 ms. A fresh prepared worker loaded
+1 hit through 2 gates in 52 / 84 ms.
+
 `--race` also passed once on a real guest with the private boot mapping.
 The damaged newer revision was refused. Two browsers then tried to load
 the verified backup at 1 hit and (1.2869768142700195, 5,
@@ -104,6 +110,31 @@ anonymous memory and 950 MiB of shared memory on tmpfs. Saving alone
 leaves that charge in place. Stopping the test service removed the VM,
 its scratch storage and its cgroup. The charge includes the worker and
 host video processes. It does not measure a change in whole-host free RAM.
+
+### Twenty repeated restores
+
+A later series ran 20 real save and restore trials on GB10 at 720p60. Each
+trial flew through a gate, saved, stopped the VM service and loaded the
+flight into a new worker. All 20 returned the same 64 bytes, including
+score, position and a private marker. Each interrupted batch checked that
+its own markers were distinct.
+
+The table compares the launcher before #73 with that change, using the same
+worker, game and course. Times run from the Load click in Chromium.
+
+| Replacement VM | Codec | Before, picture / control | With #73, picture / control | Trials |
+| --- | --- | --- | --- | --- |
+| Prepared | AV1 | 467 / 496 ms | 56 / 85 ms | 2 and 3 |
+| Prepared | H.264 | 473 / 502 ms | 56 / 85 ms | 2 and 3 |
+| Started on click | AV1 | 2,870 / 2,897 ms | 2,508 / 2,537 ms | 2 and 3 |
+| Started on click | H.264 | 2,966 / 2,998 ms | 2,498 / 2,527 ms | 2 and 3 |
+
+These are medians of small samples. The slowest restore with #73 took
+2,519 ms to picture and 2,547 ms to control. A prepared VM took about 2.4 to
+2.6 seconds to get ready before the click. H.264 trials hid AV1 support
+from Chromium and decoded the real H.264 stream. The private boot mapping
+was off. Attempts that found the host busy released the lock before starting
+a VM and are not counted.
 
 ### Saving and freeing a VM slot
 
