@@ -48,14 +48,19 @@ async def run(options):
             raise Refused("That VM is unavailable.")
         game = games[key]
         with Player(
-            game.mode, decoder=options.decoder, vsync=options.vsync, audio=key != "slipstream"
+            game.mode, decoder=options.decoder, vsync=options.vsync, audio=key != "slipstream", hidden=True
         ) as player:
+            # Validate the local display and decoder before reserving a VM.
+            # Keep the terminal visible for the explicit transfer decision.
+            print("Preparing the selected VM…", flush=True)
+            command = await api.prepare(game, confirm=confirm)
+            player.lib.vx_show(player.handle)
             print("F9 audio · F10 mouse capture · F11 fullscreen · F12 pause and exit", flush=True)
             if key in ("slipstream", "range"):
                 player.lib.vx_controllers(player.handle)
             if options.fullscreen and player.lib.vx_fullscreen(player.handle):
                 raise MediaError("Fullscreen unavailable.")
-            await play(api, game, player, muted=options.mute, confirm=confirm)
+            await play(api, game, player, muted=options.mute, command=command)
 
 
 def main():
