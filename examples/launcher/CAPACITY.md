@@ -118,6 +118,10 @@ file agreed with all users of the host. Run one command at a time, including
 during preparation. The runner checks the Range copy-on-write template or
 Slipstream checkpoint before starting a worker. It rejects a fallback
 to a different startup path, even if that game subsequently plays well.
+For Slipstream, `setup[].private_boot` shows whether each VM used the
+[optional private boot mapping](VM-GAMES.md). A staged helper must work
+for every participant. The report identifies the helper by digest in
+`build.checkpoint_vmm`, or uses `null` for ordinary copies.
 
 ```bash
 results=$(mktemp -d .build/capacity-XXXXXXXX)

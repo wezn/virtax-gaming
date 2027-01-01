@@ -85,6 +85,15 @@ before preparing the next flight. This can add time between **End** and
 **Ready**. A paused flight keeps its worker and resumes in place. A
 missing checkpoint still falls back to a fresh boot.
 
+With the optional checkpoint VMM, a worker stages a 512-byte ticket
+instead of another copy of the sealed boot image. The VMM opens the
+matching image read-only and gives each VM its own private mapping.
+Pausing preserves its writes. Stopping the machine discards them.
+RAM, graphics state, controls and the rest of the catalog stay private.
+The launcher checks the restored screen as usual. If this path fails,
+it retries with a full private disk in a new worker. Fresh boots and
+shared shader generations keep their ordinary disks.
+
 The host encodes AV1 or H.264. A compatible decoder can run either title at up to 120 fps. Other H.264 decoders use up to 60 fps. If the link falls behind, the stream can lower bitrate and picture size while keeping motion smooth. It measures delivery of real video frames before trying a higher setting. **Restore my settings** retries your preferred setting immediately. These changes leave the guest display and control coordinates alone.
 
 ## Add VM games to a personal library
@@ -198,6 +207,18 @@ bash tools/windows/venus-build.sh
 bash tools/windows/venus-build.sh --gamecast-vmm "$VIRTAX_SRC/target/release/virtax-vmm"
 .venv/bin/python -m tools.launcher.vm_check --probe --prepare
 ```
+
+To enable the optional private boot mapping for prepared Slipstream
+games, stage the matching release VMM in this checkout while idle.
+
+```bash
+make -C examples/slipstream checkpoint-vmm VIRTAX="$VIRTAX_SRC"
+```
+
+This installs only `.build/slipstream-checkpoint/virtax-vmm` here. It does not replace the
+worker in the user's profile or require a new checkpoint. Move this file
+aside after games drain to return to full private copies. Never modify a
+clean boot image in place.
 
 Check the output for **clean checkpoint ready**, **template ready** and **copy-on-write**. Without support for the private boot device, the runtime uses full disk copies. Updating the runtime, driver or VMM can require rebuilding the template. Run checks while idle. Close the standalone Venus lab before starting the library VM.
 

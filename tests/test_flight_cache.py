@@ -1,6 +1,8 @@
 """The only reusable flight is an intact built-in start with no viewer."""
 
 import hashlib
+import shlex
+import subprocess
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, call
 
@@ -19,6 +21,7 @@ POINT = PREFIX + "-p123456"
 @pytest.fixture
 def pristine(tmp_path, monkeypatch):
     monkeypatch.setattr(cache, "ROOT", tmp_path / "start")
+    monkeypatch.setattr(cache, "VMM", tmp_path / "private worker's VMM")
     monkeypatch.setattr(cache, "recipe", lambda: {"version": 1})
     source = tmp_path / "builder"
     source.mkdir()
@@ -221,3 +224,137 @@ async def test_after_end_missing_start_falls_back_to_a_new_unplayed_worker(monke
     engine.capture.assert_awaited_once_with("fresh")
     point.clone.assert_awaited_once_with(engine, "one")
     await machine.close()
+
+
+def test_optional_vmm_maps_only_the_sealed_boot_image(pristine, tmp_path, monkeypatch):
+    cache.publish(pristine, POINT, b"clean", cache.recipe())
+    point = cache.current()
+    assert cache.restore_options(point) == (point,)
+    cache.VMM.touch()
+    monkeypatch.setattr(cache, "features", lambda binary: b"--gamecast-base ")
+    assert cache.restore_options(point) == (point,)
+    monkeypatch.setattr(cache, "features", lambda binary: b"--virgl-checkpoint-base <path>")
+    mapped, ordinary = cache.restore_options(point)
+    assert mapped.vmm == cache.VMM and ordinary.vmm is None
+    installed = tmp_path / "installed"
+    installed.write_text("real VMM")
+    homes = [tmp_path / name for name in ("one", "two")]
+    for home in homes:
+        wrapper = home / "bin/virtax-vmm"
+        wrapper.parent.mkdir(parents=True)
+        wrapper.symlink_to(installed)
+        mapped.stage(home)
+        assert installed.read_text() == "real VMM"
+        assert not wrapper.is_symlink() and wrapper.stat().st_mode & 0o777 == 0o700
+        assert shlex.split(wrapper.read_text().splitlines()[1]) == [
+            "exec",
+            str(cache.VMM),
+            "--virgl-checkpoint-base",
+            str(cache.ROOT / "boot.ext4"),
+            "$@",
+        ]
+        folder = home / "points" / POINT
+        image = folder / "boot.ext4"
+        assert image.stat().st_size == 512 and image.stat().st_mode & 0o777 == 0o600
+        assert image.read_bytes() == cache.ticket(cache.ROOT / "boot.ext4")
+        for name in cache.FILES:
+            assert not (folder / name).samefile(cache.ROOT / name)
+    first, other = [h / "points" / POINT for h in homes]
+    for name in cache.FILES:
+        assert not (first / name).samefile(other / name)
+        (first / name).write_bytes(b"changed")
+        assert (other / name).stat().st_size != len(b"changed")
+    assert cache.current() == point
+    assert (cache.ROOT / "boot.ext4").stat().st_size > 512
+
+
+def test_private_disk_requires_the_expected_wrapper_and_a_stable_checkpoint(
+    pristine, monkeypatch, tmp_path
+):
+    cache.publish(pristine, POINT, b"clean", cache.recipe())
+    cache.VMM.touch()
+    monkeypatch.setattr(cache, "features", lambda binary: b"--virgl-checkpoint-base <path>")
+    point, _ = cache.restore_options(cache.current())
+    home = tmp_path / "test"
+    (home / "bin").mkdir(parents=True)
+    wrapper = home / "bin/virtax-vmm"
+    wrapper.write_text("keep this")
+    with pytest.raises(RuntimeError, match="symlink"):
+        point.stage(home)
+    assert wrapper.read_text() == "keep this"
+    (cache.ROOT / "boot.ext4").chmod(0o600)
+    with pytest.raises(ValueError, match="changed"):
+        point.stage(tmp_path / "next")
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+async def test_failed_optional_vmm_retries_with_a_new_worker_and_original_copy(
+    pristine, monkeypatch, fallback
+):
+    cache.publish(pristine, POINT, b"clean", cache.recipe())
+    cache.VMM.touch()
+    monkeypatch.setattr(cache, "features", lambda binary: b"--virgl-checkpoint-base <path>")
+    monkeypatch.setattr(slipstream, "GAME", pristine)
+    (pristine / "game").touch()
+    (pristine / "flight.frag").touch()
+    machine = flight_vm.FlightMachine()
+    engine = machine.engine = AsyncMock()
+    engine.prefix, engine.net_serial = "new", 9
+    engine.reserve = Mock(side_effect=["one", "two"])
+    engine.screen.return_value = b"clean"
+    if fallback:
+        engine.api.side_effect = [RuntimeError("cannot start VMM"), {}, {}]
+    machine.start_worker = AsyncMock()
+    await machine.open()
+    calls = machine.start_worker.await_args_list
+    assert calls[0].args[0].vmm == cache.VMM
+    if fallback:
+        assert calls[1].args[0].vmm is None and machine.vm == "two"
+    else:
+        assert len(calls) == 1 and machine.vm == "one"
+    assert machine.details["privateBoot"] == (not fallback)
+    assert machine.cloned and cache.current().name == POINT
+    engine.api.assert_awaited_with(f"points/{POINT}", delete=True)
+    await machine.close()
+
+
+def test_capacity_checks_the_staged_vmm_identity_and_skips_symlinks(pristine, monkeypatch):
+    from tools.launcher import vm_capacity
+
+    features = Mock(return_value=b"--virgl-checkpoint-base <path>")
+    monkeypatch.setattr(cache, "features", features)
+    assert vm_capacity.checkpoint_vmm() is None
+    cache.VMM.symlink_to(pristine / "state.bin")
+    assert vm_capacity.checkpoint_vmm() is None
+    features.assert_not_called()
+    cache.VMM.unlink()
+    cache.VMM.write_bytes(b"first build")
+    first = vm_capacity.checkpoint_vmm()
+    cache.VMM.write_bytes(b"second build")
+    assert first and first != vm_capacity.checkpoint_vmm()
+
+
+def test_staged_helper_keeps_the_vmm_process_name(tmp_path):
+    # The service accounting and fault checks identify the VMM within
+    # its private systemd unit by the Linux task name.
+    binary = tmp_path / "source/target/release/virtax-vmm"
+    binary.parent.mkdir(parents=True)
+    binary.write_text(
+        "#!/bin/sh\n"
+        'if test "$1" = --help; then echo "--virgl-checkpoint-base PATH"; exit; fi\n'
+        "cat /proc/$$/comm\n"
+    )
+    binary.chmod(0o700)
+    subprocess.run(
+        [
+            "make",
+            "-C",
+            str(Path(__file__).resolve().parents[1] / "examples/slipstream"),
+            "checkpoint-vmm",
+            f"ROOT={tmp_path}",
+            f"VIRTAX={tmp_path}/source",
+        ],
+        check=True,
+    )
+    staged = tmp_path / ".build" / cache.VMM.relative_to(slipstream.GAME.parent)
+    assert subprocess.check_output([staged], text=True).strip() == "virtax-vmm"

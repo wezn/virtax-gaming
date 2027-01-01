@@ -4,9 +4,10 @@ import asyncio
 import hashlib
 import os
 import re
+import shlex
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from serve.game import PPM_HEADER, PPM_SIZE
@@ -15,11 +16,13 @@ from serve.storage import atomic_json, directory, locked_dir, private, regular
 from serve.virtax import HOME, IMAGE, Virtax, boot_spec
 from tools import slipstream
 from tools.launcher.library import read
+from tools.launcher.range_cache import features, ticket
 from tools.launcher.worker import flight_worker, image_cache
 from tools.stage import STAGE
 
 ROOT = slipstream.GAME / "clean-start"
 RENDERER = slipstream.GAME / "virgl/virtax-virgl"
+VMM = slipstream.GAME.parent / "slipstream-checkpoint/virtax-vmm"
 FILES = ("config.json", "boot.ext4", "ram.raw", "state.bin", "gpu.bin", "virgl.bin")
 POINT = re.compile(r"(ptm-[0-9a-f]{10})-p[0-9a-f]{6}")
 
@@ -83,14 +86,14 @@ def validate(folder, name, arguments=("--library",)):
         raise ValueError("Unexpected Slipstream guest configuration")
 
 
-def copy(source, dest, mode):
+def copy(source, dest, mode, *, files=FILES):
     subprocess.run(
-        ["/usr/bin/cp", "--sparse=always", "--reflink=auto", "--", *(source / f for f in FILES), dest],
+        ["/usr/bin/cp", "--sparse=always", "--reflink=auto", "--", *(source / f for f in files), dest],
         stdin=subprocess.DEVNULL,
         timeout=60,
         check=True,
     )
-    for name in FILES:
+    for name in files:
         (dest / name).chmod(mode)
 
 
@@ -98,17 +101,36 @@ def copy(source, dest, mode):
 class Checkpoint:
     name: str
     opening: str
+    # The VMM choice belongs to the player, not the identity of the clean start.
+    vmm: Path | None = field(default=None, compare=False)
 
     def stage(self, home):
-        # The worker receives its own files, including writable RAM. It
-        # can neither update nor delete the builder's copy on shutdown.
+        # Every player owns a separate RAM file and graphics state. Only the
+        # read-only boot image may be mapped by more than one VMM.
         private(ROOT)
         with locked_dir(ROOT, shared=True):
             if inspect() != self:
                 raise ValueError("Slipstream start point changed")
             dest = home / "points" / self.name
             dest.mkdir(mode=0o700, parents=True)
-            copy(ROOT, dest, 0o600)
+            if self.vmm is None:
+                copy(ROOT, dest, 0o600)
+                return
+            wrapper = home / "bin/virtax-vmm"
+            if not wrapper.is_symlink():
+                raise RuntimeError("Expected the private worker's VMM symlink")
+            image = ROOT / "boot.ext4"
+            # The worker clones this one-sector identity into the player disk.
+            # The VMM verifies the opened image before mapping it privately.
+            with (dest / "boot.ext4").open("xb") as disk:
+                os.fchmod(disk.fileno(), 0o600)
+                disk.write(ticket(image))
+            copy(ROOT, dest, 0o600, files=[f for f in FILES if f != "boot.ext4"])
+            command = shlex.join([str(self.vmm), "--virgl-checkpoint-base", str(image)])
+            wrapper.unlink()
+            with wrapper.open("x") as script:
+                script.write(f'#!/bin/sh\nexec {command} "$@"\n')
+            wrapper.chmod(0o700)
 
     async def clone(self, engine, vm):
         # This is the one point in the newly created worker. Its name
@@ -130,6 +152,20 @@ class Checkpoint:
                     (ROOT / "ready.json").unlink()
         except (OSError, ValueError, KeyError, TypeError, RuntimeError):
             pass
+
+
+def private_boot_available():
+    try:
+        return regular(VMM) and b"--virgl-checkpoint-base " in features(VMM)
+    except OSError:
+        return False
+
+
+def restore_options(point):
+    """Keep the normal private copy available if the optional VMM cannot restore."""
+    if isinstance(point, Checkpoint) and private_boot_available():
+        return (replace(point, vmm=VMM), point)
+    return (point,)
 
 
 def inspect():

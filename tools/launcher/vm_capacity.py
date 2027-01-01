@@ -103,6 +103,16 @@ def prepared(profile):
     return assets(template.path / "version.json", "venus_vm.py")
 
 
+def checkpoint_vmm():
+    """Identify the actual optional helper, even across local rebuilds at the same pin."""
+    from tools.launcher import flight_cache
+
+    if flight_cache.private_boot_available():
+        with flight_cache.VMM.open("rb") as binary:
+            return hashlib.file_digest(binary, "sha256").hexdigest()
+    return None
+
+
 def preparation(profile, session):
     # Also catch a failed restore followed by a successful fresh boot.
     expected = (
@@ -159,6 +169,7 @@ async def play(profile, rooms, browser, monitor):
         setup.append(
             {
                 "preparation_ms": preparation(profile, session),
+                "private_boot": session["machine"].get("privateBoot", profile.game == "range"),
                 "connect_and_first_ms": round(1000 * (time.monotonic() - started), 2),
             }
         )
@@ -359,8 +370,11 @@ async def trial(args, scope, *, expected=None, projection=None):
         return {"idle": idle, **await guarded(asyncio.create_task(compute(monitor)), monitor)}
     profile = PROFILES[args.profile]
     start = await asyncio.to_thread(prepared, profile)
+    vmm = await asyncio.to_thread(checkpoint_vmm) if profile.game == "slipstream" else None
     initial = comparison(None, None)
     if expected is not None:
+        if profile.game == "slipstream" and expected.get("checkpoint_vmm") != vmm:
+            raise host.Refused("previous trials used a different checkpoint VMM")
         measured = initial | {"driver": idle["driver"], "assets": start}
         if any(expected.get(k) != v for k, v in measured.items() if k != "chromium"):
             raise host.Refused("previous trials used a different build or host")
@@ -400,6 +414,12 @@ async def trial(args, scope, *, expected=None, projection=None):
     build["assets"] = await asyncio.to_thread(prepared, profile)
     if start != build["assets"]:
         raise host.Refused("prepared assets changed during trial")
+    if profile.game == "slipstream":
+        if vmm != await asyncio.to_thread(checkpoint_vmm) or any(
+            row["private_boot"] != (vmm is not None) for row in result["setup"]
+        ):
+            raise host.Refused("the prepared checkpoint changed disk mode")
+        build["checkpoint_vmm"] = vmm
     if initial["launcher"] != build["launcher"]:
         raise host.Refused("launcher changed during trial")
     if expected is not None and expected != build:
