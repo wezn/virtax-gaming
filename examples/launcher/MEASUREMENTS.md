@@ -256,6 +256,8 @@ At exactly 60 fps the result depends on when the game happens to draw within eac
 
 A prototype which captured after each new picture removed the repeats at 59.94, 60 and 60.5 fps. From 120 fps it sent pictures 2 to 4 ms later and less evenly than the timer, so it was left out.
 
+The same setup showed that 90 and 120 fps host desktop streams received almost no video data. FFmpeg took the capture's microsecond clock for its frame rate, so NVENC divided the bitrate by a million frames a second. The capture now states its rate. With a detailed moving picture, 120 fps went from about 0.6 to 33 Mbps on Balanced (30 Mbps) and to 51 Mbps on High (48 Mbps). Pictures still left the encoder after about 5 ms. Streams at 30 and 60 fps and games in VMs were not affected.
+
 ### Repeat the sustained tests
 
 ```bash
