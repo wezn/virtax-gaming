@@ -120,9 +120,9 @@ Each player gets private copies of the snapshot's memory and disk, a new network
 - **Limits**: about 0.85 GB of disk per generation. The current and previous ones are kept, plus any that a running game still uses, up to four. A build needs 8 GiB of free disk and 8 GiB of available memory, stops after four minutes and tries a failing set twice.
 - **Updates**: a new game build, driver, GPU, GPU firmware, kernel, worker or display size makes every older generation unusable. A new game build also forgets the discoveries.
 
-[Measured on the GB10](MEASUREMENTS.md#shared-shader-starts), shared starts removed two freezes of about 0.27 s per flight and added 0.6 s to the start.
+[Measured on the GB10](MEASUREMENTS.md#shared-shader-starts), shared starts removed two freezes of about 0.27 s per flight without a slower start.
 
-A snapshot saves the guest's memory and its list of graphics commands. The host replays that list for every fork, so the NVIDIA driver compiles the prepared shaders before the opening frame instead of during play. The worker keeps no NVIDIA shader files between VMs. Forks of one snapshot also start with the same kernel memory layout. Treat them as sessions of the same trusted game, not as separate security domains for hostile programs.
+A snapshot saves the guest's memory and its list of graphics commands. The host replays that list for every fork, so the NVIDIA driver compiles the prepared shaders before the opening frame instead of during play. A shared start brings the small driver cache its clean builder filled, which makes this quicker. Each session gets a private copy. What its game adds is deleted with the VM. Forks of one snapshot also start with the same kernel memory layout. Treat them as sessions of the same trusted game, not as separate security domains for hostile programs.
 
 ### An offline Windows game
 

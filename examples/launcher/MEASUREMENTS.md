@@ -168,37 +168,48 @@ Two forks of one snapshot ran at the same time on separate networks without inte
 
 ### What the fork adds
 
-Each row is the median of three new workers, in random order within a block. Time to first control starts before the private worker does and ends when a frame which includes the first input is on the guest's monitor. All 36 starts showed the same opening frame, byte for byte, and none failed.
+Each row is the median of six new workers, in random order within a block. Time to first control starts before the private worker does and ends when a frame which includes the first input is on the guest's monitor. These starts used no driver cache. All 72 starts in this section showed the same opening frame, byte for byte, and none failed.
 
 | Start | Effects prepared | First control | Slowest frame | Frames over 33 / 50 ms | Private files |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Cold boot | No | 3.74 s | 300.8 ms | 2 / 2 | 982 MiB |
-| Cold boot | Yes | 4.47 s | 9.9 ms | 0 / 0 | 984 MiB |
-| Warmed disk copy | No | 2.35 s | 250.7 ms | 2 / 2 | 1373 MiB |
-| Warmed disk copy | Yes | 2.79 s | 9.8 ms | 0 / 0 | 1373 MiB |
-| VM fork, startup only | No | 1.85 s | 273.2 ms | 2 / 2 | 1740 MiB |
-| **VM fork, shared effects** | Yes | **2.47 s** | **10.3 ms** | **0 / 0** | 1763 MiB |
+| Cold boot | No | 3.76 s | 292.6 ms | 2 / 2 | 982 MiB |
+| Cold boot | Yes | 4.56 s | 9.9 ms | 0 / 0 | 983 MiB |
+| Warmed disk copy | No | 2.37 s | 253.4 ms | 2 / 2 | 1373 MiB |
+| Warmed disk copy | Yes | 2.81 s | 10.0 ms | 0 / 0 | 1373 MiB |
+| VM fork, startup only | No | 1.87 s | 277.7 ms | 2 / 2 | 1740 MiB |
+| **VM fork, shared effects** | Yes | **2.49 s** | **10.3 ms** | **0 / 0** | 1763 MiB |
 
 - **Preparing the effects removes the freezes.** It works the same way in a fork, a cold boot or a disk copy.
-- **Forking saves startup time.** With the same effects prepared, a fork was 2.0 s faster than a cold boot and 0.3 s faster than a warmed disk.
-- **It has costs.** Preparing two effects added 0.6 s to a fork's start, because the host compiles them again while it replays the snapshot. A fork also has the largest private files. They include all 384 MiB of guest memory and are full copies. Resident memory outside those files was 128 to 142 MiB per worker for every start.
+- **Forking saves startup time.** With the same effects prepared, a fork was 2.1 s faster than a cold boot and 0.3 s faster than a warmed disk.
+- **It has costs.** Preparing two effects added 0.6 s to a fork's start, because the host compiles them again while it replays the snapshot. The [driver cache](#the-drivers-cache) removes this cost. A fork also has the largest private files. They include all 384 MiB of guest memory and are full copies. Resident memory outside those files was 128 to 142 MiB per worker for every start.
 
 The warmed disk holds Mesa's own shader cache from a builder which drew both effects. That cache alone did not prevent the freezes.
 
 ### The driver's cache
 
-The worker keeps no NVIDIA shader files, so the table above is cold at the driver. We repeated all six starts with a private copy of a cache filled by a clean, unattended VM.
+An ordinary worker keeps no NVIDIA shader files. We repeated all six starts with a private copy of a cache filled by a clean, unattended VM which had drawn both effects.
 
 | Start | Effects prepared | First control | Slowest frame |
 | --- | --- | ---: | ---: |
-| Cold boot | No | 3.47 s | 62.7 ms |
-| Cold boot | Yes | 3.58 s | 10.2 ms |
-| Warmed disk copy | No | 2.34 s | 254.6 ms |
-| Warmed disk copy | Yes | 2.77 s | 10.3 ms |
-| VM fork, startup only | No | 1.49 s | 67.7 ms |
-| VM fork, shared effects | Yes | 1.58 s | 11.6 ms |
+| Cold boot | No | 3.50 s | 62.8 ms |
+| Cold boot | Yes | 3.59 s | 9.9 ms |
+| Warmed disk copy | No | 2.34 s | 257.7 ms |
+| Warmed disk copy | Yes | 2.85 s | 10.0 ms |
+| VM fork, startup only | No | 1.53 s | 68.9 ms |
+| VM fork, shared effects | Yes | 1.60 s | 10.4 ms |
 
-A filled driver cache shortens a freeze but leaves it over 50 ms. It would also make a prepared fork 0.9 s faster. The library does not ship one yet.
+A filled driver cache shortens a freeze but leaves it over 50 ms, so it does not replace preparing the effects. It does speed up a prepared fork.
+
+A shared start therefore includes the cache its own builder filled, about 0.3 MB. A second run compared forks with and without it.
+
+| VM fork | Driver cache | First control, median | Range | Starts |
+| --- | --- | ---: | ---: | ---: |
+| Startup only | None | 1.92 s | 1.84 to 2.00 s | 6 |
+| Startup only | Shipped with the start | 1.56 s | 1.48 to 1.70 s | 6 |
+| Shared effects | None | 2.52 s | 2.49 to 2.60 s | 6 |
+| **Shared effects** | Shipped with the start | **1.53 s** | 1.46 to 1.60 s | 6 |
+
+With its cache, a start prepared for both effects opens as quickly as one prepared for none. The startup-only cache holds no optional effects, so its freezes stay at about 290 ms.
 
 ```sh
 .venv/bin/python -m tools.launcher.vm_community_test --out .build/story.json
