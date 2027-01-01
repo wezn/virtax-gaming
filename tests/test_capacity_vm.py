@@ -568,8 +568,23 @@ def test_cgroup_file_charge_already_includes_temporary_files(tmp_path):
     (tmp_path / "memory.stat").write_text(f"file {7 << 20}\nshmem {5 << 20}\nanon {4 << 20}\n")
     (tmp_path / "cpu.stat").write_text("usage_usec 1000000\n")
     sample = host.group_usage(tmp_path)
-    assert sample["charged_mib"] == 12
+    assert sample["charged_mib"] == 12 and sample["peak_mib"] == 13
     assert sample["tmpfs_mib"] == 5 and sample["other_file_mib"] == 2 and sample["anon_mib"] == 4
+
+
+@pytest.mark.parametrize("counter", ["memory.current", "memory.peak"])
+def test_short_memory_spikes_refuse_even_if_the_pressure_events_are_clear(tmp_path, counter):
+    from tools.launcher import capacity_host as host
+
+    (tmp_path / "memory.events").write_text("high 0\nmax 0\noom 0\noom_kill 0\n")
+    (tmp_path / "memory.current").write_text(str(400 << 20))
+    (tmp_path / "memory.peak").write_text(str(5 << 30))
+    (tmp_path / "memory.stat").write_text("file 0\nshmem 0\nanon 0\n")
+    (tmp_path / "cpu.stat").write_text("usage_usec 0\n")
+    assert host.group_usage(tmp_path)["peak_mib"] == 5120
+    (tmp_path / counter).write_text(str((5 << 30) + 1))
+    with pytest.raises(host.Refused, match="unit memory headroom"):
+        host.group_usage(tmp_path)
 
 
 def test_only_owned_exits_between_reads_have_a_signal(tmp_path):
@@ -733,6 +748,8 @@ def prior_costs(limit):
             )
             cost = run["cost"]
             run["playing"]["scope"] = {"peak_mib": 320 * count}
+            for seat in run["playing"]["seats"]:
+                seat["peak_mib"] = 1800
             cost["viewer"] = {"cores": 0.95 * count}
             cost["scope"] = {"cores": 1.2 * count}
             cost["shm_free_mib"] = {"min": 46000}
@@ -759,6 +776,7 @@ def test_next_step_projects_one_extra_share_and_never_credits_players():
         "profile": asdict(PROFILES["range60"]),
         "previous": 4,
         "prior_minimum": {"available_mib": 63000, "shm_free_mib": 46000},
+        "prior_service_peak_mib": 1800,
         "requested": 5,
         "estimated": {
             "cpu_pct": 70.25,
@@ -952,3 +970,34 @@ async def test_allowed_step_runs_exactly_one_guarded_trial_and_keeps_its_failure
     assert stages == ["locked", "tested", "released"]
     assert not result["passed"] and result["source"] == "hardware"
     assert result["projection"]["capacity"] is None
+
+
+def test_service_peak_is_a_per_unit_guard_even_when_the_scope_is_small():
+    from tools.launcher.capacity_step import project
+
+    runs = prior_costs(4)
+    # No extrapolation or summing nonconcurrent high water marks.
+    runs[-2]["playing"]["seats"][2]["peak_mib"] = 4500
+    _, plan = project(PROFILES["range60"], 5, runs)
+    assert not plan["blocked"] and plan["prior_service_peak_mib"] == 4500
+    runs[-2]["playing"]["seats"][2]["peak_mib"] = 5120
+    _, plan = project(PROFILES["range60"], 5, runs)
+    assert plan["blocked"] == ["service_peak_mib"]
+    runs[-2]["playing"]["seats"][2]["peak_mib"] = None
+    with pytest.raises(ValueError):
+        project(PROFILES["range60"], 5, runs)
+
+
+@pytest.mark.parametrize("phase", ["preloaded", "paused", "paused_late"])
+def test_check_every_recorded_memory_peak_before_increasing_load(phase):
+    from tools.launcher.capacity_step import project
+
+    runs = prior_costs(2)
+    runs[-1][phase] = dict(scope={"peak_mib": 3500}, seats=[{"peak_mib": 1300}, {"peak_mib": 5121}])
+    _, plan = project(PROFILES["range60"], 3, runs)
+    assert set(plan["blocked"]) == {"service_peak_mib", "scope_peak_mib"}
+    assert plan["prior_service_peak_mib"] == 5121
+    assert plan["estimated"]["scope_peak_mib"] == 5250
+    runs[-1][phase]["seats"].pop()
+    with pytest.raises(ValueError):
+        project(PROFILES["range60"], 3, runs)
