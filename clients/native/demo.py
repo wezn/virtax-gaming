@@ -11,7 +11,7 @@ from aiohttp import WSMsgType
 from tools.launcher import accounts_fixture as fx
 
 from .access import Gateway
-from .fixtures import authorized, video
+from .fixtures import authorized, simulated, video
 from .login import private_process
 from .media import Player
 from .playback import Playback, play
@@ -76,7 +76,7 @@ async def run(codec, window=False):
     mode = Mode(codec, 720, 60, "balanced")
     pictures = [packet[5:] for packet in await video(mode, 2, card=True)]
     with patch.object(fx.Machine, "stream", card):
-        async with fx.stack(frame=pictures) as stack:
+        async with simulated(frame=pictures) as stack:
             access = await authorized(stack, "alice", games=("slipstream",))
             async with Gateway(access, ca=stack.ca) as api:
                 game = (await api.games(codec, 60, "balanced"))["slipstream"]
