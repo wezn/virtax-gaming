@@ -10,6 +10,7 @@ const failures = {
   used: 'This invite was already used. Sign in with the account that used it.',
   invite: 'This invite link is no longer valid. Ask for a new one.',
   revoked: 'This account no longer has access.',
+  storage: 'Private storage is unavailable. Ask the host to check it and try again.',
   mismatch: 'Confirm with the same account you used to sign in.',
   signedout: 'You were signed out on this device. Sign in again to continue.'
 }
