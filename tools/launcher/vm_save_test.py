@@ -265,8 +265,11 @@ async def save_and_release(page, vm, expected):
     confirm = page.locator("#confirmAction")
     assert vm.state()["keep"] and vm.saves.describe()["status"] == "empty"
     await release.click()
+    await expect(page.locator("#confirmTitle")).to_contain_text("Slipstream")
+    await expect(page.locator("#confirm p")).to_contain_text("Keep ready will turn off.")
     await page.keyboard.press("Escape")
     await expect(page.locator("#confirm")).to_be_hidden()
+    await expect(release).to_be_focused()
     assert await export(vm) == expected
     # Only the synthetic account's filesystem error is simulated. Test
     # the real VM still owns the same paused flight after the refusal.
@@ -328,6 +331,8 @@ async def run(*, baseline=False, extended=False, preload=False, h264=False, rele
             else:
                 await page.locator("#saveFlight").click()
             await expect(page.locator("#flightSlot")).to_contain_text("Saved flight")
+            if not release:
+                await expect(page.locator("#saveFlight")).to_be_focused()
             revision = vm.saves.describe()["revision"]
             assert vm.saves.load(revision) == expected
             report["stored_bytes"] = sum(f.stat().st_size for f in (vm.saves.storage / "saves").iterdir())

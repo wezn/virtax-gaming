@@ -472,14 +472,16 @@ function showFlightSave() {
     if (busy) return
     const overwrite = slot.revision ? 'Your paused flight will replace the save with ' + score + '. ' : ''
     if (freeVM) {
-      const detail = overwrite + 'Once your save is verified, this VM will close and its slot will be freed. ' +
-        'Load your flight later when a VM is available.'
-      if (!await confirmAction('Save and release this VM?', detail, 'Save and release', {positive:true})) return
+      const detail = overwrite + 'Once your save is verified, this VM will close and free its slot. ' +
+        (vm.keep ? 'Keep ready will turn off. ' : '') + 'Load your flight later when a VM is available.'
+      if (!await confirmAction('Save and release Slipstream?', detail, 'Save and release', {positive:true})) return
     } else if (overwrite && !await confirmAction('Update your saved flight?',
       overwrite.trim(), 'Save flight', {positive:true})) return
     if (busy) return
     busy = true
     version++
+    // Disabling the focused button moves keyboard and pad focus to the body.
+    const restore = !freeVM && document.activeElement === save && rememberFocus('dialog')
     save.disabled = release.disabled = true
     try {
       const request = {sid:vm.session.sid, park:slot.park, revision:slot.revision}
@@ -494,6 +496,7 @@ function showFlightSave() {
       busy = false
       save.disabled = release.disabled = false
       if (freeVM) returnFocus('slipstream')
+      else if (restore && data.standby?.slipstream?.session?.sid === vm.session.sid) restore()
     }
   }
   save.onclick = () => savePaused(false)
