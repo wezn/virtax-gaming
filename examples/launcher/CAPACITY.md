@@ -168,6 +168,15 @@ visible and contributes no passing evidence.
 .venv/bin/python -m tools.launcher.vm_capacity --profile range60 --curve "$results"/range60-*.json
 ```
 
+The reader rechecks each saved pass against frame counts, input responses,
+motion, button events, mode changes and one measured encoder per service.
+It retains completed failures. Each row's `cost` summarizes all completed
+trials at that count. `max_fps_spread` and `max_p95_spread_ms` show
+the largest gap between players **in the same trial**. Server and viewer
+CPU are separate averages of per-trial totals. GPU and video engine peaks
+are whole-device samples. Unknown counters stay `null`, including service
+PSS if any process was unreadable. No cost is inferred for a stopped run.
+
 The harness starts one VM at a time, up to four. It keeps at least 32 GiB
 available on the host and 12 GiB free in shared memory, plus another 8 GiB
 before admission. It checks pressure and temperature, refuses a busy host,
