@@ -13,6 +13,13 @@
 // Sum of the 64 bytes that tools/launcher/compat.py writes to course.dat.
 #define EXPECTED_COURSE 3599007648u
 
+// Wait for the display in every present, as most games do.
+#ifdef VSYNC
+enum { Vsync = 1 };
+#else
+enum { Vsync = 0 };
+#endif
+
 enum { Block = 32, Blocks = 26, Width = 1920, Height = 1080 };
 
 typedef struct {

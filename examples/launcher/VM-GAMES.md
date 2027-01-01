@@ -168,7 +168,7 @@ Set `shader_cache` to `true` only if it is safe to launch the game unattended. O
 
 ## Prepare a host
 
-The tested development machine runs Ubuntu 24.04 ARM64 on an NVIDIA GB10 with KVM, a working GPU worker, a cached Ubuntu image, a user systemd manager and FFmpeg with NVIDIA AV1 and H.264 encoders. Use the [GPU setup](../../docs/setup.md#2-prepare-the-real-worker) and the [Windows runtime prerequisites](../../tools/windows/README.md#vector-range-inside-a-virtax-vulkan-vm). The Windows build expects local Wine, Box64, DXVK, MinGW and audio files. The Linux-only demo can skip the Windows build.
+The tested development machine runs Ubuntu 24.04 ARM64 on an NVIDIA GB10 with KVM, a working GPU worker, a cached Ubuntu image, a user systemd manager and FFmpeg with NVIDIA AV1 and H.264 encoders. Use the [GPU setup](../../docs/setup.md#2-prepare-the-real-worker) and the [Windows runtime prerequisites](../../tools/windows/README.md#vector-range-inside-a-virtax-vulkan-vm). The Windows build expects local Wine, Box64, DXVK, MinGW and audio files and the Venus lab in the worker checkout. Its first run downloads vkd3d-proton for Direct3D 12 and builds Mesa's OpenGL driver from the lab's source. The Linux-only demo can skip the Windows build.
 
 Use the matching sibling Virtax GPU checkout with the Gamecast VMM and monitor changes. These commands stage the private helper binaries for this application. They leave installed worker binaries and existing checkpoints alone.
 
