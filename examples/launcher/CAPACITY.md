@@ -186,6 +186,23 @@ CPU are separate averages of per-trial totals. GPU and video engine peaks
 are whole-device samples. Unknown counters stay `null`, including service
 PSS if any process was unreadable. No cost is inferred for a stopped run.
 
+Each row's `phases` separates `preloaded`, `playing`, `paused` and any
+`paused_late` samples. `observations` counts completed trials that measured
+that phase. Only playing contributes to the player score. Within a phase,
+`services` gives mean totals across the VMs in each trial. `viewer` and
+`relay` show the local browser tree and launcher separately. Add relay and
+service cores for host-side serving cost. VMM and encoder cores are already
+included in services. Each uses its own sampling interval. Memory numbers
+are end-of-interval snapshots. Read `private_mib` and `shared_pss_mib` as a
+breakdown of `pss_mib`. The cgroup charge overlaps those mappings.
+
+Peak device values and the largest individual service stalls or memory
+peak are maxima across the observations. They need not occur together.
+The memory peak is cumulative since that service started, so a paused
+sample can still show a high startup peak. A missing counter makes its
+summary `null`. Earlier snapshot-only reports can contribute memory
+without a CPU or I/O rate. A stopped point alone has no phase measurements.
+
 Use each row's `player_evidence` to distinguish a low frame rate from a
 late input. It includes every player tied for lowest fps or highest p95,
 plus anyone who failed a check. The two extremes can belong to different
@@ -301,7 +318,11 @@ PSS divides shared mappings among processes. Private memory and
 the proportional share of shared pages are components of PSS. Never add
 these to PSS, add PSS to the cgroup charge, or sum RSS across VMs.
 `unreadable` counts processes missing from process-level measurements.
-Process I/O differences describe storage bytes from the sampled processes.
+Process I/O differences describe storage bytes from the sampled processes,
+in MiB per interval. They exclude traffic served entirely by the page cache.
+If either endpoint missed a process, current harness reports mark its
+group's interval I/O unknown. A task that exits between samples can also
+leave an incomplete process total.
 GPU and video engine counters cover the whole device. The driver's
 `sessions` counter can read zero with NVENC in use. Check each service's
 `encoder_processes` and engine load as well. The GB10 reports no

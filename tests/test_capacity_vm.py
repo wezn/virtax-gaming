@@ -1115,3 +1115,130 @@ def test_uncertain_exit_cannot_prove_trial_membership(tmp_path, monkeypatch, cas
 
     monkeypatch.setattr(Path, "read_text", read)
     assert not host.unreaped_member(22, 11, [unit])
+
+
+def test_curve_keeps_preloads_pauses_and_active_costs_separate():
+    from tools.launcher.capacity import curve
+
+    a, b = [measured_fixture(2, tag) for tag in ("one", "two")]
+    for sample, run in enumerate((a, b)):
+        for phase, charged in [("preloaded", 300), ("playing", 400), ("paused", 500)]:
+            seats = [
+                dict(
+                    charged_mib=charged + 10 * sample,
+                    anon_mib=100,
+                    tmpfs_mib=120,
+                    other_file_mib=30,
+                    peak_mib=800 + sample,
+                    pss_mib=70,
+                    private_mib=50,
+                    shared_pss_mib=20,
+                    unreadable=0,
+                    encoder_processes=int(phase != "paused" or i == 0),
+                )
+                for i in range(2)
+            ]
+            costs = [
+                dict(
+                    cores=2,
+                    seconds=2 + i,
+                    encoder_cpu_s=1,
+                    vmm_cpu_s=0.5,
+                    reads_mib=6,
+                    writes_mib=3,
+                    cpu_stall_pct=i + sample,
+                    io_stall_pct=0.1,
+                    throttle_ms=3,
+                )
+                for i in range(2)
+            ]
+            view = dict(pss_mib=60, private_mib=32, shared_pss_mib=28, unreadable=0)
+            stage = run[phase] = dict(phase=phase, seats=seats, viewer=view, relay=dict(view, pss_mib=20))
+            cost = dict(
+                run["cost"], seats=costs, scope={"cores": 4.8}, seconds=3, zone_c={"max": 65 + sample}
+            )
+            if phase == "playing":
+                run["cost"] = cost
+            else:
+                stage["cost"] = cost
+    # Only the first trial observed the extended pause.
+    a["paused_late"] = dict(
+        a["paused"], phase="paused", seats=[dict(s, encoder_processes=0) for s in a["paused"]["seats"]]
+    )
+    report = curve(PROFILES["range60"], [a, b])
+    assert report["highest_repeatable"] is None
+    row = report["curve"][0]
+    assert row["passed"] == row["completed"] == 2
+    phases = row["phases"]
+    assert phases["preloaded"]["services"]["charged_mib"] == 610
+    assert phases["paused"]["services"]["encoder_processes"] == 1
+    assert phases["paused_late"]["observations"] == 1
+    assert phases["paused_late"]["services"]["encoder_processes"] == 0
+    play = phases["playing"]
+    assert play["observations"] == 2
+    assert play["services"]["charged_mib"] == 810 and play["services"]["tmpfs_mib"] == 240
+    assert play["services"]["anon_mib"] == 200 and play["services"]["other_file_mib"] == 60
+    assert play["services"]["pss_mib"] == 140 and play["services"]["shared_pss_mib"] == 40
+    assert play["services"]["private_mib"] == 100 and play["viewer"]["pss_mib"] == 60
+    assert play["relay"]["pss_mib"] == 20 and play["viewer"]["cores"] == 4
+    assert play["services"]["cores"] == 4 and play["relay"]["cores"] == 0.2
+    assert play["services"]["encoder_cores"] == 0.833
+    assert play["services"]["vmm_cores"] == 0.417
+    assert play["services"]["reads_mib"] == 12 and play["services"]["writes_mib"] == 6
+    assert play["max_service_cpu_stall_pct"] == 2 and play["max_service_io_stall_pct"] == 0.1
+    assert play["peak_zone_c"] == 66
+    assert play["max_service_peak_mib"] == 801
+    # A missing process hides only its own group's process counters.
+    b["playing"]["seats"][0]["unreadable"] = 1
+    b["cost"]["seats"][1]["vmm_cpu_s"] = None
+    del b["cost"]["seats"][1]["cpu_stall_pct"]
+    a["paused"]["viewer"]["unreadable"] = 1
+    b["preloaded"]["cost"]["seats"][0]["reads_mib"] = None
+    phases = curve(PROFILES["range60"], [a, b])["curve"][0]["phases"]
+    play = phases["playing"]
+    for key in ["pss_mib", "private_mib", "shared_pss_mib", "reads_mib", "writes_mib", "vmm_cores"]:
+        assert play["services"][key] is None
+    assert play["services"]["charged_mib"] == 810 and play["viewer"]["pss_mib"] == 60
+    assert play["max_service_cpu_stall_pct"] is None
+    assert phases["paused"]["viewer"]["pss_mib"] is None
+    assert phases["preloaded"]["services"]["reads_mib"] is None
+    assert phases["preloaded"]["services"]["pss_mib"] == 140
+
+
+def test_partial_process_counters_do_not_turn_into_storage_traffic(monkeypatch):
+    from tools.launcher import capacity_host as host
+
+    monkeypatch.setattr(host, "device_summary", lambda samples: {})
+
+    def sample(t, missing):
+        group = dict(time=t, cpu_s=t, reads_mib=20 * t, writes_mib=t, unreadable=missing)
+        return dict(seats=[group], relay=group, viewer=group, scope={"time": t, "cpu_s": t})
+
+    for start, end in [(1, 0), (0, 1), (1, 1), (0, 0)]:
+        result = host.interval(sample(0, start), sample(2, end), [])
+        for entry in [result["viewer"], result["relay"], *result["seats"]]:
+            assert entry["reads_mib"] == (None if start or end else 40)
+            assert entry["writes_mib"] == (None if start or end else 2)
+            assert entry["cores"] == 1
+
+
+def test_resting_snapshots_without_rates_and_stopped_runs_keep_no_false_zeros():
+    from tools.launcher.capacity import curve
+
+    profile = PROFILES["range60"]
+    run = measured_fixture(1, "one")
+    run["paused"] = {"phase": "paused", "seats": [dict(run["playing"]["seats"][0])]}
+    stopped = dict(source="hardware", trial="stopped", requested=2, profile=run["profile"], stopped="busy")
+    active, unknown = curve(profile, [run, stopped])["curve"]
+    assert unknown["phases"] == {}
+    pause = active["phases"]["paused"]
+    assert pause["observations"] == 1
+    assert pause["services"]["charged_mib"] == 900
+    assert pause["services"]["cores"] is pause["services"]["reads_mib"] is pause["peak_gpu_pct"] is None
+    assert pause["viewer"]["pss_mib"] is None
+    run["paused"]["cost"] = {"seats": []}
+    with pytest.raises(ValueError, match="phase"):
+        curve(profile, [run])
+    run["paused"] = run["playing"]
+    with pytest.raises(ValueError, match="phase"):
+        curve(profile, [run])

@@ -546,6 +546,12 @@ def interval(before, after, samples):
         for name, value in row.items():
             if value < 0:
                 row[name] = None
+        # A task missing from just the first snapshot can produce a
+        # positive difference that includes all its earlier I/O.
+        if one.get("unreadable") or two.get("unreadable"):
+            for name in ("reads_mib", "writes_mib"):
+                if name in row:
+                    row[name] = None
         elapsed = two["time"] - one["time"] if "time" in one else delta
         if elapsed <= 0:
             raise Refused("invalid process sampling interval")

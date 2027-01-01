@@ -5,6 +5,7 @@ from bisect import bisect_right
 from dataclasses import asdict, dataclass
 from statistics import mean
 
+from tools.launcher.capacity_cost import phase_costs
 from tools.launcher.quality import STREAMS
 
 WINDOW_MS = 20_000
@@ -348,6 +349,7 @@ def curve(profile, runs):
                 "passed": passed,
                 "stopped": len(group) - len(completed),
                 "cost": measured_costs(completed) if completed else None,
+                "phases": phase_costs(completed),
                 "minimum_fps": minimum,
                 "worst_p95_ms": worst,
                 "player_evidence": list(player_evidence(completed, minimum, worst)),
