@@ -129,6 +129,12 @@ decoders. Slipstream sends those two rates at 720p. 1440p supports
 30 or 60 fps and 4K supports 30 fps. Set the game to fullscreen at the
 desktop resolution and use the player's fullscreen button for the most detail.
 
+For games on the host desktop, turn VSync off and set the game's own limit
+to about twice the stream's frame rate if it can hold that, such as 120 or
+144 fps for a 60 fps stream. A game limited to about 60 fps drifts against
+the 60 fps screen capture, so some pictures repeat and others are skipped.
+See [the measurements](MEASUREMENTS.md#game-frame-rate-on-the-host-desktop).
+
 The menu estimates the bandwidth needed for video peaks and audio. Allow
 extra headroom for other traffic. On wide screens the toolbar shows received
 video bitrate, codec and frame rate. A still scene may use very little data.

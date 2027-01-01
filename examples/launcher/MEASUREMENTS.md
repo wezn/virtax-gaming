@@ -238,6 +238,24 @@ An earlier version of this report said that total silence rose on drops to 12 Mb
 
 Some early H.264 replays stopped for about 6 seconds. The replay tool was recording a missing clip during play. It now records every clip first, and 12 H.264 runs in VMs never stopped that way. All links here are simulated on one machine. They do not reproduce packet loss, a radio or a phone's decoder.
 
+### Game frame rate on the host desktop
+
+Games in VMs report each new picture to the encoder. On the host desktop, FFmpeg copies the screen on its own timer instead. A test program drew numbered 1080p pictures on a private Xvfb display at a fixed rate. The launcher's 1080p60 balanced AV1 command captured them, and the decoded numbers show which pictures were new and how old each was when its video packet left the encoder. Each row covers four runs of 9 to 17 seconds.
+
+| Game frame rate | Repeated pictures per minute | Age when sent, median of each run |
+| --- | ---: | ---: |
+| 59.94 | 57 to 89 | 11 to 14 ms |
+| 60 | 0, 0, 0 and 314 | 5 to 18 ms |
+| 60.5 | 84 to 98 | 10 ms |
+| 75 | 0 | 8 to 9 ms |
+| 120 | 0 | 7 to 9 ms |
+| 144 | 0 | 5 to 6 ms |
+| 240 | 0 | 3 to 5 ms |
+
+At exactly 60 fps the result depends on when the game happens to draw within each capture interval. Above that, every picture is new. The program does not load the GPU, and a real game which fully occupies it can respond later. The times leave out the network, the browser and input.
+
+A prototype which captured after each new picture removed the repeats at 59.94, 60 and 60.5 fps. From 120 fps it sent pictures 2 to 4 ms later and less evenly than the timer, so it was left out.
+
 ### Repeat the sustained tests
 
 ```bash
