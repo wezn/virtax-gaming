@@ -6,12 +6,6 @@ a private disposable VM and a separate authenticated Chromium viewer. The
 viewers ran on the same machine, so these counts include their decoding cost.
 Serving remote viewers needs its own measurement.
 
-**These counts predate the sharper streams in gaming `9698fb1`.** That change
-moved the capacity profiles to 10-bit AV1, a slower preset at 60 Hz, and
-Slipstream at 1080p with 18 Mbps. Every result below used 8-bit AV1, and
-Slipstream ran at 720p with 8 Mbps. Capacity with the current streams has not
-been measured.
-
 | Workload | Highest repeatable count | Worst input p95 at that count | Lowest distinct fps | Next count |
 | --- | ---: | ---: | ---: | --- |
 | Range 1080p60 | **3** | 47.6 ms (limit 50) | 59.85 | Four passed once, then missed latency at 50.7 ms. A later build also [missed at four](#range-again-on-a-later-build) |
@@ -26,6 +20,7 @@ nothing about whether the workload would have passed.
 
 The Slipstream rows above and below used its earlier 720p picture. All rows
 used 8-bit AV1. The next section repeats some of them with the sharper picture.
+Range at 60 Hz has not been repeated with it.
 
 ## With the sharper picture
 
@@ -182,8 +177,8 @@ setting at 720p60:
 
 ## Range again on a later build
 
-Gaming `74d36fe` and worker `14c17a042`, Range at 1080p60 with the same pass
-criteria. The candidate differs only in when the guest samples the newest
+Gaming `74d36fe` and worker `14c17a042`, Range at 1080p60 with 8-bit AV1 and the
+same pass criteria. The candidate differs only in when the guest samples the newest
 Range frame. It is not merged. The builds alternated in order.
 
 | VMs | Current: passes | Current: worst p95 per run (ms) | Candidate: passes | Candidate: worst p95 per run (ms) |
@@ -205,7 +200,7 @@ player's longest gap between pictures was 42.6 ms, against 28.0 ms. Six of its
 16 player runs had a gap over 50 ms, the longest 120.1 ms. None of the 16 current
 runs did. No cause has been found. The candidate met a median-gap rule written
 before the last runs, but that rule did not consider the longest freezes. It
-needs an explanation and a repeat with the current streams before it can be a
+needs an explanation and a repeat with the sharper picture before it can be a
 default.
 
 At 120 Hz with one player, both builds passed twice, at 34.0 and 32.7 ms for the
