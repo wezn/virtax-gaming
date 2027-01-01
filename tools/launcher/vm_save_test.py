@@ -61,7 +61,11 @@ CLOCK = """{
     const value = draw.call(this, frame, ...args)
     if (!started || this.canvas !== document.querySelector('#screen canvas') || !(frame instanceof VideoFrame)) return value
     const hud = packets.get(frame.timestamp)
-    if (!hud) return value
+    if (!hud) {
+      window.flightTiming = {missingHud:true}
+      started = null
+      return value
+    }
     packets.delete(frame.timestamp)
     const elapsed = Math.round(10 * (performance.now() - started)) / 10
     const press = down => document.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup',
@@ -163,6 +167,7 @@ async def timing(page, expected=None):
     async with asyncio.timeout(30):
         while not (result := await page.evaluate("window.flightTiming")):
             await page.wait_for_timeout(20)
+    assert not result.get("missingHud"), "Could not verify the painted flight"
     assert result["control_ms"] > result["picture_ms"] and not result["boost"]
     assert result["codec"] in ("av01", "avc1") and result["height"] == 720
     if expected:
@@ -261,7 +266,9 @@ async def run(*, baseline=False, extended=False, preload=False, h264=False):
         card = page.locator(".game[data-id=slipstream] .card")
         await card.click()
         report["new"] = await timing(page)
-        report["fps"] = vm.state()["session"]["fps"]
+        session = vm.state()["session"]
+        report["fps"] = session["fps"]
+        report["private_boot"] = (session.get("machine") or {}).get("privateBoot", False)
         assert report["new"]["gates"] == report["new"]["ms"] == 0
         await expect(page.locator("#hits")).to_have_text("1")
         await page.keyboard.down("ArrowRight")
@@ -319,7 +326,9 @@ async def run(*, baseline=False, extended=False, preload=False, h264=False):
         else:
             await page.locator("#loadFlight").click()
             report["restore"] = await timing(page, expected)
-            assert vm.state()["session"]["sid"] != sid
+            session = vm.state()["session"]
+            report["restore_private_boot"] = (session.get("machine") or {}).get("privateBoot", False)
+            assert session["sid"] != sid
             await pause(page, vm)
             current = await export(vm)
             assert current[-16:] == expected[-16:] and FLIGHT.unpack(current)[2] > z
@@ -327,6 +336,9 @@ async def run(*, baseline=False, extended=False, preload=False, h264=False):
             report["marker_match"] = True
             if extended:
                 await page.locator("#now .end").click()
+                if preload:
+                    # Require the service to exit even after a Keep ready claim.
+                    await page.locator("#keepNext input").uncheck()
                 await page.locator("#confirmAction").click()
                 await released(vm)
                 await expect(page.locator("#loadFlight")).to_be_visible()
