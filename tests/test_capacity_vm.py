@@ -1092,6 +1092,47 @@ def test_unreaped_owned_task_requires_pidfd_exit_and_exact_cgroup(monkeypatch, t
             assert not observed()
 
 
+@pytest.mark.parametrize("case", ["exits", "stays", "foreign", "new"])
+def test_exit_wait_needs_a_pinned_owned_task_that_really_ends(monkeypatch, tmp_path, case):
+    import subprocess
+    import sys
+    import time
+    from pathlib import Path
+    from threading import Timer
+
+    from tools.launcher import capacity_host as host
+
+    group = Path("/proc/self/cgroup").read_text().strip()
+    if not group.startswith("0::/"):
+        pytest.skip("The trial monitor requires cgroup v2")
+    unit = host.CGROUP / group.removeprefix("0::/")
+    # The kernel omits an exiting task here before its descriptor reports it.
+    monkeypatch.setattr(host, "members", lambda group: set())
+    monkeypatch.setattr(host, "EXIT_GRACE", 0.2 if case == "stays" else 5)
+    with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as child:
+        previous = set() if case == "new" else {child.pid}
+        groups = [tmp_path if case == "foreign" else unit]
+        with host.watch_exits(previous, groups) as exited:
+            assert not exited()
+            started = time.monotonic()
+            # Reap immediately, as a service supervisor would.
+            timer = Timer(0.1, lambda: child.communicate(b"done\n", timeout=5))
+            if case == "exits":
+                timer.start()
+            result = exited({child.pid})
+            elapsed = time.monotonic() - started
+            timer.cancel()
+            if case == "exits":
+                timer.join()
+                assert result == {child.pid} and elapsed < 4
+            else:
+                assert not result and child.poll() is None
+                # Nothing foreign or new gets any extra time.
+                assert elapsed < (2 if case == "stays" else 0.1)
+        if child.poll() is None:
+            child.communicate(b"done\n", timeout=5)
+
+
 @pytest.mark.parametrize("case", ["reaped", "other pid", "other group", "nested", "denied", "missing"])
 def test_uncertain_exit_cannot_prove_trial_membership(tmp_path, monkeypatch, case):
     from pathlib import Path
