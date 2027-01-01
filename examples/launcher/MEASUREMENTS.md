@@ -124,7 +124,19 @@ After a stall, the sender measures how fast the last frames arrived and picks a 
 
 The fall to 2 Mbps is no better in a VM. Each one still leaves roughly a second of old video to drain. The last column there depends on one or two key presses per run which happened to fall in that second. Three earlier pairs of runs showed the same delay in both builds.
 
-The next encoder now starts while the stalled one exits. Uncompressed sound also gives way when it would use most of a collapsed link. The [replay](#repeat-the-sustained-tests) plays recorded video with a constant tone and tests sound without a VM. In three runs per build, falls to 2 Mbps previously disconnected the player four times per run and afterwards never did. Silence fell from 9.6 to 2.5 s per minute. On the drops to 12 Mbps there were half as many audible gaps, but total silence rose from 0.43 to 0.64 s per minute. After a hold, sound that has fallen behind the picture now catches up at 1.5% faster playback.
+The next encoder now starts while the stalled one exits. Uncompressed sound also gives way when it would use most of a collapsed link. The [replay](#repeat-the-sustained-tests) plays recorded video with a constant tone and tests sound without a VM. Falls to 2 Mbps previously disconnected the player four times per run and now never do. After a hold, sound that has fallen behind the picture now catches up at 1.5% faster playback.
+
+The table compares sound before all of these changes with the current build, as medians of three alternating replays each.
+
+| Link | Silence per minute | Gaps per minute | Longest gap |
+| --- | ---: | ---: | ---: |
+| Drops to 12 Mbps | 520 → 205 ms | 38.5 → 6.9 | 33 → 48 ms |
+| One early drop to 12 Mbps | 298 → 150 ms | 19.2 → 4.1 | 33 → 48 ms |
+| Falls to 2 Mbps | 9.79 → 2.42 s | 338 → 18 | 741 → 265 ms |
+| Short Wi-Fi holds, 30 to 90 ms | 111 → 99 ms | 5.5 → 2.7 | 65 → 64 ms |
+| Longer Wi-Fi holds | 958 → 817 ms | 15.1 → 6.9 | 221 → 211 ms |
+
+An earlier version of this report said that total silence rose on drops to 12 Mbps. The early switch has since reversed that. Gaps there are fewer but the longest is 15 ms longer. One of the three replays with a single early drop still paused its picture for 301 ms.
 
 Some early H.264 replays stopped for about 6 seconds. The replay tool was recording a missing clip during play. It now records every clip first, and 12 H.264 runs in VMs never stopped that way. All links here are simulated on one machine. They do not reproduce packet loss, a radio or a phone's decoder.
 
