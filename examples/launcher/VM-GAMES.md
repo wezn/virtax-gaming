@@ -19,7 +19,8 @@ On **Home**, **Resume** returns to the most recent paused game. Other paused
 games appear beside **Also paused**. A pause keeps the game in its VM. It
 won't survive ending the VM or restarting the host. Invited players can
 also [save a Slipstream flight](ACCOUNTS.md#save-a-slipstream-flight) if the
-host enables it. This is a separate action from pausing.
+host enables it. See [what survives a disconnect, a service exit or a
+fresh worker](RECOVERY.md) for the recovery matrix and measurements.
 
 ## Run a separate demo
 
