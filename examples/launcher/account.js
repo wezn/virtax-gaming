@@ -134,9 +134,91 @@ async function accountPage() {
   }
 }
 
-if ($('#signin')) {
-  // Opening another invite link in this tab only changes the fragment.
-  // Reload so it is read once and removed from the address bar again.
+// The app's request arrives in the fragment and stays in this page's memory.
+function desktopRequest() {
+  const given = new URLSearchParams(location.hash.slice(1))
+  const port = Number(given.get('port'))
+  const request = {challenge:given.get('challenge'), state:given.get('state'), port, system:given.get('system')}
+  const value = /^[A-Za-z0-9_-]{43}$/
+  return value.test(request.challenge) && value.test(request.state) &&
+    Number.isInteger(port) && port >= 1024 && port <= 65535 &&
+    ['linux', 'windows', 'macos'].includes(request.system) ? request : null
+}
+
+async function desktopPage() {
+  const request = desktopRequest()
+  let invite = new URLSearchParams(location.hash.slice(1)).get('invite')
+  const status = $('#status')
+  history.replaceState(null, '', '/desktop')
+  if (!request) return status.textContent = 'Start signing in from the Virtax Gaming app to open this page.'
+  const signIn = async (extra, csrf) => {
+    const {url} = await post('/account/start', {desktop:request, ...extra}, csrf)
+    location.assign(url)
+  }
+  // Only this computer's own app can receive the answer.
+  const answer = result => location.replace(`http://127.0.0.1:${request.port}/callback?` +
+    new URLSearchParams({...result, state:request.state}))
+  const buttons = [...document.querySelectorAll('button')]
+  const act = action => async () => {
+    buttons.forEach(button => { button.disabled = true })
+    try { await action() } catch (error) {
+      status.textContent = error.status === 401 && !error.reauth ?
+        'You were signed out. Start again from the app.' : error.message
+      buttons.forEach(button => { button.disabled = false })
+    }
+  }
+  const response = await fetch('/account/session', {cache:'no-store'})
+  if (!response.ok) {
+    $('#signedOut').hidden = false
+    $('#invited').hidden = !invite
+    $('#newHere').hidden = !!invite
+    $('#start').onclick = act(async () => {
+      try { await signIn(invite ? {invite} : {}) } catch (error) {
+        // A spent or expired invite still leaves an ordinary sign-in.
+        if (error.status === 410) {
+          invite = null
+          $('#invited').hidden = true
+        }
+        throw error
+      }
+    })
+    return
+  }
+  const me = await response.json()
+  $('#title').textContent = `Connect the desktop app as ${me.name}?`
+  $('#approve').hidden = false
+  $('#cancel').onclick = act(async () => answer({error:'denied'}))
+  $('#switch').onclick = act(async () => {
+    await post('/account/signout', {}, me.csrf)
+    await signIn({})
+  })
+  $('#connect').onclick = act(async () => {
+    const {challenge, system} = request
+    try {
+      const {code} = await post('/account/desktop/approve', {challenge, system, remember:$('#stay').checked}, me.csrf)
+      answer({code})
+    } catch (error) {
+      if (!error.reauth) throw error
+      status.textContent = 'Sign in again to stay signed in on this computer. Then choose Connect once more.'
+      const again = document.createElement('button')
+      again.className = 'accent'
+      again.textContent = 'Confirm it\u2019s you'
+      again.onclick = act(() => signIn({reauth:true}, me.csrf))
+      status.append(' ', again)
+      again.focus()
+      buttons.forEach(button => { button.disabled = false })
+    }
+  })
+}
+
+// Opening another invite or app request in this tab only changes the fragment.
+// Reload so it is read once and removed from the address bar again.
+const reloadOnFragment = () =>
   window.addEventListener('hashchange', () => { if (location.hash.length > 1) location.reload() })
+if ($('#signin')) {
+  reloadOnFragment()
   signinPage()
+} else if ($('#desktop')) {
+  reloadOnFragment()
+  desktopPage()
 } else accountPage()

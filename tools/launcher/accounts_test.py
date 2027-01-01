@@ -9,18 +9,24 @@ identity provider, ingress and GPU. Run with:
 
 import asyncio
 import json
+import os
 import re
+import secrets
 import sys
 import tempfile
 import time
 from pathlib import Path
 
+from aiohttp import web
 from playwright.async_api import async_playwright, expect
 
-from tools.launcher.accounts_fixture import stack
+from tools.launcher import desktop_signin
+from tools.launcher.accounts_fixture import Browser, pkce, stack
 from tools.launcher.library_fixture import SOFTWARE, av1_card
 
 RESULTS = []
+# Optional folder for screenshots of the sign-in pages.
+SHOTS = Path(os.environ["VIRTAX_SHOTS"]) if os.environ.get("VIRTAX_SHOTS") else None
 
 
 def note(step, **facts):
@@ -84,6 +90,105 @@ async def launch_and_end(page, game="range"):
     await page.locator("#confirmAction").click()
     await expect(page.locator("#now")).to_be_hidden()
     return round(playing * 1000)
+
+
+async def desktop_app(pw, s, folder):
+    """Connect a stand-in app through a signed-out browser and a real loopback callback."""
+    answers = asyncio.Queue()
+
+    async def callback(request):
+        await answers.put(dict(request.query))
+        return web.Response(text="You can close this page.")
+
+    listener = web.Application()
+    listener.router.add_get("/callback", callback)
+    runner = web.AppRunner(listener, access_log=None)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = runner.addresses[0][1]
+    desk, page = await profile(pw, folder / "alice-desk")
+
+    async def ask(**extra):
+        verifier, challenge = pkce()
+        state = secrets.token_urlsafe(32)
+        request = {"challenge": challenge, "state": state, "port": port, "system": "linux", **extra}
+        await page.goto(s.origin + desktop_signin.page(request))
+        await page.wait_for_url(s.origin + "/desktop")
+        return verifier, state
+
+    async def answer(state):
+        result = await asyncio.wait_for(answers.get(), 8)
+        assert result.pop("state") == state
+        return result
+
+    try:
+        async with Browser(s) as app, Browser(s) as again:
+            verifier, state = await ask()
+            await page.locator("#start").click()
+            await provider_sign_in(page, "alice")
+            await expect(page.locator("#title")).to_have_text("Connect the desktop app as Alice?")
+            assert page.url == s.origin + "/desktop", page.url
+            assert not await page.locator("#stay").is_checked()
+            stored = await page.evaluate("localStorage.length + sessionStorage.length")
+            assert stored == 0, stored
+            if SHOTS:
+                await page.screenshot(path=SHOTS / "desktop-connect.png")
+            await page.locator("#stay").check()
+            await page.locator("#connect").click()
+            status, grant = await app.exchange((await answer(state))["code"], verifier)
+            assert status == 200 and grant["remembered"]
+
+            # Later, staying signed in asks for a fresh sign-in and keeps the request.
+            s.offset = 11 * 60
+            verifier, state = await ask()
+            await page.locator("#stay").check()
+            await page.locator("#connect").click()
+            await expect(page.locator("#status")).to_contain_text("Sign in again")
+            await page.get_by_role("button", name=re.compile("Confirm it")).click()
+            await provider_sign_in(page, "alice")
+            await page.locator("#stay").check()
+            await page.locator("#connect").click()
+            assert (await again.exchange((await answer(state))["code"], verifier))[0] == 200
+
+            _, state = await ask()
+            await page.locator("#cancel").click()
+            assert await answer(state) == {"error": "denied"}
+
+            await page.goto(s.origin + "/account")
+            rows = page.locator("#devices li").filter(has_text="Desktop app on Linux")
+            await expect(rows).to_have_count(2)
+            await rows.first.get_by_role("button").click()
+            await expect(rows).to_have_count(1)
+            assert (await app.get("/api/library")).status == 401
+            assert (await again.get("/api/library")).status == 200
+            s.offset = 0
+
+        # A new player accepts an invite and connects the app in one trip.
+        await desk.close()
+        desk, page = await profile(pw, folder / "dave-desk")
+        code = s.invite(("range",), name="Dave")
+        async with Browser(s) as app:
+            verifier, state = await ask(invite=code)
+            await expect(page.locator("#invited")).to_be_visible()
+            await page.locator("#start").click()
+            await provider_sign_in(page, "dave")
+            await expect(page.locator("#title")).to_have_text("Connect the desktop app as Dave?")
+            await page.locator("#connect").click()
+            status, grant = await app.exchange((await answer(state))["code"], verifier)
+            assert status == 200 and grant["name"] == "Dave" and not grant["remembered"]
+            # The spent invite is refused, and ordinary sign-in still works.
+            await desk.clear_cookies()
+            await ask(invite=code)
+            await page.locator("#start").click()
+            await expect(page.locator("#status")).to_contain_text("already used")
+            await page.locator("#start").click()
+            await provider_sign_in(page, "dave")
+            await expect(page.locator("#title")).to_have_text("Connect the desktop app as Dave?")
+    finally:
+        await desk.close()
+        await runner.cleanup()
+    note("desktop app connected, confirmed, cancelled, removed and invited through the browser")
 
 
 async def journeys(pw, s, folder):
@@ -170,6 +275,8 @@ async def journeys(pw, s, folder):
     s.offset = 0
     note("lost device removed after reauthentication", provider_sign_ins=len(s.provider.issued))
     await tv.close()
+
+    await desktop_app(pw, s, folder)
 
     # Revocation during play closes the stream and sends the player to sign in.
     await page.goto(s.origin + "/")

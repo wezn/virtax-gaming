@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, WSMsgType, web
 
-from tools.launcher import flight_save, identity, server
+from tools.launcher import desktop_signin, flight_save, identity, server
 from tools.launcher.accounts import AccessDenied, Accounts
 from tools.launcher.library import CONFIG, PLAY, ROOT, RUNTIME, Library, read
 from tools.launcher.oidc import Provider, ProviderError
@@ -30,7 +30,12 @@ from tools.launcher.standby import Standby
 COOKIE = "__Host-virtax"
 LOGIN = "__Host-virtax-login"
 CSRF = "X-Virtax-CSRF"
-PAGES = {"signin.html", "account.html", "account.js", "account.css"}
+PAGES = {"signin.html", "account.html", "desktop.html", "account.js", "account.css"}
+# Requests that work before sign-in. Each one checks its own proof.
+ANONYMOUS = {"/account/start", "/account/desktop/token"}
+# Everything a desktop app session may use. Account controls stay in the browser.
+DESKTOP = {"/account/session", "/account/signout", "/account/desktop", "/account/desktop/token"}
+DESKTOP_PREFIXES = ("/api/", "/art/", "/stream/")
 PROXIED = {"standby", "start", "stop", "shelf", "save"}
 SESSION = web.RequestKey("session", object)
 TENANTS = web.AppKey("tenants", dict)
@@ -336,6 +341,7 @@ def application(
     tenants = {}
     building = {}
     storage = storage or accounts.storage
+    codes = desktop_signin.Codes(accounts, clock)
 
     def redirect(location):
         return web.Response(status=302, headers={"Location": location})
@@ -364,7 +370,14 @@ def application(
         stream = request.path.startswith("/stream/")
         session = accounts.resolve(request.cookies.get(COOKIE, ""), rotate=not stream)
         request[SESSION] = session
-        if request.method != "GET" and request.path != "/account/start":
+        if (
+            session
+            and session.scope != "browser"
+            and request.path not in DESKTOP
+            and not request.path.startswith(DESKTOP_PREFIXES)
+        ):
+            raise web.HTTPForbidden()
+        if request.method != "GET" and request.path not in ANONYMOUS:
             if not session:
                 raise web.HTTPUnauthorized()
             if not secrets.compare_digest(request.headers.get(CSRF, "").encode(), session.csrf.encode()):
@@ -432,6 +445,8 @@ def application(
             return web.FileResponse(ROOT / "web/fonts" / name)
         if name in ("signin", "invite"):
             return page("signin.html")
+        if name == "desktop":
+            return page("desktop.html")
         if name == "account":
             if not request[SESSION]:
                 return redirect("/signin")
@@ -449,6 +464,7 @@ def application(
             "remembered": session.remember,
             "expires": session.expires,
             "recent": session.recent(int(clock())),
+            "scope": session.scope,
         }
 
     async def whoami(request):
@@ -471,6 +487,12 @@ def application(
             or (invite is not None and not isinstance(invite, str))
         ):
             return server.error("Invalid request.")
+        desktop = data.get("desktop")
+        if desktop is not None:
+            try:
+                desktop = desktop_signin.request(desktop)
+            except ValueError as exc:
+                return server.error(str(exc))
         session = request[SESSION]
         if reauth:
             if not session or not secrets.compare_digest(
@@ -485,7 +507,10 @@ def application(
                 return server.error(str(exc), 410)
         try:
             url, binding = await provider.begin(
-                remember=remember, invite=invite, reauth=session.id if reauth else None
+                remember=remember,
+                invite=invite,
+                reauth=session.id if reauth else None,
+                desktop=desktop,
             )
         except ProviderError as exc:
             return server.error(str(exc), 503)
@@ -527,7 +552,9 @@ def application(
             token = accounts.reauthenticated(current.id, confirmed)
             if not token:
                 return failed("expired")
-            response = redirect("/account?confirmed=1")
+            response = redirect(
+                desktop_signin.page(pending.desktop) if pending.desktop else "/account?confirmed=1"
+            )
             set_session_cookie(response, token, replace(current, auth_time=confirmed))
             clear_cookie(response, LOGIN)
             return response
@@ -556,7 +583,7 @@ def application(
             auth_time=auth_time,
             agent=request.headers.get("User-Agent", ""),
         )
-        response = redirect("/")
+        response = redirect(desktop_signin.page(pending.desktop) if pending.desktop else "/")
         set_session_cookie(response, token, session)
         clear_cookie(response, LOGIN)
         return response
@@ -620,6 +647,40 @@ def application(
         response = web.json_response({"ok": True})
         clear_cookie(response, COOKIE)
         return response
+
+    async def desktop_version(request):
+        return web.json_response({"desktop": desktop_signin.VERSION, "invite": True})
+
+    async def desktop_approve(request):
+        session = require(request)
+        data = await request.json()
+        if not isinstance(data, dict):
+            return server.error("Invalid request.")
+        # A remembered app outlives this browser session, so confirm who is asking.
+        if data.get("remember") is True and not session.recent(int(clock())):
+            return web.json_response(
+                {"reauth": True, "error": "Sign in again to stay signed in on this computer."}, status=401
+            )
+        try:
+            code = codes.approve(session, data.get("challenge"), data.get("system"), data.get("remember"))
+        except ValueError as exc:
+            return server.error(str(exc))
+        return web.json_response({"code": code})
+
+    async def desktop_token(request):
+        if request.content_type != "application/json":
+            raise web.HTTPUnsupportedMediaType()
+        try:
+            data = await request.json()
+        except ValueError:
+            data = None
+        if not isinstance(data, dict):
+            return server.error("Invalid request.")
+        try:
+            token, session = codes.redeem(data.get("code"), data.get("verifier"))
+        except AccessDenied as exc:
+            return server.error(str(exc), 410)
+        return web.json_response({"token": token, **describe(session)})
 
     async def proxy(request):
         session = require(request)
@@ -747,6 +808,9 @@ def application(
     app.router.add_post("/account/devices/remove", remove_device)
     app.router.add_post("/account/signout", signout)
     app.router.add_post("/account/signout-everywhere", everywhere)
+    app.router.add_get("/account/desktop", desktop_version)
+    app.router.add_post("/account/desktop/approve", desktop_approve)
+    app.router.add_post("/account/desktop/token", desktop_token)
     app.router.add_get("/api/library", proxy)
     app.router.add_get("/api/status", proxy)
     app.router.add_get("/api/keyboards", proxy)

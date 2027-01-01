@@ -39,6 +39,8 @@ ROTATION_GRACE = MINUTE
 # Device removal and signing out everywhere need a recent provider sign-in.
 REAUTHENTICATE = 10 * MINUTE
 SEEN_RESOLUTION = MINUTE
+# A browser session manages the account. A desktop app session can only play.
+SCOPES = frozenset({"browser", "desktop"})
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -82,7 +84,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     seen INTEGER NOT NULL,
     auth_time INTEGER NOT NULL,
     absolute INTEGER NOT NULL,
-    revoked INTEGER
+    revoked INTEGER,
+    scope TEXT NOT NULL DEFAULT 'browser'
 );
 CREATE INDEX IF NOT EXISTS sessions_previous ON sessions(previous);
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
@@ -175,9 +178,10 @@ class Session:
     expires: int
     # A replacement token when this request rotated the session.
     token: str | None = None
+    scope: str = "browser"
 
     def recent(self, now):
-        return now - self.auth_time <= REAUTHENTICATE
+        return self.scope == "browser" and now - self.auth_time <= REAUTHENTICATE
 
 
 class Accounts:
@@ -190,6 +194,10 @@ class Accounts:
         self.path.chmod(0o600)
         with self.connect() as db:
             db.executescript(SCHEMA)
+        with self.transaction() as db:
+            # Databases from before desktop sign-in hold only browser sessions.
+            if "scope" not in {row["name"] for row in db.execute("PRAGMA table_info(sessions)")}:
+                db.execute("ALTER TABLE sessions ADD COLUMN scope TEXT NOT NULL DEFAULT 'browser'")
 
     def now(self):
         return int(self.clock())
@@ -397,32 +405,48 @@ class Accounts:
 
     # Sessions ----------------------------------------------------------------
 
-    def start_session(self, user, *, remember, auth_time, agent=""):
+    def start_session(self, user, *, remember, auth_time, agent="", desktop=None, approved_by=None):
+        """Start a session. desktop names the app's system and limits what it can do.
+
+        approved_by is the browser session that connected the app. It must still
+        be live in the same transaction, so a sign-out can't race the approval.
+        """
+        scope = "desktop" if desktop else "browser"
+        device = f"Desktop app on {desktop}" if desktop else device_name(agent)
         now = self.now()
         limits = REMEMBERED if remember else TEMPORARY
         token = secrets.token_urlsafe(32)
         session_id = secrets.token_hex(8)
         csrf = secrets.token_urlsafe(24)
         with self.transaction() as db:
+            if approved_by is not None and not self._alive(db, approved_by, user.id):
+                raise AccessDenied("The browser that approved this app was signed out.")
             db.execute(
                 "INSERT INTO sessions (id, digest, user_id, remember, device, csrf, created, rotated,"
-                " seen, auth_time, absolute) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " seen, auth_time, absolute, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     session_id,
                     digest(token),
                     user.id,
                     int(bool(remember)),
-                    device_name(agent),
+                    device,
                     csrf,
                     now,
                     now,
                     now,
                     min(int(auth_time), now),
                     now + limits["absolute"],
+                    scope,
                 ),
             )
         return token, Session(
-            session_id, user, bool(remember), csrf, min(int(auth_time), now), now + limits["absolute"]
+            session_id,
+            user,
+            bool(remember),
+            csrf,
+            min(int(auth_time), now),
+            now + limits["absolute"],
+            scope=scope,
         )
 
     def resolve(self, token, *, touch=True, rotate=True):
@@ -464,19 +488,27 @@ class Accounts:
             row["auth_time"],
             row["absolute"],
             replacement,
+            # An unknown scope never gains account controls.
+            row["scope"] if row["scope"] in SCOPES else "desktop",
         )
 
     def alive(self, session_id):
         """A cheap check for open streams. Expiry needs a request to extend it."""
-        now = self.now()
         with self.connect() as db:
-            row = db.execute(
-                "SELECT sessions.absolute, sessions.revoked, users.revoked AS user_revoked"
-                " FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.id = ?",
-                (session_id,),
-            ).fetchone()
+            return self._alive(db, session_id)
+
+    def _alive(self, db, session_id, user_id=None):
+        row = db.execute(
+            "SELECT sessions.user_id, sessions.absolute, sessions.revoked, users.revoked AS user_revoked"
+            " FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.id = ?",
+            (session_id,),
+        ).fetchone()
         return bool(
-            row and row["revoked"] is None and row["user_revoked"] is None and now < row["absolute"]
+            row
+            and row["revoked"] is None
+            and row["user_revoked"] is None
+            and self.now() < row["absolute"]
+            and user_id in (None, row["user_id"])
         )
 
     def keep_alive(self, session_id):

@@ -123,6 +123,54 @@ the provider to confirm it's them (`prompt=login`, `max_age=0`), and
 confirmations older than 10 minutes don't count. A removed or expired session
 closes its open streams within about a second.
 
+## Connect the desktop app
+
+The optional desktop app signs in through the player's ordinary browser and
+gets its own session. It never reads the browser's cookie or profile. The
+flow is a loopback redirect with PKCE (RFC 8252 and RFC 7636).
+
+1. The app checks `GET /account/desktop` for
+   `{"desktop": 1, "invite": true}`. A 404 means this server is too old.
+2. It listens on `127.0.0.1:<port>` and opens
+   `/desktop#challenge=…&state=…&port=…&system=linux|windows|macos`.
+   `challenge` is the S256 challenge. It and `state` are 43 base64url
+   characters. The page clears the fragment at once. If the player must sign
+   in first, the server holds the request until they return. A new player's
+   app may add `invite=<code>`, which is used only if the browser is signed
+   out. It is redeemed once by the account that signs in, as from an invite
+   link.
+3. The player sees whose account it is and chooses **Connect** or **Cancel**.
+   **Stay signed in on this computer** starts unticked. Ticking it needs a
+   provider sign-in from the last 10 minutes, because the app then stays
+   signed in after this browser signs out.
+4. The browser goes to `http://127.0.0.1:<port>/callback` with `state` and
+   either `code` or `error=denied`. It never sends the answer to another
+   address.
+5. The app sends `{"code", "verifier"}` to `POST /account/desktop/token`
+   with this server's `Origin` and gets `token`, `csrf`, `name`,
+   `remembered`, `expires` and `"scope": "desktop"`.
+
+A code works once, for 60 seconds. Any failed exchange spends it and returns
+410. Signing out the approving browser, or revoking the player, cancels an
+unused code. So does a server restart.
+
+The app then sends the token as its `__Host-virtax` cookie and follows the
+same CSRF, daily rotation and expiry rules as a browser. Rotated tokens must
+be saved before the next request, as the old one works for only a minute. A
+desktop session can use only `/account/session`, `/account/signout`,
+`/api/*`, `/art/*` and `/stream/*`, with the same per-player limits. Pages,
+device removal, sign-out everywhere, confirmation and connecting another app
+all return 403.
+
+The Account page lists it as **Desktop app on Linux** (or Windows or macOS).
+Removing it there or signing out everywhere ends it and closes its streams.
+Signing out of the browser alone doesn't.
+
+**Rolling back:** earlier server versions ignore the desktop limit and would
+treat these sessions as full browser sessions. Run
+`python -m tools.launcher.players sign-out <player>` for each player who
+connected an app before starting an older version.
+
 Signing in as someone else in the same browser ends the previous session
 first, so profiles never mix.
 
@@ -284,14 +332,14 @@ These checks use a local OIDC test provider, throwaway certificates and
 disposable libraries. They need no real accounts or network access.
 
 ```sh
-uv run pytest tests/test_player_accounts.py
+uv run pytest tests/test_player_accounts.py tests/test_desktop_signin.py
 uv run python -m tools.launcher.accounts_test   # two Chromium profiles, simulated VMs
 ```
 
 `accounts_test` signs in once and launches three games across browser
 restarts. It also checks invite reuse, cross-player isolation, temporary
-sessions, lost-device removal with reauthentication, revocation during play
-and an uninvited account. The VMs in these tests are simulated. They are not
+sessions, lost-device removal with reauthentication, revocation during play,
+an uninvited account, and connecting, cancelling and removing a desktop app. The VMs in these tests are simulated. They are not
 GPU trials.
 
 ### On a prepared GPU host

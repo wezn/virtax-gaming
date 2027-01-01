@@ -6,6 +6,8 @@ Nothing here starts systemd units, touches a GPU or reads the owner's library.
 """
 
 import asyncio
+import base64
+import hashlib
 import json
 import re
 import secrets
@@ -32,7 +34,12 @@ from tools.launcher.vm_service import VMService
 
 CLIENT = "virtax-test"
 SECRET = "test-only-client-secret"
-ACCOUNTS = {"alice": "sub-alice-0001", "bob": "sub-bob-0002", "carol": "sub-carol-0003"}
+ACCOUNTS = {
+    "alice": "sub-alice-0001",
+    "bob": "sub-bob-0002",
+    "carol": "sub-carol-0003",
+    "dave": "sub-dave-0004",
+}
 
 
 class Machine:
@@ -219,6 +226,13 @@ class Stack:
         shutil.rmtree(self.vms, ignore_errors=True)
 
 
+def pkce():
+    """Return a verifier and its S256 challenge."""
+    verifier = secrets.token_urlsafe(32)
+    proof = hashlib.sha256(verifier.encode()).digest()
+    return verifier, base64.urlsafe_b64encode(proof).rstrip(b"=").decode()
+
+
 class Browser:
     """A scripted browser profile with its own cookie jar, for tests without Chromium."""
 
@@ -278,6 +292,30 @@ class Browser:
         self.set_cookies = back.headers.getall("Set-Cookie", [])
         await self.refresh()
         return back.status, back.headers.get("Location")
+
+    async def connect_desktop(self, app, *, remember=False, system="linux"):
+        """Approve a desktop app. app is another Browser standing in for its HTTP client."""
+        verifier, challenge = pkce()
+        approved = await self.post(
+            "/account/desktop/approve", {"challenge": challenge, "system": system, "remember": remember}
+        )
+        if approved.status != 200:
+            return approved.status, await approved.json()
+        status, grant = await app.exchange((await approved.json())["code"], verifier)
+        return status, grant
+
+    async def exchange(self, code, verifier):
+        """Trade a desktop code for this client's own session."""
+        response = await self.post(
+            "/account/desktop/token", {"code": code, "verifier": verifier}, csrf=False
+        )
+        data = await response.json()
+        if response.status == 200:
+            self.csrf = data["csrf"]
+            self.http.cookie_jar.update_cookies(
+                {"__Host-virtax": data["token"]}, response_url=URL(self.stack.origin)
+            )
+        return response.status, data
 
     async def refresh(self):
         me = await self.get("/account/session")

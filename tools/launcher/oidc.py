@@ -38,6 +38,8 @@ class Pending:
     invite: str | None = None
     # A reauthentication must return the same account for this session.
     reauth: str | None = None
+    # A desktop app's connection request to return to after signing in.
+    desktop: dict | None = None
     started: float = field(default_factory=time.time)
 
 
@@ -75,7 +77,7 @@ class Provider:
         for state in [s for s, p in self.pending.items() if now - p.started > PENDING_SECONDS]:
             del self.pending[state]
 
-    async def begin(self, *, remember, invite=None, reauth=None):
+    async def begin(self, *, remember, invite=None, reauth=None, desktop=None):
         """Return the provider URL and a binding value for the browser's login cookie."""
         self._expire()
         if len(self.pending) >= PENDING_LIMIT:
@@ -87,7 +89,7 @@ class Provider:
             raise ProviderError("The sign-in provider is unavailable. Try again later.") from exc
         binding = secrets.token_urlsafe(32)
         self.pending[start["state"]] = Pending(
-            binding, start["code_verifier"], start["nonce"], bool(remember), invite, reauth
+            binding, start["code_verifier"], start["nonce"], bool(remember), invite, reauth, desktop
         )
         return start["url"], binding
 

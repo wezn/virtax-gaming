@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0c0e13">
+  <title>Connect the desktop app · Virtax Gaming</title>
+  <link rel="icon" href="/virtax.svg">
+  <link rel="stylesheet" href="/account.css">
+  <script type="module" src="/account.js"></script>
+</head>
+<body>
+  <main id="desktop">
+    <img src="/virtax.svg" alt="" class="logo">
+    <h1 id="title">Connect the desktop app</h1>
+    <p id="status" role="status"></p>
+    <section id="signedOut" hidden>
+      <p>Sign in with your player account to connect the Virtax Gaming app on this computer.</p>
+      <p id="invited" hidden>You're invited. Sign in with the account you want to use from now on. The invite works once.</p>
+      <button id="start" class="accent">Sign in</button>
+      <p class="hint" id="newHere">New here? Open your invite link in this browser first, then start again from the app.</p>
+    </section>
+    <section id="approve" hidden>
+      <p>Only continue if you just started signing in from the Virtax Gaming app on this computer.</p>
+      <label class="check"><input type="checkbox" id="stay"> Stay signed in on this computer</label>
+      <p class="hint">Only on your own computer. Otherwise the app signs out when you close it, or after two hours without playing. You can remove it at any time from your account page.</p>
+      <button id="connect" class="accent">Connect</button>
+      <button id="cancel">Cancel</button>
+      <p class="hint"><button id="switch">Use another account</button></p>
+    </section>
+  </main>
+</body>
+</html>
