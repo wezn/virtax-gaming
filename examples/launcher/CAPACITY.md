@@ -69,8 +69,12 @@ For example, if the workload has passed at two players, setting
 games or one kept and one one-off game. Two speculative preloads cannot
 take both places. This example is a policy choice, not a GB10 rating.
 
-Every admitted machine keeps a place from before boot until the worker
-closes, including pauses, disconnections and resets. That protects a
+A kept machine holds a Keep ready permit and one place in the total
+pool. An on-demand machine needs only a place in the total pool. Either
+can use any free place, regardless of which player left first.
+
+Every admitted machine keeps its reservations from before boot until the
+worker closes, including pauses, disconnections and resets. That protects a
 player's ability to resume and avoids promising the same resources twice.
 Only the playing phase can count toward throughput. No frame rate,
 quality, decoder or encoder setting changes when the pool fills. A new
@@ -79,7 +83,8 @@ request gets a refusal. It cannot displace an existing player.
 The policy is off by default. Empty lock files in the private runtime
 directory coordinate processes. The kernel releases a slot when its
 service exits, including after a crash. Leave the files in place. Before
-changing the limits, let existing services drain. Services started without
+changing the limits or upgrading from a version with a single pool, let
+existing services drain. Services started without
 limits, other Linux accounts, desktop games and compute jobs are outside
 this pool. Keep independent memory, temperature and hardware safeguards.
 

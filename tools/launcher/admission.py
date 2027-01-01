@@ -35,20 +35,33 @@ def configured():
 
 @contextmanager
 def reserve(runtime, limits, *, keep):
-    """Hold one slot through teardown, including every pause and Keep ready reset.
+    """Charge every resident once and every kept game against its own limit.
 
-    Kept VMs can occupy the first slots. One-off games try the other end
-    first and can borrow any remaining space. Never evict a live VM.
+    The next free VM slot may have any index after earlier games exit.
+    Never move a running VM or infer its policy from that index.
     """
     if limits is None:
         yield True
         return
-    slots = range(limits.kept) if keep else reversed(range(limits.total))
+    permits = range(limits.kept) if keep else None
+    with _reserve(runtime, "keep", permits) as admitted:
+        if not admitted:
+            yield False
+            return
+        with _reserve(runtime, "slot", range(limits.total)) as resident:
+            yield resident
+
+
+@contextmanager
+def _reserve(runtime, pool, slots):
+    if slots is None:
+        yield True
+        return
     for index in slots:
         # Use a stable inode under the private user runtime directory. Leave
         # the empty file in place. Closing the descriptor releases the slot
         # even on a crash, and children must not inherit it across exec.
-        path = runtime / f"virtax-game-slot-{index}.lock"
+        path = runtime / f"virtax-game-{pool}-{index}.lock"
         flags = os.O_RDONLY | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
         fd = os.open(path, flags, 0o600)
         try:
