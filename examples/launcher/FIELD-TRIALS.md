@@ -187,6 +187,9 @@ belong in a published report.
   energy efficiency.
 * The sound check compares the first audible PCM sample's scheduled time
   with the drawn score in Range. Positive means sound was scheduled later.
+  Native checks the mixed samples at SDL enqueue, including any leading
+  silence. Allow one 256-sample callback (5.33 ms at 48 kHz) for queue
+  granularity. Chromium uses the Web Audio start time and playback rate.
   Speaker output, panel scanout and physical input delay require an external
   measurement. Never infer them from software timings.
 

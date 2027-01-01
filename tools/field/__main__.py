@@ -220,7 +220,7 @@ async def run(args, output):
             await asyncio.sleep(5)  # Leave the host available between turns.
         save(output, {"session": index + 1, "job": job})
         result = await trial(args, job)
-        if result["status"] == "ok" and result["app"] != build["app"]:
+        if result["status"] == "ok" and (result["app"] != build["app"] or device.build() != build):
             result["status"] = "unmatched"
         save(output, {"session": index + 1, **result})
         print(

@@ -2,6 +2,29 @@
  * SDL objects and window. Only numbers leave this translation unit. */
 #include "../../clients/native/media.c"
 
+/* The mixer can prepend silence or resample. Observe the mixed output at
+ * the actual SDL queue, in the same thread as Playback.audio. The value
+ * is a software schedule. It excludes the device and speaker. */
+static _Thread_local int onset = -1;
+
+static int field_queue(SDL_AudioDeviceID device, const void *data, Uint32 bytes) {
+    const int16_t *pcm = data;
+    onset = -1;
+    for (Uint32 i = 0; i < bytes / 4; i++) {
+        if (pcm[2 * i] < -64 || pcm[2 * i] > 64) {
+            onset = (int)(SDL_GetQueuedAudioSize(device) / 4 + i);
+            break;
+        }
+    }
+    return SDL_QueueAudio(device, data, bytes);
+}
+
+#define SDL_QueueAudio field_queue
+#include "../../clients/native/sound.c"
+#undef SDL_QueueAudio
+
+API int vx_field_onset(void) { return onset; }
+
 int vx_field_info(Player *p, int *out) {
     AVFrame *frame = p->hardware == AV_PIX_FMT_NONE ? p->decoded : p->download;
     if (!frame || !frame->data[0])

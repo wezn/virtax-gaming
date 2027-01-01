@@ -121,8 +121,11 @@ class Native:
 
     def audio(self, packet, queued):
         self.audio_packets += 1
-        if self.scores:
-            self.scores.audio(packet, now() + queued)
+        if self.scores and (hit := self.scores.hit) and hit["sound"] is None:
+            if packet.opus or len(packet.data) != 1920:
+                raise Invalid("expected 10 ms stereo PCM")
+            if (frames := self.onset()) >= 0:
+                hit["sound"] = now() + frames / 48
 
     async def change(self, playback, down):
         self.changed.clear()
@@ -170,6 +173,9 @@ async def native(job, access, nonce):
             game.mode, headless=headless, decoder=job["decoder"], audio=game.key == "range"
         ) as player:
             probe = Native(api, access, job, nonce)
+            probe.onset = player.lib.vx_field_onset
+            probe.onset.argtypes = ()
+            probe.onset.restype = ct.c_int
             probe.info = player.lib.vx_field_info
             display = player.lib.vx_field_display
             for fn in (probe.info, display):
@@ -297,13 +303,13 @@ async def chromium(job, access, nonce):
         await page.evaluate("args => fieldMeasure(args)", [nonce, schedule(job["seconds"])])
         elapsed = now() - start
         after = await cpu()
+        hits = await page.evaluate("n => measureHits(n)", job["hits"]) if job["hits"] else []
         data = await page.evaluate("nonce => fieldCollect(nonce)", nonce)
         if errors:
             raise Invalid("browser playback error")
         cores = None
         if before.keys() == after.keys():
             cores = 1000 * (sum(after.values()) - sum(before.values())) / elapsed
-        hits = await page.evaluate("n => measureHits(n)", job["hits"]) if job["hits"] else []
         hard = {"VideoToolboxVideoDecoder", "VaapiVideoDecoder", "V4L2VideoDecoder", "D3D11VideoDecoder"}
         soft = {"FFmpegVideoDecoder", "Dav1dVideoDecoder", "VpxVideoDecoder"}
         return {

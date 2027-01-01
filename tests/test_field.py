@@ -375,3 +375,31 @@ async def test_normal_close_waits_for_host_cleanup(monkeypatch):
     monkeypatch.setattr(host, "emit", offer)
     assert await host.connected(reader, job(), None, 0) == {"ok": True}
     assert events == ["ready", "released"]
+
+
+def test_native_audio_uses_mixed_onset_including_silence(monkeypatch):
+    probe = viewer.Native(None, None, job(), None)
+    probe.scores = viewer.Scores()
+    hit = probe.scores.hit = {"sound": None}
+    monkeypatch.setattr(viewer, "now", lambda: 100)
+    packet = SimpleNamespace(opus=False, data=bytes(1920))
+    probe.onset = lambda: -1
+    probe.audio(packet, 0)
+    assert hit["sound"] is None
+    probe.onset = lambda: 48 * 20
+    probe.audio(packet, 0)
+    probe.onset = lambda: 48 * 30
+    probe.audio(packet, 5)
+    assert hit["sound"] == 120
+    assert probe.audio_packets == 3
+
+
+async def test_binary_change_during_measurement_disqualifies_session(tmp_path, monkeypatch):
+    path = tmp_path / "report"
+    args = cli.arguments(["--dry-run", "--pairs", "1", "--viewer", "native", "--out", str(path)])
+    builds = iter([{"app": "a" * 40, "native": name * 64} for name in "ab"])
+    monkeypatch.setattr(cli.device, "build", lambda: next(builds))
+    monkeypatch.setattr(cli, "trial", AsyncMock(return_value={"app": "a" * 40, "status": "ok"}))
+    with path.open("x") as output:
+        assert await cli.run(args, output) == 1
+    assert json.loads(path.read_text().splitlines()[-1])["status"] == "unmatched"
