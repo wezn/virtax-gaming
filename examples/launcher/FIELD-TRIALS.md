@@ -151,6 +151,98 @@ Never report an unmatched, interrupted or changed session as a win.
 Use `--local-vm --lock "$TRIAL_LOCK" --wait 180` instead of the remote,
 device and network arguments for a **software control on the host**.
 
+## Split the host delay
+
+`host` is usually the longest part of a response. Add `--stages` to a real
+VM run, local or remote, to divide it. Run these as their own blocks. Never
+pool them with ordinary sessions, because tracing adds work on the host.
+
+```sh
+.venv/bin/python -m tools.field --local-vm --lock "$TRIAL_LOCK" --wait 180 \
+  --game slipstream --pairs 2 --seconds 20 --stages --out .build/results/flight-stages.jsonl
+```
+
+The kit starts a traced copy of the game service in the same private unit.
+It reads FFmpeg's own frame counters, which contain a number and a size and
+no pixels. Each counter must match the index and byte count of the packet
+that reached the viewer. AV1 may differ by up to 8 bytes, because the muxer
+drops a delimiter that FFmpeg has already counted. A wrong size or order
+discards every encoder time in the session. A session with none left has the
+status `untraced`.
+
+* `to_encoder` runs from the input's arrival to the picture's entry into the
+  encoder. It includes the input tunnel, the game, its frame schedule,
+  capture and the copy to FFmpeg. In Slipstream `guest_to_scanout` ends when
+  the matching monitor picture and game state are both available, and
+  `scanout_to_encoder` is the rest.
+* `encode_to_packet` runs from there to the parsed packet. Where the
+  completion notice arrived in order, `encode` and `mux_to_parser` divide it.
+  These two cover a subset of the frames. Check their `n` and
+  `encoder_split` before comparing them with the other rows.
+* `send_queue` runs from the parsed packet to the WebSocket send. It
+  includes waiting for the viewer to confirm earlier frames.
+
+Percentiles of separate stages do not add up. Use the `events` rows, where
+`to_encoder + encode_to_packet + send_queue = host`. Range also draws its
+frame counter in these runs, which makes its distinct rate measurable.
+
+## Report the results
+
+```sh
+.venv/bin/python -m tools.field.report .build/results/flight-stages*.jsonl
+```
+
+Add `--json` for every aggregate and the count of failed, refused and
+incomplete sessions. The report contains no events or clock times. It keeps
+conditions and traced runs apart, and refuses to pool different builds or
+decoders. Intervals come from resampling whole pairs, because inputs within
+one session are not independent. Fewer than four complete pairs give no
+interval. With four to ten pairs treat the interval as a rough guide.
+
+The second table divides the mean response into stages, for all responses
+and for the slowest twentieth. It shows where the worst delays accumulate.
+
+## GB10 software control
+
+These runs used the GB10 as both host and client on 1 January 2027: app
+`a13fa11`, worker `6610f78`, 1080p 8-bit AV1, software decoding, drawing
+without a display, over loopback. Each condition has six pairs of 20-second
+sessions in alternating order. All 96 planned sessions completed. Response
+runs from the generated Space press to the end of the draw that shows it.
+**It excludes the screen and a real network. It does not predict another
+device.**
+
+| Ordinary runs | fps | Native p50 / p95 | Chromium p50 / p95 | Native p95 gain (95% interval) |
+| --- | ---: | ---: | ---: | ---: |
+| Range | 60 | 22.7 / 33.9 | 30.4 / 34.4 | 0.5 (0.1 to 2.0) |
+| Range | 120 | 15.4 / 18.1 | 22.9 / 26.9 | 8.8 (8.8 to 9.3) |
+| Slipstream | 60 | 23.4 / 32.4 | 29.7 / 34.2 | 1.8 (0.8 to 2.4) |
+| Slipstream | 120 | 16.3 / 22.6 | 26.3 / 33.1 | 10.5 (9.7 to 12.0) |
+
+Half a frame is 8.3 ms at 60 fps and 4.2 ms at 120 fps. Native passed that
+mark at 120 fps in both games and at 60 fps in neither. The only freeze was
+one 92 ms gap in Chromium's Slipstream at 120 fps.
+
+Separate traced runs show the mean time in each stage, in milliseconds.
+
+| Viewer, slowest 5% of responses | fps | Before the encoder | Encode | Send and network | Viewer |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Range, native | 60 | 27.8 | 2.3 | 0.6 | 3.7 |
+| Range, chromium | 60 | 23.1 | 2.4 | 0.9 | 9.3 |
+| Range, native | 120 | 13.3 | 2.2 | 1.4 | 3.6 |
+| Range, chromium | 120 | 11.2 | 2.1 | 5.3 | 10.5 |
+| Slipstream, native | 60 | 24.6 | 2.3 | 0.6 | 5.7 |
+| Slipstream, chromium | 60 | 21.4 | 2.3 | 1.1 | 10.2 |
+| Slipstream, native | 120 | 15.2 | 2.2 | 1.8 | 5.4 |
+| Slipstream, chromium | 120 | 13.8 | 2.1 | 5.8 | 13.4 |
+
+The largest delay is the wait before the picture reaches the encoder: the
+input tunnel, the game's next frame, and capture. It exceeds the whole viewer
+in every row, and encoding takes about 2 ms in all of them. Changing the codec
+or the encoder preset cannot remove it. Going from 60 to 120 fps
+shortened it by 8 to 15 ms. At 120 fps Chromium's own decode and draw is
+the next largest part.
+
 ## Reading the records
 
 The output is private, append-only JSON Lines. It starts with inventory and

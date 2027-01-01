@@ -30,10 +30,13 @@ from tools.launcher.quality import STREAMS
 from tools.launcher.standby import GAMES
 from tools.stage import CHECKOUT, PIN, ROOT
 
+from . import stages
 from .device import revision
 from .timing import Invalid
 
 HOLD_MS = 50
+SERVICE = "tools.launcher.vm_service"
+DIAGNOSTIC = "tools.field.service"
 
 
 def now():
@@ -121,8 +124,30 @@ async def synthetic(ws, mode, flight, cards):
             await sender
 
 
+class DiagnosticPlayer(players.PlayerStandby):
+    """Start the traced service in the same restricted unit as an ordinary game."""
+
+    async def enable(self, **kwargs):
+        original = asyncio.create_subprocess_exec
+        redirected = 0
+
+        async def launch(*args, **options):
+            nonlocal redirected
+            if args[0] == "systemd-run":
+                if args.count(SERVICE) != 1:
+                    raise Invalid("unexpected game service")
+                args = [DIAGNOSTIC if arg == SERVICE else arg for arg in args]
+                redirected += 1
+            return await original(*args, **options)
+
+        with patch.object(asyncio, "create_subprocess_exec", launch):
+            await super().enable(**kwargs)
+        if redirected != 1:
+            raise Invalid("game service was not traced")
+
+
 @asynccontextmanager
-async def tenant(game, simulated):
+async def tenant(game, simulated, diagnostic=False):
     """Grant one built-in game to a new local test identity. No owner library."""
     with tempfile.TemporaryDirectory(prefix="vxf", dir="/tmp") as tmp:
         root = Path(tmp)
@@ -141,7 +166,8 @@ async def tenant(game, simulated):
         def standby(uid, key):
             if simulated:
                 return accounts_fixture.LocalStandby(uid, key, capacity, root, b"", rooms)
-            return players.PlayerStandby(uid, key, capacity, config=config)
+            kind = DiagnosticPlayer if diagnostic else players.PlayerStandby
+            return kind(uid, key, capacity, config=config)
 
         app = players.Tenant(user, db.storage(user.id), capacity, config=config, standby=standby)
         (vm,) = app.machines
@@ -176,7 +202,7 @@ async def run(job, cards, exchange):
     trace = {"frames": [], "edges": [], "generations": 0, "connections": 0, "changes": 0, "matched": True}
     original = server.bridge
 
-    async with tenant(game, cards is not None) as (app, vm, nonce):
+    async with tenant(game, cards is not None, job.get("stages", False)) as (app, vm, nonce):
 
         async def bridge(ws, sid, settings, *, vm_socket):
             trace["connections"] += 1
@@ -201,6 +227,16 @@ async def run(job, cards, exchange):
                 await vm_demo.wait_for(vm, "ready", 210)
                 async with asyncio.timeout(job["seconds"] + 75):
                     await exchange({"port": app.port, "token": app.token, "nonce": nonce})
+                if job.get("stages") and trace["connections"] == 1 and not trace["changes"]:
+                    path = vm.directory / "stages.json"
+                    async with asyncio.timeout(8):
+                        while True:
+                            try:
+                                samples = json.loads(await asyncio.to_thread(path.read_bytes))
+                                break
+                            except FileNotFoundError:
+                                await asyncio.sleep(0.05)
+                    trace["stages"] = stages.attach(trace["frames"], samples)
 
         if cards is not None:
             await turn()
@@ -217,6 +253,8 @@ async def serve(job, lock, wait, exchange):
         or type(job["seconds"]) is not int
         or not 2 <= job["seconds"] <= 600
         or type(job["simulate"]) is not bool
+        or type(job.get("stages", False)) is not bool
+        or (job.get("stages") and job["simulate"])
     ):
         raise Invalid("invalid field request")
     meta = {

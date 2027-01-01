@@ -57,12 +57,19 @@ def arguments(argv=None):
     parser.add_argument(
         "--hits", type=int, default=0, help="Additional Range score and sound checks after play"
     )
+    parser.add_argument(
+        "--stages",
+        action="store_true",
+        help="Trace real VM encoder boundaries and guest frame counters in a separate diagnostic block",
+    )
     parser.add_argument("--lock", type=Path)
     parser.add_argument("--wait", type=int, default=0)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
     if args.inventory:
         return args
+    if args.stages and (args.dry_run or args.test_card):
+        parser.error("encoder tracing requires a real VM")
     if not args.out:
         parser.error("give a new --out path")
     if args.remote:
@@ -96,6 +103,7 @@ def jobs(args):
                     "seconds": args.seconds,
                     "codec": "av1" if args.codec == "av1" else "h264-52",
                     "hits": args.hits,
+                    "stages": args.stages,
                     "simulate": args.dry_run or args.test_card,
                     "headless": not args.remote,
                     "decoder": args.decoder,
@@ -165,6 +173,16 @@ def safe_result(job, view, host):
         or host["generations"] != 1
     ):
         return {**record, "status": "unmatched"}
+    if job["stages"]:
+        info = host["stages"]
+        if info["encoder"] not in ("av1_nvenc", "h264_nvenc", "libx264", "libaom-av1"):
+            raise timing.Invalid("unknown encoder")
+        record["encoder"] = info["encoder"]
+        for name in ("measured", "split", "packets"):
+            timing.finite(info[name])
+            record["encoder_" + name] = info[name]
+        if not info["measured"]:
+            return {**record, "status": "untraced"}
     summary = timing.summarize(view, host, job["fps"])
     if len(summary["events"]) != len(viewer.schedule(job["seconds"])) or summary["hits"] != job["hits"]:
         raise timing.Invalid("incomplete playback")
