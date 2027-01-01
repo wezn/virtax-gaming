@@ -30,7 +30,7 @@ def pattern(mode, card=False):
     return source
 
 
-async def video(mode, count, *, flight=False, mbps=8, card=False):
+async def video(mode, count, *, flight=False, mbps=8, card=False, game_colors=False):
     """Use the sender's own IVF/AVI readers. Never record a player's stream."""
     source = pattern(mode, card)
     if mode.codec == "av1":
@@ -39,6 +39,12 @@ async def video(mode, count, *, flight=False, mbps=8, card=False):
     else:
         encoder = "-c:v libx264 -preset ultrafast -tune zerolatency -bf 0 -f avi"
         reader = avc.access_units
+    # The historical software replay has only matrix and range tags. The
+    # VM encoders also specify BT.709 primaries and the sRGB transfer curve.
+    color = ["-colorspace", "bt709", "-color_range", "tv"]
+    if game_colors:
+        color[1] = "smpte170m"
+        color.extend(["-color_primaries", "bt709", "-color_trc", "iec61966-2-1"])
     command = [
         "ffmpeg",
         "-nostdin",
@@ -56,10 +62,7 @@ async def video(mode, count, *, flight=False, mbps=8, card=False):
         str(1 if card else 2 * mode.fps),
         "-b:v",
         f"{mbps}M",
-        "-colorspace",
-        "bt709",
-        "-color_range",
-        "tv",
+        *color,
         *encoder.split(),
         "pipe:1",
     ]

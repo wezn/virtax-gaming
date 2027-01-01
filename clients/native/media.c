@@ -16,6 +16,7 @@ typedef struct {
     AVPacket *packet;
     AVFrame *decoded, *download;
     enum AVPixelFormat hardware;
+    int matrix; // AV1 only. Negative until read for an affected decoder.
     int width, height;
     struct SwsContext *convert;
     SDL_Surface *surface;
@@ -39,6 +40,7 @@ static void reset_decoder(Player *p) {
     sws_freeContext(p->convert);
     p->convert = NULL;
     p->hardware = AV_PIX_FMT_NONE;
+    p->matrix = -1;
     if (p->texture)
         SDL_DestroyTexture(p->texture);
     p->texture = NULL;
@@ -168,6 +170,42 @@ int vx_configure(Player *p, int width, int height, int av1, const char *backend)
     return 0;
 }
 
+static int av1_matrix(const AVPacket *packet) {
+    const AVCodec *decoder = avcodec_find_decoder_by_name("libdav1d");
+    AVCodecContext *codec = decoder ? avcodec_alloc_context3(decoder) : NULL;
+    AVFrame *frame = av_frame_alloc();
+    int matrix = -1;
+    if (codec && frame) {
+        codec->max_pixels = 4096 * 2304;
+        codec->thread_count = 4;
+        codec->flags |= AV_CODEC_FLAG_LOW_DELAY;
+        if (!avcodec_open2(codec, decoder, NULL) && !avcodec_send_packet(codec, packet) &&
+            !avcodec_receive_frame(codec, frame))
+            matrix = frame->colorspace;
+    }
+    av_frame_free(&frame);
+    avcodec_free_context(&codec);
+    return matrix;
+}
+
+/* FFmpeg before 7.0 reports the AV1 primaries as the matrix of every frame
+ * from its hardware decoders. That swaps the two matrices for our encoders.
+ * Read the real one once, from the same keyframe, with the CPU decoder. */
+static int wrong_matrix(const Player *p) {
+    return p->hardware != AV_PIX_FMT_NONE && p->codec->codec_id == AV_CODEC_ID_AV1 &&
+           avcodec_version() < AV_VERSION_INT(61, 0, 0);
+}
+
+/* Lets the offline tests check the keyframe reader without a hardware decoder. */
+int vx_av1_matrix(Player *p, const uint8_t *data, int length, int offset) {
+    if (offset < 0 || length <= offset || av_new_packet(p->packet, length - offset) < 0)
+        return -1;
+    memcpy(p->packet->data, data + offset, length - offset);
+    int matrix = av1_matrix(p->packet);
+    av_packet_unref(p->packet);
+    return matrix;
+}
+
 static AVFrame *pixels(Player *p) { return p->hardware == AV_PIX_FMT_NONE ? p->decoded : p->download; }
 
 /* The server uses a single low-delay access unit per message with no B frames.
@@ -182,11 +220,17 @@ int vx_decode(Player *p, const uint8_t *data, int length, int offset, Timing *t)
     memcpy(p->packet->data, data + offset, t->packet_bytes);
     int64_t copied = av_gettime_relative();
     t->packet_us = copied - start;
+    if (wrong_matrix(p) && p->matrix < 0 && (p->matrix = av1_matrix(p->packet)) < 0) {
+        av_packet_unref(p->packet);
+        return -1;
+    }
     int result = avcodec_send_packet(p->codec, p->packet);
     av_packet_unref(p->packet);
     if (result < 0 || avcodec_receive_frame(p->codec, p->decoded) < 0)
         return -1;
     AVFrame *src = p->decoded;
+    if (p->matrix >= 0)
+        src->colorspace = p->matrix;
     int64_t decoded = av_gettime_relative();
     t->decode_us = decoded - copied;
     if (src->width != p->width || src->height != p->height || src->decode_error_flags)

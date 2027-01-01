@@ -30,6 +30,22 @@ async def test_decoded_frames_reach_the_surface(codec, flight):
             assert min(rgb) > 215 if i % 2 else max(rgb) < 30
 
 
+@pytest.mark.parametrize("game_colors,matrix", [(False, 1), (True, 6)])
+async def test_av1_matrix_comes_from_the_keyframe(game_colors, matrix):
+    # Older FFmpeg hardware decoders report the primaries here instead.
+    mode = Mode("av1", 720, 60, "balanced")
+    picture = Stream(mode).parse((await video(mode, 1, game_colors=game_colors))[0], 0)
+    with Player(mode, headless=True) as player:
+
+        def read(data, offset):
+            return player.lib.vx_av1_matrix(player.handle, data, len(data), offset)
+
+        assert read(picture.data, picture.offset) == matrix
+        assert read(b"garbage", 0) == read(b"", 0) == -1
+        # The reader must leave the real decoder alone.
+        player.draw(player.decode(picture))
+
+
 async def test_mode_change_resets_references_and_bounds_video():
     mode = Mode("av1", 720, 60, "balanced")
     stream = Stream(mode)

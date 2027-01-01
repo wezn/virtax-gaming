@@ -160,7 +160,9 @@ The initial stream is 60 fps balanced AV1. Try `--codec h264`, `--fps 120`,
 `--decoder auto` tries CUDA, VA-API and then software. Force `--decoder cpu`
 for a software client. Use `--decoder cuda` or `--decoder vaapi` to make a
 missing hardware path fail explicitly during testing. The renderer, driver,
-FFmpeg build and device determine what is available.
+FFmpeg build and device determine what is available. FFmpeg before 7.0
+mislabels the color matrix of AV1 frames from its hardware decoders. The
+client reads the correct value from the first keyframe with the CPU decoder.
 
 ## Compare with Chromium
 
