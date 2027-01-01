@@ -26,7 +26,7 @@ from serve.game import PPM_HEADER, PPM_SIZE, ROOT
 from serve.library import StorageFull
 from serve.virtax import HOME, IMAGE
 from tools import slipstream
-from tools.launcher import capacity_host, flight_cache, flight_save, vm_demo
+from tools.launcher import capacity_host, flight_cache, flight_delta, flight_save, vm_demo
 from tools.launcher.flight_vm import FlightMachine
 from tools.stage import CHECKOUT, STAGE
 
@@ -167,7 +167,26 @@ async def verify(machine, expected, *, start=None):
     return times
 
 
-async def capture(source, path, report, *, maximum=MAX_ARCHIVE):
+@dataclass(frozen=True)
+class Pages:
+    """What a changed-page archive needs besides its own bytes."""
+
+    digest: str
+    opening: flight_cache.Checkpoint
+    point: str
+
+
+def write_pages(folder, point, part, report, maximum):
+    with storage.locked_dir(flight_cache.ROOT, shared=True):
+        opening = flight_cache.inspect()
+        require(opening, "The clean opening changed")
+        report["changed_bytes"] = flight_delta.write(
+            folder, flight_cache.ROOT, part, maximum=maximum, reserve=6 << 30
+        )
+    return Pages(runtimes.checksum(part), opening, point)
+
+
+async def capture(source, path, report, *, maximum=MAX_ARCHIVE, pages=False):
     await paused(source)
     engine = source.engine
     info = json.loads(await engine.renderer(source.vm, b"I"))
@@ -182,7 +201,10 @@ async def capture(source, path, report, *, maximum=MAX_ARCHIVE):
         report["capture_ms"] = ms(start)
         part = path.with_suffix(".part")
         try:
-            digest = await engine.write_archive(point, part, maximum=maximum, reserve=6 << 30)
+            if pages:
+                digest = await asyncio.to_thread(write_pages, folder, point, part, report, maximum)
+            else:
+                digest = await engine.write_archive(point, part, maximum=maximum, reserve=6 << 30)
         except StorageFull:
             report["write_limit_bytes"] = maximum
             raise
@@ -202,8 +224,27 @@ class Archive:
         return None
 
 
+class Rebuilt:
+    """Stage the played point in an empty worker from the opening and its changed pages."""
+
+    def __init__(self, path, pages):
+        self.path, self.pages = path, pages
+
+    def stage(self, home):
+        with storage.locked_dir(flight_cache.ROOT, shared=True):
+            require(flight_cache.inspect() == self.pages.opening, "The clean opening changed")
+            dest = home / "points" / self.pages.point
+            dest.mkdir(mode=0o700, parents=True)
+            flight_cache.copy(flight_cache.ROOT, dest, 0o600)
+        flight_delta.apply(self.path, dest)
+        flight_cache.validate(dest, self.pages.point)
+
+
 async def restore(path, digest, build, expected):
     start = time.monotonic()
+    pages = digest if isinstance(digest, Pages) else None
+    if pages:
+        digest = pages.digest
     if (
         not storage.regular(path)
         or path.stat().st_mode & 0o777 != 0o600
@@ -213,13 +254,24 @@ async def restore(path, digest, build, expected):
         raise DamagedArchive("Archive readback failed")
     times = {"checksum_ms": ms(start)}
     async with worker(build) as copy:
-        await copy.start_worker(Archive())
-        point = await copy.engine.load_archive(path)
+        await copy.start_worker(Rebuilt(path, pages) if pages else Archive())
+        point = pages.point if pages else await copy.engine.load_archive(path)
         times["through_import_ms"] = ms(start)
         copy.vm = copy.engine.reserve("s")
-        await copy.engine.clone(point, copy.vm)
+        if pages:
+            # The worker found this point at startup. Its tracked list only
+            # covers points it captured or imported itself.
+            await copy.engine.api(
+                f"points/{point}/clone",
+                {"name": copy.vm, "network": copy.engine.prefix, "network_serial": copy.engine.net_serial},
+            )
+        else:
+            await copy.engine.clone(point, copy.vm)
         times.update(await verify(copy, expected, start=start))
-        await copy.engine.discard(point)
+        if pages:
+            await copy.engine.api(f"points/{point}", delete=True)
+        else:
+            await copy.engine.discard(point)
     return times
 
 
@@ -232,11 +284,12 @@ async def worker(build):
         await machine.close()
 
 
-async def handoff(source, path, expected, report, fault):
+async def handoff(source, path, expected, report, fault, pages=False):
     """Only a verified, playable second worker permits retirement of the source."""
     started = time.monotonic()
     try:
-        digest = await capture(source, path, report, maximum=4096 if fault == "limit" else MAX_ARCHIVE)
+        maximum = 4096 if fault == "limit" else MAX_ARCHIVE
+        digest = await capture(source, path, report, maximum=maximum, pages=pages)
         if fault == "corrupt":
             # Damage only this test's own archive, after writing the checksum.
             with path.open("r+b") as file:
@@ -279,12 +332,12 @@ async def usage(group):
     return {k: v for k, v in capacity_host.group_usage(group).items() if k.endswith("_mib")}
 
 
-async def trial(group, root, gates, fault):
+async def trial(group, root, gates, fault, pages=False):
     path = root / "played.vxpt"
     clean = flight_cache.current()
     require(clean, "Prepare a clean checkpoint first")
     build = flight_save.build_id()
-    report = {"fault": fault}
+    report = {"fault": fault, "format": "changed-pages" if pages else "full"}
     async with worker(build) as source:
         expected = await play(source, gates)
         x, y, z, _, _, _, _, count, hits, _, elapsed, _ = flight_save.FLIGHT.unpack(expected.flight)
@@ -297,7 +350,7 @@ async def trial(group, root, gates, fault):
         revision = slot.describe()["revision"]
         require(slot.load(revision) == expected.flight, "Missing game save")
         before = report["paused"] = await usage(group)
-        digest = await handoff(source, path, expected, report, fault)
+        digest = await handoff(source, path, expected, report, fault, pages)
         require(slot.load(revision) == expected.flight, "Lost the fallback save")
         retiring = time.monotonic()
     if fault is None:
@@ -318,7 +371,7 @@ async def trial(group, root, gates, fault):
     return report
 
 
-def run_unit(name, gates, fault):
+def run_unit(name, gates, fault, pages=False):
     # Measure only the test workers, the test process and their scratch files.
     relative = Path("/proc/self/cgroup").read_text().strip().split("::", 1)[1].lstrip("/")
     group = capacity_host.CGROUP / relative
@@ -329,11 +382,11 @@ def run_unit(name, gates, fault):
     root = storage.LOCAL
     storage.private(root)
     require(not any(root.iterdir()), "Expected empty storage")
-    report = asyncio.run(asyncio.wait_for(trial(group, root, gates, fault), 180))
+    report = asyncio.run(asyncio.wait_for(trial(group, root, gates, fault, pages), 180))
     print(json.dumps(report), flush=True)
 
 
-def launch(gates, fault):
+def launch(gates, fault, pages=False):
     vm_demo.check_idle()
     active, total = capacity_host.cpu()
     time.sleep(1)
@@ -379,6 +432,7 @@ def launch(gates, fault):
                 "--gates",
                 str(gates),
                 *(["--fault", fault] if fault else []),
+                *(["--changed-pages"] if pages else []),
             ],
             stdin=subprocess.DEVNULL,
             start_new_session=True,
@@ -406,11 +460,14 @@ if __name__ == "__main__":
     parser.add_argument(
         "--fault", choices=("limit", "corrupt", "marker"), help="prove the paused source survives"
     )
+    parser.add_argument(
+        "--changed-pages", action="store_true", help="store only pages that differ from the clean opening"
+    )
     args = parser.parse_args()
     os.umask(0o077)
     if args.unit:
         try:
-            run_unit(args.unit, args.gates, args.fault)
+            run_unit(args.unit, args.gates, args.fault, args.changed_pages)
         except CheckFailure as exc:
             raise SystemExit(str(exc)) from None
         except Exception as exc:
@@ -422,4 +479,4 @@ if __name__ == "__main__":
         # A running systemd unit is independent of the launching process.
         signal.signal(signal.SIGTERM, signal.default_int_handler)
         with capacity_host.exclusive(args.lock) if args.lock else nullcontext():
-            launch(args.gates, args.fault)
+            launch(args.gates, args.fault, args.changed_pages)

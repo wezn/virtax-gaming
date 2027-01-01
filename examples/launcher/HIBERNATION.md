@@ -60,13 +60,16 @@ command separately while idle. Each invocation acquires exclusive access,
 checks host load and existing sessions, and releases access after cleanup.
 
 ```sh
-.venv/bin/python -m pytest -q tests/test_vm_hibernate.py
+.venv/bin/python -m pytest -q tests/test_vm_hibernate.py tests/test_flight_delta.py
 .venv/bin/python -m tools.launcher.vm_hibernate_test --lock "$GPU_LOCK"
 .venv/bin/python -m tools.launcher.vm_hibernate_test --lock "$GPU_LOCK" --gates 12
 .venv/bin/python -m tools.launcher.vm_hibernate_test --lock "$GPU_LOCK" --fault limit
 .venv/bin/python -m tools.launcher.vm_hibernate_test --lock "$GPU_LOCK" --fault corrupt
 .venv/bin/python -m tools.launcher.vm_hibernate_test --lock "$GPU_LOCK" --fault marker
+.venv/bin/python -m tools.launcher.vm_hibernate_test --lock "$GPU_LOCK" --changed-pages
 ```
+
+`--changed-pages` also accepts `--gates` and `--fault`.
 
 The offline pytest cases simulate the workers. The other commands use
 real guests. The limit test sets a 4 KiB export budget. The corruption
@@ -120,6 +123,33 @@ half an hour. That is an extrapolation, not a measurement. The 1-gate run
 also held 944 MiB of ordinary file cache before capture. The cause was not
 investigated. Its 4.72 GiB peak is not comparable with the 3.83 GiB peak
 of the longer runs.
+
+### Storing only changed pages
+
+`--changed-pages` compares each 4 KiB page of the played checkpoint with the
+prepared opening. It stores the pages that differ, compressed, and a SHA-256
+digest of each complete file. Restore copies the opening into an empty
+worker, writes the pages and checks all six digests before the worker
+starts. The handoff checks are the same as for a full archive.
+
+| Flight | Full archive | Changed pages | Handoff | Peak memory | Released | Control from disk |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 gate | 844.3 MB | 14.0 MB | 5.55 s | 3.01 GiB | 1,094 MiB | 3.13 s |
+| 22 gates | 855.9 MB | 15.5 MB | 6.67 s | 3.03 GiB | 1,108 MiB | 4.03 s |
+
+There is one trial per row. The archive was 55 to 60 times smaller and
+restore took about as long. Handoff took 0.8 to 0.9 s longer because the
+host compares and compresses pages. The write limit, a damaged file and a
+wrong marker each left the original playable, with control back within
+45 ms of the checks that follow resume.
+
+A page archive is useless without the exact opening it was written
+against. The launcher already keeps one opening per checkout, about 847 MB on
+disk here, and every archive can share it. The launcher rebuilds that opening after a host reboot, a
+driver update or a change to the game or worker. Older page archives are
+then refused. A product would have to retain the old opening, or fall back to
+the 112-byte saved flight. A full archive does not need the opening, but still
+depends on the worker, kernel and driver.
 
 ## Limits
 

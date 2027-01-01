@@ -146,7 +146,7 @@ async def test_live_source_stays_until_verified_then_only_disk_remains(tmp_path,
         AsyncMock(side_effect=[{"anon_mib": 150, "tmpfs_mib": 400}, {"anon_mib": 50, "tmpfs_mib": 0}, {}]),
     )
 
-    async def capture(machine, path, report, *, maximum):
+    async def capture(machine, path, report, *, maximum, pages):
         assert machine is source
         path.write_bytes(b"snapshot")
         events.append("capture")
