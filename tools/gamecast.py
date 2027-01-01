@@ -190,8 +190,11 @@ def capture_args(fps, size):
     width, height = size
     # NVENC's BGR0 conversion uses the limited-range BT.601 matrix. Mark
     # desktop primaries and transfer separately so HD clients don't infer 709.
+    # Above about 70 fps, FFmpeg takes x11grab's microsecond clock for the frame
+    # rate. NVENC then spreads the bitrate over a million frames a second.
+    rate = f"-r {fps}" if fps > 60 else ""
     args = f"""ffmpeg -nostdin -loglevel error -f x11grab -draw_mouse 0
-        -video_size {width}x{height} -framerate {fps} -probesize 32 -analyzeduration 0
+        -video_size {width}x{height} -framerate {fps} {rate} -probesize 32 -analyzeduration 0
         -i {os.environ["DISPLAY"]} -colorspace smpte170m -color_range tv
         -color_primaries bt709 -color_trc iec61966-2-1"""
     return args.split()
