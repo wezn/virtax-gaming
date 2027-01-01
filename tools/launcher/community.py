@@ -144,6 +144,7 @@ class Store:
                 "format": FORMAT,
                 "title": self.title,
                 "variants": self.variants,
+                "files": self.files,
                 "game": self.game_build(),
                 "gpu": graphics_cards(),
                 "kernel": os.uname().release,

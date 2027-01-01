@@ -6,9 +6,13 @@ import hashlib
 import json
 import os
 import struct
+import tarfile
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 
 from serve.game import PPM_HEADER, PPM_SIZE
+from serve.storage import regular
 from serve.virtax import Virtax
 from tools import slipstream
 from tools.launcher import community, flight_cache
@@ -16,6 +20,10 @@ from tools.launcher.worker import flight_worker
 
 # The host sends this record only to compare a variant at its fixed place.
 REVIEW = 0x80000001
+# The driver compiles for the host while a snapshot replays. Its own cache
+# from the clean builder makes that quicker.
+DRIVER = "driver.tar"
+DRIVER_BYTES = 32 << 20
 
 
 def arguments(effects):
@@ -44,6 +52,16 @@ async def review(engine, vm, variant):
         return hidden(await engine.screen(vm)), row
 
 
+def pack(cache, path):
+    """Keep only the shader files which NVIDIA's driver wrote for a clean builder."""
+    files = sorted(p for p in cache.rglob("*") if p.suffix in (".bin", ".toc") and regular(p))
+    if sum(p.stat().st_size for p in files) > DRIVER_BYTES:
+        raise RuntimeError("Unexpected size of the driver's shader cache")
+    with tarfile.open(path, "x") as archive:
+        for file in files:
+            archive.add(file, file.relative_to(cache))
+
+
 @dataclass(frozen=True)
 class Snapshot(community.Generation):
     def stage(self, home):
@@ -51,6 +69,13 @@ class Snapshot(community.Generation):
         dest = home / "points" / self.name
         dest.mkdir(mode=0o700, parents=True)
         flight_cache.copy(self.folder, dest, 0o600)
+        # This session's renderer can add to its own copy. It is deleted with
+        # the worker and never read by another session.
+        cache = home.parent / "driver"
+        cache.mkdir(mode=0o700)
+        with tarfile.open(self.folder / DRIVER) as archive:
+            archive.extractall(cache, filter="data")
+        return cache
 
     async def clone(self, engine, vm):
         await engine.api(
@@ -67,7 +92,7 @@ class FlightStore(community.Store):
     title = "slipstream"
     # The bit order matches weather[] in examples/slipstream/flight.c.
     variants = ("aurora", "tempest")
-    files = flight_cache.FILES
+    files = (*flight_cache.FILES, DRIVER)
     generation = Snapshot
 
     def game_build(self):
@@ -93,7 +118,15 @@ class FlightStore(community.Store):
         return seen, found
 
     async def produce(self, effects, expected):
-        async with flight_worker(flight_cache.RENDERER) as home, Virtax(home) as engine:
+        with tempfile.TemporaryDirectory(prefix="shader-driver-") as cache:
+            return await self.capture(effects, expected, Path(cache))
+
+    async def capture(self, effects, expected, cache):
+        def fill(path):
+            flight_cache.copy(home / "points" / name, path, 0o400)
+            pack(cache, path / DRIVER)
+
+        async with flight_worker(flight_cache.RENDERER, driver_cache=cache) as home, Virtax(home) as engine:
             await engine.check_room(1, captures=1)
             reference = await slipstream.boot(engine, library=True, effects=0)
             first = await engine.screen(reference)
@@ -107,9 +140,11 @@ class FlightStore(community.Store):
             if slipstream.serial(opening) or opening != first:
                 raise RuntimeError("Preparing shaders changed the opening frame")
             name, _ = await engine.capture(vm)
+            # Its renderer finishes writing the driver's files when it exits.
+            await engine.remove(vm)
             return await asyncio.to_thread(
                 self.save,
-                lambda path: flight_cache.copy(home / "points" / name, path, 0o400),
+                fill,
                 name,
                 hashlib.sha256(opening).hexdigest(),
                 effects,
