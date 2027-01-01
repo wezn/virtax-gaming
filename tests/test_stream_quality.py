@@ -442,6 +442,28 @@ def test_soft_congestion_requires_sustained_slow_motion_and_queue_growth():
     assert not probe.choice
 
 
+def test_a_clear_drop_lowers_quality_before_the_queue_stalls():
+    fast = [(i / 120, 30_000) for i in range(40)]
+    end = fast[-1][0]
+    waited = [0.04] * 16 + [0.05, 0.06, 0.07, 0.08, 0.09, 0.09, 0.09, 0.09]
+
+    def result(tail, trips):
+        probe = Recovery(1080, 120, "balanced")
+        probe.falling([*fast, *((end + t, size) for t, size in tail)], trips)
+        return probe.choice
+
+    trickle = [(0.02 * i, 30_000) for i in range(1, 9)]
+    assert result(trickle, waited) == (120, "economy", 720)
+    # A long route limits the sender's own window to a similar rate.
+    assert not result(trickle, [t + 0.1 for t in waited])
+    # One long delay as the route changes does not hide the new speed.
+    assert result([(0.15 + t, size) for t, size in trickle], waited) == (120, "economy", 720)
+    # Too few slow frames, a game drawing slowly by itself and a Wi-Fi hold.
+    assert not result(trickle[:6], waited)
+    assert not result(trickle, [0.04] * 24)
+    assert not result([(0.2 + 0.002 * i, 30_000) for i in range(8)], waited)
+
+
 def test_network_path_change_that_temporarily_slows_draws_never_lowers_quality():
     probe = Recovery(1080, 120, "high")
     slow = [(i / 90, 31_000) for i in range(48)]

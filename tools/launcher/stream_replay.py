@@ -55,7 +55,8 @@ async def record_all(codec, height, top, quality):
 
 async def clip(codec, fps, bitrate, size, height):
     """Encode a panning game picture once with the same encoder settings as play."""
-    key = codec, fps, bitrate, size, height
+    # Encoders receive the plain codec name and record_all the browser's profile.
+    key = "av1" if codec == "av1" else "h264", fps, bitrate, size, height
     if key not in RECORDED:
         RECORDED[key] = await load(*key)
     return RECORDED[key]
@@ -319,9 +320,6 @@ async def run(args):
     }
     codec = "h264-52" if args.h264 else "av1"
     await record_all(codec, args.height, args.fps, args.quality)
-    if args.h264:
-        # The player may fall back to the older H.264 profile during play.
-        await record_all("h264", args.height, min(60, args.fps), args.quality)
     for i in range(args.runs):
         for name in args.links:
             link = LINKS[name]()

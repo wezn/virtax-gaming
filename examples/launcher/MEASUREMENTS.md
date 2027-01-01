@@ -99,7 +99,7 @@ These runs last 45 seconds with constant steering, shooting and timed key presse
 
 The remaining gap is the hold itself. No picture can arrive during it. One of the six Range runs started on a reduced stream and never had the full rate at a hold. That did not happen again in the next five runs and the cause is unknown. The Range runs were on different builds hours apart on a shared host, so treat the change in median input as noise.
 
-Real drops in speed gain less. Each row compares three Range runs per build.
+Real drops in speed gained less from that change. Each row compares three Range runs per build.
 
 | Link | Frozen time per minute | Longest gap | Input, 99th percentile |
 | --- | ---: | ---: | ---: |
@@ -107,11 +107,20 @@ Real drops in speed gain less. Each row compares three Range runs per build.
 | 80 Mbps, 2 Mbps for 6 of every 22 s | 2.70 → 2.82 s | 135 → 136 ms | 529 → 939 ms |
 | Unlimited loopback | 0 → 0 s | 17 → 24 ms | 41 → 42 ms |
 
+A later change removes most of the pause at 12 Mbps. Old video kept trickling in for about 0.7 s before the player reacted, and then the next encoder started from cold. Seven slow frames out of eight now start the smaller stream while the old one still plays. These medians compare the build before that change with the current one.
+
+| Drops to 12 Mbps, Range | Runs | Pictures per second | Frozen time per minute | Longest gap | Input, 99th percentile |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AV1 | 6 / 4 | 115.4 → 117.8 | 1.22 → 0.27 s | 390 → 72 ms | 358 → 146 ms |
+| H.264 | 2 / 2 | 116.0 → 118.0 | 1.15 → 0.26 s | 377 → 61 ms | 318 → 133 ms |
+
+Slipstream already switched without a long pause and did not change, at 52 to 56 ms. Results for Wi-Fi holds, a link just above the video rate, falls to 2 Mbps and the local link also stayed level. Routes with a long round trip keep the slower check, because the sender's own limit there can look like a slow link.
+
 The fall to 2 Mbps is no better in a VM. Each one still leaves roughly a second of old video to drain. The last column there depends on one or two key presses per run which happened to fall in that second. Three earlier pairs of runs showed the same delay in both builds.
 
 The next encoder now starts while the stalled one exits. Uncompressed sound also gives way when it would use most of a collapsed link. The [replay](#repeat-the-sustained-tests) plays recorded video with a constant tone and tests sound without a VM. In three runs per build, falls to 2 Mbps previously disconnected the player four times per run and afterwards never did. Silence fell from 9.6 to 2.5 s per minute. On the drops to 12 Mbps there were half as many audible gaps, but total silence rose from 0.43 to 0.64 s per minute. After a hold, sound that has fallen behind the picture now catches up at 1.5% faster playback.
 
-H.264 replays were inconclusive. Both builds sometimes stopped for about 6 seconds, which may come from the recorded clips. The live H.264 network test passed. All links here are simulated on one machine. They do not reproduce packet loss, a radio or a phone's decoder.
+Some early H.264 replays stopped for about 6 seconds. The replay tool was recording a missing clip during play. It now records every clip first, and 12 H.264 runs in VMs never stopped that way. All links here are simulated on one machine. They do not reproduce packet loss, a radio or a phone's decoder.
 
 ### Repeat the sustained tests
 
