@@ -3,12 +3,44 @@
 import hashlib
 import json
 from contextlib import asynccontextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from tools.launcher import vm_hibernate_test as trial
+
+
+def test_interrupted_launcher_waits_for_its_unit_before_removing_storage(tmp_path, monkeypatch):
+    monkeypatch.setattr(trial.slipstream, "GAME", tmp_path / "slipstream")
+    monkeypatch.setattr(trial.vm_demo, "RUNTIME", tmp_path)
+    monkeypatch.setattr(trial.vm_demo, "check_idle", Mock())
+    monkeypatch.setattr(trial.time, "sleep", Mock())
+    monkeypatch.setattr(trial.capacity_host, "cpu", lambda: (0, 1))
+    monkeypatch.setattr(trial.capacity_host, "host_sample", lambda: ({}, set()))
+    monkeypatch.setattr(trial.capacity_host, "check", Mock())
+    monkeypatch.setattr(trial.subprocess, "check_output", lambda *a, **kw: "ext2/ext3")
+    child = Mock()
+    child.poll.return_value = None
+
+    def launch(args, **kwargs):
+        assert kwargs["start_new_session"] and "--wait" in args and "--collect" in args
+        root = Path(next(v.split("=", 2)[2] for v in args if v.startswith("--setenv=PTM_STATE_DIR=")))
+        assert root.parent == tmp_path
+
+        def wait():
+            assert root.is_dir()
+            if child.wait.call_count == 1:
+                raise KeyboardInterrupt
+
+        child.wait.side_effect = wait
+        return child
+
+    monkeypatch.setattr(trial.subprocess, "Popen", launch)
+    with pytest.raises(KeyboardInterrupt):
+        trial.launch(1, None)
+    assert child.wait.call_count == 2 and not list(tmp_path.iterdir())
 
 
 def evidence():
