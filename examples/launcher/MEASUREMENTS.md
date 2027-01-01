@@ -165,13 +165,13 @@ Alice meets the aurora. Bob starts from a snapshot prepared for it and then meet
 
 | Player | Slowest frame, sharing | Frames over 50 ms | Slowest frame, control | Frames over 50 ms |
 | --- | ---: | ---: | ---: | ---: |
-| Alice | 286.3 ms | 1 | 287.2 ms | 1 |
-| Bob | 277.1 ms | 1 | 268.4 ms | 2 |
-| Carol | 9.9 ms | 0 | 269.0 ms | 2 |
+| Alice | 284.3 ms | 1 | 275.2 ms | 1 |
+| Bob | 308.5 ms | 1 | 286.2 ms | 2 |
+| Carol | 10.5 ms | 0 | 285.0 ms | 2 |
 
-Every player started with zero gates and time. Carol's guest compiled nothing during play. The 99th percentile stayed between 8.8 and 9.4 ms for everyone, because two slow frames in about 2,000 do not reach it. The gain is two missing freezes of about a quarter of a second. It is not a higher frame rate.
+Every player started with zero gates and time. Carol's guest compiled nothing during play. Carol had control after 1.52 s, and after 1.55 s in the control group. The 99th percentile stayed between 9.0 and 9.4 ms for everyone, because two slow frames in about 2,000 do not reach it. The gain is two missing freezes of about a quarter of a second. It is not a higher frame rate.
 
-Each build took 8 to 10 s, its two test forks 4 to 6 s and publication 0.2 s. Alice's discovery was ready for Bob 14.6 s after she met the aurora. Bob's took 346 s because the builder waited for its turn on the shared GPU. A generation uses about 0.85 GB of disk.
+Each build took 8 to 9 s, its two test forks about 4 s and publication 0.2 s. Alice's discovery was ready for Bob 12.9 s after they met the aurora. Bob's took 116 s because the builder waited for its turn on the shared GPU. A generation uses about 0.85 GB of disk.
 
 Two forks of one snapshot ran at the same time on separate networks without internet. They had different names, addresses, random bytes and UUIDs. A random marker written to one fork's memory and disk was found only there. It was absent from the sibling, the files staged for both, the shared generation and a later fork.
 
