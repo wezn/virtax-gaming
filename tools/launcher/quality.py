@@ -46,6 +46,8 @@ STREAMS = {
 # Never resize the game's monitor, mouse coordinates or control surface.
 SMALL = {1440: 10, 1080: 6, 900: 5, 720: 3, 540: 2, 360: 1}
 AVC_HIGH = "h264-52"
+AV1_DEEP = "av1-10"
+AV1 = "av1", AV1_DEEP
 
 
 def scaled_rate(height, fps):
@@ -63,7 +65,9 @@ def smaller_picture(height, delivered):
 
 def options(query, height, default_fps, *, virtual=False):
     """Never pass a client-supplied value to the encoder as an argument."""
-    codec = "h264" if query.get("codec") == "h264" else "av1"
+    codec = query.get("codec")
+    if codec not in ("h264", AV1_DEEP):
+        codec = "av1"
     # Only the VM viewer explicitly probes High Profile level 5.2 before
     # requesting fast H.264. Keep the old 60 fps limit for other clients.
     if virtual and query.get("codec") == AVC_HIGH:

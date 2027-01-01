@@ -10,10 +10,9 @@ import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from serve.game import PPM_HEADER, PPM_SIZE
 from serve.runtimes import WORKER_FILES
 from serve.storage import atomic_json, directory, locked_dir, private, regular
-from serve.virtax import HOME, IMAGE, Virtax, boot_spec
+from serve.virtax import HOME, IMAGE, boot_spec
 from tools import slipstream
 from tools.launcher.library import read
 from tools.launcher.range_cache import features, ticket
@@ -49,7 +48,7 @@ def recipe():
                 STAGE / "manifest.json",
                 STAGE / "guest.tar",
                 *(HOME / path for path in WORKER_FILES),
-                slipstream.GAME / "game",
+                slipstream.GAME / "game-1080",
                 slipstream.GAME / "flight.frag",
                 RENDERER,
                 RENDERER.with_name("libvirglrenderer.so.1"),
@@ -218,11 +217,15 @@ def publish(source, name, opening, expected):
 async def build():
     """Called only by the host's --prepare command. No game or point argument."""
     expected = recipe()
-    async with flight_worker(RENDERER) as home, Virtax(home) as engine:
+    async with flight_worker(RENDERER) as home, slipstream.library_engine(home) as engine:
         await engine.check_room(1, captures=1)
         vm = await slipstream.boot(engine, library=True)
         opening = await engine.screen(vm)
-        if len(opening) != PPM_SIZE or not opening.startswith(PPM_HEADER) or slipstream.serial(opening):
+        if (
+            len(opening) != slipstream.LIBRARY_PICTURE
+            or not opening.startswith(slipstream.LIBRARY_HEADER)
+            or slipstream.library_serial(opening)
+        ):
             raise RuntimeError("Expected the unplayed Slipstream start screen")
         name, _ = await engine.capture(vm)
         await asyncio.to_thread(publish, home / "points" / name, name, opening, expected)
@@ -230,7 +233,10 @@ async def build():
     if not point:
         raise RuntimeError("Slipstream checkpoint did not validate")
     try:
-        async with flight_worker(RENDERER, point=point) as home, Virtax(home) as engine:
+        async with (
+            flight_worker(RENDERER, point=point) as home,
+            slipstream.library_engine(home) as engine,
+        ):
             await engine.check_room(1)
             await point.clone(engine, engine.reserve("s"))
     except Exception:

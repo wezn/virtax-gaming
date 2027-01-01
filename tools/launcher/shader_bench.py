@@ -22,7 +22,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from serve.virtax import LAUNCH, Virtax
+from serve.virtax import LAUNCH
 from tools import slipstream
 from tools.launcher import community, flight_cache, vm_demo
 from tools.launcher.flight_shared import STORE, FlightStore, arguments
@@ -187,19 +187,19 @@ class Disk:
         )
         script = "cd /opt/quay\nfor i in $(seq 1 2000); do test ! -s reply || { cat reply; exit 0; }; sleep .01; done; exit 1"
         reply = await engine.script(vm, script)
-        if not reply.rstrip().endswith(f"(library 3 effects {effects})"):
+        if not reply.rstrip().endswith(f"(library 4 effects {effects})"):
             raise RuntimeError("Unexpected warmed disk")
         return vm
 
 
 async def build_disk(path):
     """Exercise the variants on a clean disk, stop the VM, then keep only the disk."""
-    async with flight_worker(flight_cache.RENDERER) as home, Virtax(home) as engine:
+    async with flight_worker(flight_cache.RENDERER) as home, slipstream.library_engine(home) as engine:
         vm = engine.reserve("s")
         extra = arguments(STORE.all)
         await engine.boot(vm, None, None, extra, memory_mib=slipstream.LIBRARY_MEMORY)
-        for name in ("game", "flight.frag"):
-            await engine.send(vm, slipstream.GAME / name, "/opt/quay/" + name)
+        for name, dest in slipstream.LIBRARY_GAME:
+            await engine.send(vm, slipstream.GAME / name, "/opt/quay/" + dest)
         cached = f"mkdir -p {GUEST_CACHE}\nexport XDG_CACHE_HOME={GUEST_CACHE}\nexec ./flight"
         # The game reports ready after its first use of every variant. Give
         # Mesa's cache thread a moment, and never keep the ready file.
@@ -237,7 +237,10 @@ async def build_point(store, path, effects):
 async def fill_driver(path):
     """Fill a driver cache with the same shaders in an unattended VM."""
     path.mkdir(mode=0o700)
-    async with flight_worker(flight_cache.RENDERER, driver_cache=path) as home, Virtax(home) as engine:
+    async with (
+        flight_worker(flight_cache.RENDERER, driver_cache=path) as home,
+        slipstream.library_engine(home) as engine,
+    ):
         await slipstream.boot(engine, library=True, effects=STORE.all)
     if not any(path.rglob("*.bin")):
         raise RuntimeError("The driver kept no shader cache")
@@ -284,7 +287,7 @@ async def trial(arm, driver, assets):
         started = time.monotonic()
         point = assets.points.get(arm)
         async with flight_worker(flight_cache.RENDERER, point=point, driver_cache=cache) as home:
-            async with Virtax(home) as engine:
+            async with slipstream.library_engine(home) as engine:
                 if arm.startswith("fork"):
                     vm = engine.reserve("s")
                     opening = await point.clone(engine, vm)

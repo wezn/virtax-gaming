@@ -13,6 +13,8 @@ from tools import gamecast
 from tools.launcher.avc import h264_video
 from tools.launcher.library import DATA, PLAY, ROOT, STATE, Library, write
 from tools.launcher.quality import (
+    AV1,
+    AV1_DEEP,
     SMALL,
     STREAMS,
     Recovery,
@@ -88,12 +90,14 @@ async def capture(
 async def encode(ws, fps, pending, size, codec, quality, av1, h264, scaled=None):
     """Recover from NVENC initialization failures before sending the first frame."""
     h264 = h264 or h264_video
-    source = (av1 or gamecast.video) if codec == "av1" else h264
+    source = (av1 or gamecast.video) if codec in AV1 else h264
     settings = (
         {"height": scaled, "bitrate": scaled_rate(scaled, fps)}
         if scaled
         else {"bitrate": STREAMS[size[1]][fps][quality]}
     )
+    if codec == AV1_DEEP and not av1:
+        settings["deep"] = True
     for attempt in range(2):
         try:
             return await source(ws, fps, pending, size, **settings)

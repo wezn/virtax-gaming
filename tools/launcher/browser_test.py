@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright, expect
 from tools import gamecast
 from tools.launcher import server, session
 from tools.launcher.library import Library, write
-from tools.launcher.quality import RATES
+from tools.launcher.quality import AV1_DEEP, RATES
 
 
 class Fixture:
@@ -144,7 +144,8 @@ async def check(browser, url, fixture, codec):
     await page.locator("#play").click()
     await expect(page.locator("#stats")).to_contain_text(f"{height}p")
     await expect(page.locator("#microsoft")).to_be_hidden()
-    assert fixture.streams[-1] == {"codec": codec, "fps": 30, "quality": "high"}
+    chosen = AV1_DEEP if codec == "av1" else codec
+    assert fixture.streams[-1] == {"codec": chosen, "fps": 30, "quality": "high"}
     await expect(page.locator("#stats")).to_contain_text("Mbps")
     assert await page.locator("canvas").evaluate(
         "c => c.getContext('2d').getImageData(1,1,1,1).data[1] > 80"
@@ -159,7 +160,7 @@ async def check(browser, url, fixture, codec):
     await page.reload()
     await page.locator("#resume").click()
     await expect(page.locator("#stats")).to_contain_text(f"{height}p")
-    assert fixture.streams[-1] == {"codec": codec, "fps": 30, "quality": "high"}
+    assert fixture.streams[-1] == {"codec": chosen, "fps": 30, "quality": "high"}
     previous = fixture.current()
     await page.locator("#tune").click()
     await expect(page.locator("[name=height]")).to_be_disabled()
@@ -168,7 +169,7 @@ async def check(browser, url, fixture, codec):
     await page.locator("#quality .accent").click()
     await expect(page.locator("#stats")).to_contain_text("Mbps")
     assert fixture.current() is previous
-    assert fixture.streams[-1] == {"codec": codec, "fps": 60, "quality": "balanced"}
+    assert fixture.streams[-1] == {"codec": chosen, "fps": 60, "quality": "balanced"}
     for key in (["button", 2, True], ["button", 2, False], ["button", 0, True], ["key", "KeyW", False]):
         assert key in fixture.inputs, (key, fixture.inputs)
     await check_mouse(page, fixture)
@@ -366,7 +367,7 @@ async def check_quality(browser, url, fixture):
     await page.locator("#play").click()
     stats = page.locator("#stats")
     await expect(stats).to_contain_text("AV1")
-    assert fixture.streams[-1] == {"codec": "av1", "quality": "high", "fps": 120}
+    assert fixture.streams[-1] == {"codec": AV1_DEEP, "quality": "high", "fps": 120}
     previous = fixture.current()
     for new_fps in (120, 60):
         # One stall can be transient. Lower the target after two in succession.
@@ -405,6 +406,48 @@ async def check_quality(browser, url, fixture):
     assert not errors, errors
     await page.close()
     print("Bitrate menus, 120 fps, stall recovery, persistent settings and 4K passed", flush=True)
+
+
+async def check_sharp_picture(browser, url, fixture):
+    """On a GPU the canvas has the display's own pixels. The game keeps its size."""
+    page = await browser.new_page(viewport={"width": 1600, "height": 900}, device_scale_factor=2)
+    page.set_default_timeout(9000)
+    errors = []
+    page.on("pageerror", lambda err: errors.append(err.message))
+    await page.add_init_script("""const original = HTMLCanvasElement.prototype.getContext
+      HTMLCanvasElement.prototype.getContext = function(kind, ...rest) {
+        return kind === 'webgl' ? {getExtension() {}} : original.call(this, kind, ...rest)
+      }
+      const supported = VideoDecoder.isConfigSupported.bind(VideoDecoder)
+      VideoDecoder.isConfigSupported = async config => config.codec.endsWith('.10')
+        ? {supported:false} : supported(config)""")
+    await page.goto(url)
+    await page.locator("#settings").click()
+    await page.locator("[name=height]").select_option("1080")
+    await page.locator("#quality .accent").click()
+    await page.locator("#play").click()
+    stats, canvas = page.locator("#stats"), page.locator("canvas")
+    await expect(stats).to_contain_text("1080p")
+    assert fixture.streams[-1]["codec"] == "av1"  # This decoder only takes 8 bits.
+    shown = await canvas.evaluate("c => Math.round(c.clientHeight * devicePixelRatio)")
+    assert shown > 1080
+    await expect(canvas).to_have_js_property("height", shown)
+    await expect(canvas).to_have_js_property("width", round(shown * 16 / 9))
+    assert await canvas.evaluate("c => c.getContext('2d').imageSmoothingQuality") == "high"
+    bounds = await canvas.bounding_box()
+    fixture.clicked.clear()
+    await canvas.click(position={"x": bounds["width"] * 0.75, "y": bounds["height"] * 0.25})
+    await asyncio.wait_for(fixture.clicked.wait(), timeout=2)
+    x, y = next(data for data in reversed(fixture.inputs) if data[0] == "point")[1:3]
+    assert abs(x - 1440) <= 2 and abs(y - 270) <= 2, (x, y)
+    # A window smaller than the stream leaves the reduction to the browser.
+    await page.set_viewport_size({"width": 700, "height": 500})
+    await expect(canvas).to_have_js_property("height", 1080)
+    await expect(stats).to_contain_text("1080p")
+    await end_session(page, fixture)
+    assert not errors, errors
+    await page.close()
+    print("Display-sized drawing, 8-bit AV1 and pointer positions passed", flush=True)
 
 
 async def check_cpu_recovery(page, fixture):
@@ -660,7 +703,7 @@ async def check_vm_opening(browser, url):
             if (await player.claim('expired', {ticket:'stale'}).then(() => true, () => false))
               throw Error('An expired VM claim succeeded')
             player.leave()
-            await player.prepare('Slipstream', {virtual:true, height:720, fps:120, quality:'balanced',
+            await player.prepare('Slipstream', {virtual:true, height:1080, fps:120, quality:'balanced',
               rates:{120:{balanced:20}}}, 'slipstream')
             player.leave()
         }""")
@@ -702,6 +745,7 @@ async def run(path):
                         fixture.inputs.clear()
                         await check(browser, url, fixture, codec)
                     await check_quality(browser, url, fixture)
+                    await check_sharp_picture(browser, url, fixture)
                     await check_keyboards(browser, url, fixture)
                     await check_sign_in(browser, url, fixture)
                 await browser.close()

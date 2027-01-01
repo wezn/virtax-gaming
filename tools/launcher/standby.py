@@ -22,7 +22,7 @@ class Game:
     portable: Portable | None = None
 
 
-GAMES = {"range": Game("Vector Range", 1080), "slipstream": Game("Slipstream", 720)}
+GAMES = {"range": Game("Vector Range", 1080), "slipstream": Game("Slipstream", 1080)}
 
 
 def game_spec(key, config):

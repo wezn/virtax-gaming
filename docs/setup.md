@@ -62,7 +62,7 @@ For an existing Pygame, LÖVE, Godot 3, Godot 4 Linux or Web export, HTML5 or na
 
 **Already have the GPU worker?** Set `VIRTAX_SRC` to the pinned fork, skip installation and run the commands under **Launch on Virtax**. The app never reinstalls the worker or restarts an existing service.
 
-The verified host ran Ubuntu 24.04 on an NVIDIA GB10, ARM64 Linux 6.17.0-1031-nvidia with KVM, GPU driver 580.173.02 and the CUDA 13 toolkit. Use a dedicated development host. You need access to KVM, TUN/TAP, vhost-net and the matching `virtio_gpu` module, with a user systemd session. Follow the fork’s [worker setup](https://github.com/wezn/virtax-arm64/blob/14c17a042c1d72026d181c6c46f89be969ac7058/worker/local/README.md), [GPU build prerequisites](https://github.com/wezn/virtax-arm64/blob/14c17a042c1d72026d181c6c46f89be969ac7058/worker/gpu/BUILD.md#build) and [VirGL build notes](https://github.com/wezn/virtax-arm64/blob/14c17a042c1d72026d181c6c46f89be969ac7058/worker/gpu/virgl/README.md#build-and-install). The build also needs the repo's Rust toolchain, GCC/G++, pkg-config, curl, unzip and zstd. The upstream tools script stages pinned Go, bpf-linker, Node and Bun under the worker checkout.
+The verified host ran Ubuntu 24.04 on an NVIDIA GB10, ARM64 Linux 6.17.0-1031-nvidia with KVM, GPU driver 580.173.02 and the CUDA 13 toolkit. Use a dedicated development host. You need access to KVM, TUN/TAP, vhost-net and the matching `virtio_gpu` module, with a user systemd session. Follow the fork’s [worker setup](https://github.com/wezn/virtax-arm64/blob/6610f78951aa64ce126cb9f5f3f38c50701b6a93/worker/local/README.md), [GPU build prerequisites](https://github.com/wezn/virtax-arm64/blob/6610f78951aa64ce126cb9f5f3f38c50701b6a93/worker/gpu/BUILD.md#build) and [VirGL build notes](https://github.com/wezn/virtax-arm64/blob/6610f78951aa64ce126cb9f5f3f38c50701b6a93/worker/gpu/virgl/README.md#build-and-install). The build also needs the repo's Rust toolchain, GCC/G++, pkg-config, curl, unzip and zstd. The upstream tools script stages pinned Go, bpf-linker, Node and Bun under the worker checkout.
 
 For a new compatible host, arrange the two checkouts as siblings and build the worker first.
 
@@ -72,7 +72,7 @@ For a new compatible host, arrange the two checkouts as siblings and build the w
   set -e
   git clone --single-branch --branch main https://github.com/wezn/virtax-arm64.git ../virtax-gpu
   cd ../virtax-gpu
-  git checkout --detach 14c17a042c1d72026d181c6c46f89be969ac7058
+  git checkout --detach 6610f78951aa64ce126cb9f5f3f38c50701b6a93
   worker/local/prepare-tools
   worker/local/build
   worker/local/install --gpu --virgl --prebuilt
@@ -80,7 +80,7 @@ For a new compatible host, arrange the two checkouts as siblings and build the w
 )
 ```
 
-To test the checkout without replacing an existing worker, stop after `worker/local/build` and run [`worker/local/check-gpu --prebuilt`](https://github.com/wezn/virtax-arm64/blob/14c17a042c1d72026d181c6c46f89be969ac7058/worker/gpu/README.md#run-the-demo). That check creates disposable VMs on a compatible GB10. It leaves the installed service alone.
+To test the checkout without replacing an existing worker, stop after `worker/local/build` and run [`worker/local/check-gpu --prebuilt`](https://github.com/wezn/virtax-arm64/blob/6610f78951aa64ce126cb9f5f3f38c50701b6a93/worker/gpu/README.md#run-the-demo). That check creates disposable VMs on a compatible GB10. It leaves the installed service alone.
 
 The worker installer is a separate host administration step. Review the fork’s instructions before running it. Only an operator should install or upgrade the worker. The server and game commands below run without sudo.
 

@@ -194,10 +194,12 @@ async def test_range_first_idr_stays_bound_to_one_encoder_and_game(monkeypatch, 
 
 async def test_flight_first_scanout_is_masked_and_never_sent_on_resume(monkeypatch):
     video = flight.FlightVideo()
-    frame = bytearray(flight.PPM_SIZE)
-    frame[: len(flight.PPM_HEADER)] = flight.PPM_HEADER
-    first = len(flight.PPM_HEADER)
-    frame[first + 48 : first + 96] = b"x" * 48
+    frame = bytearray(flight.PICTURE)
+    first = len(flight.HEADER)
+    chroma = 1920 * 1080
+    frame[:first] = flight.HEADER
+    frame[first + 16 : first + 32] = b"x" * 16
+    frame[first + chroma + 16 : first + chroma + 32] = b"y" * 16
     screen = bytes(frame)
 
     async def packets():
@@ -211,8 +213,10 @@ async def test_flight_first_scanout_is_masked_and_never_sent_on_resume(monkeypat
     monkeypatch.setattr(asyncio.get_running_loop(), "sock_sendall", send := AsyncMock())
     await video.prepare(screen, opening=True, **SETTINGS)
     assert not video.start.await_args.kwargs["warm"]
-    assert bytes(send.await_args.args[1][:48]) == b"x" * 48
-    assert screen[first : first + 48] == bytes(48)
+    sent = bytes(send.await_args.args[1])
+    assert len(sent) == chroma * 3 // 2
+    assert sent[:32] == b"x" * 32 and sent[chroma : chroma + 32] == b"y" * 32
+    assert screen[first : first + 16] == screen[first + chroma : first + chroma + 16] == bytes(16)
     assert await anext(video.frames(None, None, 120)) == bytes(flight.HUD.size) + b"opening"
     assert video.opening is None
     await video.prepare(screen, **SETTINGS)
@@ -235,7 +239,7 @@ async def test_first_live_flight_waits_for_play_but_never_requires_input(monkeyp
     stream = video.frames(None, state, 120, pending)
     monitor = AsyncMock()
     monkeypatch.setattr(flight.slipstream, "read_monitor", monitor)
-    monkeypatch.setattr(flight.slipstream, "serial", lambda _: 2 if move else 1)
+    monkeypatch.setattr(flight.slipstream, "library_serial", lambda _: 2 if move else 1)
     monkeypatch.setattr(asyncio.get_running_loop(), "sock_sendall", AsyncMock())
 
     async def packets():

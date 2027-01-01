@@ -5,7 +5,12 @@
 #define GL_GLEXT_PROTOTYPES
 #include <GL/glcorearb.h>
 
-enum { W = 1280, H = 720 };
+// A game can be built for another mode that the guest's display driver offers.
+#ifndef SCREEN_WIDTH
+#define SCREEN_WIDTH 1280
+#define SCREEN_HEIGHT 720
+#endif
+enum { W = SCREEN_WIDTH, H = SCREEN_HEIGHT };
 _Noreturn void fatal(const char *why);
 const char *open_graphics(bool headless);
 void present(GLuint framebuffer);

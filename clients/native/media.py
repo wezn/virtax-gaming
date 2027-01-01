@@ -36,6 +36,7 @@ def library():
         ("vsync", num, ptr),
         ("texture_support", num, ptr),
         ("configure", num, ptr, num, num, num, data),
+        ("height", num, ptr),
         ("decode", num, ptr, data, num, num, timing),
         ("av1_matrix", num, ptr, data, num, num),
         ("draw", num, ptr, timing),
@@ -139,6 +140,10 @@ class Player:
         if pixel < 0:
             raise MediaError("Only the offscreen surface supports test sampling")
         return pixel >> 16, (pixel >> 8) & 255, pixel & 255
+
+    @property
+    def height(self):
+        return self.lib.vx_height(self.handle)
 
     @property
     def audio_ms(self):

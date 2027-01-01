@@ -469,11 +469,11 @@ async def test_switch_retains_each_paused_vm_and_routes_end_to_the_requested_ses
                 conflict = await client.post(
                     "/api/start",
                     headers=AUTH,
-                    json={"id": "slipstream", "height": 720, "ticket": TICKET, "fps": 60},
+                    json={"id": "slipstream", "height": 1080, "ticket": TICKET, "fps": 60},
                 )
                 assert conflict.status == 409
             await wait_until(lambda: room.phase == "paused")
-            async with open_vm({"id": "slipstream", "height": 720, "ticket": TICKET}) as two:
+            async with open_vm({"id": "slipstream", "height": 1080, "ticket": TICKET}) as two:
                 assert room.phase == "paused" and flight.phase == "playing"
             await wait_until(lambda: flight.phase == "paused")
             status = await (await client.get("/api/status", headers=AUTH)).json()
@@ -535,7 +535,7 @@ async def test_switch_waits_for_input_release_and_pause_but_not_gpu_teardown(tmp
                         "id": "slipstream",
                         "ticket": TICKET,
                         "fps": 60,
-                        "height": 720,
+                        "height": 1080,
                         "quality": "balanced",
                         "codec": "av1",
                     }

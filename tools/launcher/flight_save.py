@@ -32,10 +32,11 @@ ENV = "VIRTAX_FLIGHT_SAVE_BUILD"
 
 def build_id():
     """Only the built-in, save-aware game and its exact course are compatible."""
-    game = (slipstream.GAME / "game").read_bytes()
+    (binary, _), (course, _) = slipstream.LIBRARY_GAME
+    game = (slipstream.GAME / binary).read_bytes()
     if b"(flight-save-v1)" not in game:
         return None
-    shader = (slipstream.GAME / "flight.frag").read_bytes()
+    shader = (slipstream.GAME / course).read_bytes()
     return hashlib.sha256(hashlib.sha256(game).digest() + hashlib.sha256(shader).digest()).hexdigest()
 
 

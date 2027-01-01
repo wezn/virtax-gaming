@@ -30,7 +30,7 @@ from tools.launcher.library import (
     read,
 )
 from tools.launcher.local_files import directory, open_regular
-from tools.launcher.quality import AVC_HIGH, RATES, STREAMS, options
+from tools.launcher.quality import AV1_DEEP, AVC_HIGH, RATES, STREAMS, options
 from tools.launcher.requirements import prerequisites
 from tools.launcher.standby import Standby
 
@@ -470,7 +470,7 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
         if (
             not isinstance(command, dict)
             or not isinstance(command.get("quality"), str)
-            or command.get("codec") not in ("av1", "h264", AVC_HIGH)
+            or command.get("codec") not in ("av1", AV1_DEEP, "h264", AVC_HIGH)
             or type(command.get("fps")) is not int
             or ("sid" in command and ("id" in command or "ticket" in command or "loadFlight" in command))
         ):

@@ -130,7 +130,7 @@ static void choose_mode(void) {
             usleep(100000);
     }
     if (!chosen)
-        fatal("no 1280x720 mode");
+        fatal("the display does not offer this game's resolution");
     mode = *chosen;
 }
 

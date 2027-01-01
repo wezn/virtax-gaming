@@ -11,7 +11,7 @@ from tools.launcher import vm_test
 from tools.viewer_link import Link
 
 
-async def change(page, vm, link, sockets, *, mbps, delay, recover=False):
+async def change(page, vm, link, sockets, picture, *, mbps, delay, recover=False):
     """Observe the stream, verify real input, then restore the original target."""
     stats = page.locator("#stats")
     sid = vm.state()["session"]["sid"]
@@ -24,7 +24,7 @@ async def change(page, vm, link, sockets, *, mbps, delay, recover=False):
     await expect(restore).to_be_visible(timeout=9000)
     elapsed = time.monotonic() - start
     # A second adjustment can follow the first if the link is still draining.
-    sizes = "360|540|720" if vm.game == "range" else "360|540"
+    sizes = "360|540|720"
     await expect(stats).to_contain_text(re.compile(f"^({sizes})p"), timeout=9000)
     await expect(page.locator("#streamMode")).to_contain_text(re.compile(f"({sizes})p"))
     if vm.game == "range":
@@ -62,7 +62,7 @@ async def change(page, vm, link, sockets, *, mbps, delay, recover=False):
     else:
         await restore.click()
         await expect(restore).to_be_hidden()
-    await expect(stats).to_contain_text(f"{vm.spec.height}p", timeout=9000)
+    await expect(stats).to_contain_text(picture, timeout=9000)
     await expect(page.locator("#streamMode")).to_have_text(target)
     assert len(sockets) == before, "A video adjustment disconnected the game"
     assert vm.state()["session"]["sid"] == sid
@@ -130,6 +130,9 @@ async def run(game, *, h264=False, long_link=False, recover=False, roaming=False
         await card.locator(".card").click()
         stats = page.locator("#stats")
         await expect(stats).to_contain_text("H.264" if h264 else "AV1", timeout=15000)
+        # Slipstream sends fast H.264 in a size that software decoders manage.
+        picture = "720p" if h264 and game == "slipstream" else f"{vm.spec.height}p"
+        await expect(stats).to_contain_text(picture)
         sid = vm.state()["session"]["sid"]
         if game == "range":
             await page.locator("canvas").click()
@@ -141,14 +144,16 @@ async def run(game, *, h264=False, long_link=False, recover=False, roaming=False
         if roaming:
             await roam(page, vm, link, sockets)
         for speed, delay in [(5, 35), (3, 30), (2, 60)] if game == "range" else [(2, 50)]:
-            await change(page, vm, link, sockets, mbps=speed, delay=delay, recover=recover and speed == 2)
+            await change(
+                page, vm, link, sockets, picture, mbps=speed, delay=delay, recover=recover and speed == 2
+            )
         assert await page.evaluate("localStorage.getItem('virtax-quality')") == "high"
         assert await page.evaluate("localStorage.getItem('virtax-fps')") == "120"
         # This time interrupt TCP for real. Only this isolated relay's
         # sockets are affected. Keep the VM, score and owner session.
         assert await link.disconnect()
         await vm_test.wait_for(vm, "paused", 6)
-        await expect(stats).to_contain_text(f"{vm.spec.height}p", timeout=15000)
+        await expect(stats).to_contain_text(picture, timeout=15000)
         assert len(sockets) == 2 and vm.state()["session"]["sid"] == sid
         if game == "range":
             assert await page.evaluate(

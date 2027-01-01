@@ -4,7 +4,7 @@
   const clock = () => performance.now()
   const wait = t => new Promise(resolve => setTimeout(resolve, t))
   const hud = new Map(), packets = new Map()
-  let first, clicked, edge, recording, resumed, sockets = 0, changes = 0
+  let first, clicked, edge, recording, resumed, height, sockets = 0, changes = 0
   const draws = [], decode = [], sizes = [], inputs = []
   let lamp, previous, requested, switched, longest, opening, response, released
   window.modeChanges = []
@@ -44,6 +44,7 @@
   CanvasRenderingContext2D.prototype.drawImage = function(frame, ...rest) {
     const value = draw.call(this, frame, ...rest)
     if (this.canvas !== document.querySelector('#screen canvas') || !(frame instanceof VideoFrame)) return value
+    height = frame.displayHeight
     const now = clock()
     if (requested != null) longest = Math.max(longest, now - previous)
     else if (window.modeChanges.length) {
@@ -135,6 +136,6 @@
       })
     }
     recording = false
-    return {first, response, released, sockets, changes, height:canvas.height, draws, decode, sizes, inputs}
+    return {first, response, released, sockets, changes, height, draws, decode, sizes, inputs}
   }
 }

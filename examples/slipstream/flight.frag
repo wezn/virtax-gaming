@@ -1,5 +1,6 @@
 #version 330 core
 uniform vec4 flight, state;
+uniform vec2 screen;
 out vec4 pixel;
 float hash(vec2 p){
     vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));
@@ -89,7 +90,7 @@ vec3 weather(vec3 ro,vec3 rd,vec3 col,float far){
 }
 #endif
 void main(){
-    vec2 uv=(gl_FragCoord.xy-vec2(640,360))/720.;
+    vec2 uv=(gl_FragCoord.xy-screen*.5)/screen.y;
     uv.y=-uv.y;
     float a=flight.w;
     vec2 u=mat2(cos(a),-sin(a),sin(a),cos(a))*uv;

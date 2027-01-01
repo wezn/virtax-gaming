@@ -41,15 +41,15 @@ def encoder_args(fps, size, bitrate, *, pixel_format="bgr0", software=False, hei
     if software:
         # Keep CPU costs bounded while the game is still running.
         encoder = f"""-fps_mode vfr -pix_fmt yuv420p -c:v libx264 -threads 4
-            -preset ultrafast -tune zerolatency -bf 0 -g {fps * 2} -b:v {bitrate}M
+            -preset ultrafast -tune zerolatency -bf 0 -g {gamecast.ONE_KEYFRAME} -b:v {bitrate}M
             -maxrate {round(bitrate * 1.23)}M -bufsize {round(bitrate * 2000 / fps)}k""".split()
         if height == size[1]:
             encoder += ["-filter_threads", "3"]
     else:
         # Faster entropy decoding and smaller independent slices keep
-        # software clients inside an 8 ms budget on the 1080p120 VM.
-        fast = height == 1080 and fps > 60 and pixel_format == "nv12"
-        encoder = gamecast.nvenc(fps, pixel_format, size, "h264", bitrate, fast=fast)
+        # software clients inside an 8 ms budget on the 120 fps VMs.
+        fast = fps > 60 and pixel_format == "nv12"
+        encoder = gamecast.nvenc(fps, pixel_format, size, "h264", bitrate)
         encoder += ["-slices", "8", "-coder", "cavlc"] if fast else ["-slices", "4"]
     encoder += gamecast.scale(size, height)
     encoder += f"-profile:v high -level:v {level} -flush_packets 1 -f avi pipe:1".split()

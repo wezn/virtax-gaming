@@ -13,7 +13,7 @@ and the points that remain unmeasured.
 
 ## Fixed local test
 
-Use balanced AV1 over loopback with the launcher's normal NVENC presets, the
+Use balanced 10-bit AV1 over loopback with the launcher's normal NVENC presets, the
 dedicated Range runtime and a clean Slipstream start. Keep the same game
 build, worker, driver, Chromium, script and caches throughout a comparison.
 
@@ -21,8 +21,8 @@ build, worker, driver, Chromium, script and caches throughout a comparison.
 | --- | --- | ---: | ---: | ---: | ---: |
 | `range60` | 1920 × 1080 | 60 | 18 Mbps | 57 | 50 ms |
 | `range120` | 1920 × 1080 | 120 | 30 Mbps | 114 | 40 ms |
-| `slipstream60` | 1280 × 720 | 60 | 8 Mbps | 57 | 50 ms |
-| `slipstream120` | 1280 × 720 | 120 | 14 Mbps | 114 | 40 ms |
+| `slipstream60` | 1920 × 1080 | 60 | 18 Mbps | 57 | 50 ms |
+| `slipstream120` | 1920 × 1080 | 120 | 30 Mbps | 114 | 40 ms |
 
 For each seat, a fresh Chromium context connects to a disposable loopback
 library with its own private worker, offline network, guest disk, RAM, input

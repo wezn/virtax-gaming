@@ -9,8 +9,32 @@ const $ = selector => document.querySelector(selector)
 const panel = $('#player'), canvas = $('canvas')
 const microsoft = $('#microsoft'), signInHelp = $('#signInHelp')
 const ctx = canvas.getContext('2d', {alpha:false, desynchronized:true})
+// Browsers stretch a small canvas with a soft filter. On a GPU, draw straight
+// into the screen's own pixels with a sharper one instead. A software renderer
+// would spend longer on that than on decoding, so it keeps the plain stretch.
+let screenHeight = 0, pictureHeight = 0
+if (hasGPU()) new ResizeObserver(([entry]) => {
+  screenHeight = Math.round(entry.contentRect.height * devicePixelRatio)
+}).observe(canvas)
+function hasGPU() {
+  const probe = document.createElement('canvas').getContext('webgl', {failIfMajorPerformanceCaveat:true})
+  probe?.getExtension('WEBGL_lose_context')?.loseContext()
+  return !!probe
+}
+function show(frame) {
+  pictureHeight = frame.displayHeight
+  const height = Math.min(2160, screenHeight) > pictureHeight ? Math.min(2160, screenHeight) : pictureHeight
+  const width = Math.round(frame.displayWidth * height / pictureHeight)
+  if (canvas.width !== width || canvas.height !== height) {
+    // Resizing also resets the filter.
+    canvas.width = width
+    canvas.height = height
+    ctx.imageSmoothingQuality = 'high'
+  }
+  ctx.drawImage(frame, 0, 0, width, height)
+}
 let codec, video, target, lastStall, capped, software, tuning
-let av1Failed = false, avc52Failed = false
+let av1Failed = false, deepFailed = false, avc52Failed = false
 let mouseMode = 'auto', freeAim = false, previousPoint = null
 // The host reports when the game hides its cursor. After the player chooses
 // Lock mouse, menus and inventories free the pointer and play locks it again.
@@ -27,21 +51,22 @@ export const currentVideo = () => video
 export const usingCPU = () => software
 export const isH264 = () => codec?.codec.startsWith('avc1')
 function codecMode(config, options) {
-  if (!config?.codec.startsWith('avc1')) return 'av1'
+  if (!config?.codec.startsWith('avc1')) return config?.codec.endsWith('.10') ? 'av1-10' : 'av1'
   return options.virtual && config.codec === 'avc1.640034' ? 'h264-52' : 'h264'
 }
 export const currentCodec = () => codecMode(codec, video)
 export const maxFps = () => currentCodec() === 'h264' ? 60 : 120
-function av1Name({height, fps, quality, rates}) {
+function av1Name({height, fps, quality, rates}, depth = codec?.codec.endsWith('.10') ? '10' : '08') {
   const level = height === 2160 || rates[fps][quality] > 48 ? '13' : '12'
-  return 'av01.0.' + level + 'H.08'
+  return 'av01.0.' + level + 'H.' + depth
 }
+const streamCodec = () => isH264() ? codec : {...codec, codec:av1Name(video)}
 async function chooseCodec(options, skipAV1 = av1Failed) {
   if (!window.VideoDecoder) return null
   const avc = options.height >= 1440 ? 'avc1.640034' : 'avc1.64002a'
   const names = [avc]
   if (options.virtual && !avc52Failed) names.unshift('avc1.640034')
-  if (!skipAV1) names.unshift(av1Name(options))
+  if (!skipAV1) names.unshift(...(deepFailed ? [] : [av1Name(options, '10')]), av1Name(options, '08'))
   for (const name of names) {
     const candidate = {codec:name, codedWidth:options.height * 16 / 9,
       codedHeight:options.height, optimizeForLatency:true}
@@ -130,7 +155,7 @@ export function claim(token, request) {
       codec:currentCodec()}))
     if (ws.readyState === WebSocket.OPEN) start()
     else ws.addEventListener('open', start, {once:true})
-    prepareDecoder(ws, codec)
+    prepareDecoder(ws, streamCodec())
   })
 }
 
@@ -249,7 +274,7 @@ function connect(started = performance.now(), existing) {
   if (panel.classList.contains('starting-vm')) preparingVM('Starting the stream…', 'connecting')
   else message(retry ? 'Reconnecting…' : 'Connecting…', session.name)
   const url = streamURL(session.sid)
-  if (isH264()) url.searchParams.set('codec', currentCodec())
+  if (currentCodec() !== 'av1') url.searchParams.set('codec', currentCodec())
   if (session.tunable) {
     url.searchParams.set('fps', video.fps)
     url.searchParams.set('quality', video.quality)
@@ -268,10 +293,6 @@ function connect(started = performance.now(), existing) {
           start = performance.now()
           bytes = 0
         }
-        if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
-          canvas.width = frame.displayWidth
-          canvas.height = frame.displayHeight
-        }
         if (!ready) {
           if (!session.virtual) keyboard.connect()
           controls.start(session, transmit)
@@ -282,7 +303,7 @@ function connect(started = performance.now(), existing) {
           canvas.focus({preventScroll:true})
           followGame()
         }
-        ctx.drawImage(frame, 0, 0)
+        show(frame)
         const now = performance.now()
         lastDraw = now
         if (frame.timestamp === timedFrame) {
@@ -292,7 +313,7 @@ function connect(started = performance.now(), existing) {
         if (count < 0) {
           $('#restore').hidden = !software && !video.adjusted
           $('#restore').textContent = software ? 'Retry GPU video' : 'Restore my settings'
-          metrics.start(send, session, canvas.height, software ? 'H.264 CPU' : isH264() ? 'H.264' : 'AV1',
+          metrics.start(send, session, pictureHeight, software ? 'H.264 CPU' : isH264() ? 'H.264' : 'AV1',
             software ? 30 : video.fps, started == null ? null : now - started)
           started = null
         }
@@ -304,7 +325,7 @@ function connect(started = performance.now(), existing) {
           const fps = Math.round(1000 * count / (now - start))
           const mbps = (bytes * 8 / (now - start) / 1000).toFixed(1)
           metrics.sample(fps, mbps)
-          $('#stats').textContent = canvas.height + 'p · ' + fps + ' fps · ' +
+          $('#stats').textContent = pictureHeight + 'p · ' + fps + ' fps · ' +
             (software ? 'H.264 CPU' : isH264() ? 'H.264' : 'AV1') + ' · ' + mbps + ' Mbps'
           count = bytes = 0
           start = now
@@ -379,7 +400,7 @@ function connect(started = performance.now(), existing) {
       count = -1
       retry = lastStall = 0
       software = false
-      configure({...codec, codec:isH264() ? codec.codec : av1Name(video),
+      configure({...streamCodec(),
         codedHeight:height, codedWidth:height * 16 / 9})
       tip((adjusted ? 'Adjusted to ' : 'Streaming at ') + height + 'p at ' + fps + ' fps · ' + rate + ' Mbps.')
     } else if (view.getUint8(0) === 14) cursorChanged(view.getUint8(1) === 1)
@@ -433,19 +454,20 @@ function connect(started = performance.now(), existing) {
       // failure. Keep the running game and step down the codec. Refreshing
       // the page retries AV1. The user's saved frame rate stays unchanged.
       if (!software && currentCodec() !== 'h264') {
-        const highAvc = isH264()
+        const highAvc = isH264(), deep = currentCodec() === 'av1-10'
         if (highAvc) avc52Failed = true
+        else if (deep) deepFailed = true
         const id = session.sid
-        const alternative = await chooseCodec(video, true)
+        const alternative = await chooseCodec(video, !deep)
         if (socket || panel.hidden || id !== session?.sid) return
         if (alternative) {
-          av1Failed = true
+          av1Failed = !deep
           codec = alternative
           target = {...target, fps:Math.min(maxFps(), target.fps)}
           video = {...video, fps:Math.min(maxFps(), video.fps)}
           retry = 0
-          message('Switching to H.264…', 'Your game is still open.')
-          tip(highAvc ? 'Trying H.264 at up to 60 fps.' : 'This browser stopped decoding AV1. Switching to H.264.')
+          message(isH264() ? 'Switching to H.264…' : 'Changing video format…', 'Your game is still open.')
+          if (isH264()) tip(highAvc ? 'Trying H.264 at up to 60 fps.' : 'This browser stopped decoding AV1. Switching to H.264.')
           retryTimer = setTimeout(connect, 350)
           return
         }
@@ -464,7 +486,7 @@ function connect(started = performance.now(), existing) {
           'Check your connection and reconnect to the running game.', true)
     }
   }
-  if (decode.state !== 'configured') configure(isH264() ? codec : {...codec, codec:av1Name(video)})
+  if (decode.state !== 'configured') configure(streamCodec())
 }
 
 let launchStart

@@ -156,12 +156,13 @@ async def check(page, vm, codec, *, keep, shots):
     await expect(page.locator("#stats")).to_contain_text(codec, timeout=15000)
     assert vm.state()["session"]["sid"] == session["sid"]
     if codec == "AV1":
-        # Some browsers advertise AV1 and fail only when decoding. Force
-        # one such failure on a live VM, then use real Chromium H.264.
+        # Some browsers advertise AV1 and fail only when decoding. Fail the
+        # 10-bit and the 8-bit decoder on a live VM, then use real H.264.
         await page.evaluate("""() => {
-            const original = VideoDecoder.prototype.decode
-            VideoDecoder.prototype.decode = function () {
-                VideoDecoder.prototype.decode = original
+            const original = VideoDecoder.prototype.decode, failed = new Set()
+            VideoDecoder.prototype.decode = function (chunk) {
+                if (failed.size < 2) failed.add(this)
+                if (!failed.has(this)) return original.call(this, chunk)
                 throw new DOMException('test decoder loss', 'EncodingError')
             }
         }""")

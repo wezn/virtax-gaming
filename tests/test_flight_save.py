@@ -377,7 +377,7 @@ async def test_guest_exchange_requires_exact_receipt_and_rejects_wrong_build():
 
 async def test_save_aware_guest_must_match_exact_installed_game_and_course(tmp_path, monkeypatch):
     monkeypatch.setattr(saves.slipstream, "GAME", tmp_path)
-    binary = tmp_path / "game"
+    binary = tmp_path / "game-1080"
     shader = tmp_path / "flight.frag"
     binary.write_bytes(b"old game")
     assert saves.build_id() is None
@@ -428,7 +428,7 @@ async def test_account_save_then_service_exit_then_racing_restores(monkeypatch):
         )
         for browser, name in ((alice, "alice"), (bob, "bob")):
             assert (await browser.sign_in(name, invite=stack.invite()))[0] in (302, 303)
-        status, data, ws = await alice.launch(GAME, 720)
+        status, data, ws = await alice.launch(GAME, 1080)
         assert status == 200 and await fx.frame(ws)
         user = (await (await alice.refresh()).json())["player"]
         room, task = stack.rooms[user, GAME]
@@ -476,7 +476,7 @@ async def test_account_save_then_service_exit_then_racing_restores(monkeypatch):
         assert (await alice.library())[1]["standby"][GAME]["progress"]["canLoad"]
         assert (await alice.api("standby", {"id": GAME, "enabled": True}))[0] == 200
         ready = await alice.ready(GAME)
-        command = {"id": GAME, "ticket": ready["ticket"], "fps": 60, "height": 720, "loadFlight": revision}
+        command = {"id": GAME, "ticket": ready["ticket"], "fps": 60, "height": 1080, "loadFlight": revision}
         assert (await alice.api("start", command | {"loadFlight": "0" * 16}))[0] == 409
         one = asyncio.create_task(alice.api("start", command))
         await asyncio.wait_for(started.wait(), 3)
@@ -532,7 +532,7 @@ async def test_loaded_flight_skips_the_opening_and_encodes_a_new_keyframe(monkey
     machine = flight_vm.FlightMachine(save_build=BUILD)
     machine.vm = "clean"
     machine.engine = AsyncMock()
-    machine.clean = flight_vm.PPM_HEADER.ljust(flight_vm.PPM_SIZE, b"\0")
+    machine.clean = flight_vm.HEADER.ljust(flight_vm.PICTURE, b"\0")
     machine.pause = AsyncMock()
     machine.resume = AsyncMock()
     video = machine.video
@@ -541,7 +541,9 @@ async def test_loaded_flight_skips_the_opening_and_encodes_a_new_keyframe(monkey
     monkeypatch.setattr(saves, "exchange", AsyncMock(return_value=payload))
     monkeypatch.setattr(asyncio.get_running_loop(), "sock_sendall", AsyncMock())
     monkeypatch.setattr(flight_vm.slipstream, "read_monitor", AsyncMock())
-    monkeypatch.setattr(flight_vm.slipstream, "serial", lambda raw: 0 if raw is machine.clean else 1)
+    monkeypatch.setattr(
+        flight_vm.slipstream, "library_serial", lambda raw: 0 if raw is machine.clean else 1
+    )
 
     @asynccontextmanager
     async def tunnel(*args):
@@ -579,7 +581,7 @@ async def test_loaded_flight_skips_the_opening_and_encodes_a_new_keyframe(monkey
             await frames.aclose()
 
         monkeypatch.setattr(flight_vm.gamecast, "send_frames", receive)
-        await video.send(None, state, Mock(), codec, None, 60, None, flight_vm.SIZE, bitrate=8)
+        await video.send(None, state, Mock(), codec, None, 60, None, flight_vm.SIZE, bitrate=18)
         assert first == [b"raceplayed"] and len(starts) == 1
     finally:
         await video.close()
@@ -659,7 +661,7 @@ async def test_release_only_after_a_matching_durable_save(monkeypatch, fault):
     async with fx.stack(b"picture", max_vms=1) as stack, fx.Browser(stack) as alice:
         write(stack.config, {"apps": [], "virtax_slipstream": True, "virtax_slipstream_saves": True})
         assert (await alice.sign_in("alice", invite=stack.invite([GAME])))[0] in (302, 303)
-        status, state, ws = await alice.launch(GAME, 720)
+        status, state, ws = await alice.launch(GAME, 1080)
         assert status == 200 and await fx.frame(ws)
         player = (await (await alice.refresh()).json())["player"]
         room, task = stack.rooms[player, GAME]

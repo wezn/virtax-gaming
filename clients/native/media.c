@@ -17,7 +17,7 @@ typedef struct {
     AVFrame *decoded, *download;
     enum AVPixelFormat hardware;
     int matrix; // AV1 only. Negative until read for an affected decoder.
-    int width, height;
+    int width, height, fresh;
     struct SwsContext *convert;
     SDL_Surface *surface;
     SDL_Window *window;
@@ -176,11 +176,7 @@ int vx_configure(Player *p, int width, int height, int av1, const char *backend)
     p->codec->flags |= AV_CODEC_FLAG_LOW_DELAY;
     if (avcodec_open2(p->codec, decoder, NULL) < 0)
         return -1;
-    if (!p->renderer) {
-        p->surface = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, SDL_PIXELFORMAT_BGRA32);
-        if (!p->surface)
-            return -1;
-    }
+    p->fresh = 1;
     return 0;
 }
 
@@ -220,10 +216,26 @@ int vx_av1_matrix(Player *p, const uint8_t *data, int length, int offset) {
     return matrix;
 }
 
+int vx_height(Player *p) { return p->height; }
+
+/* The server may shrink a fast stream for software decoders. Accept a smaller
+ * picture of the negotiated shape, but only when a stream begins. */
+static int opening(Player *p, int width, int height) {
+    if (width < 2 || height < 2 || height > p->height || width * p->height != height * p->width)
+        return -1;
+    p->width = width;
+    p->height = height;
+    p->fresh = 0;
+    if (p->renderer)
+        return 0;
+    p->surface = SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, SDL_PIXELFORMAT_BGRA32);
+    return p->surface ? 0 : -1;
+}
+
 static AVFrame *pixels(Player *p) { return p->hardware == AV_PIX_FMT_NONE ? p->decoded : p->download; }
 
 /* The server uses a single low-delay access unit per message with no B frames.
- * Don't acknowledge a buffered, undecodable or differently sized picture. */
+ * Don't acknowledge a buffered or undecodable picture, or one that changes size mid-stream. */
 int vx_decode(Player *p, const uint8_t *data, int length, int offset, Timing *t) {
     int64_t start = av_gettime_relative();
     if (!p->codec || length > (16 << 20) || offset < 0 || length <= offset)
@@ -247,6 +259,8 @@ int vx_decode(Player *p, const uint8_t *data, int length, int offset, Timing *t)
         src->colorspace = p->matrix;
     int64_t decoded = av_gettime_relative();
     t->decode_us = decoded - copied;
+    if (p->fresh && opening(p, src->width, src->height))
+        return -1;
     if (src->width != p->width || src->height != p->height || src->decode_error_flags)
         return -1;
     if (p->hardware != AV_PIX_FMT_NONE) {

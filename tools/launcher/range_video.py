@@ -8,13 +8,14 @@ from functools import partial
 from tools import gamecast, venus
 from tools.launcher import avc
 from tools.launcher.live_video import LiveVideo, after_opening
-from tools.launcher.quality import RATES, scaled_rate
+from tools.launcher.quality import AV1, AV1_DEEP, RATES, scaled_rate
 
 
 def encoding(codec, fps, bitrate, **kwargs):
-    if codec != "av1":
+    if codec not in AV1:
         return avc.encoder_args(fps, (1920, 1080), bitrate, pixel_format="nv12", **kwargs), avc.access_units
-    return gamecast.av1(fps, "nv12", bitrate=bitrate, fast=fps > 60, **kwargs), gamecast.ivf_frames
+    args = gamecast.av1(fps, "nv12", bitrate=bitrate, fast=fps > 60, deep=codec == AV1_DEEP, **kwargs)
+    return args, gamecast.ivf_frames
 
 
 class RangeVideo:

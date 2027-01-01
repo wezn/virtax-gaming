@@ -60,10 +60,29 @@ async def test_mode_change_resets_references_and_bounds_video():
             player.rgb(640, 0)
         player.configure(Mode("h264", 720, 30, "balanced"))
         with pytest.raises(DecodeError):
-            player.decode(new)
+            player.decode(old)
         player.configure(mode)
         with pytest.raises(DecodeError):
             player.decode(Stream(mode).parse(b"\x01\x01\x00\x00\x00garbage", 0))
+
+
+async def test_stream_can_open_smaller_but_never_change_size():
+    mode = Mode("h264-52", 1080, 120, "balanced")
+    small = [Stream(mode).parse(p, 0) for p in await video(Mode("h264-52", 720, 120, "balanced"), 1)]
+    large = [Stream(mode).parse(p, 0) for p in await video(mode, 1)]
+    with Player(mode, headless=True) as player:
+        player.draw(player.decode(small[0]))
+        assert player.height == 720
+        with pytest.raises(MediaError):
+            player.rgb(1280, 0)
+        with pytest.raises(DecodeError):
+            player.decode(large[0])
+        player.configure(mode)
+        player.draw(player.decode(large[0]))
+        assert player.height == 1080
+        player.configure(Mode("h264", 720, 30, "balanced"))
+        with pytest.raises(DecodeError):
+            player.decode(large[0])
 
 
 async def test_window_audio_and_muting(monkeypatch):

@@ -90,7 +90,7 @@ def flight(*, build=False):
         verify_stage()
     except RuntimeError as exc:
         raise SetupError("Stage the offline Mesa packages with ./ptm setup") from exc
-    for name in ("game", "flight.frag", "virgl/virtax-virgl", "virgl/libvirglrenderer.so.1"):
+    for name in ("game-1080", "flight.frag", "virgl/virtax-virgl", "virgl/libvirglrenderer.so.1"):
         require((slipstream.GAME / name).is_file(), "Run make -C examples/slipstream gamecast")
     point = flight_cache.current()
     if build and not point:
