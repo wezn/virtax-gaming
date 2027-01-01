@@ -236,6 +236,9 @@ keep their existing behaviour.
 ## Store sign-ins
 
 Player accounts never collect, share or store anyone's store passwords.
+See the [provider support matrix](PLAYER-PROVIDERS.md) for the optional
+offline Slipstream simulation. It retains only a synthetic account marker
+and a boot count in a separate private directory.
 
 - Players get only games that run in a disposable, offline Virtax VM. Those
   VMs start from a read-only image and throw away their changes, so a player
@@ -276,7 +279,10 @@ contract that every layer checks:
 - **Guests and the GPU worker** receive no identity. Player VMs start from
   shared, read-only builder images and shader caches that only builders that
   never took input can publish. Every player gets a new disk, so no
-  progress, store session or profile crosses between players.
+  progress, store session or profile crosses between players. The optional
+  simulated launcher always uses a fresh guest without shared checkpoints
+  or shader caches. It receives a synthetic marker independent of the
+  identity provider and the player's internal ID.
 
 ## Audit of the owner launcher
 
