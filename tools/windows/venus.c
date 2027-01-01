@@ -79,7 +79,7 @@ static int range_file(int flags) {
 }
 
 typedef struct {
-    int64_t period, next;
+    int64_t period, next, selected;
     bool live;
 } RangeClock;
 
@@ -95,6 +95,28 @@ static int64_t first_live_frame(RangeClock *clock, int64_t now) {
         return 0;
     clock->next = 0;
     return now + 2 * tick;
+}
+
+// A 60 fps read at a fixed phase can always miss a just-finished 120 Hz
+// draw. Move the read earlier in small steps, by at most one render tick
+// overall. Keep the original clock as the deadline, even on a slow guest.
+static int64_t range_window(const RangeClock *clock, uint8_t fps, int64_t due) {
+    if (fps != 60 || !clock->next)
+        return due;
+    const int64_t earliest = due - 1000000000 / 120;
+    const int64_t step = clock->selected + clock->period - 750000;
+    if (step < earliest)
+        return earliest;
+    return step < due ? step : due;
+}
+
+// A second publication earns an early read. At the original deadline a
+// single new publication is enough. Subtraction handles serial rollover.
+static int64_t range_retry(uint32_t previous, uint32_t serial, int64_t now, int64_t due) {
+    if (now >= due || serial - previous >= 2)
+        return 0;
+    const int64_t poll = now + 500000;
+    return poll < due ? poll : due;
 }
 
 // Use only the built-in game's RAM surface inside its private VM. A reader
@@ -117,14 +139,23 @@ static int range_video(int fd, uint8_t fps) {
         uint32_t target = fresh_until ? __atomic_load_n(&surface->input.written, __ATOMIC_ACQUIRE) : 0;
         // At native rate the producer already paces the frames. For a
         // slower stream, sample the latest completed frame at its own rate.
+        const int64_t due = clock.next - 1500000;
         if (fps < 120)
-            wait_until(clock.next - 1500000);
+            wait_until(range_window(&clock, fps, due));
+        const uint32_t previous = last;
         const int64_t deadline = monotonic_ns() + 2000000000;
         for (;;) {
             int64_t now = monotonic_ns();
             if (now > deadline)
                 goto done;
             uint32_t serial = __atomic_load_n(&surface->serial, __ATOMIC_ACQUIRE);
+            if (fps == 60) {
+                int64_t retry = range_retry(previous, serial, now, due);
+                if (retry) {
+                    wait_until(retry);
+                    continue;
+                }
+            }
             if (serial == last ||
                 (now < fresh_until &&
                  range_pending(target, __atomic_load_n(&surface->consumed[range_slot(serial)],
@@ -142,6 +173,7 @@ static int range_video(int fd, uint8_t fps) {
             __atomic_thread_fence(__ATOMIC_ACQUIRE);
             if (!range_intact(serial, __atomic_load_n(&surface->serial, __ATOMIC_RELAXED)))
                 continue;
+            clock.selected = now;
             break;
         }
         int64_t now = monotonic_ns();

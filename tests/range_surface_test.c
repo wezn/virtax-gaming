@@ -154,8 +154,45 @@ static void verify_opening(void) {
     }
 }
 
+static void verify_capture_window(void) {
+    const int64_t tick = 1000000000 / 120;
+    const int64_t start = 1000000000;
+    RangeClock clock = {.period = 1000000000 / 60};
+    assert(range_window(&clock, 60, -1500000) == -1500000);
+    clock.next = start;
+    clock.selected = start - clock.period;
+    assert(range_window(&clock, 60, start) == start - 750000);
+    for (int fps = 30; fps <= 120; fps += 30)
+        if (fps != 60)
+            assert(range_window(&clock, fps, start) == start);
+    // Never move the deadline back after a late read.
+    clock.selected = start - clock.period + 1000000;
+    assert(range_window(&clock, 60, start) == start);
+    assert(range_retry(42, 42, start, start + tick) == start + 500000);
+    assert(range_retry(UINT32_MAX, 0, start, start + 100) == start + 100);
+    assert(!range_retry(UINT32_MAX, 1, start, start + tick));
+    assert(!range_retry(42, 43, start, start));
+    assert(!range_retry(42, 43, start + 1, start));
+
+    // Even a fast producer cannot advance the clock each frame. Once
+    // aligned, two new draws arrive per read over a full scoring interval.
+    clock.selected = start - clock.period;
+    for (int i = 0; i < 1200; ++i) {
+        const int64_t due = start + i * clock.period;
+        int64_t read_at = range_window(&clock, 60, due);
+        assert(read_at >= due - tick && read_at <= due);
+        assert(read_at >= clock.selected + clock.period - 750000);
+        assert(!range_retry(1, 3, read_at, due));
+        clock.selected = read_at;
+        clock.next += clock.period;
+    }
+    assert(clock.selected == start + 1199 * clock.period - tick);
+    assert(clock.next == start + 1200 * clock.period);
+}
+
 int main(void) {
     verify_opening();
+    verify_capture_window();
     ram = memfd_create("test-range", MFD_CLOEXEC);
     assert(ram >= 0);
     assert(range_video(-1, 60) == 1); // short file
