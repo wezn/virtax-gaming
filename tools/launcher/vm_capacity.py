@@ -30,10 +30,18 @@ from tools.launcher.capacity import (
 
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=PROFILES, default="range60")
+    parser.add_argument("--profile", choices=PROFILES, help="Fixed game workload (default range60)")
     parser.add_argument("--players", type=int, choices=range(1, MAX_PLAYERS + 1), default=1)
     parser.add_argument("--hardware", action="store_true", help="Use real VMs on an idle host")
     parser.add_argument("--lock", type=Path, help="Existing hardware coordination file")
+    parser.add_argument(
+        "--pause-expiry", action="store_true", help="Sample one paused VM after the spare encoder expires"
+    )
+    parser.add_argument(
+        "--compute-only",
+        action="store_true",
+        help="Run only the bounded CUDA load, without a game or browser",
+    )
     parser.add_argument(
         "--worker-pss", action="store_true", help="Use sudo -n cat for restricted test worker counters"
     )
@@ -41,6 +49,13 @@ def arguments(argv=None):
     parser.add_argument("--curve", type=Path, nargs="+", help="Read reports from one matched series")
     parser.add_argument("--out", type=Path, help="Create a new JSON report")
     args = parser.parse_args(argv)
+    if args.compute_only and (
+        not args.hardware or args.profile or args.players != 1 or args.worker_pss or args.pause_expiry
+    ):
+        parser.error("Run the compute-only hardware diagnostic separately from game settings")
+    if args.pause_expiry and (not args.hardware or args.players != 1):
+        parser.error("The extended pause check requires one hardware player")
+    args.profile = args.profile or "range60"
     if args.curve and (args.hardware or args.players != 1):
         parser.error("Read a curve separately from running a trial")
     if args.hardware and (not args.lock or not args.out):
@@ -55,6 +70,31 @@ def arguments(argv=None):
 def dry_run(profile, count):
     players = [score(profile, i, simulate(profile, i)) for i in range(count)]
     return {"source": "simulation", "capacity": None, **cohort(profile, players)}
+
+
+def prepared(profile):
+    """Capacity trials should never turn into an unbounded first-run build."""
+    from tools.launcher import flight_cache, vm_check
+
+    if profile.game == "slipstream":
+        if flight_cache.current() is None:
+            raise host.Refused("prepare a clean Slipstream checkpoint first")
+    else:
+        template = vm_check.windows()
+        if not template.private_boot or not template.valid():
+            raise host.Refused("prepare a copy-on-write Range template first")
+
+
+def preparation(profile, session):
+    # Also catch a failed restore followed by a successful fresh boot.
+    expected = (
+        "Clean graphics checkpoint"
+        if profile.game == "slipstream"
+        else "Copy-on-write disk · 2 shader hits"
+    )
+    if session["machine"]["start"] != expected:
+        raise host.Refused("the prepared game fell back to a different startup path")
+    return session["preparationMs"]
 
 
 async def viewer(browser, url, vm, profile):
@@ -92,9 +132,18 @@ async def challenge(pages):
 
 async def play(profile, rooms, browser, monitor):
     playing = []
+    setup = []
     for url, vm in rooms:
         await asyncio.to_thread(monitor.sample, admit=True)
+        started = time.monotonic()
         playing.append(await viewer(browser, url, vm, profile))
+        session = vm.state()["session"]
+        setup.append(
+            {
+                "preparation_ms": preparation(profile, session),
+                "connect_and_first_ms": round(1000 * (time.monotonic() - started), 2),
+            }
+        )
     pages = [page for page, _ in playing]
     await challenge(pages)
     cdp = await browser.new_browser_cdp_session()
@@ -140,6 +189,7 @@ async def play(profile, rooms, browser, monitor):
     paused = await resting(monitor, profile, "paused")
     return {
         **cohort(profile, results),
+        "setup": setup,
         "playing": after,
         "cost": host.interval(before, after, samples),
         "paused": paused,
@@ -250,15 +300,43 @@ def comparison(chromium, driver):
     return {"launcher": basis.hexdigest(), "chromium": chromium, "driver": driver, "worker_pin": PIN}
 
 
+async def compute(monitor):
+    from tools.launcher import vm_contention_test
+    from tools.stage import ROOT
+
+    binary = ROOT / ".build/measurements/gpu_load"
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise host.Refused("build tools/windows/gpu_load.cu first")
+    before = host.group_usage(monitor.scope)
+    async with asyncio.timeout(25):
+        async with vm_contention_test.compete(binary, 2500, 4) as job:
+            first = len(monitor.samples)
+            await asyncio.sleep(6)
+            devices = host.device_summary(monitor.samples[first:])
+    after = host.group_usage(monitor.scope)
+    return {
+        "source": "compute-only",
+        "players": [],
+        "capacity": None,
+        "job": job,
+        "cost": devices,
+        "scope_cpu_s": round(after["cpu_s"] - before["cpu_s"], 3),
+        "peak_mib": after["peak_mib"],
+    }
+
+
 async def trial(args, scope):
-    profile = PROFILES[args.profile]
-    rooms = []
-    initial = comparison(None, None)
     monitor = host.Monitor(scope, set(), worker_pss=args.worker_pss)
     for _ in range(3):
         await asyncio.sleep(0.5)
         await asyncio.to_thread(monitor.sample, idle=True)
     idle = monitor.samples[-1]
+    if args.compute_only:
+        return {"idle": idle, **await guarded(asyncio.create_task(compute(monitor)), monitor)}
+    profile = PROFILES[args.profile]
+    await asyncio.to_thread(prepared, profile)
+    initial = comparison(None, None)
+    rooms = []
     # Each library gets its own authentication, socket, shelf and owner.
     # Open them before enabling any worker so check_idle stays unconditional.
     stack = AsyncExitStack()
@@ -268,7 +346,19 @@ async def trial(args, scope):
             vm = units[profile.game]
             rooms.append((url, vm))
             monitor.units.add(vm.unit)
-        result = await guarded(asyncio.create_task(measure(stack, monitor, profile, rooms)), monitor)
+
+        async def run():
+            result = await measure(stack, monitor, profile, rooms)
+            if args.pause_expiry:
+                from tools.launcher.vm_service import RESUME_SECONDS
+
+                await asyncio.sleep(RESUME_SECONDS + 3)
+                if rooms[0][1].state()["phase"] != "paused":
+                    raise host.Refused("VM left pause during spare expiry")
+                result["paused_late"] = await resting(monitor, profile, "paused")
+            return result
+
+        result = await guarded(asyncio.create_task(run()), monitor)
     finally:
         try:
             async with asyncio.timeout(60):
@@ -295,7 +385,12 @@ async def hardware(args, scope):
         with host.exclusive(args.lock, args.wait):
             return await trial(args, scope)
     except host.Refused as exc:
-        reason = str(exc)
+        return {
+            "source": "hardware",
+            "capacity": None,
+            "stopped": str(exc),
+            "guard": getattr(exc, "sample", None),
+        }
     except (Exception, asyncio.CancelledError) as exc:
         # Browser and service errors may contain URLs and credentials.
         reason = type(exc).__name__
@@ -331,9 +426,11 @@ def main():
     with args.out.open("x") if args.out else open(os.devnull, "w") as output:
         if args.hardware:
             result = asyncio.run(hardware(args, scope))
-            result.update(
-                profile=asdict(PROFILES[args.profile]), requested=args.players, trial=secrets.token_hex(10)
-            )
+            result["trial"] = secrets.token_hex(10)
+            if args.compute_only:
+                result.update(source="compute-only", requested=0, players=[], capacity=None)
+            else:
+                result.update(profile=asdict(PROFILES[args.profile]), requested=args.players)
         elif args.curve:
             result = curve(PROFILES[args.profile], [json.loads(f.read_text()) for f in args.curve])
         else:
@@ -341,12 +438,16 @@ def main():
         print(json.dumps(result, indent=2, allow_nan=False), file=output)
     print(
         json.dumps(
-            {k: v for k, v in result.items() if k not in ("idle", "preloaded", "paused", "playing", "cost")}
+            {
+                k: v
+                for k, v in result.items()
+                if k not in ("idle", "preloaded", "paused", "paused_late", "playing", "cost")
+            }
         )
     )
-    if args.curve:
-        return 0
-    return 2 if "stopped" in result else int(not result["passed"])
+    if "stopped" in result:
+        return 2
+    return 0 if args.curve or args.compute_only else int(not result["passed"])
 
 
 if __name__ == "__main__":
