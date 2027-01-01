@@ -429,6 +429,15 @@ class Monitor:
                 raise Refused("new foreign GPU context")
             fresh, current = gpu_sample()
             check(host | fresh, idle=idle, admit=admit)
+            # Trial processes can start during the wait, such as the spare
+            # encoders of games that just paused. Read membership after the
+            # driver, so every new context still needs a current trial cgroup.
+            for group in groups:
+                try:
+                    group_pids.append(members(group))
+                except FileNotFoundError:
+                    if group not in self.retiring or group.exists():
+                        raise
             if current.difference(self.baseline & processes, *group_pids):
                 raise Refused("new foreign GPU context")
             processes &= current
