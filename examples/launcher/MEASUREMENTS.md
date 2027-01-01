@@ -114,9 +114,11 @@ A later change removes most of the pause at 12 Mbps. Old video kept trickling in
 | AV1 | 6 / 4 | 115.4 → 117.8 | 1.22 → 0.27 s | 390 → 72 ms | 358 → 146 ms |
 | H.264 | 2 / 2 | 116.0 → 118.0 | 1.15 → 0.26 s | 377 → 61 ms | 318 → 133 ms |
 
-Slipstream already switched without a long pause and did not change, at 52 to 56 ms. Results for Wi-Fi holds, a link just above the video rate, falls to 2 Mbps and the local link also stayed level. Routes with a long round trip keep the slower check, because the sender's own limit there can look like a slow link.
+Slipstream already switched without a long pause and did not change, at 52 to 56 ms. Results for Wi-Fi holds, a link just above the video rate, falls to 2 Mbps and the local link also stayed level. At the time, routes with a long round trip kept the slower check, because the sender's own limit there can look like a slow link.
 
-Ten more Range runs, with two drops each, found the limit of that result. Eight again had a longest gap of 72 to 74 ms. In the other two, one on each of two builds, one of the drops still paused for 343 or 381 ms. Most drops now pass without a visible freeze, but not all.
+Ten more Range runs, with two drops each, found the limit of that result. Eight again had a longest gap of 72 to 74 ms. In the other two, one on each of two builds, one of the drops still paused for 343 or 381 ms.
+
+The check meant to spare long routes sometimes blocked the early switch on this 30 ms route too. Its cutoff fell in the middle of normal readings. The sender now leaves out its own pauses instead, so the length of the route no longer matters. In 12 alternating runs per build, 2 of 24 drops paused for 373 and 380 ms before this change and none of 24 after, when the longest gap was 74 ms. In 12 further traced runs the old check would have blocked the first attempt at 12 of 22 early switches. One of their 24 drops still paused for 314 ms while the host was busier. A queue which stalls before the next encoder is ready can still cause that.
 
 After a stall, the sender measures how fast the last frames arrived and picks a size that fits. It used to count its own pauses as slow delivery. On a route with 136 ms of added delay, a 15 Mbps link could measure as 3.6 Mbps and fall to 540p. It now counts only the time frames were on the way. Traces of the Slipstream H.264 network test showed 540p or lower at 9 or 12 Mbps in 2 of 8 runs before and 0 of 8 after.
 

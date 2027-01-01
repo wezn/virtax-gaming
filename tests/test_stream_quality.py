@@ -474,15 +474,16 @@ def test_a_clear_drop_lowers_quality_before_the_queue_stalls():
     end = fast[-1][0]
     waited = [0.04] * 16 + [0.05, 0.06, 0.07, 0.08, 0.09, 0.09, 0.09, 0.09]
 
-    def result(tail, trips):
+    def result(tail, trips, held=0):
         probe = Recovery(1080, 120, "balanced")
-        probe.falling([*fast, *((end + t, size) for t, size in tail)], trips)
+        probe.falling([*fast, *((end + t, size) for t, size in tail)], trips, [0] * 40 + [held] * 8)
         return probe.choice
 
     trickle = [(0.02 * i, 30_000) for i in range(1, 9)]
     assert result(trickle, waited) == (120, "economy", 720)
-    # A long route limits the sender's own window to a similar rate.
-    assert not result(trickle, [t + 0.1 for t in waited])
+    # The length of the route makes no difference. The sender's own pauses do.
+    assert result(trickle, [t + 0.02 for t in waited]) == (120, "economy", 720)
+    assert not result(trickle, [t + 0.1 for t in waited], held=0.012)
     # One long delay as the route changes does not hide the new speed.
     assert result([(0.15 + t, size) for t, size in trickle], waited) == (120, "economy", 720)
     # Too few slow frames, a game drawing slowly by itself and a Wi-Fi hold.
