@@ -20,8 +20,6 @@ nothing about whether the workload would have passed.
 
 The Slipstream rows above and below used its earlier 720p picture. All rows
 used 8-bit AV1. The next section repeats some of them with the sharper picture.
-Range at 60 Hz has not been repeated with it.
-
 ## With the sharper picture
 
 Measured on 1 January 2027 with 10-bit AV1 and Slipstream at 1080p. Both
@@ -30,6 +28,8 @@ The limits are unchanged. [What changed in the picture](MEASUREMENTS.md#picture-
 
 | Workload | VMs | Build | Passes / completed | Lowest fps | Worst p95 (ms) | GPU | Encoder |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| Range 60 Hz | 3 | After | 2/2 | 60.00 | 49.4 | 8% | 29% |
+| Range 60 Hz | 4 | After | 1/2 | 59.95 | 50.9 | 11% | 39% |
 | Range 120 Hz | 2 | Before | 0/2 | 119.80 | 44.7 | 7% | 24% |
 | Range 120 Hz | 2 | After | 3/3 | 119.80 | 38.9 | 7% | 37% |
 | Slipstream 60 Hz | 2 | Before, 720p | 1/1 | 60.00 | 33.6 | 11% | 9% |
@@ -38,6 +38,9 @@ The limits are unchanged. [What changed in the picture](MEASUREMENTS.md#picture-
 | Slipstream 120 Hz | 2 | Before, 720p | 2/2 | 119.70 | 24.8 | 22% | 18% |
 | Slipstream 120 Hz | 1 | After, 1080p | 3/3 | 119.80 | 31.9 | 20% | 18% |
 | Slipstream 120 Hz | 2 | After, 1080p | 0/5 | 116.95 | 48.0 | 44% | 37% |
+
+**Range at 60 Hz still fits three players.** See the
+[full comparison](#with-the-sharper-picture-1).
 
 **Two Slipstream players at 120 Hz no longer meet the 40 ms limit here.** They
 kept at least 116 distinct fps, and the slower one's p95 was 42 to 48 ms. The
@@ -200,11 +203,34 @@ player's longest gap between pictures was 42.6 ms, against 28.0 ms. Six of its
 16 player runs had a gap over 50 ms, the longest 120.1 ms. None of the 16 current
 runs did. No cause has been found. The candidate met a median-gap rule written
 before the last runs, but that rule did not consider the longest freezes. It
-needs an explanation and a repeat with the sharper picture before it can be a
-default.
+needs an explanation before it can be a default.
 
 At 120 Hz with one player, both builds passed twice, at 34.0 and 32.7 ms for the
 current build and 34.5 and 36.6 ms for the candidate.
+
+### With the sharper picture
+
+Gaming `5785502` and worker `6610f78`, 10-bit AV1, with the same candidate commit
+on top. Each build passed twice at one to three players.
+
+| VMs | Current: passes | Current: worst p95 per run (ms) | Candidate: passes | Candidate: worst p95 per run (ms) |
+| ---: | ---: | --- | ---: | --- |
+| 1 | 2/2 | 42.0, 41.3 | 2/2 | 33.9, 33.8 |
+| 2 | 2/2 | 40.6, 39.3 | 2/2 | 36.4, 34.7 |
+| 3 | 2/2 | 42.0, 49.4 | 2/2 | 41.5, 34.1 |
+| 4 | 1/2 | 49.2, **50.9** | 2/2 | 49.3, 49.3 |
+
+The highest repeatable count is again **3** for the current build and **4** for
+the candidate. At four players the candidate's margin was only 0.7 ms. Serving took
+4.7 cores and the local viewers 6.8. Host CPU averaged 63%, the encoder peaked
+at 44% and the GPU at 15%. One current attempt at four stopped in the GPU
+ownership check, which was fixed afterwards.
+
+The long freezes did not return. Each build had one gap just over 50 ms: 50.6 ms
+for the candidate at two players and 51.6 ms for the current build at four. A rule
+set before this series kept the candidate unmerged if it had more such gaps at
+any count, and two players met that. Over both series at four players, 6 of 24
+candidate player runs and 1 of 24 current ones had a gap over 50 ms.
 
 ## Repeat the tests
 
