@@ -240,11 +240,14 @@ class Recovery:
         recent = [(gap - held, size) for (gap, size), held in zip(gaps, list(idle)[-8:], strict=True)]
         slow = [wait > 1.6 / self.current[0] for wait, _ in recent]
         if sum(slow) < 7:
-            # At 10 Mbps, eight frames can take longer than the old stream is
-            # allowed to fall behind. Four slow ones in a row are enough if
-            # together they took long enough. Three also match some holds.
-            recent = recent[-4:]
-            if not all(slow[-4:]) or sum(wait for wait, _ in recent) < 0.09:
+            # Below about 10 Mbps, eight frames take longer than the old stream
+            # is allowed to fall behind. Accept three if each was so slow that
+            # no single hold explains them, or four that took long together.
+            if min(wait for wait, _ in recent[-3:]) >= 0.03:
+                recent = recent[-3:]
+            elif all(slow[-4:]) and sum(wait for wait, _ in recent[-4:]) >= 0.09:
+                recent = recent[-4:]
+            else:
                 return
         if trips[-1] - sorted(trips)[2] < 0.03:
             return

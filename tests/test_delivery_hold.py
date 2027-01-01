@@ -132,3 +132,26 @@ async def test_arriving_video_plays_until_the_smaller_stream_is_ready():
 
 async def test_only_a_smaller_stream_extends_the_deadline():
     assert await replacing(0.02, lowering=False) < 0.3
+
+
+async def test_the_limit_can_pass_between_two_parts_of_a_burst():
+    window = await playing()
+
+    async def parts():
+        await asyncio.sleep(0.11)
+        for sequence in range(13, 17):
+            window.discard(sequence)
+        # The remaining frames are too old by now but follow shortly.
+        await asyncio.sleep(0.07)
+        window.discard(17)
+        window.discard(18)
+
+    for sequence in range(19, 23):
+        window.offer(sequence, 30_000, 120)
+    async with asyncio.TaskGroup() as group:
+        group.create_task(parts())
+        late = asyncio.create_task(asyncio.sleep(0.2))
+        late.add_done_callback(lambda _: [window.discard(n) for n in range(19, 23)])
+        await window.submit(23, 30_000, 120)
+        await late
+    assert 23 in window.frames
