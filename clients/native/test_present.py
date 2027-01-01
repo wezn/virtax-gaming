@@ -97,6 +97,21 @@ async def test_both_matrices_match_the_cpu_reference(window, codec, game_colors)
 
 
 @pytest.mark.parametrize("presenter", ["direct", "sdl"])
+@pytest.mark.parametrize("codec", ["av1-10", "av1", "h264"])
+async def test_color_edges_stay_centered(window, codec, presenter):
+    # The server averages two by two pixels. An edge between two such blocks must
+    # blend equally to both sides, or colors sit half a pixel beside their shapes.
+    mode = Mode(codec, 720, 60, "balanced")
+    edge = f"color=black:size={W}x{H}:rate=60,format=yuv420p10le,geq=lum='500':cb='if(lt(X,320),400,624)':cr=512"
+    picture = Stream(mode).parse((await video(mode, 1, source=edge, mbps=60))[0], 0)
+    with Player(mode, presenter=presenter) as player:
+        show(player, picture)
+        far, left, right, other = (grey(player, x, 300, 1, 64)[2] for x in (600, 639, 640, 680))
+    assert other - far > 50
+    assert abs((left - far) - (other - right)) < 4
+
+
+@pytest.mark.parametrize("presenter", ["direct", "sdl"])
 async def test_fine_text_is_exact_at_the_same_size_and_boxed_after_a_resize(window, presenter):
     # Single-pixel strokes, like small text. Any filter or offset would blur them.
     picture = await deep(RAMP.format("if(eq(mod(X,3),0)*lt(mod(Y,16),12),940,64)"))
@@ -158,12 +173,13 @@ async def test_lost_device_restores_the_picture_and_panel_without_a_keyframe(win
         assert grey(player, 424, 48, 4, 4)[1] > 215
         # A second loss with no usable OpenGL falls back to SDL's renderer.
         show(player, pictures[2])
-        before = grey(player, 640, 360)
+        # A flat area. SDL's software renderer doesn't blend colors at an edge.
+        before = grey(player, 300, 200)
         player.lib.vx_rebuild(player.handle, 1)
         player.describe()
         player.draw()
         assert player.renderer != "direct"
-        assert all(abs(a - b) < 3 for a, b in zip(before, grey(player, 640, 360), strict=True))
+        assert all(abs(a - b) < 3 for a, b in zip(before, grey(player, 300, 200), strict=True))
 
 
 async def test_panel_updates_and_translucency(window):
