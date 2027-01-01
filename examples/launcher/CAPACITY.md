@@ -69,8 +69,12 @@ For example, if the workload has passed at two players, setting
 games or one kept and one one-off game. Two speculative preloads cannot
 take both places. This example is a policy choice, not a GB10 rating.
 
-Every admitted machine keeps a place from before boot until the worker
-closes, including pauses, disconnections and resets. That protects a
+A kept machine holds a Keep ready permit and one place in the total
+pool. An on-demand machine needs only a place in the total pool. Either
+can use any free place, regardless of which player left first.
+
+Every admitted machine keeps its reservations from before boot until the
+worker closes, including pauses, disconnections and resets. That protects a
 player's ability to resume and avoids promising the same resources twice.
 Only the playing phase can count toward throughput. No frame rate,
 quality, decoder or encoder setting changes when the pool fills. A new
@@ -79,7 +83,8 @@ request gets a refusal. It cannot displace an existing player.
 The policy is off by default. Empty lock files in the private runtime
 directory coordinate processes. The kernel releases a slot when its
 service exits, including after a crash. Leave the files in place. Before
-changing the limits, let existing services drain. Services started without
+changing the limits or upgrading from a version with a single pool, let
+existing services drain. Services started without
 limits, other Linux accounts, desktop games and compute jobs are outside
 this pool. Keep independent memory, temperature and hardware safeguards.
 
@@ -88,6 +93,11 @@ For [invited players](ACCOUNTS.md), the player server's `max_vms` and
 both the owner and player launchers if they should share a stricter combined
 budget. A refusal leaves the requesting player's identity intact and
 reveals no other player's name, game or session.
+
+The player server counts the service's systemd runtime directory from
+startup through cleanup, including the intervals before and after its
+state file exists. An idle check also treats these directories as occupied.
+A directory alone never authorizes stopping a VM.
 
 ## Reproduce
 
@@ -162,6 +172,15 @@ visible and contributes no passing evidence.
 ```bash
 .venv/bin/python -m tools.launcher.vm_capacity --profile range60 --curve "$results"/range60-*.json
 ```
+
+The reader rechecks each saved pass against frame counts, input responses,
+motion, button events, mode changes and one measured encoder per service.
+It retains completed failures. Each row's `cost` summarizes all completed
+trials at that count. `max_fps_spread` and `max_p95_spread_ms` show
+the largest gap between players **in the same trial**. Server and viewer
+CPU are separate averages of per-trial totals. GPU and video engine peaks
+are whole-device samples. Unknown counters stay `null`, including service
+PSS if any process was unreadable. No cost is inferred for a stopped run.
 
 The harness starts one VM at a time, up to four. It keeps at least 32 GiB
 available on the host and 12 GiB free in shared memory, plus another 8 GiB
