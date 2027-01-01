@@ -283,6 +283,25 @@ def fields_rollup(path):
         return {key.rstrip(":"): int(value) for key, value, *_ in map(str.split, file)}
 
 
+def unreaped_member(pid, fd, groups):
+    """After pidfd exit, a zombie can still name its exact cgroup in procfs."""
+    try:
+        membership = Path(f"/proc/{pid}/cgroup").read_text()
+        if not any(
+            group.is_relative_to(CGROUP)
+            and membership == f"0::{Path('/') / group.relative_to(CGROUP)}\n"
+            and group.is_dir()
+            for group in groups
+        ):
+            return False
+        # Check *after* reading membership. A reaped task's pidfd reports
+        # -1 even if an unrelated process has already reused its number.
+        info = Path(f"/proc/self/fdinfo/{fd}").read_text()
+        return any(line.split() == ["Pid:", str(pid)] for line in info.splitlines())
+    except (OSError, UnicodeError):
+        return False
+
+
 @contextmanager
 def watch_exits(previous, groups):
     """Pin previously observed trial tasks across the GPU and cgroup reads."""
@@ -309,7 +328,13 @@ def watch_exits(previous, groups):
                     continue
 
         def exited():
-            return owned & {pinned[fd] for fd, event in poller.poll(0) if event & select.POLLIN}
+            result = set()
+            for fd, event in poller.poll(0):
+                if event & select.POLLIN:
+                    pid = pinned[fd]
+                    if pid in owned or unreaped_member(pid, fd, groups):
+                        result.add(pid)
+            return result
 
         yield exited
 
@@ -358,9 +383,9 @@ class Monitor:
             self.baseline = processes
         unknown = processes.difference(self.baseline, *group_pids)
         if unknown:
-            # FFmpeg can exit after the driver lists its context but before
-            # cgroup.procs is read. Require a proven exit during this sample
-            # AND a second clean driver reading. A live or unowned process
+            # An exiting encoder can disappear from cgroup.procs before
+            # the driver retires its context. Require a proven exit and
+            # a second clean driver reading. A live or unowned process
             # always stops the trial, even if it disappears on a later read.
             if not unknown <= exited():
                 raise Refused("new foreign GPU context")
