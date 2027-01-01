@@ -46,7 +46,7 @@ static void open(HWND window) {
         (const char *)glGetString(GL_RENDERER));
     PFNWGLSWAPINTERVALEXTPROC interval = (void *)wglGetProcAddress("wglSwapIntervalEXT");
     if (interval)
-        interval(0);
+        interval(Vsync);
     PFNGLCREATESHADERPROC create_shader = load("glCreateShader");
     PFNGLSHADERSOURCEPROC shader_source = load("glShaderSource");
     PFNGLCOMPILESHADERPROC compile = load("glCompileShader");

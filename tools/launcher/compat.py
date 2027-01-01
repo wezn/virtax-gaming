@@ -72,6 +72,10 @@ CASES = {
         Case("opengl-x64", "OpenGL 3.3", "x64"),
         Case("opengl-x86", "OpenGL 3.3", "x86"),
         Case("d3d12-x64", "Direct3D 12", "x64"),
+        Case("d3d12-vsync-x64", "Direct3D 12 with vertical sync", "x64"),
+        Case("d3d11-vsync-x64", "Direct3D 11 with vertical sync", "x64"),
+        Case("d3d9-vsync-x86", "Direct3D 9 with vertical sync", "x86"),
+        Case("opengl-vsync-x64", "OpenGL 3.3 with vertical sync", "x64"),
         Case(
             "missing-assets",
             "Direct3D 11",
@@ -312,6 +316,22 @@ async def hits(keys, speaker, count=3):
     return delays
 
 
+async def response(screen, keys, count=10):
+    """Milliseconds from a key to the first picture that shows it, with the link to the guest."""
+    delays = []
+    for i in range(count * 2):
+        # Do not start in step with the game's frames.
+        await asyncio.sleep(0.05 + i * 0.0037)
+        await screen.frame()
+        down = i % 2 == 0
+        start = time.monotonic()
+        keys.switch("key", keys.keys["Space"], int(down))
+        await keys.writer.drain()
+        await screen.until(lambda cells, down=down: lamps(cells)[0] == down, 4, "Space was lost")
+        delays.append((time.monotonic() - start) * 1000)
+    return round(statistics.median(delays)), round(max(delays))
+
+
 async def sustain(machine, screen, seconds):
     """Watch the stream without judging delivery. The game logs its own frames."""
     before = await asyncio.to_thread(machine.usage)
@@ -387,6 +407,7 @@ async def session(machine, result, seconds):
             else:
                 raise Stopped(f"The hit sound peaked at {speaker.peak} of 32767")
             result.metrics["sound_ms"] = await hits(keys, speaker)
+            result.metrics["input_ms"] = await response(screen, keys)
             result.passed.append("audio")
             result.failed = "sustained"
             result.metrics |= await sustain(machine, screen, seconds)
