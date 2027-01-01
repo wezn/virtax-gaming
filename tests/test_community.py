@@ -167,7 +167,7 @@ def test_the_host_setting_is_off_by_default_and_checked(tmp_path):
         flight_vm.FlightMachine(shared="on")
 
 
-@pytest.mark.parametrize("player,mode", [(None, "contribute"), ("0" * 32, "use")])
+@pytest.mark.parametrize("player,mode", [(None, "contribute"), ("u" + "0" * 12, "use")])
 async def test_the_service_receives_only_the_mode(tmp_path, monkeypatch, player, mode):
     # The host's setting never opts in an invited player.
     config = tmp_path / "library.json"
