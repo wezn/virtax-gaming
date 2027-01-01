@@ -14,8 +14,8 @@ from contextlib import AsyncExitStack
 from dataclasses import asdict
 from pathlib import Path
 
+from tools.launcher import admission, capacity_step, vm_demo
 from tools.launcher import capacity_host as host
-from tools.launcher import capacity_step, vm_demo
 from tools.launcher.capacity import (
     MAX_PLAYERS,
     PROFILES,
@@ -33,6 +33,9 @@ def arguments(argv=None):
     parser.add_argument("--profile", choices=PROFILES, help="Fixed game workload (default range60)")
     parser.add_argument("--players", type=int, choices=range(1, MAX_PLAYERS + 1), default=1)
     parser.add_argument("--hardware", action="store_true", help="Use real VMs on an idle host")
+    parser.add_argument(
+        "--resume-check", action="store_true", help="Repeat one workload on the same paused VM"
+    )
     parser.add_argument("--lock", type=Path, help="Existing hardware coordination file")
     parser.add_argument(
         "--pause-expiry", action="store_true", help="Sample one paused VM after the spare encoder expires"
@@ -52,6 +55,10 @@ def arguments(argv=None):
     )
     parser.add_argument("--out", type=Path, help="Create a new JSON report")
     args = parser.parse_args(argv)
+    if args.resume_check and (
+        not args.hardware or args.players != 1 or args.compute_only or args.pause_expiry
+    ):
+        parser.error("Check resume separately with one hardware player")
     if args.previous and (args.players < 2 or args.compute_only or args.curve):
         parser.error("Use previous game trials for one step above the first player")
     if args.hardware and args.players > capacity_step.MANUAL_MAX and not args.previous:
@@ -125,7 +132,7 @@ def preparation(profile, session):
     return session["preparationMs"]
 
 
-async def viewer(browser, url, vm, profile):
+async def viewer(browser, url, vm, profile, *, resume=False):
     page = await browser.new_page(viewport={"width": 1456, "height": 864})
     page.set_default_timeout(10000)
     errors = []
@@ -137,10 +144,16 @@ async def viewer(browser, url, vm, profile):
     """)
     await page.goto(url)
     await page.evaluate("game => capacityGame(game)", vm.game)
-    await page.locator("#vmTab").click()
-    card = page.locator(f'.game[data-id="{vm.game}"]')
-    await card.locator("small", has_text="Ready until").wait_for()
-    await card.locator(".card").click()
+    if resume:
+        await page.locator("#now small", has_text="Paused in your VM").wait_for()
+        action = page.locator("#resume")
+    else:
+        await page.locator("#vmTab").click()
+        card = page.locator(f'.game[data-id="{vm.game}"]')
+        await card.locator("small", has_text="Ready until").wait_for()
+        action = card.locator(".card")
+    await page.evaluate("capacityStartClick()")
+    await action.click()
     await page.locator("#stats", has_text="AV1").wait_for()
     await page.wait_for_function("capacityLamp() === false")
     return page, errors
@@ -158,17 +171,31 @@ async def challenge(pages):
                 raise host.Refused("input crossed sessions")
 
 
-async def play(profile, rooms, browser, monitor):
+def check_spares(paused):
+    """A paused player may own one spare, subject to the common pool."""
+    policy = admission.configured()
+    slots = [row["encoder_processes"] for row in paused["seats"]]
+    if any(n not in (0, 1) for n in slots) or (
+        policy is not None and policy.resume is not None and sum(slots) > policy.resume
+    ):
+        raise host.Refused("paused encoder count exceeded the spare limit")
+
+
+async def play(profile, rooms, browser, monitor, *, resume=False):
     playing = []
     setup = []
     for url, vm in rooms:
         await asyncio.to_thread(monitor.sample, admit=True)
         started = time.monotonic()
-        playing.append(await viewer(browser, url, vm, profile))
+        playing.append(await viewer(browser, url, vm, profile, resume=resume))
+        click_ms = await playing[-1][0].evaluate("capacityFirstDraw()")
+        if click_ms is None or click_ms < 0:
+            raise host.Refused("missing first decoded draw after click")
         session = vm.state()["session"]
         setup.append(
             {
                 "preparation_ms": preparation(profile, session),
+                "click_to_draw_ms": round(click_ms, 2),
                 "private_boot": session["machine"].get("privateBoot", profile.game == "range"),
                 "connect_and_first_ms": round(1000 * (time.monotonic() - started), 2),
             }
@@ -216,6 +243,11 @@ async def play(profile, rooms, browser, monitor):
         await page.close()
     await asyncio.gather(*(vm_demo.wait_for(vm, "paused", 10) for _, vm in rooms))
     paused = await resting(monitor, profile, "paused")
+    check_spares(paused)
+    for (_, vm), sid in zip(rooms, sessions, strict=True):
+        state = vm.state()
+        if state["phase"] != "paused" or state["session"]["sid"] != sid:
+            raise host.Refused("VM changed during pause")
     return {
         **cohort(profile, results),
         "setup": setup,
@@ -234,7 +266,30 @@ async def resting(monitor, profile, phase):
     return {**after, "cost": host.interval(before, after, samples)}
 
 
-async def measure(stack, monitor, profile, rooms):
+async def resumed(profile, rooms, browser, monitor, initial):
+    """A requested reconnect may replace the encoder, never the VM or session."""
+    ((_, vm),) = rooms
+    state = vm.state()
+    if state["phase"] != "paused":
+        raise host.Refused("missing paused game")
+    sid = state["session"]["sid"]
+    monitor.encoders.clear()
+    again = await play(profile, rooms, browser, monitor, resume=True)
+    state = vm.state()
+    if state["phase"] != "paused" or state["session"]["sid"] != sid:
+        raise host.Refused("resume changed the session")
+    return {
+        "source": "resume-check",
+        "capacity": None,
+        "setup": [*initial["setup"], *again["setup"]],
+        "initial": initial["players"][0],
+        "resumed": again["players"][0],
+        "paused": initial["paused"],
+        "passed": initial["passed"] and again["passed"],
+    }
+
+
+async def measure(stack, monitor, profile, rooms, *, resume_check=False):
     from playwright.async_api import async_playwright
 
     from tools.launcher.vm_idle_test import encoder_group
@@ -262,6 +317,8 @@ async def measure(stack, monitor, profile, rooms):
     )
     stack.push_async_callback(browser.close)
     result = await play(profile, rooms, browser, monitor)
+    if resume_check:
+        result = await resumed(profile, rooms, browser, monitor, result)
     return {"source": "hardware", "chromium": browser.version, "preloaded": preloaded, **result}
 
 
@@ -372,7 +429,10 @@ async def trial(args, scope, *, expected=None, projection=None):
     start = await asyncio.to_thread(prepared, profile)
     vmm = await asyncio.to_thread(checkpoint_vmm) if profile.game == "slipstream" else None
     initial = comparison(None, None)
+    policy = admission.configured()
     if expected is not None:
+        if expected.get("admission") != (asdict(policy) if policy else None):
+            raise host.Refused("previous trials used different admission limits")
         if profile.game == "slipstream" and expected.get("checkpoint_vmm") != vmm:
             raise host.Refused("previous trials used a different checkpoint VMM")
         measured = initial | {"driver": idle["driver"], "assets": start}
@@ -393,7 +453,7 @@ async def trial(args, scope, *, expected=None, projection=None):
             monitor.units.add(vm.unit)
 
         async def run():
-            result = await measure(stack, monitor, profile, rooms)
+            result = await measure(stack, monitor, profile, rooms, resume_check=args.resume_check)
             if args.pause_expiry:
                 from tools.launcher.vm_service import RESUME_SECONDS
 
@@ -411,6 +471,10 @@ async def trial(args, scope, *, expected=None, projection=None):
         finally:
             await cleanup([vm for _, vm in rooms])
     build = comparison(result.pop("chromium"), idle["driver"])
+    if admission.configured() != policy:
+        raise host.Refused("admission limits changed during trial")
+    if policy:
+        build["admission"] = asdict(policy)
     build["assets"] = await asyncio.to_thread(prepared, profile)
     if start != build["assets"]:
         raise host.Refused("prepared assets changed during trial")
@@ -495,6 +559,8 @@ def main():
                 result.update(source="compute-only", requested=0, players=[], capacity=None)
             else:
                 result.update(profile=asdict(PROFILES[args.profile]), requested=args.players)
+                if args.resume_check:
+                    result.update(source="resume-check", capacity=None)
         elif args.previous:
             try:
                 _, result = capacity_step.read_step(PROFILES[args.profile], args.players, args.previous)

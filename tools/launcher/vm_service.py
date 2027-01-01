@@ -232,16 +232,24 @@ class VMService:
             self.publish("playing")
 
     async def prepare_resume(self, take):
-        try:
-            await self.machine.prepare_resume(**self.settings)
-            async with asyncio.timeout(RESUME_SECONDS):
-                await take.wait()
-            return  # The viewer owns this unused encoder now.
-        except TimeoutError:
-            pass
-        except Exception:
-            logging.warning("Will start the encoder on resume", exc_info=True)
-        await self.machine.video.close()
+        # The previous stream has already closed its encoder.
+        # A missing spare follows the same path as an expired spare.
+        with admission.reserve_resume(self.directory.parent, self.limits) as allowed:
+            if not allowed:
+                return
+            handed_off = False
+            try:
+                await self.machine.prepare_resume(**self.settings)
+                async with asyncio.timeout(RESUME_SECONDS):
+                    await take.wait()
+                handed_off = True
+            except TimeoutError:
+                pass
+            except Exception:
+                logging.warning("Will start the encoder on resume", exc_info=True)
+            finally:
+                if not handed_off:
+                    await self.machine.video.close()
 
     async def finish_encoder(self, *, reuse=False):
         if self.next_encoder:
