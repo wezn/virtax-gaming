@@ -1,0 +1,144 @@
+# GB10 player capacity results
+
+Tested on 31 December 2026 and 1 January 2027 on one 20-CPU GB10 with the
+[fixed workload, pass criteria and safety limits](CAPACITY.md). Each player had
+a private disposable VM and a separate authenticated Chromium viewer. The
+viewers ran on the same machine, so these counts include their decoding cost.
+Serving remote viewers needs its own measurement.
+
+| Workload | Highest repeatable count | Worst input p95 at that count | Lowest distinct fps | Next count |
+| --- | ---: | ---: | ---: | --- |
+| Range 1080p60 | **3** | 47.6 ms (limit 50) | 59.85 | Four passed once, then missed latency at 50.7 ms |
+| Range 1080p120 | **2** | 35.3 ms (limit 40) | 119.95 | Three not measured |
+| Slipstream 720p60 | **3** | 33.1 ms (limit 50) | 60.00 | Four not measured |
+
+Each count needs two fresh passes and no completed failure, at that count and
+at every smaller one. Slipstream and Range 120 Hz have only lower bounds. Both
+of their next trials stopped before any player was scored, one for host memory
+pressure and one for CPU pressure at the idle check. Those stops say
+nothing about whether the workload would have passed.
+
+## Original baseline
+
+Gaming `e6cc19dc03` and worker `bda7a6b8a4`, balanced AV1. Range used 18 Mbps
+at 60 Hz and 30 Mbps at 120 Hz. Slipstream used 8 Mbps.
+
+| Workload | VMs | Passes / completed | Stopped or interrupted | Lowest fps | Worst p95 (ms) | Spread (ms) | Server cores | Viewer cores | Mean host CPU |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Range 60 Hz | 1 | 2/2 | 3 | 60.00 | 42.2 | 0.0 | 1.00 | 1.57 | 17% |
+| Range 60 Hz | 2 | 2/2 | 0 | 60.00 | 44.6 | 5.7 | 2.10 | 2.93 | 29% |
+| Range 60 Hz | **3** | 2/2 | 1 | 59.85 | 47.6 | 12.4 | 3.14 | 4.31 | 41% |
+| Range 60 Hz | 4 | 1/2 | 2 | 59.90 | 50.7 | 10.8 | 4.52 | 5.94 | 58% |
+| Range 120 Hz | 1 | 2/2 | 0 | 119.95 | 33.0 | 0.0 | 2.09 | 2.52 | 27% |
+| Range 120 Hz | **2** | 2/2 | 2 | 119.95 | 35.3 | 2.1 | 4.21 | 4.98 | 51% |
+| Range 120 Hz | 3 | 0/0 | 1 | | | | | | |
+| Slipstream 60 Hz | 1 | 2/2 | 0 | 60.00 | 33.0 | 0.0 | 0.64 | 1.26 | 13% |
+| Slipstream 60 Hz | 2 | 2/2 | 2 | 60.00 | 32.6 | 0.3 | 1.32 | 2.14 | 24% |
+| Slipstream 60 Hz | **3** | 2/2 | 0 | 60.00 | 33.1 | 2.8 | 2.02 | 3.17 | 37% |
+| Slipstream 60 Hz | 4 | 0/0 | 1 | | | | | | |
+
+Spread is the largest p95 difference between players in one run. The lowest
+fps and the worst p95 can belong to different players or runs. Server cores
+add the VM services and the relay. CPU columns are means over completed runs.
+Host CPU also includes unrelated work on a shared machine. Every completed run
+answered all 80 inputs per player, with no mode changes or reconnects.
+
+## What limited each workload
+
+**Range at 60 Hz ran out of response time.** In the failed four-player run all
+four viewers still decoded 60 distinct fps. The slowest player's p95 was
+41.1 ms from input to the responding packet, against 30.6 ms for the fastest
+player. Decoding and drawing that packet took 11.0 and 11.3 ms. The difference
+arose before the packet reached the viewer. These percentiles describe
+different samples and do not add up to the end-to-end p95.
+
+No sampled device was saturated in those runs. Host CPU averaged 58% and
+peaked at 73%. The GPU peaked at 14%, the encoder at 40% and GPU
+temperature at 43 °C. At least 87 GiB of memory stayed available.
+
+**Local viewers use more CPU than serving.** At every count the
+Chromium viewers took more CPU than the VM services and relay together. Three
+Range players at 120 Hz project to 74.8% host CPU, just under the 75%
+admission limit, and more than half of the trial's share is viewer decoding.
+This is a linear projection, not a measurement. It predicts neither fps nor
+latency.
+
+Across the 18 completed baseline runs the GPU peaked at 47 °C and the hottest
+monitored thermal zone at 64.6 °C.
+
+## Memory for each Slipstream VM
+
+Both changes were tested with one active player, so neither raises the
+player count above. The game changed between the two experiments. Compare
+only within a row, and do not add the savings.
+
+| Change | Service tmpfs (MiB) | Service charge (MiB) | Service PSS (MiB) | Worst p95 (ms) | Fresh runs per side |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Release the staged start after restore | 1855 → 936 | 2501 → 1264 | 639 → 639 | 33.1 → 32.7 | 3 |
+| [Map the boot disk privately](VM-GAMES.md) | 935 → 452 | 1264 → 825 | 718 → 749 | 33.6 → 33.2 | 2 |
+
+All ten runs delivered 60 distinct fps. The charge in the first row includes
+one run with about 950 MiB of extra file cache, so tmpfs is the steadier
+comparison there.
+
+Releasing the staged start makes **resetting a kept game slower**. End to a
+new ready VM went from 1.86 to 2.83 s in one comparison. The private
+mapping took 2.26 s against 2.87 s for a full copy, also in one comparison.
+
+In the two-guest disk check, each guest wrote a different marker at the same
+path and kept it across pause and resume. The read-only source stayed
+unchanged and a third guest started clean. Peak memory in that check was
+higher with the private mapping, even though tmpfs was lower.
+
+The service charge includes tmpfs. PSS divides shared pages between processes
+and already contains the private part. Do not add these columns together.
+
+## Ready, paused and compute-only work
+
+None of these count as players.
+
+| State, one VM | Range charge (MiB) | Slipstream charge (MiB) | Encoder processes |
+| --- | ---: | ---: | ---: |
+| Ready before Play | 815 | 2152 | 1 |
+| Playing | 849 | 2179 | 1 |
+| Paused, spare encoder primed | 837 | 2169 | 1 |
+| Paused for over a minute | 743 | 2077 | 0 |
+
+These are the original builds. Once the spare encoder expires, each paused VM
+gives back about 92 to 94 MiB and one GPU context. The VM itself keeps its
+memory and its admission slot.
+
+A CUDA job on its own completed 7,840 kernels at 1,115.5 per second with the
+GPU at 88%.
+
+## When another player fails
+
+Two Range players at 1080p60, one fresh pair of VMs per interruption. The
+second player had to finish the full workload with its original session, VM
+and encoder.
+
+| Interruption to the first player | Second player's fps | Second player's p95 | First player afterwards |
+| --- | ---: | ---: | --- |
+| Viewer closed | 60.0 | 39.9 ms | Same VM, paused |
+| Encoder terminated | 60.0 | 35.7 ms | Playing again |
+| VM terminated | 60.0 | 35.6 ms | Off, not offered for resume |
+
+Each shot sent nine audio packets to its own viewer and none to the other.
+The VM test overlapped low-priority offline tests. Three other attempts hit a
+safety stop and have no result. Slipstream has not completed this test.
+
+## Changes that have not shown a gain
+
+An experimental Range capture schedule aims to reduce the latency spread
+between players. Two single-player pairs at 60 Hz gave p95 of 42.3 and 36.1 ms
+before, and 35.7 and 33.8 ms after. Background CPU differed by more than ten
+points in both pairs, so this is not evidence of a benefit. It has not been
+tested with several players and is not enabled.
+
+## Repeat the tests
+
+Follow [the dry run, hardware procedure and curve command](CAPACITY.md#reproduce).
+Use fresh disposable sessions and a new report for every run. Keep the worker,
+prepared games, browser, driver, script and video settings fixed within a
+comparison. Keep failed and stopped attempts in the record. Hold the shared
+hardware window for one trial through cleanup, then release it.
