@@ -109,7 +109,7 @@ static void fill(int x, int y, int w, int h, float r, float g, float b) {
 
 static void patch(int x, int y, int w, int h) { fill(x, y, w, h, .2f, .6f, 1); }
 
-static void present(void) { CHECK("frame", IDXGISwapChain_Present(swap, 0, 0)); }
+static void present(void) { CHECK("frame", IDXGISwapChain_Present(swap, Vsync, 0)); }
 
 static void finish(void) {
     IDXGISwapChain_Release(swap);
