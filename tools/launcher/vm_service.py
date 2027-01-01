@@ -497,22 +497,23 @@ async def main():
     game, mode, ticket, codec, fps, quality = sys.argv[1:]
     config = Path(os.environ.get("VIRTAX_GAME_CATALOG", CONFIG / "library.json"))
     # Refuse before any worker opens if a player VM is outside its own unit.
-    player = identity.from_environment(os.environ["RUNTIME_DIRECTORY"], game)
+    directory = Path(os.environ["RUNTIME_DIRECTORY"])
+    player = identity.from_environment(directory, game)
+    # Even a personal game ID containing "-test-" or "-demo-" is persistent.
+    temporary = identity.owner(directory.name) is None and (
+        "-test-" in directory.name or "-demo-" in directory.name
+    )
+    owner = os.environ.get("VIRTAX_GAME_TEMPORARY_OWNER") if temporary else None
     spec = game_spec(game, config)
     settings = options({"codec": codec, "fps": fps, "quality": quality}, spec.height, 60, virtual=True)
     shared = os.environ.get("VIRTAX_SHARED_SHADERS", "off")
-    trial = bool(
-        player is None
-        and os.environ.get("VIRTAX_CAPACITY_TRIAL") == "1"
-        and os.environ.get("VIRTAX_GAME_TEMPORARY_OWNER")
-        and "-test-" in Path(os.environ["RUNTIME_DIRECTORY"]).name
-    )
+    trial = bool(owner and os.environ.get("VIRTAX_CAPACITY_TRIAL") == "1" and "-test-" in directory.name)
     if trial and (shared != "off" or spec.portable):
         raise ValueError("Capacity trials require the ordinary prepared built-in game")
     if game == "slipstream":
         from tools.launcher.flight_vm import FlightMachine
 
-        build = os.environ.get(flight_save.ENV) if player else None
+        build = os.environ.get(flight_save.ENV) if player and not temporary else None
         if build and not flight_save.BUILD.fullmatch(build):
             raise ValueError("Invalid flight build")
         machine = FlightMachine(keep=mode == "keep", shared=shared, save_build=build, prepared_only=trial)
@@ -524,7 +525,7 @@ async def main():
             prepared_only=trial,
         )
     room = VMService(
-        Path(os.environ["RUNTIME_DIRECTORY"]),
+        directory,
         ticket,
         machine,
         game=game,
@@ -538,10 +539,7 @@ async def main():
         asyncio.get_running_loop().add_signal_handler(sig, room.stop)
     # Personal games outlive library restarts. Only temporary demos and tests
     # set this on their own randomly named transient units.
-    owner = os.environ.get("VIRTAX_GAME_TEMPORARY_OWNER")
-    # A player's game is never a temporary test, whatever its game ID contains.
-    temporary = "-test-" in room.directory.name or "-demo-" in room.directory.name
-    if owner and player is None and temporary:
+    if owner:
         with follow_process(int(owner), room.stop):
             await room.run()
     else:

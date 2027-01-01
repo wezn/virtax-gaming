@@ -36,10 +36,17 @@ def check(player):
 
 
 def unit(player, game):
-    """The only unit name a player's VM for this game may use."""
+    """The persistent unit name for this player and game."""
     if not isinstance(game, str) or not ID.fullmatch(game):
         raise ValueError("Invalid game ID")
     return f"{PREFIX}{check(player)}-{game}"
+
+
+def trial_unit(player, game):
+    """Disjoint from real player units, even for identical test and real IDs."""
+    if game not in ("range", "slipstream"):
+        raise ValueError("Expected a built-in game")
+    return f"virtax-{game}-test-player-{check(player)}"
 
 
 def owner(name):
@@ -53,11 +60,23 @@ def owner(name):
 def from_environment(directory, game, environ=os.environ):
     """Return the player this VM service runs for, or None for the host owner.
 
-    Raise when a player ID is present but the runtime directory is not that
-    player's own unit, so a VM never starts without isolation.
+    A disposable test identity also requires the capacity mode and its
+    owner process. Both forms require the matching game and exact player ID.
     """
     player = environ.get(ENV) or None
     name = Path(directory).name
+    if re.match("virtax-(?:range|slipstream)-test-player-", name):
+        # Only the bounded test runner can use a disposable player unit.
+        # Never make a persistent player unit follow a test process.
+        owner = environ.get("VIRTAX_GAME_TEMPORARY_OWNER", "")
+        if (
+            environ.get("VIRTAX_CAPACITY_TRIAL") != "1"
+            or not owner.isdecimal()
+            or int(owner) <= 1
+            or name != trial_unit(player, game)
+        ):
+            raise ValueError("Expected a disposable player trial")
+        return player
     if player is None:
         if name.startswith(PREFIX):
             raise ValueError("A player's VM unit needs its player ID")

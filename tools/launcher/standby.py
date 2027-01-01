@@ -1,6 +1,7 @@
 """Owner controls for independently supervised, preloaded Virtax games."""
 
 import asyncio
+import os
 import secrets
 from dataclasses import dataclass
 
@@ -40,8 +41,15 @@ class Standby:
     ):
         if owner_pid is not None and not (unit and ("-test-" in unit or "-demo-" in unit)):
             raise ValueError("Only temporary units may follow the launching process")
-        if player is not None and (owner_pid is not None or unit != identity.unit(player, game)):
-            raise ValueError("A player's VM needs its own unit")
+        if player is not None:
+            if owner_pid is None:
+                expected = identity.unit(player, game)
+            else:
+                if owner_pid != os.getpid():
+                    raise ValueError("Only this test process may own the trial")
+                expected = identity.trial_unit(player, game)
+            if unit != expected:
+                raise ValueError("A player's VM needs its own unit")
         self.owner_pid = owner_pid
         # The internal player ID from tools.launcher.accounts, never a provider identity.
         self.player = player
@@ -63,6 +71,8 @@ class Standby:
         return state
 
     async def enable(self, *, fps=60, codec="av1", quality="balanced", keep=True, capacity=False):
+        if self.player and self.owner_pid and not capacity:
+            raise ValueError("A temporary player VM requires capacity limits")
         if self.state()["phase"] != "off":
             raise ValueError("The VM is already starting or in use.")
         ticket = secrets.token_hex(8)

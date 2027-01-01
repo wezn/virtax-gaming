@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import json
 import os
+import re
 import secrets
 import signal
 import subprocess
@@ -15,7 +16,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from tools.launcher import capacity_host as host
-from tools.launcher import capacity_step, vm_demo
+from tools.launcher import capacity_step, identity, vm_demo
 from tools.launcher.capacity import (
     MAX_PLAYERS,
     PROFILES,
@@ -33,6 +34,9 @@ def arguments(argv=None):
     parser.add_argument("--profile", choices=PROFILES, help="Fixed game workload (default range60)")
     parser.add_argument("--players", type=int, choices=range(1, MAX_PLAYERS + 1), default=1)
     parser.add_argument("--hardware", action="store_true", help="Use real VMs on an idle host")
+    parser.add_argument(
+        "--invited", action="store_true", help="Use separate local test accounts over HTTPS"
+    )
     parser.add_argument("--lock", type=Path, help="Existing hardware coordination file")
     parser.add_argument(
         "--pause-expiry", action="store_true", help="Sample one paused VM after the spare encoder expires"
@@ -52,6 +56,8 @@ def arguments(argv=None):
     )
     parser.add_argument("--out", type=Path, help="Create a new JSON report")
     args = parser.parse_args(argv)
+    if args.invited and (not args.hardware or args.compute_only):
+        parser.error("Only game hardware trials use test accounts")
     if args.previous and (args.players < 2 or args.compute_only or args.curve):
         parser.error("Use previous game trials for one step above the first player")
     if args.hardware and args.players > capacity_step.MANUAL_MAX and not args.previous:
@@ -125,8 +131,14 @@ def preparation(profile, session):
     return session["preparationMs"]
 
 
-async def viewer(browser, url, vm, profile):
-    page = await browser.new_page(viewport={"width": 1456, "height": 864})
+async def viewer(browser, target, vm, profile):
+    if isinstance(target, str):
+        url = target
+        page = await browser.new_page(viewport={"width": 1456, "height": 864})
+    else:
+        # Reload the authenticated library with the same probe and settings.
+        page = target
+        url = page.url
     page.set_default_timeout(10000)
     errors = []
     page.on("pageerror", lambda _: errors.append(True))
@@ -161,10 +173,10 @@ async def challenge(pages):
 async def play(profile, rooms, browser, monitor):
     playing = []
     setup = []
-    for url, vm in rooms:
+    for target, vm in rooms:
         await asyncio.to_thread(monitor.sample, admit=True)
         started = time.monotonic()
-        playing.append(await viewer(browser, url, vm, profile))
+        playing.append(await viewer(browser, target, vm, profile))
         session = vm.state()["session"]
         setup.append(
             {
@@ -234,21 +246,9 @@ async def resting(monitor, profile, phase):
     return {**after, "cost": host.interval(before, after, samples)}
 
 
-async def measure(stack, monitor, profile, rooms):
+async def launch_browser(stack):
     from playwright.async_api import async_playwright
 
-    from tools.launcher.vm_idle_test import encoder_group
-
-    for _, vm in rooms:
-        await asyncio.to_thread(monitor.sample, admit=True)
-        await vm.enable(**profile.settings(), capacity=True, keep=False)
-        group = (await encoder_group(vm)).parent
-        if group in monitor.groups or group.name != vm.unit + ".service":
-            raise host.Refused("expected separate test units")
-        monitor.groups.append(group)
-        await vm_demo.wait_for(vm, "ready", 90)
-        await asyncio.sleep(0.6)
-    preloaded = await resting(monitor, profile, "preloaded")
     playwright = await stack.enter_async_context(async_playwright())
     # Chromium normally asks the user's systemd manager to move it out
     # of our scope. Keep its descendants charged to the test, including
@@ -261,6 +261,29 @@ async def measure(stack, monitor, profile, rooms):
         }
     )
     stack.push_async_callback(browser.close)
+    return browser
+
+
+async def measure(stack, monitor, profile, rooms, *, invited=0):
+    from tools.launcher.vm_idle_test import encoder_group
+
+    if invited:
+        from tools.launcher.vm_capacity_accounts import invited_rooms
+
+        browser = await launch_browser(stack)
+        rooms.extend(await invited_rooms(stack, browser, profile.game, invited, monitor))
+    for _, vm in rooms:
+        await asyncio.to_thread(monitor.sample, admit=True)
+        await vm.enable(**profile.settings(), capacity=True, keep=False)
+        group = (await encoder_group(vm)).parent
+        if group in monitor.groups or group.name != vm.unit + ".service":
+            raise host.Refused("expected separate test units")
+        monitor.groups.append(group)
+        await vm_demo.wait_for(vm, "ready", 90)
+        await asyncio.sleep(0.6)
+    preloaded = await resting(monitor, profile, "preloaded")
+    if not invited:
+        browser = await launch_browser(stack)
     result = await play(profile, rooms, browser, monitor)
     return {"source": "hardware", "chromium": browser.version, "preloaded": preloaded, **result}
 
@@ -283,7 +306,16 @@ async def cleanup_one(vm):
     # The normal path retires via the service API. Also cover cancellation
     # between systemd-run and the first state file. Only random test units
     # from this process are eligible for fallback cleanup.
-    if vm.owner_pid != os.getpid() or "-test-" not in vm.unit:
+    if (
+        vm.owner_pid != os.getpid()
+        or vm.game not in ("range", "slipstream")
+        or vm.directory != vm_demo.RUNTIME / vm.unit
+    ):
+        raise host.Refused("unexpected cleanup target")
+    if vm.player is not None:
+        if vm.unit != identity.trial_unit(vm.player, vm.game):
+            raise host.Refused("unexpected cleanup target")
+    elif not re.fullmatch(rf"virtax-{vm.game}-test-[0-9a-f]{{10}}", vm.unit):
         raise host.Refused("unexpected cleanup target")
     unit = vm.unit + ".service"
     command = ["systemctl", "--user"]
@@ -373,6 +405,8 @@ async def trial(args, scope, *, expected=None, projection=None):
     vmm = await asyncio.to_thread(checkpoint_vmm) if profile.game == "slipstream" else None
     initial = comparison(None, None)
     if expected is not None:
+        if expected.get("access", "library") != ("invited" if args.invited else "library"):
+            raise host.Refused("previous trials used a different access path")
         if profile.game == "slipstream" and expected.get("checkpoint_vmm") != vmm:
             raise host.Refused("previous trials used a different checkpoint VMM")
         measured = initial | {"driver": idle["driver"], "assets": start}
@@ -386,14 +420,17 @@ async def trial(args, scope, *, expected=None, projection=None):
     # Open them before enabling any worker so check_idle stays unconditional.
     stack = AsyncExitStack()
     try:
-        for _ in range(args.players):
-            _, url, units, _ = await stack.enter_async_context(vm_demo.isolated([profile.game]))
-            vm = units[profile.game]
-            rooms.append((url, vm))
-            monitor.units.add(vm.unit)
+        if not args.invited:
+            for _ in range(args.players):
+                _, url, units, _ = await stack.enter_async_context(vm_demo.isolated([profile.game]))
+                vm = units[profile.game]
+                rooms.append((url, vm))
+                monitor.units.add(vm.unit)
 
         async def run():
-            result = await measure(stack, monitor, profile, rooms)
+            result = await measure(
+                stack, monitor, profile, rooms, invited=args.players if args.invited else 0
+            )
             if args.pause_expiry:
                 from tools.launcher.vm_service import RESUME_SECONDS
 
@@ -411,6 +448,7 @@ async def trial(args, scope, *, expected=None, projection=None):
         finally:
             await cleanup([vm for _, vm in rooms])
     build = comparison(result.pop("chromium"), idle["driver"])
+    build["access"] = "invited" if args.invited else "library"
     build["assets"] = await asyncio.to_thread(prepared, profile)
     if start != build["assets"]:
         raise host.Refused("prepared assets changed during trial")

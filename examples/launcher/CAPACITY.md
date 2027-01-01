@@ -139,6 +139,17 @@ returns immediately unless `--wait` gives a queue timeout in seconds (at most
 quality or responsiveness, and 2 for a stopped trial or invalid invocation.
 Do not reuse a report path or send private worker logs.
 
+To include the invite-only HTTPS proxy, add `--invited` to each game trial
+and start a separate curve at one player. The test creates an offline
+identity provider and disposable accounts. It signs in each browser before
+preloading any VM. Test services use a distinct name with the exact player
+ID and game, the same temporary owner, and the same resource limits as the
+direct test. The host library and existing accounts stay untouched. Each
+account can hold only one VM. Sign-in is outside the timed interval.
+The relay CPU figure now includes the player server. The preloaded phase
+also includes the signed-in browsers. Keep these reports separate from
+direct library measurements. The curve reader checks the access path.
+
 To inspect the same one-player session after the spare encoder's timeout,
 add `--pause-expiry`. This extends only the paused observation. The trial
 keeps the lock and safety checks active until cleanup. Look for a paused

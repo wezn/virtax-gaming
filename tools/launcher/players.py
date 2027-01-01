@@ -223,7 +223,8 @@ class Capacity:
 
 class PlayerStandby(Standby):
     def __init__(self, player, game, capacity, **kwargs):
-        super().__init__(identity.unit(player, game), game=game, player=player, **kwargs)
+        unit = identity.trial_unit if kwargs.get("owner_pid") is not None else identity.unit
+        super().__init__(unit(player, game), game=game, player=player, **kwargs)
         self.capacity = capacity
 
     async def enable(self, **kwargs):

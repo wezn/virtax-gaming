@@ -104,7 +104,7 @@ class LocalStandby(PlayerStandby):
 
 
 class Stack:
-    def __init__(self, folder, frame=b"", *, max_vms=4, max_vms_per_player=None):
+    def __init__(self, folder, frame=b"", *, max_vms=4, max_vms_per_player=None, users=ACCOUNTS):
         self.folder = Path(folder)
         self.frame = frame
         # Tests move server time forward with offset. The provider keeps real time.
@@ -123,7 +123,7 @@ class Stack:
         self.provider = LocalProvider(
             self.issuer,
             {CLIENT: {"secret": SECRET, "redirect": self.origin + "/account/callback"}},
-            ACCOUNTS,
+            users,
         )
         self.config = self.folder / "library.json"
         write(
