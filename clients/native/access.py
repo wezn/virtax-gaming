@@ -157,12 +157,16 @@ def document(data):
 class Gateway:
     """One signed-in library.
 
-    An account session ends on exit unless keep is set.
+    An account session ends on exit unless keep is set. A paired device replaces
+    an Access. It supplies its own origin and short-lived bearer token.
     """
 
-    def __init__(self, access, *, ca=None, keep=False):
+    def __init__(self, access=None, *, device=None, ca=None, keep=False):
         self.keep = keep
+        self.device = device
         self.me = {}
+        if device:
+            access = Access(device.origin, "-" * 43, account=True)
         # Owner links name the server's IPv4 loopback listener. Do not resolve
         # a bookmark hostname through a configurable DNS search path.
         self.origin = access.origin if access.account else access.origin.replace("localhost", "127.0.0.1")
@@ -193,6 +197,8 @@ class Gateway:
                     raise Refused("Expected an invited player account.")
                 self.secret = csrf
                 self.me = me
+            if self.device:
+                self.renewal = asyncio.create_task(self.device.keep())
             return self
         except BaseException:
             await self.http.close()
@@ -206,16 +212,29 @@ class Gateway:
                         await self.sign_out()
         finally:
             self.secret = self.cookie = None
+            if self.device:
+                self.renewal.cancel()
+                if self.device.task:
+                    # Save a replacement token that is already on its way.
+                    await asyncio.wait([self.device.task], timeout=25)
             await self.http.close()
 
     async def sign_out(self):
-        await self._api("/account/signout", {})
+        """End this session on the server. A paired device is forgotten here in any case."""
         self.keep = True  # Nothing is left to end.
+        try:
+            await self._api("/account/signout", {})
+        finally:
+            if self.device:
+                await self.device.forget()
 
     def _headers(self, *, stream=False, write=False):
         headers = {"Origin": self.origin}
         if self.account:
-            headers["Cookie"] = f"{COOKIE}={self.cookie}"
+            if self.device:
+                headers["Authorization"] = f"Bearer {self.device.token}"
+            else:
+                headers["Cookie"] = f"{COOKIE}={self.cookie}"
             if write:
                 headers["X-Virtax-CSRF"] = self.secret
         elif not stream:
@@ -223,6 +242,18 @@ class Gateway:
         return headers
 
     async def _api(self, path, data=None):
+        if not self.device:
+            return await self._send(path, data)
+        token = await self.device.fresh()
+        try:
+            return await self._send(path, data)
+        except SignedOut:
+            # A computer that slept can hold an expired token. A 401 means that
+            # the library did nothing, so one repeat with a new token is safe.
+            await self.device.renew(token)
+            return await self._send(path, data)
+
+    async def _send(self, path, data):
         write = data is not None
         async with self.http.request(
             "POST" if write else "GET",
@@ -243,7 +274,12 @@ class Gateway:
                     raise Refused(reason)
             if response.status != 200 or response.content_type != "application/json":
                 raise Refused("Library request refused. Check VM availability and permissions.")
-            if self.account and path != "/account/signout" and (cookie := response.cookies.get(COOKIE)):
+            if (
+                self.cookie
+                and not self.device
+                and path != "/account/signout"
+                and (cookie := response.cookies.get(COOKIE))
+            ):
                 if not (
                     cookie["secure"]
                     and cookie["httponly"]
@@ -271,6 +307,8 @@ class Gateway:
         """An image the library names for a visible game. None if it has no usable one."""
         if not ART.fullmatch(path):
             return None
+        if self.device:
+            await self.device.fresh()
         async with self.http.get(
             self.origin + path, ssl=self.ssl, headers=self._headers(), allow_redirects=False
         ) as response:
@@ -364,6 +402,8 @@ class Gateway:
     @asynccontextmanager
     async def attach(self, game, command):
         url = URL(self.origin).with_scheme("wss" if self.account else "ws") / "stream" / "ready"
+        if self.device:
+            await self.device.fresh()
         async with self.http.ws_connect(
             url,
             ssl=self.ssl,

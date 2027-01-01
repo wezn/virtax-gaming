@@ -1,12 +1,65 @@
-# Virtax Gaming desktop experiments
+# Virtax Gaming for the desktop
 
-This optional Linux client lives entirely in this directory. The normal
+An optional app and command line for playing a library's VM games outside the
+browser. It lives entirely in this directory. The normal
 [VM library](../../examples/launcher/VM-GAMES.md) runs in the browser as before.
 The server, worker and release package need no extra dependencies.
 
-**Use the browser to play.** This viewer responds a few milliseconds sooner in
-[tests on the server itself](MEASUREMENTS.md), which is not enough to justify a
-second supported player. It stays here as an experiment and a measurement tool.
+**It is experimental. The browser stays the recommended player.** In
+[tests on the server itself](MEASUREMENTS.md) this client responded a few
+milliseconds sooner. No result from a separate computer and screen exists yet.
+
+- **Players:** [install and use the app](INSTALL.md)
+- **Library owners:** [turn on desktop pairing](../../examples/launcher/ACCOUNTS.md#pair-a-desktop-app)
+- **Developers:** build and test it below
+
+![The app's library with simulated games](images/library.webp)
+
+## Platforms
+
+| System | State | Evidence |
+| --- | --- | --- |
+| Ubuntu 24.04, ARM64 | Experimental package | Clean install, sign-in, simulated play, upgrade and removal in a fresh container, with CPU decoding and software OpenGL. Separately, the player engine decoded with CUDA and drew with NVIDIA OpenGL on one machine |
+| Ubuntu 24.04, x86-64 | Not built | The package script has a name for it, untested |
+| Other Linux systems | Build from source | Untested |
+| Windows, macOS | Not built | The code names their decoders and credential stores. Nothing has run there |
+
+These remain untested everywhere: a physical display at 120 Hz, a real speaker,
+a real controller in the app, VA-API, Wayland, screen readers (the app draws its
+own pages and has no support for them) and opening the package from a file manager.
+The window shows eight bits per color and standard dynamic range. HDR isn't supported.
+
+## How sign-in works
+
+The app uses the library's [device pairing](../../examples/launcher/PLAYER-INTERFACES.md).
+It opens the player's own browser and shows a code to type there. It never reads a
+browser profile, cookie or password, and never puts the code in an address.
+
+Access tokens last ten minutes and stay in memory. The refresh token stays in memory
+too, unless the player turns on **Stay signed in on this computer**. Then it goes to the
+Secret Service keyring and nowhere else. A locked or missing keyring means a temporary
+session. Each refresh token works once. The app removes the stored one before it
+sends it, so a crash in between costs a new sign-in rather than a reused token.
+
+## Build the package
+
+With Docker, from the repository root, run
+
+```sh
+clients/native/packaging/build-deb.sh dist
+clients/native/packaging/verify-deb.sh OLD.deb NEW.deb
+```
+
+The first command builds `dist/virtax-gaming-desktop_VERSION_ARCH.deb` in an Ubuntu
+24.04 container, with Python packages checked against `uv.lock`. One commit gives the
+same bytes each time while Ubuntu's compiler and libraries stay the same. The second
+needs `uv sync --locked` and FFmpeg. It installs, uses, upgrades and removes the
+packages in a fresh container. Set `VIRTAX_DESKTOP_VERSION=0.0.9` to build an older
+version to upgrade from. Neither command publishes anything. The package isn't signed.
+
+To run the app from the checkout, build the library as described next and run
+`.venv/bin/python -m clients.native.desktop`. `make -C clients/native screenshots`
+draws the pictures in this guide again.
 
 ## Build on Linux
 
@@ -87,7 +140,7 @@ and signs a test player back in. The native client validates the temporary
 cookie and verifies the server against the same CA. The test removes the
 browser home on exit and leaves the system and user trust stores alone.
 
-## Connect to an authorized library
+## Connect from the command line
 
 For the [disposable owner demo](../../examples/launcher/VM-GAMES.md#run-a-separate-demo)
 or a private loopback library, run

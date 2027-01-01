@@ -6,7 +6,7 @@ PKGS := libavcodec libavutil libswscale sdl2 opus
 WARN := -std=c11 -Wall -Wextra -Werror -ffile-prefix-map="$(CURDIR)"=.
 OUT := .build/media.so
 
-.PHONY: all test lint clean
+.PHONY: all test lint screenshots clean
 all: $(OUT)
 $(OUT): media.c present.c sound.c media.h Makefile
 	pkg-config --atleast-version=2.0.18 sdl2
@@ -20,5 +20,7 @@ lint:
 	$(ROOT)/.venv/bin/clang-format --dry-run --Werror *.[ch]
 test: all
 	cd $(ROOT) && .venv/bin/python -m pytest -q clients/native
+screenshots: all
+	cd $(ROOT) && VIRTAX_SCREENSHOTS=clients/native/images .venv/bin/python -m pytest -q clients/native/test_screenshots.py
 clean:
 	rm -f $(OUT)
