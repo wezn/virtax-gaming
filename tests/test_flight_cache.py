@@ -358,3 +358,47 @@ def test_staged_helper_keeps_the_vmm_process_name(tmp_path):
     )
     staged = tmp_path / ".build" / cache.VMM.relative_to(slipstream.GAME.parent)
     assert subprocess.check_output([staged], text=True).strip() == "virtax-vmm"
+
+
+@pytest.mark.parametrize("condition", ["removed", "worker", "clone", "frame", "mapped", "ok"])
+async def test_capacity_restore_never_rebuilds_or_invalidates_the_clean_start(
+    pristine, monkeypatch, condition
+):
+    cache.publish(pristine, POINT, b"clean", cache.recipe())
+    if condition == "removed":
+        (cache.ROOT / "ready.json").unlink()
+    if condition == "mapped":
+        cache.VMM.touch()
+        monkeypatch.setattr(cache, "features", lambda binary: b"--virgl-checkpoint-base <path>")
+    point = cache.current()
+    monkeypatch.setattr(slipstream, "GAME", pristine)
+    monkeypatch.setattr(slipstream, "boot", AsyncMock())
+    (pristine / "game").touch()
+    (pristine / "flight.frag").touch()
+    machine = flight_vm.FlightMachine(prepared_only=True)
+    machine.start_worker = AsyncMock()
+    engine = machine.engine = AsyncMock()
+    engine.prefix, engine.net_serial = "new", 9
+    engine.reserve = Mock(return_value="new-guest")
+    engine.screen.return_value = b"wrong" if condition == "frame" else b"clean"
+    if condition == "worker":
+        machine.start_worker.side_effect = RuntimeError("worker failed")
+    if condition in ("clone", "mapped"):
+        engine.api.side_effect = RuntimeError("clone failed")
+    retired = Mock()
+    machine.stack.callback(retired)
+    try:
+        if condition == "ok":
+            await machine.open()
+            assert machine.cloned
+            engine.api.assert_awaited_with(f"points/{POINT}", delete=True)
+        else:
+            with pytest.raises(RuntimeError):
+                await machine.open()
+            assert not machine.cloned
+    finally:
+        await machine.close()
+    retired.assert_called_once()
+    assert machine.start_worker.await_count == int(condition != "removed")
+    slipstream.boot.assert_not_awaited()
+    assert cache.current() == point
