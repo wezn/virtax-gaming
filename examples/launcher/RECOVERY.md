@@ -105,6 +105,31 @@ leaves that charge in place. Stopping the test service removed the VM,
 its scratch storage and its cgroup. The charge includes the worker and
 host video processes. It does not measure a change in whole-host free RAM.
 
+### Twenty repeated restores
+
+A later series ran 20 real save and restore trials on GB10 at 720p60. Each
+trial flew through a gate, saved, stopped the VM service and loaded the
+flight into a new worker. All 20 returned the same 64 bytes, including
+score, position and a private marker. Each interrupted batch checked that
+its own markers were distinct.
+
+The table compares the launcher before #73 with that change, using the same
+worker, game and course. Times run from the Load click in Chromium.
+
+| Replacement VM | Codec | Before, picture / control | With #73, picture / control | Trials |
+| --- | --- | --- | --- | --- |
+| Prepared | AV1 | 467 / 496 ms | 56 / 85 ms | 2 and 3 |
+| Prepared | H.264 | 473 / 502 ms | 56 / 85 ms | 2 and 3 |
+| Started on click | AV1 | 2,870 / 2,897 ms | 2,508 / 2,537 ms | 2 and 3 |
+| Started on click | H.264 | 2,966 / 2,998 ms | 2,498 / 2,527 ms | 2 and 3 |
+
+These are medians of small samples. The slowest restore with #73 took
+2,519 ms to picture and 2,547 ms to control. A prepared VM took about 2.4 to
+2.6 seconds to get ready before the click. H.264 trials hid AV1 support
+from Chromium and decoded the real H.264 stream. The private boot mapping
+was off. Attempts that found the host busy released the lock before starting
+a VM and are not counted.
+
 ### Saving and freeing a VM slot
 
 One more GB10 run used the optional private boot mapping on both workers,
