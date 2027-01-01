@@ -305,7 +305,34 @@ async def test_recent_delivery_rate_excludes_the_fast_link_before_a_drop():
         pending.offer(seq, 50_000, 120)
         now += 0.01 if seq <= 43 else 0.15
         pending.discard(seq)
-    assert await pending.goodput() == pytest.approx(8 / 3)
+    # Each frame left after the last receipt. Its 10 ms on an empty route is not delivery time.
+    assert await pending.goodput() == pytest.approx(0.4 / (0.15 - 0.01))
+
+
+async def test_a_late_last_frame_is_not_mistaken_for_a_slow_link():
+    now = 0
+    pending = gamecast.FrameWindow(lambda: now)
+
+    def draw(seq, at):
+        nonlocal now
+        now = at
+        pending.discard(seq)
+
+    # A 15 Mbps link and a 140 ms route, always with several frames queued.
+    for seq in range(1, 41):
+        now = seq * 0.0107 - 0.0107
+        pending.offer(seq, 20_000, 120)
+        while min(pending.frames) * 0.0107 + 0.14 <= now:
+            draw(first := min(pending.frames), first * 0.0107 + 0.14)
+            now = seq * 0.0107
+    # The full window then stops the sender before its last frame.
+    left = now = 0.5
+    pending.offer(41, 20_000, 120)
+    for seq in list(pending.frames)[:-1]:
+        draw(seq, max(now, seq * 0.0107 + 0.14))
+    draw(41, max(left + 0.14, now) + 0.0107)
+    assert pending.history[-1][0] - pending.history[-2][0] > 0.06
+    assert await pending.goodput() > 12
 
 
 @pytest.mark.parametrize("codec", ["av1", "h264"])
