@@ -15,7 +15,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from tools.launcher import capacity_host as host
-from tools.launcher import vm_demo
+from tools.launcher import capacity_step, vm_demo
 from tools.launcher.capacity import (
     MAX_PLAYERS,
     PROFILES,
@@ -47,8 +47,15 @@ def arguments(argv=None):
     )
     parser.add_argument("--wait", type=int, default=0, help="Queue for the lock for at most 900 seconds")
     parser.add_argument("--curve", type=Path, nargs="+", help="Read reports from one matched series")
+    parser.add_argument(
+        "--previous", type=Path, nargs="+", help="Screen one more player using saved trials"
+    )
     parser.add_argument("--out", type=Path, help="Create a new JSON report")
     args = parser.parse_args(argv)
+    if args.previous and (args.players < 2 or args.compute_only or args.curve):
+        parser.error("Use previous game trials for one step above the first player")
+    if args.hardware and args.players > capacity_step.MANUAL_MAX and not args.previous:
+        parser.error("Above four players provide all preceding reports with --previous")
     if args.compute_only and (
         not args.hardware or args.profile or args.players != 1 or args.worker_pss or args.pause_expiry
     ):
@@ -308,7 +315,13 @@ def comparison(chromium, driver):
         if path.suffix in {".js", ".py", ".html", ".c", ".frag"}:
             basis.update(str(path.relative_to(ROOT)).encode())
             basis.update(path.read_bytes())
-    return {"launcher": basis.hexdigest(), "chromium": chromium, "driver": driver, "worker_pin": PIN}
+    return {
+        "launcher": basis.hexdigest(),
+        "chromium": chromium,
+        "driver": driver,
+        "worker_pin": PIN,
+        "cpu_count": len(os.sched_getaffinity(0)),
+    }
 
 
 async def compute(monitor):
@@ -336,7 +349,7 @@ async def compute(monitor):
     }
 
 
-async def trial(args, scope):
+async def trial(args, scope, *, expected=None, projection=None):
     monitor = host.Monitor(scope, set(), worker_pss=args.worker_pss)
     for _ in range(3):
         await asyncio.sleep(0.5)
@@ -347,6 +360,13 @@ async def trial(args, scope):
     profile = PROFILES[args.profile]
     start = await asyncio.to_thread(prepared, profile)
     initial = comparison(None, None)
+    if expected is not None:
+        measured = initial | {"driver": idle["driver"], "assets": start}
+        if any(expected.get(k) != v for k, v in measured.items() if k != "chromium"):
+            raise host.Refused("previous trials used a different build or host")
+        # A busier host can make a previously acceptable step unsafe.
+        if idle["cpu_pct"] + projection["estimated"]["trial_cpu_pct"] >= capacity_step.CPU_LIMIT:
+            raise host.Refused("insufficient CPU headroom for this step")
     rooms = []
     # Each library gets its own authentication, socket, shelf and owner.
     # Open them before enabling any worker so check_idle stays unconditional.
@@ -382,6 +402,8 @@ async def trial(args, scope):
         raise host.Refused("prepared assets changed during trial")
     if initial["launcher"] != build["launcher"]:
         raise host.Refused("launcher changed during trial")
+    if expected is not None and expected != build:
+        raise host.Refused("previous trials used a different build or viewer")
     return {"idle": idle, "build": build, **result}
 
 
@@ -395,15 +417,23 @@ async def hardware(args, scope):
 
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         loop.add_signal_handler(sig, cancel_once)
+    context = {}
+    expected = plan = None
     try:
+        if args.previous:
+            expected, plan = capacity_step.read_step(PROFILES[args.profile], args.players, args.previous)
+            context["projection"] = plan
+            if plan["blocked"]:
+                raise host.Refused("insufficient projected headroom")
         with host.exclusive(args.lock, args.wait):
-            return await trial(args, scope)
+            return {**context, **await trial(args, scope, expected=expected, projection=plan)}
     except host.Refused as exc:
         return {
             "source": "hardware",
             "capacity": None,
             "stopped": str(exc),
             "guard": getattr(exc, "sample", None),
+            **context,
         }
     except (Exception, asyncio.CancelledError) as exc:
         # Browser and service errors may contain URLs and credentials.
@@ -445,6 +475,12 @@ def main():
                 result.update(source="compute-only", requested=0, players=[], capacity=None)
             else:
                 result.update(profile=asdict(PROFILES[args.profile]), requested=args.players)
+        elif args.previous:
+            try:
+                _, result = capacity_step.read_step(PROFILES[args.profile], args.players, args.previous)
+            except host.Refused as exc:
+                print(str(exc), file=sys.stderr)
+                return 2
         elif args.curve:
             try:
                 reports = [json.loads(f.read_text()) for f in args.curve]
@@ -471,6 +507,8 @@ def main():
             }
         )
     )
+    if result.get("source") == "projection":
+        return 2 if result["blocked"] else 0
     if "stopped" in result:
         return 2
     return 0 if args.curve or args.compute_only else int(not result["passed"])
