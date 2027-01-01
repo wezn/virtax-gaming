@@ -1,10 +1,33 @@
 """Lose a real disposable player server in mid-stream. The guest is simulated."""
 
 import asyncio
+import signal
+
+import pytest
 
 from tools.launcher import accounts_fixture as fx
 from tools.launcher import vm_demo, vm_save_test
 from tools.launcher.library import write
+
+
+async def test_termination_unwinds_the_account_trial_and_restores_the_handler(monkeypatch):
+    events = []
+    loop = asyncio.get_running_loop()
+    original = signal.getsignal(signal.SIGTERM)
+    monkeypatch.setattr(loop, "add_signal_handler", lambda sig, action: loop.call_soon(action))
+    monkeypatch.setattr(loop, "remove_signal_handler", lambda sig: events.append(sig))
+
+    async def trial():
+        with vm_save_test.cancel_on_termination():
+            try:
+                await asyncio.sleep(1)
+            finally:
+                events.append("cleanup")
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.create_task(trial())
+    assert events == ["cleanup", signal.SIGTERM]
+    assert signal.getsignal(signal.SIGTERM) == original
 
 
 async def test_lost_player_process_keeps_the_same_session_and_guest():

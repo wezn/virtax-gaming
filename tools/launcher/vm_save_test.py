@@ -13,7 +13,7 @@ import signal
 import sys
 import tempfile
 import time
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -95,11 +95,29 @@ async def released(vm):
             await asyncio.sleep(0.05)
 
 
+@contextmanager
+def cancel_on_termination():
+    # Unlike a demo unit, a synthetic account VM outlives the player
+    # server. Unwind the test and close it before releasing the host lock.
+    loop = asyncio.get_running_loop()
+    previous = signal.getsignal(signal.SIGTERM)
+    loop.add_signal_handler(signal.SIGTERM, asyncio.current_task().cancel)
+    try:
+        yield
+    finally:
+        loop.remove_signal_handler(signal.SIGTERM)
+        signal.signal(signal.SIGTERM, previous)
+
+
 @asynccontextmanager
 async def library(baseline, *, h264=False):
     vm_demo.check_idle()
     # Baseline mode can run against older fixtures that sweep real player units.
-    with tempfile.TemporaryDirectory() as tmp, patch.object(players, "release_orphans", AsyncMock()):
+    with (
+        cancel_on_termination(),
+        tempfile.TemporaryDirectory() as tmp,
+        patch.object(players, "release_orphans", AsyncMock()),
+    ):
         stack = fx.Stack(Path(tmp) / "s", max_vms=1)
         write(
             stack.config, {"apps": [], "virtax_slipstream": True, "virtax_slipstream_saves": not baseline}
