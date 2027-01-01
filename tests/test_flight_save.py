@@ -495,6 +495,38 @@ async def test_account_save_then_service_exit_then_racing_restores(monkeypatch):
         assert second.session["sid"] != sid
 
 
+@pytest.mark.parametrize("outcome", ["accepted", "rejected", "cancelled"])
+async def test_claim_keeps_the_selected_revision_until_import_finishes(slot, monkeypatch, outcome):
+    payload = race()
+    revision = slot.save(payload, "")
+    other = replace(slot)
+    vm = standby.Standby(game=GAME)
+    vm.saves = slot
+    monkeypatch.setattr(vm, "state", lambda: {"saveBuild": slot.build})
+
+    async def importing(action, data):
+        assert action == "claim" and bytes.fromhex(data["flight"]) == payload
+        # A writer that exported earlier may still be finishing in another library.
+        assert other.load(revision) == payload
+        with pytest.raises(BlockingIOError):
+            other.save(race(), revision)
+        if outcome == "rejected":
+            raise ValueError("Guest refused")
+        if outcome == "cancelled":
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(vm, "request", request := AsyncMock(side_effect=importing))
+    if outcome == "accepted":
+        await vm.claim("ticket", 60, load=revision)
+    else:
+        with pytest.raises(ValueError if outcome == "rejected" else asyncio.CancelledError):
+            await vm.claim("ticket", 60, load=revision)
+    other.save(race(), revision)
+    with pytest.raises(ValueError, match="changed"):
+        await vm.claim("ticket", 60, load=revision)
+    assert request.await_count == 1
+
+
 @pytest.mark.parametrize("codec", ["av1", "h264", "h264-52"])
 async def test_loaded_flight_skips_the_opening_and_encodes_a_new_keyframe(monkeypatch, codec):
     machine = flight_vm.FlightMachine(save_build=BUILD)
