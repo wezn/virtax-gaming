@@ -202,6 +202,47 @@ interval. With four to ten pairs treat the interval as a rough guide.
 The second table divides the mean response into stages, for all responses
 and for the slowest twentieth. It shows where the worst delays accumulate.
 
+## GB10 software control
+
+These runs used the GB10 as both host and client on 1 January 2027: app
+`a13fa11`, worker `6610f78`, 1080p 8-bit AV1, software decoding, drawing
+without a display, over loopback. Each condition has six pairs of 20-second
+sessions in alternating order. All 96 planned sessions completed. Response
+runs from the generated Space press to the end of the draw that shows it.
+**It excludes the screen and a real network. It does not predict another
+device.**
+
+| Ordinary runs | fps | Native p50 / p95 | Chromium p50 / p95 | Native p95 gain (95% interval) |
+| --- | ---: | ---: | ---: | ---: |
+| Range | 60 | 22.7 / 33.9 | 30.4 / 34.4 | 0.5 (0.1 to 2.0) |
+| Range | 120 | 15.4 / 18.1 | 22.9 / 26.9 | 8.8 (8.8 to 9.3) |
+| Slipstream | 60 | 23.4 / 32.4 | 29.7 / 34.2 | 1.8 (0.8 to 2.4) |
+| Slipstream | 120 | 16.3 / 22.6 | 26.3 / 33.1 | 10.5 (9.7 to 12.0) |
+
+Half a frame is 8.3 ms at 60 fps and 4.2 ms at 120 fps. Native passed that
+mark at 120 fps in both games and at 60 fps in neither. The only freeze was
+one 92 ms gap in Chromium's Slipstream at 120 fps.
+
+Separate traced runs show the mean time in each stage, in milliseconds.
+
+| Viewer, slowest 5% of responses | fps | Before the encoder | Encode | Send and network | Viewer |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Range, native | 60 | 27.8 | 2.3 | 0.6 | 3.7 |
+| Range, chromium | 60 | 23.1 | 2.4 | 0.9 | 9.3 |
+| Range, native | 120 | 13.3 | 2.2 | 1.4 | 3.6 |
+| Range, chromium | 120 | 11.2 | 2.1 | 5.3 | 10.5 |
+| Slipstream, native | 60 | 24.6 | 2.3 | 0.6 | 5.7 |
+| Slipstream, chromium | 60 | 21.4 | 2.3 | 1.1 | 10.2 |
+| Slipstream, native | 120 | 15.2 | 2.2 | 1.8 | 5.4 |
+| Slipstream, chromium | 120 | 13.8 | 2.1 | 5.8 | 13.4 |
+
+The largest delay is the wait before the picture reaches the encoder: the
+input tunnel, the game's next frame, and capture. It exceeds the whole viewer
+in every row, and encoding takes about 2 ms in all of them. Changing the codec
+or the encoder preset cannot remove it. Going from 60 to 120 fps
+shortened it by 8 to 15 ms. At 120 fps Chromium's own decode and draw is
+the next largest part.
+
 ## Reading the records
 
 The output is private, append-only JSON Lines. It starts with inventory and
