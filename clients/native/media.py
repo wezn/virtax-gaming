@@ -36,6 +36,7 @@ def library():
         ("vsync", num, ptr),
         ("configure", num, ptr, num, num, num, data),
         ("decode", num, ptr, data, num, num, timing),
+        ("av1_matrix", num, ptr, data, num, num),
         ("draw", num, ptr, timing),
         ("present", None, ptr, timing),
         ("rgb", num, ptr, num, num),
