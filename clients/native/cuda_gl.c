@@ -161,6 +161,10 @@ static int transfer(Direct *p, const AVFrame *src) {
             cuMemcpy2D(&copy) != CUDA_SUCCESS)
             goto done;
     }
+    // A copy within the device can return early. The next decode may unmap
+    // these source planes, so wait for both copies while the frame is held.
+    if (cuStreamSynchronize(NULL) != CUDA_SUCCESS)
+        goto done;
     result = 0;
 done:
     if (cuGraphicsUnmapResources(2, p->resource, 0) != CUDA_SUCCESS)
