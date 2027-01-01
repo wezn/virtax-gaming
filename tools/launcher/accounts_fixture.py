@@ -90,7 +90,7 @@ class LocalStandby(PlayerStandby):
         self.rooms = rooms
 
     async def enable(self, *, fps=60, codec="av1", quality="balanced", keep=True):
-        async with self.capacity.admit(self.player):
+        async with self.capacity.admit(self.player, self.game):
             if self.state()["phase"] != "off":
                 raise ValueError("The VM is already starting or in use.")
             self.directory.mkdir(mode=0o700, exist_ok=True)

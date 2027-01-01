@@ -14,6 +14,7 @@ import json
 import os
 import secrets
 import socket
+import sqlite3
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -112,9 +113,13 @@ def load_settings(path=CONFIG / "accounts.json"):
     )
 
 
-def vm_games(settings, apps):
+def vm_games(settings, apps, *, config=CONFIG / "library.json"):
     """Only titles that run in a disposable Virtax VM can be isolated per player."""
-    return [machine.game for machine in server.configured_games(settings, apps)]
+    return [
+        machine.game
+        for machine in server.configured_games(settings, apps, config=config)
+        if apps[machine.game].kind == "game"
+    ]
 
 
 class PlayerLibrary(Library):
@@ -125,8 +130,10 @@ class PlayerLibrary(Library):
         self.user = user
 
     def load(self):
-        settings, apps, shelf = super().load()
-        allowed = set(vm_games(settings, apps)) & set(self.user.games)
+        # No host shelf, store discovery or imports in the player process.
+        settings, apps = self.catalog()
+        shelf = self.shelf()
+        allowed = set(vm_games(settings, apps, config=self.config)) & set(self.user.games)
         apps = {
             key: replace(
                 app,
@@ -194,7 +201,11 @@ def player_reservations():
 
 
 async def stop_unit(name):
-    await server.run("systemctl", "--user", "stop", f"{name}.service")
+    state = read(RUNTIME / name / "state.json")
+    if not isinstance(state, dict) or state.get("player", identity.owner(name)) != identity.owner(name):
+        return
+    if await server.run("systemctl", "--user", "stop", f"{name}.service") and (RUNTIME / name).exists():
+        raise OSError("Player service did not stop")
 
 
 def player_vms():
@@ -207,12 +218,13 @@ class Capacity:
 
     def __init__(self, settings, *, count=player_reservations, owner=owner_playing):
         self.settings = settings
+        self.accounts = None
         self.count = count
         self.owner = owner
         self.lock = asyncio.Lock()
 
     @contextlib.asynccontextmanager
-    async def admit(self, player):
+    async def admit(self, player, game=None):
         # Hold the same lock until the new service has published its state.
         # Count reservations, including paused games, across devices and
         # server restarts. No per-browser counter can track their lifetime.
@@ -223,6 +235,13 @@ class Capacity:
             if len(machines) >= self.settings.max_vms:
                 raise ValueError("Every game machine is in use. Try again later.")
             limit = self.settings.max_vms_per_player
+            if self.accounts is not None:
+                # Grants may have changed while another service was starting.
+                user = self.accounts.user(player)
+                if not user or game not in user.games:
+                    raise ValueError("This game is no longer available.")
+                if user.quota is not None:
+                    limit = min(limit if limit is not None else self.settings.max_vms, user.quota)
             if limit is not None:
                 if sum(identity.owner(name) == player for name in machines) >= limit:
                     raise ValueError(
@@ -237,7 +256,7 @@ class PlayerStandby(Standby):
         self.capacity = capacity
 
     async def enable(self, **kwargs):
-        async with self.capacity.admit(self.player):
+        async with self.capacity.admit(self.player, self.game):
             await super().enable(**kwargs)
 
 
@@ -249,8 +268,8 @@ class Tenant:
         self.games = user.games
         self.token = secrets.token_urlsafe(32)
         self.library = PlayerLibrary(user, storage, config)
-        settings, apps, _ = Library(config).load()
-        allowed = [k for k in vm_games(settings, apps) if k in user.games]
+        settings, apps, _ = self.library.load()
+        allowed = list(apps)
         if standby:
             make = lambda key: standby(user.id, key)  # noqa: E731
         else:
@@ -302,9 +321,11 @@ class Tenant:
             *(ws.close(code=code, message=message) for ws in targets), return_exceptions=True
         )
 
-    async def release(self):
-        """End and release every VM this player holds."""
+    async def release(self, allowed=()):
+        """End this player's withdrawn games, including paused machines."""
         for machine in self.machines:
+            if machine.game in allowed:
+                continue
             with contextlib.suppress(ValueError, OSError):
                 state = machine.state()
                 if state.get("session"):
@@ -343,6 +364,7 @@ def application(
     stop=stop_unit,
 ):
     capacity = capacity or Capacity(settings)
+    capacity.accounts = accounts
     tenants = {}
     building = {}
     storage = storage or accounts.storage
@@ -428,35 +450,45 @@ def application(
             }
         )
 
-    async def tenant_for(session):
-        user = session.user
-        # Build each player's instance once, even for parallel first requests.
-        async with building.setdefault(user.id, asyncio.Lock()):
-            current = tenants.get(user.id)
+    async def tenant_for(session, *, fresh=False):
+        player = session.user.id
+        # A bodyless read reaches here directly from resolve() without
+        # yielding. Reuse that check only for an already running library.
+        if fresh and (current := tenants.get(player)) and current.games == session.user.games:
+            return current
+        # Read again after body upload or a wait for another build. Do not
+        # republish a stale grant or recreate storage after revocation.
+        async with building.setdefault(player, asyncio.Lock()):
+            if not (user := accounts.user(player)) or not accounts.alive(session.id):
+                raise web.HTTPUnauthorized()
+            current = tenants.get(player)
             if current and current.games == user.games:
                 return current
             if current:
-                tenants.pop(user.id, None)
-                await retire(current, release=False)
-            tenant = await Tenant(user, storage(user.id), capacity, config=config, standby=standby).start()
-            tenants[user.id] = tenant
+                await retire(current, user.games)
+                if not (user := accounts.user(player)) or not accounts.alive(session.id):
+                    raise web.HTTPUnauthorized()
+            tenant = Tenant(user, storage(player), capacity, config=config, standby=standby)
+            try:
+                await tenant.start()
+                if user != accounts.user(player) or not accounts.alive(session.id):
+                    raise web.HTTPUnauthorized()
+            except BaseException:
+                await tenant.stop()
+                raise
+            tenants[player] = tenant
             return tenant
 
-    async def retire(tenant, *, release):
-        if release:
-            await tenant.release()
-        else:
-            # Release only games that are no longer granted.
-            still = set(accounts.user(tenant.user.id).games) if accounts.user(tenant.user.id) else set()
-            for machine in tenant.machines:
-                if machine.game not in still:
-                    with contextlib.suppress(ValueError, OSError):
-                        state = machine.state()
-                        if state.get("session"):
-                            await machine.end(state["session"]["sid"], release=True)
-                        elif state["phase"] not in ("off", "releasing", "unavailable"):
-                            await machine.disable(state["ticket"])
-        await tenant.stop()
+    async def retire(tenant, allowed):
+        tenants.pop(tenant.user.id, None)
+        try:
+            if allowed:
+                await tenant.close_streams(code=4004, message=b"Library changed")
+            else:
+                await tenant.close_streams()
+            await tenant.release(allowed)
+        finally:
+            await tenant.stop()
 
     def page(name):
         return web.FileResponse(static_file(name))
@@ -601,12 +633,15 @@ def application(
             # Switching accounts in one browser ends the previous session entirely.
             accounts.end_session(previous.id)
             await close_session_streams({previous.id})
-        token, session = accounts.start_session(
-            user,
-            remember=pending.remember,
-            auth_time=auth_time,
-            agent=request.headers.get("User-Agent", ""),
-        )
+        try:
+            token, session = accounts.start_session(
+                user,
+                remember=pending.remember,
+                auth_time=auth_time,
+                agent=request.headers.get("User-Agent", ""),
+            )
+        except AccessDenied:
+            return failed("revoked")
         response = redirect("/account" if pending.account else "/")
         set_session_cookie(response, token, session)
         clear_cookie(response, LOGIN)
@@ -665,6 +700,9 @@ def application(
     async def remove_device(request):
         session = require(request)
         data = await request.json()
+        # A lost browser can hold the body open across its own removal.
+        if not accounts.alive(session.id):
+            raise web.HTTPUnauthorized()
         target = data.get("id") if isinstance(data, dict) else None
         if not isinstance(target, str):
             return server.error("Choose a device.")
@@ -697,10 +735,7 @@ def application(
         if request.method == "POST" and request.match_info.get("method") not in PROXIED:
             return server.error("Only the host can do that.", 403)
         body = await request.read() if request.can_read_body else None
-        if body is not None and not accounts.alive(session.id):
-            # A client can hold an incomplete body through device removal.
-            raise web.HTTPUnauthorized()
-        tenant = await tenant_for(session)
+        tenant = await tenant_for(session, fresh=body is None and request.method == "GET")
         forward = {k: request.headers[k] for k in ("Content-Type", "Accept") if k in request.headers}
         try:
             async with tenant.client.request(
@@ -724,6 +759,19 @@ def application(
         ws = web.WebSocketResponse(max_msg_size=512, heartbeat=10, compress=False, timeout=1)
         await ws.prepare(request)
         tenant.streams[ws] = session.id
+
+        def loss():
+            try:
+                user = accounts.user(session.user.id)
+                if not user or not accounts.alive(session.id):
+                    return 4401
+                if user.games != tenant.games:
+                    return 4004
+            except sqlite3.Error:
+                return 4401
+            return None
+
+        code = 1000
         try:
             first = await ws.receive(timeout=5)
             if first.type != WSMsgType.TEXT or not secrets.compare_digest(
@@ -731,8 +779,8 @@ def application(
             ):
                 await ws.close(code=1008)
                 return ws
-            if not accounts.alive(session.id):
-                await ws.close(code=4401)
+            if denied := loss():
+                await ws.close(code=denied)
                 return ws
             async with tenant.client.ws_connect(
                 tenant.base + request.path_qs,
@@ -768,39 +816,68 @@ def application(
                     for task in tasks:
                         task.cancel()
                     await asyncio.gather(*tasks, return_exceptions=True)
-                if upstream.closed and upstream.close_code and not ws.closed:
-                    await ws.close(code=upstream.close_code, message=b"")
+                if upstream.closed and upstream.close_code:
+                    code = upstream.close_code
         except (TimeoutError, ConnectionError, ClientError):
-            if not ws.closed:
-                await ws.close(code=1013, message=b"Reconnecting")
+            code = 1013
         finally:
             tenant.streams.pop(ws, None)
             if not ws.closed:
-                await ws.close()
+                # An operator can stop the VM before the next stream check.
+                # A revoked device must not interpret that as a reconnect.
+                await ws.close(code=loss() or code)
         return ws
 
     async def watch(app):
+        async def check_streams(tenant, beat):
+            live = set(tenant.streams.values())
+            if not live:
+                return
+            try:
+                user = accounts.user(tenant.user.id)
+                if user and user.games != tenant.games:
+                    # Withdraw the viewer lease without discarding a valid device grant.
+                    await tenant.close_streams(code=4004, message=b"Library changed")
+                    return
+                if not user:
+                    dead = live
+                else:
+                    dead = {sid for sid in live if not accounts.alive(sid)}
+                    if beat % 60 == 0:
+                        for sid in live - dead:
+                            accounts.keep_alive(sid)
+            except sqlite3.Error:
+                dead = live
+            if dead:
+                await tenant.close_streams(only=dead)
+
         async def streams():
             beat = 0
             while True:
                 await asyncio.sleep(CHECK_STREAMS)
                 beat += 1
-                for tenant in list(tenants.values()):
-                    live = set(tenant.streams.values())
-                    dead = {sid for sid in live if not accounts.alive(sid)}
-                    if dead:
-                        await tenant.close_streams(only=dead)
-                    if beat % 60 == 0:
-                        for sid in live - dead:
-                            accounts.keep_alive(sid)
+                await asyncio.gather(*(check_streams(t, beat) for t in list(tenants.values())))
+
+        async def reconcile(player):
+            async with building[player]:
+                tenant = tenants.get(player)
+                current = accounts.user(player)
+                allowed = current.games if current else ()
+                if tenant and tenant.games != allowed:
+                    await retire(tenant, allowed)
 
         async def sweep():
-            # A player revoked while this server was stopped may still hold a VM.
-            await release_orphans(accounts, units, stop)
+            # Recover paused services even when expiry or removal happened
+            # while offline. Only the initial recovery includes unknown IDs.
+            startup = True
             while True:
-                revoked = accounts.revoked_users()
-                for user_id in [u for u in tenants if u in revoked]:
-                    await retire(tenants.pop(user_id), release=True)
+                try:
+                    await asyncio.gather(*(reconcile(p) for p in list(tenants)))
+                    await release_orphans(accounts, units, stop, startup=startup)
+                    startup = False
+                except (OSError, sqlite3.Error, ValueError):
+                    # Stream checks continue independently. Retry on next sweep.
+                    pass
                 await asyncio.sleep(SWEEP_SECONDS)
 
         tasks = [asyncio.create_task(streams()), asyncio.create_task(sweep())]
@@ -837,18 +914,28 @@ def application(
     return app
 
 
-async def release_orphans(accounts, units=player_vms, stop=stop_unit):
+async def release_orphans(accounts, units=player_vms, stop=stop_unit, *, startup=True, only=None):
     """Stop VM units whose player was revoked or no longer exists.
 
     units lists the player units this server owns. Only the host's real server
     may pass the default. Tests and trials with their own account store pass
     their own units, or they would stop every other player's VM on the host.
     """
-    active = {u["id"] for u in accounts.users() if not u["revoked"]}
+    grants = accounts.grants()
     for name in units():
         player = identity.owner(name)
-        if player not in active:
-            await stop(name)
+        if not player or not identity.PLAYER.fullmatch(player) or (only and player != only):
+            continue
+        game = name.removeprefix(f"{identity.PREFIX}{player}-")
+        if not identity.ID.fullmatch(game) or identity.unit(player, game) != name:
+            continue
+        if player not in grants and not startup:
+            continue
+        if game not in grants.get(player, ()):
+            # A previous stop may have taken long enough for a new grant.
+            user = accounts.user(player)
+            if not user or game not in user.games:
+                await stop(name)
 
 
 def listener(config, settings):
@@ -905,62 +992,150 @@ def serve(path=CONFIG / "accounts.json"):
         )
 
 
-def admin(argv=None):
+def invite_file(path, url):
+    """Never overwrite a link, follow a symlink or print a secret to a pipe."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    with os.fdopen(os.open(path, flags, 0o600), "w") as output:
+        output.write(url + "\n")
+        output.flush()
+        os.fsync(output.fileno())
+
+
+def admin(
+    argv=None,
+    *,
+    accounts=None,
+    settings_path=CONFIG / "accounts.json",
+    config=CONFIG / "library.json",
+    units=player_vms,
+    stop=stop_unit,
+):
     import argparse
+    import sys
+
+    from tools.launcher.accounts import HOUR
+
+    def seconds(value):
+        try:
+            return round(float(value) * HOUR)
+        except (ValueError, OverflowError):
+            raise argparse.ArgumentTypeError("Choose a duration in hours.") from None
 
     parser = argparse.ArgumentParser(prog="python -m tools.launcher.players")
     commands = parser.add_subparsers(dest="command", required=True)
+
+    def player_command(name, description):
+        command = commands.add_parser(name, help=description)
+        command.add_argument("player", help="player ID from list")
+        return command
+
     commands.add_parser("serve", help="run the player server (needs accounts.json)")
+    commands.add_parser("games", help="list the VM game IDs available to grant")
     invite = commands.add_parser("invite", help="create a single-use invite")
-    invite.add_argument("--label", required=True, help="your name for this player, up to 40 characters")
-    invite.add_argument("--game", action="append", required=True, help="a VM game ID; repeat for more")
-    invite.add_argument("--hours", type=float, default=24, help="hours until it expires, up to 168")
+    invite.add_argument("--label", required=True, help="a private nickname of up to 40 characters")
+    invite.add_argument("--game", action="append", required=True, help="a VM game ID, repeat for more")
+    invite.add_argument("--hours", type=seconds, default=24 * HOUR, help="hours to redeem, up to 168")
+    invite.add_argument("--access-hours", type=seconds, help="hours of access from redemption")
+    invite.add_argument("--max-vms", type=int, help="additional VM limit for this account")
+    invite.add_argument("--output", type=Path, help="write the link to a new private file")
     commands.add_parser("list", help="show players and invites")
     cancel = commands.add_parser("cancel-invite", help="cancel an unused invite")
     cancel.add_argument("id")
-    revoke = commands.add_parser("revoke", help="remove a player, end their sessions and VMs")
-    revoke.add_argument("player")
-    grant = commands.add_parser("grant", help="replace the games a player may play")
-    grant.add_argument("player")
+    player_command("revoke", "remove access and end this player's sessions and VMs")
+    grant = player_command("grant", "replace the games a player may play")
     grant.add_argument("--game", action="append", required=True)
-    signout = commands.add_parser("sign-out", help="sign a player out on every device")
-    signout.add_argument("player")
+    quota = player_command("quota", "limit new VM starts for one player")
+    limit = quota.add_mutually_exclusive_group(required=True)
+    limit.add_argument("--max-vms", type=int, help="0 to 8, still subject to host limits")
+    limit.add_argument("--inherit", action="store_true", help="use the host limits alone")
+    expiry = player_command("expire", "set a deadline for an active player")
+    expiry.add_argument("--hours", type=seconds, required=True, help="hours of access from now")
+    player_command("devices", "list this player's active devices")
+    remove = player_command("remove-device", "sign out one lost device")
+    remove.add_argument("device", help="device ID from devices")
+    player_command("sign-out", "sign a player out on every device")
     args = parser.parse_args(argv)
     if args.command == "serve":
-        return serve()
-    settings = load_settings()
-    accounts = Accounts()
+        return serve(settings_path)
 
-    def check_games(games):
-        library_settings, apps, _ = Library().load()
-        isolated = set(vm_games(library_settings, apps))
-        if missing := sorted(set(games) - isolated):
-            raise SystemExit(f"Only games that run in a Virtax VM can be shared: {', '.join(missing)}")
+    def show(data):
+        print(json.dumps(data, indent=2))
 
-    match args.command:
-        case "invite":
+    def active(changed):
+        if not changed:
+            raise SystemExit("No active player with that ID.")
+
+    try:
+        if args.command in ("invite", "grant", "games"):
+            isolated = sorted(vm_games(*Library(config).catalog(), config=config))
+            if args.command == "games":
+                return show(isolated)
+            if set(args.game) - set(isolated):
+                raise SystemExit("Only IDs shown by the games command can be shared.")
+        if args.command == "invite":
+            settings = load_settings(settings_path)
             if settings is None:
                 raise SystemExit("Turn on player accounts in accounts.json before inviting anyone.")
-            check_games(args.game)
-            code = accounts.invite(args.game, name=args.label, lifetime=round(args.hours * 3600))
-            # The code is shown once. The fragment never reaches a server log.
-            print(f"{settings.origin}/invite#{code}")
-        case "list":
-            print(json.dumps({"players": accounts.users(), "invites": accounts.invites()}, indent=2))
-        case "cancel-invite":
-            print("Cancelled." if accounts.revoke_invite(args.id) else "No open invite with that ID.")
-        case "revoke":
-            if not accounts.revoke_user(args.player):
-                raise SystemExit("No active player with that ID.")
-            asyncio.run(release_orphans(accounts))
-            print("Revoked. Their streams close within seconds and their VMs are released.")
-        case "grant":
-            check_games(args.game)
-            print(
-                "Updated." if accounts.grant(args.player, args.game) else "No active player with that ID."
-            )
-        case "sign-out":
-            print(f"Ended {accounts.end_all(args.player)} sessions.")
+            if not args.output and not sys.stdout.isatty():
+                raise SystemExit("Use --output with a new private file to keep the invite out of logs.")
+        # Device removal and revocation also work if the server is disabled.
+        accounts = accounts or Accounts()
+        if hasattr(args, "player"):
+            identity.check(args.player)
+        match args.command:
+            case "invite":
+                code = accounts.invite(
+                    args.game,
+                    name=args.label,
+                    lifetime=args.hours,
+                    access=args.access_hours,
+                    quota=args.max_vms,
+                )
+                link = f"{settings.origin}/invite#{code}"
+                try:
+                    if args.output:
+                        invite_file(args.output, link)
+                        print("Invite saved. Share it privately and remove the file.")
+                    else:
+                        print(link, flush=True)
+                except BaseException:
+                    accounts.revoke_invite(code.partition(".")[0])
+                    raise
+            case "list":
+                show({"players": accounts.users(), "invites": accounts.invites()})
+            case "cancel-invite":
+                if not accounts.revoke_invite(args.id):
+                    raise SystemExit("No open invite with that ID.")
+                print("Cancelled.")
+            case "revoke" | "grant":
+                if args.command == "revoke":
+                    active(accounts.revoke_user(args.player))
+                else:
+                    active(accounts.grant(args.player, args.game))
+                asyncio.run(release_orphans(accounts, units, stop, startup=False, only=args.player))
+                print("Access updated. Withdrawn games will close.")
+            case "quota":
+                active(accounts.set_quota(args.player, args.max_vms))
+                print("Updated for new starts. Existing machines keep their places.")
+            case "expire":
+                active(accounts.expire(args.player, args.hours))
+                print("Access deadline updated.")
+            case "devices":
+                active(accounts.user(args.player))
+                show(accounts.devices(args.player))
+            case "remove-device":
+                if not accounts.end_session(args.device, user_id=args.player):
+                    raise SystemExit("No such device for that player.")
+                print("Device signed out.")
+            case "sign-out":
+                active(accounts.user(args.player))
+                print(f"Ended {accounts.end_all(args.player)} sessions.")
+    except (OSError, sqlite3.Error) as exc:
+        raise SystemExit(
+            "Could not complete the operation. Check private storage and list its status."
+        ) from exc
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
 
 
 if __name__ == "__main__":
