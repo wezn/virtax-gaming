@@ -338,3 +338,11 @@ server, moves to another browser, waits for encoder expiry and checks
 that End followed by ordinary Play creates an independent new race.
 The baseline mode (`--baseline`) leaves the save option off. Its fresh
 worker must return to the opening, which counts as lost progress.
+
+Add `--preload` to prepare the replacement VM before clicking Load or
+Play. The report lists the preparation time separately in `preload_ms`.
+The `private_boot` and `restore_private_boot` flags report whether the
+source and replacement used the optional private boot mapping.
+Add `--h264` to simulate a browser that cannot select AV1. Chromium
+must decode the actual H.264 stream and respond to boost. Run these
+variants one at a time, releasing the coordination lock between trials.

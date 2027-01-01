@@ -10,6 +10,7 @@ import socket
 import struct
 import subprocess
 import sys
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -448,9 +449,65 @@ async def test_account_save_then_service_exit_then_racing_restores(monkeypatch):
         assert second.session["sid"] != sid
 
 
-async def test_restore_rejects_a_welcome_screen_before_claim(monkeypatch):
-    from contextlib import asynccontextmanager
+@pytest.mark.parametrize("codec", ["av1", "h264", "h264-52"])
+async def test_loaded_flight_skips_the_opening_and_encodes_a_new_keyframe(monkeypatch, codec):
+    machine = flight_vm.FlightMachine(save_build=BUILD)
+    machine.vm = "clean"
+    machine.engine = AsyncMock()
+    machine.clean = flight_vm.PPM_HEADER.ljust(flight_vm.PPM_SIZE, b"\0")
+    machine.pause = AsyncMock()
+    machine.resume = AsyncMock()
+    video = machine.video
+    payload = race()
+    monkeypatch.setattr(saves, "verify_guest", verify := AsyncMock())
+    monkeypatch.setattr(saves, "exchange", AsyncMock(return_value=payload))
+    monkeypatch.setattr(asyncio.get_running_loop(), "sock_sendall", AsyncMock())
+    monkeypatch.setattr(flight_vm.slipstream, "read_monitor", AsyncMock())
+    monkeypatch.setattr(flight_vm.slipstream, "serial", lambda raw: 0 if raw is machine.clean else 1)
 
+    @asynccontextmanager
+    async def tunnel(*args):
+        yield None
+
+    async def packets(reader):
+        yield b"opening"
+        yield b"played"
+
+    starts = []
+
+    @asynccontextmanager
+    async def encoder(*args, **kwargs):
+        starts.append(args)
+        yield SimpleNamespace(stdout=None, returncode=None)
+
+    monkeypatch.setattr(flight_vm.slipstream, "tunnel", tunnel)
+    monkeypatch.setattr(flight_vm.slipstream, "process", encoder)
+    monkeypatch.setattr(flight_vm.gamecast, "ivf_frames", packets)
+    monkeypatch.setattr(flight_vm.avc, "access_units", packets)
+    try:
+        await machine.prime(fps=60, codec=codec, quality="balanced")
+        verify.assert_awaited_once_with(machine.engine, machine.vm, BUILD)
+        assert "expr:eq(n,1)" in starts[0] and "-forced-idr" in starts[0]
+        assert video.opening.endswith(b"opening")
+        await machine.restore_flight(payload)
+        assert video.opening is None and machine.flight == payload
+        state = flight_vm.FlightState()
+        state.history[1] = b"race"
+        state.changed.set()
+        first = []
+
+        async def receive(ws, fps, pending, frames, **kwargs):
+            first.append(await anext(frames))
+            await frames.aclose()
+
+        monkeypatch.setattr(flight_vm.gamecast, "send_frames", receive)
+        await video.send(None, state, Mock(), codec, None, 60, None, flight_vm.SIZE, bitrate=8)
+        assert first == [b"raceplayed"] and len(starts) == 1
+    finally:
+        await video.close()
+
+
+async def test_restore_rejects_a_welcome_screen_before_claim(monkeypatch):
     @asynccontextmanager
     async def tunnel(*args):
         yield None
@@ -458,12 +515,13 @@ async def test_restore_rejects_a_welcome_screen_before_claim(monkeypatch):
     machine = flight_vm.FlightMachine(save_build=BUILD)
     machine.vm = "fresh"
     machine.engine = AsyncMock()
-    machine.video = AsyncMock()
+    machine.video.opening = b"welcome"
+    machine.video.close = AsyncMock()
     monkeypatch.setattr(flight_vm.slipstream, "tunnel", tunnel)
     monkeypatch.setattr(saves, "exchange", AsyncMock(return_value=None))
     with pytest.raises(ValueError, match="did not restore"):
         await machine.restore_flight(race())
-    assert machine.flight is None
+    assert machine.flight is None and machine.video.opening is None
     machine.video.close.assert_awaited_once()
 
 

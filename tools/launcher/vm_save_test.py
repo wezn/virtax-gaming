@@ -61,7 +61,11 @@ CLOCK = """{
     const value = draw.call(this, frame, ...args)
     if (!started || this.canvas !== document.querySelector('#screen canvas') || !(frame instanceof VideoFrame)) return value
     const hud = packets.get(frame.timestamp)
-    if (!hud) return value
+    if (!hud) {
+      window.flightTiming = {missingHud:true}
+      started = null
+      return value
+    }
     packets.delete(frame.timestamp)
     const elapsed = Math.round(10 * (performance.now() - started)) / 10
     const press = down => document.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup',
@@ -88,7 +92,7 @@ async def released(vm):
 
 
 @asynccontextmanager
-async def library(baseline):
+async def library(baseline, *, h264=False):
     vm_demo.check_idle()
     # Baseline mode can run against older fixtures that sweep real player units.
     with tempfile.TemporaryDirectory() as tmp, patch.object(players, "release_orphans", AsyncMock()):
@@ -120,6 +124,14 @@ async def library(baseline):
                     async def device(*, invite=None):
                         page = await browser.new_page(ignore_https_errors=True)
                         await page.add_init_script(CLOCK)
+                        if h264:
+                            # Simulate only AV1 being unavailable. The browser
+                            # must still decode every real H.264 picture.
+                            await page.add_init_script("""
+                              const supports = VideoDecoder.isConfigSupported.bind(VideoDecoder)
+                              VideoDecoder.isConfigSupported = options => options.codec.startsWith('av01')
+                                ? Promise.resolve({supported:false}) : supports(options)
+                            """)
                         if invite:
                             await accounts.redeem(page, stack, invite, "alice")
                         else:
@@ -155,6 +167,7 @@ async def timing(page, expected=None):
     async with asyncio.timeout(30):
         while not (result := await page.evaluate("window.flightTiming")):
             await page.wait_for_timeout(20)
+    assert not result.get("missingHud"), "Could not verify the painted flight"
     assert result["control_ms"] > result["picture_ms"] and not result["boost"]
     assert result["codec"] in ("av01", "avc1") and result["height"] == 720
     if expected:
@@ -246,14 +259,16 @@ async def matrix(stack, page, vm, device, report, initial):
     await refresh(page)
 
 
-async def run(*, baseline=False, extended=False):
+async def run(*, baseline=False, extended=False, preload=False, h264=False):
     report = {"baseline": baseline}
-    async with library(baseline) as (stack, page, vm, device):
+    async with library(baseline, h264=h264) as (stack, page, vm, device):
         await page.locator("#vmTab").click()
         card = page.locator(".game[data-id=slipstream] .card")
         await card.click()
         report["new"] = await timing(page)
-        report["fps"] = vm.state()["session"]["fps"]
+        session = vm.state()["session"]
+        report["fps"] = session["fps"]
+        report["private_boot"] = (session.get("machine") or {}).get("privateBoot", False)
         assert report["new"]["gates"] == report["new"]["ms"] == 0
         await expect(page.locator("#hits")).to_have_text("1")
         await page.keyboard.down("ArrowRight")
@@ -295,15 +310,25 @@ async def run(*, baseline=False, extended=False):
         await released(vm)
         assert not group.exists()
         await refresh(page)
-        if baseline:
+        if baseline or preload:
             await page.locator("#vmTab").click()
+        if preload:
+            standby = page.locator(".game[data-id=slipstream] .standby")
+            started = time.monotonic()
+            await standby.click()
+            await vm_demo.wait_for(vm, "ready", seconds=35)
+            report["preload_ms"] = round((time.monotonic() - started) * 1000, 1)
+            await expect(standby).to_have_attribute("aria-pressed", "true")
+        if baseline:
             await card.click()
             report["replacement"] = await timing(page)
             assert report["replacement"]["gates"] == report["replacement"]["ms"] == 0
         else:
             await page.locator("#loadFlight").click()
             report["restore"] = await timing(page, expected)
-            assert vm.state()["session"]["sid"] != sid
+            session = vm.state()["session"]
+            report["restore_private_boot"] = (session.get("machine") or {}).get("privateBoot", False)
+            assert session["sid"] != sid
             await pause(page, vm)
             current = await export(vm)
             assert current[-16:] == expected[-16:] and FLIGHT.unpack(current)[2] > z
@@ -311,6 +336,9 @@ async def run(*, baseline=False, extended=False):
             report["marker_match"] = True
             if extended:
                 await page.locator("#now .end").click()
+                if preload:
+                    # Require the service to exit even after a Keep ready claim.
+                    await page.locator("#keepNext input").uncheck()
                 await page.locator("#confirmAction").click()
                 await released(vm)
                 await expect(page.locator("#loadFlight")).to_be_visible()
@@ -323,12 +351,20 @@ async def run(*, baseline=False, extended=False):
                 assert (await export(vm))[-16:] != expected[-16:]
                 assert vm.saves.load(revision) == expected
                 report["independent_after_end"] = True
+        if h264:
+            assert (
+                report["new"]["codec"]
+                == report["replacement" if baseline else "restore"]["codec"]
+                == "avc1"
+            )
     print(json.dumps(report), flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lock", type=Path, help="existing coordination file on a shared GPU host")
+    parser.add_argument("--preload", action="store_true", help="prepare the replacement before clicking")
+    parser.add_argument("--h264", action="store_true", help="simulate a browser without AV1 support")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--baseline", action="store_true")
     mode.add_argument("--matrix", action="store_true")
@@ -342,5 +378,6 @@ if __name__ == "__main__":
         busy, ticks = capacity_host.cpu()
         host["cpu_pct"] = 100 * (busy - active) / max(1, ticks - total)
         capacity_host.check(host, idle=True)
-        asyncio.run(asyncio.wait_for(run(baseline=args.baseline, extended=args.matrix), 180))
+        trial = run(baseline=args.baseline, extended=args.matrix, preload=args.preload, h264=args.h264)
+        asyncio.run(asyncio.wait_for(trial, 180))
         vm_demo.check_idle()
