@@ -17,7 +17,10 @@
 #define SYMBOL(name) ((__typeof__(&name))(void (*)(void))GetProcAddress(library, #name))
 #else
 #include <dlfcn.h>
+#include <limits.h>
+#include <locale.h>
 #include <mach-o/dyld.h>
+#include <string.h>
 #define SEPARATOR L'/'
 #define HOME L"../Resources/python"
 #define SCRIPT L"../Resources/run.py"
