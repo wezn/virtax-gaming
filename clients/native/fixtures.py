@@ -12,8 +12,7 @@ from tools.launcher import avc
 from .access import Access
 
 
-async def video(mode, count, *, flight=False, mbps=8, card=False):
-    """Use the sender's own IVF/AVI readers. Never record a player's stream."""
+def pattern(mode, card=False):
     size = f"{mode.width}x{mode.height}"
     source = f"testsrc2=size={size}:rate={mode.fps}"
     if card:
@@ -26,6 +25,12 @@ async def video(mode, count, *, flight=False, mbps=8, card=False):
         ",drawbox=x=iw/3-14:y=ih*75/1080-14:w=28:h=28:color=black:t=fill"
         ",drawbox=x=iw/3-14:y=ih*75/1080-14:w=28:h=28:color=white:t=fill:enable='mod(n,2)'"
     )
+    return source
+
+
+async def video(mode, count, *, flight=False, mbps=8, card=False):
+    """Use the sender's own IVF/AVI readers. Never record a player's stream."""
+    source = pattern(mode, card)
     if mode.codec == "av1":
         encoder = "-c:v libaom-av1 -usage realtime -cpu-used 8 -lag-in-frames 0 -tiles 2x2 -f ivf"
         reader = gamecast.ivf_frames
