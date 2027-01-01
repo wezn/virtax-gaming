@@ -46,3 +46,88 @@ frames before upload. Copy counters cover explicit payload bytes and
 exclude padding, driver-internal work and any implicit SDL conversions.
 Stage timers measure calls on the CPU. A returned draw or present call
 does not establish when light reached a viewer.
+
+## Try it without a GPU or real account
+
+```sh
+.venv/bin/python -m clients.native.demo
+.venv/bin/python -m clients.native.demo --codec h264
+.venv/bin/python -m clients.native.demo --window
+```
+
+The first two commands sign a temporary player into a local OIDC test
+provider, verify the throwaway CA, select a granted **simulated** VM,
+claim it, send Space down and up through the library and check the dark,
+lit and dark pictures on the SDL surface. The third opens the same test
+card in a window. Hold Space to light the panel and press F12 to exit.
+There is no game or hardware timing claim in this simulation.
+
+## Connect to an authorized library
+
+For the [disposable owner demo](../../examples/launcher/VM-GAMES.md#run-a-separate-demo)
+or a private loopback library, run
+
+```sh
+.venv/bin/python -m clients.native --game slipstream
+```
+
+Paste the full private link **at the hidden prompt**. For a remote owner
+host, forward its loopback port over SSH first. Only localhost or 127.0.0.1
+bookmarks with an explicit port are accepted. To read an existing private
+link file, set `VM_LINK_FILE` to its *filename* and run
+
+```sh
+.venv/bin/python -m clients.native --link-stdin --game slipstream < "$VM_LINK_FILE"
+```
+
+For an [invited player](../../examples/launcher/ACCOUNTS.md), accept the
+invitation once in the normal browser. Install Playwright's full Chromium
+on the client and run
+
+```sh
+.venv/bin/python -m playwright install chromium
+.venv/bin/python -m clients.native --account
+```
+
+Enter the HTTPS origin at the prompt. Complete sign-in in the new sandboxed
+browser window. Leave **Remember this device** unchecked. Only this fresh
+profile's temporary Virtax session cookie goes to the native client, in
+memory. No existing browser profile or provider cookie is imported. The
+window closes after login. The account server and provider need trusted
+certificates. If sandboxed Chromium or provider sign-in is unavailable,
+use the normal browser. Never disable these protections.
+
+Leave out `--game` to select a VM game in the terminal. Use the browser
+for desktop games, settings, invitations and ending a game. A new VM is
+requested without a standing reservation. A paused game resumes in place.
+Moving an active game requires typing `MOVE` in the terminal for that
+particular viewer. A newer attachment cancels the request. A dropped
+connection retries only the same session and stops if another viewer
+has played, access was removed, or the game ended. Closing the window
+releases controls, leaves the VM paused and attempts to sign out the
+temporary account session. End the VM in the library to discard progress.
+
+## Play
+
+| Control | Action |
+| --- | --- |
+| F9 | Mute or enable sound |
+| F10 | Capture or free the Range mouse. For imported games, follow cursor visibility |
+| Escape when captured | Release the pointer |
+| F11 | Toggle desktop fullscreen |
+| F12 or controller Back | Pause and exit |
+| Slipstream | R or Start to fly, arrows or left stick to steer, Space, A or right trigger to boost |
+| Vector Range | Move the mouse or right stick to aim, click, A or right trigger to fire, R or Y to reset |
+
+Physical keyboard positions match the web player. Imported games use
+absolute positions within the picture and relative motion when captured.
+A focus change releases held controls. Let the controller rest before
+returning to play. Range and imported games can play 48 kHz stereo PCM
+or Opus. Slipstream is silent. No microphone input is requested.
+
+The initial stream is 60 fps balanced AV1. Try `--codec h264`, `--fps 120`,
+`--quality economy`, `--fullscreen`, `--vsync` or `--mute`. The default
+`--decoder auto` tries CUDA, VA-API and then software. Force `--decoder cpu`
+for a software client. Use `--decoder cuda` or `--decoder vaapi` to make a
+missing hardware path fail explicitly during testing. The renderer, driver,
+FFmpeg build and device determine what is available.

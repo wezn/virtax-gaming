@@ -22,6 +22,7 @@ typedef struct {
     SDL_Window *window;
     SDL_Renderer *renderer;
     SDL_Texture *texture;
+    SDL_GameController *pad;
     SDL_AudioDeviceID sound;
     OpusDecoder *opus;
 } Player;
@@ -48,6 +49,8 @@ static void reset_decoder(Player *p) {
 void vx_close(Player *p) {
     if (!p)
         return;
+    if (p->pad)
+        SDL_GameControllerClose(p->pad);
     if (p->sound)
         SDL_CloseAudioDevice(p->sound);
     if (p->opus)
@@ -309,4 +312,121 @@ int vx_audio(Player *p, const uint8_t *packet, int size, int opus) {
     if (SDL_GetQueuedAudioSize(p->sound) > AUDIO_BYTES * 7)
         return 1;
     return SDL_QueueAudio(p->sound, packet, AUDIO_BYTES);
+}
+
+/* SDL stays on the main thread. Forward only physical codes and numeric
+ * device state, never window names, device identifiers or typed text. */
+static void find_pad(Player *p) {
+    for (int i = 0; !p->pad && i < SDL_NumJoysticks(); ++i) {
+        if (SDL_IsGameController(i))
+            p->pad = SDL_GameControllerOpen(i);
+    }
+}
+
+void vx_controllers(Player *p) {
+    if (p->window && !SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER))
+        find_pad(p);
+}
+
+int vx_pad(Player *p, int flight, int *values) {
+    SDL_GameController *pad = p->pad;
+    if (!pad || !SDL_GameControllerGetAttached(pad))
+        return 0;
+    int x = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) -
+            SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+    int y = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_DOWN) -
+            SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_DPAD_UP);
+    values[0] = x ? x * 32767
+                  : SDL_GameControllerGetAxis(pad, flight ? SDL_CONTROLLER_AXIS_LEFTX
+                                                          : SDL_CONTROLLER_AXIS_RIGHTX);
+    values[1] = y ? y * 32767
+                  : SDL_GameControllerGetAxis(pad, flight ? SDL_CONTROLLER_AXIS_LEFTY
+                                                          : SDL_CONTROLLER_AXIS_RIGHTY);
+    values[2] = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_A) ||
+                SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 16384;
+    values[3] = SDL_GameControllerGetButton(pad, flight ? SDL_CONTROLLER_BUTTON_START
+                                                        : SDL_CONTROLLER_BUTTON_Y);
+    values[4] = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_BACK);
+    return 1;
+}
+
+int vx_focused(Player *p) {
+    return p->window && (SDL_GetWindowFlags(p->window) & SDL_WINDOW_INPUT_FOCUS);
+}
+
+int vx_fullscreen(Player *p) {
+    int full = SDL_GetWindowFlags(p->window) & SDL_WINDOW_FULLSCREEN;
+    return SDL_SetWindowFullscreen(p->window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+}
+
+void vx_title(Player *p, const char *text) {
+    if (p->window)
+        SDL_SetWindowTitle(p->window, text);
+}
+
+int vx_relative(int locked) { return SDL_SetRelativeMouseMode(locked ? SDL_TRUE : SDL_FALSE); }
+
+int vx_poll(Player *p, int *values) {
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) {
+        switch (event.type) {
+        case SDL_KEYDOWN:
+        case SDL_KEYUP:
+            if (event.key.repeat)
+                break;
+            values[0] = event.key.keysym.scancode;
+            values[1] = event.type == SDL_KEYDOWN;
+            return 1;
+        case SDL_MOUSEMOTION:
+            values[0] = event.motion.x;
+            values[1] = event.motion.y;
+            values[2] = event.motion.xrel;
+            values[3] = event.motion.yrel;
+            SDL_GetWindowSize(p->window, values + 4, values + 5);
+            return 2;
+        case SDL_MOUSEBUTTONDOWN:
+        case SDL_MOUSEBUTTONUP:
+            values[0] = event.button.button - 1;
+            values[1] = event.type == SDL_MOUSEBUTTONDOWN;
+            values[2] = event.button.x;
+            values[3] = event.button.y;
+            SDL_GetWindowSize(p->window, values + 4, values + 5);
+            return 3;
+        case SDL_MOUSEWHEEL:
+            if (event.wheel.y) {
+                values[0] = event.wheel.y > 0 ? -1 : 1;
+                if (event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED)
+                    values[0] *= -1;
+                return 4;
+            }
+            break;
+        case SDL_WINDOWEVENT:
+            if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST ||
+                event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
+                values[0] = event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED;
+                return 5;
+            }
+            if (event.window.event == SDL_WINDOWEVENT_CLOSE)
+                return 6;
+            break;
+        case SDL_QUIT:
+            return 6;
+        case SDL_CONTROLLERDEVICEADDED:
+            find_pad(p);
+            break;
+        case SDL_CONTROLLERDEVICEREMOVED:
+            if (p->pad && !SDL_GameControllerGetAttached(p->pad)) {
+                SDL_GameControllerClose(p->pad);
+                p->pad = NULL;
+                find_pad(p);
+                return 7;
+            }
+            break;
+        case SDL_DROPFILE:
+        case SDL_DROPTEXT:
+            SDL_free(event.drop.file);
+            break;
+        }
+    }
+    return 0;
 }
