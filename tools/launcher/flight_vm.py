@@ -254,11 +254,12 @@ class FlightVideo:
 
 
 class FlightMachine:
-    def __init__(self, *, keep=True, shared="off", save_build=None):
+    def __init__(self, *, keep=True, shared="off", save_build=None, prepared_only=False):
         self.stack = AsyncExitStack()
         self.lease = ExitStack()
         self.prepared = None
         self.keep = keep
+        self.prepared_only = prepared_only
         self.save_build = save_build
         self.flight = None
         if shared not in community.MODES:
@@ -298,6 +299,8 @@ class FlightMachine:
         else:
             self.prepared = None
             point = await asyncio.to_thread(flight_cache.current)
+        if not point and self.prepared_only:
+            raise RuntimeError("Expected a prepared Slipstream checkpoint")
         if point:
             for start in await asyncio.to_thread(flight_cache.restore_options, point):
                 try:
@@ -306,6 +309,10 @@ class FlightMachine:
                     self.clean = await start.clone(self.engine, self.vm)
                 except Exception:
                     await self.stack.aclose()
+                    if self.prepared_only:
+                        # A stopped measurement must neither invalidate the
+                        # builder nor allocate another worker as a fallback.
+                        raise
                     if start is not point:
                         # A launch failure with the optional VMM says nothing
                         # about the builder's copy. Retry in a new worker.

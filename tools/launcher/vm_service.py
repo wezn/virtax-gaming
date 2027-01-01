@@ -501,23 +501,27 @@ async def main():
     spec = game_spec(game, config)
     settings = options({"codec": codec, "fps": fps, "quality": quality}, spec.height, 60, virtual=True)
     shared = os.environ.get("VIRTAX_SHARED_SHADERS", "off")
+    trial = bool(
+        player is None
+        and os.environ.get("VIRTAX_CAPACITY_TRIAL") == "1"
+        and os.environ.get("VIRTAX_GAME_TEMPORARY_OWNER")
+        and "-test-" in Path(os.environ["RUNTIME_DIRECTORY"]).name
+    )
+    if trial and (shared != "off" or spec.portable):
+        raise ValueError("Capacity trials require the ordinary prepared built-in game")
     if game == "slipstream":
         from tools.launcher.flight_vm import FlightMachine
 
         build = os.environ.get(flight_save.ENV) if player else None
         if build and not flight_save.BUILD.fullmatch(build):
             raise ValueError("Invalid flight build")
-        machine = FlightMachine(keep=mode == "keep", shared=shared, save_build=build)
+        machine = FlightMachine(keep=mode == "keep", shared=shared, save_build=build, prepared_only=trial)
     else:
-        markers = bool(
-            game == "range"
-            and player is None
-            and os.environ.get("VIRTAX_CAPACITY_TRIAL") == "1"
-            and os.environ.get("VIRTAX_GAME_TEMPORARY_OWNER")
-            and "-test-" in Path(os.environ["RUNTIME_DIRECTORY"]).name
-        )
         machine = WindowsMachine(
-            program=spec.portable, markers=markers, shared="off" if spec.portable else shared
+            program=spec.portable,
+            markers=trial and game == "range",
+            shared="off" if spec.portable else shared,
+            prepared_only=trial,
         )
     room = VMService(
         Path(os.environ["RUNTIME_DIRECTORY"]),

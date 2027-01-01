@@ -99,3 +99,33 @@ def test_failed_new_worker_never_reuses_the_retired_builder(prepared):
     assert machine.vm is None and events == ["save", "retire builder"]
     with pytest.raises(RuntimeError, match="detached template"):
         machine.start_copy()
+
+
+@pytest.mark.parametrize("condition", ["missing", "full", "valid"])
+def test_capacity_never_starts_a_range_builder(prepared, monkeypatch, condition):
+    machine, events = prepared
+    machine.prepared_only = True
+    machine.template.valid.return_value = condition != "missing"
+    machine.template.private_boot = condition != "full"
+    machine.use_template = Mock()
+    guest = Mock(side_effect=AssertionError("unexpected temporary builder"))
+    monkeypatch.setattr(windows_vm.venus, "guest", guest)
+    if condition == "valid":
+        machine.open_ordinary(Mock(), Mock(), Mock())
+        machine.use_template.assert_called_once_with()
+    else:
+        with pytest.raises(RuntimeError, match="prepared"):
+            machine.open_ordinary(Mock(), Mock(), Mock())
+        machine.use_template.assert_not_called()
+    guest.assert_not_called()
+    assert not events
+
+
+@pytest.mark.parametrize("trial", [True, False])
+def test_capacity_start_failure_cannot_invalidate_range(prepared, trial):
+    machine, _ = prepared
+    machine.prepared_only = trial
+    machine.worker.script.side_effect = RuntimeError("could not check copy")
+    with pytest.raises(RuntimeError, match="check copy"):
+        machine.check_copy()
+    assert machine.template.invalidate.call_count == int(not trial)
