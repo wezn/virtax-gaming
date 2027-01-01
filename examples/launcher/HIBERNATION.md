@@ -144,8 +144,8 @@ wrong marker each left the original playable, with control back within
 45 ms of the checks that follow resume.
 
 A page archive is useless without the exact opening it was written
-against. The launcher already keeps one opening per host, and every archive
-can share it. The launcher rebuilds that opening after a host reboot, a
+against. The launcher already keeps one opening per checkout, about 847 MB on
+disk here, and every archive can share it. The launcher rebuilds that opening after a host reboot, a
 driver update or a change to the game or worker. Older page archives are
 then refused. A product would have to retain the old opening, or fall back to
 the 112-byte saved flight. A full archive does not need the opening, but still
