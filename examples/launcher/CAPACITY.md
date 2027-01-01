@@ -8,6 +8,9 @@ consume memory and encoder slots. Both count as zero players. The separate
 [CUDA contention test](VM-GAMES.md#measure-gpu-contention) measures competition
 from compute work, which also counts as zero players.
 
+The [GB10 results](CAPACITY-RESULTS.md) give the measured counts, resource use
+and the points that remain unmeasured.
+
 ## Fixed local test
 
 Use balanced AV1 over loopback with the launcher's normal NVENC presets, the
@@ -171,6 +174,42 @@ decoded canvas draw, excluding page navigation. The runner refuses a
 paused sample above the spare limit and records the policy in
 `build.admission` when enabled. Use the same limits throughout a curve.
 
+### Check peer isolation
+
+After two players pass, exercise one interruption per fresh two-VM trial.
+Use the same disposable library, profile, lock and safety limits. For example,
+
+```bash
+.venv/bin/python -m tools.launcher.vm_capacity --hardware --lock "$CAPACITY_LOCK" \
+    --profile range60 --players 2 --fault viewer --out "$results/viewer-loss.json"
+```
+
+Use separate output files for `--fault encoder` and `--fault guest`. The
+viewer test closes the first page without sending End. The other two send
+SIGTERM through a process descriptor after verifying the exact FFmpeg or
+VMM process twice in the first disposable service. No PID, unit name or
+existing player can be supplied on the command line.
+
+On Range the first player shoots the center target before timing starts.
+Only the first viewer may receive audio. The second player's first timed
+shot must then send packets only to the second viewer. The test saves
+packet counts without recording sound. Each row of `audio_packets` is one
+shooter's interval. The two columns show the packets received on each
+viewer. Both diagonal counts must be positive and both others zero.
+Slipstream has no audio stream. Its one row must show zero packets on
+both connections before the interruption. The surviving viewer must
+also stay silent throughout its measured workload.
+
+The second player runs the full 20-second workload across the interruption.
+It needs the same session, VMM and encoder, all responses and, for Range,
+audio packets. The report lists the first game's phases and whether the
+interruption was confirmed. Viewer loss must leave the same VM paused.
+A one-off guest that exited must no longer appear playable or resumable.
+An encoder interruption requires the original encoder to exit. These
+isolation trials earn no capacity credit.
+
+### Check compute alone
+
 For a separate compute-only sample, build the existing bounded CUDA load
 for this GB10. Run it on its own during an idle hardware window.
 
@@ -186,6 +225,8 @@ for six seconds. It uses no VM, encoder or viewer. The report shows
 completed kernels and device load, with zero players and no capacity
 estimate. The curve reader rejects it. Use the separate CUDA contention
 test for a simultaneous game and compute job.
+
+### Inspect resource use
 
 On workers where a different group owns the VMM, ordinary access to
 `smaps_rollup` or `io` can fail. With existing noninteractive sudo access
@@ -302,7 +343,10 @@ process descriptors and checks their service membership before sampling.
 An exited task awaiting collection can already be absent from
 `cgroup.procs`. In this case the kernel must still report its exact
 trial cgroup and the same task number on the open process descriptor.
-Both paths require a descriptor-confirmed exit and a second safe GPU
+A task can also leave `cgroup.procs` while its last threads still close
+the GPU. If it was pinned before the reading and still names its exact trial
+cgroup, the guard waits up to half a second for its descriptor to report
+the exit. All paths require a descriptor-confirmed exit and a second safe GPU
 reading with no unexplained contexts. The interval's
 `verified_exits` records these events. Unknown or live external tasks
 still stop the trial.

@@ -330,7 +330,7 @@ sign-in within 129–543 ms and released the VM within 1.2 s.
 Run the offline store, guest protocol and simulated account checks first.
 
 ```sh
-.venv/bin/python -m pytest -q tests/test_flight_save.py
+.venv/bin/python -m pytest -q tests/test_flight_save.py tests/test_vm_save_process.py
 ```
 
 On an idle, prepared GPU host, run one bounded trial per invocation.
@@ -341,14 +341,19 @@ and player and stops only that player's test service.
 ```sh
 .venv/bin/python -m tools.launcher.vm_save_test --lock "$GPU_LOCK"
 .venv/bin/python -m tools.launcher.vm_save_test --matrix --lock "$GPU_LOCK"
+.venv/bin/python -m tools.launcher.vm_save_test --race --lock "$GPU_LOCK"
 ```
 
 The short run measures click to first painted video frame and to a visible
 boost response. It checks an exact guest receipt including score, position,
 elapsed time and a private marker. The marker stays out of the report.
-The extended run also reloads while playing, reconstructs the local player
-server, moves to another browser, waits for encoder expiry and checks
-that End followed by ordinary Play creates an independent new race.
+The extended run reconnects through a separate test server, then kills
+that process during play. The independent VM must pause. The next server
+opens the same account database, checks the complete flight and resumes it.
+`library_restart` times the first reconnect and `process_loss` times the
+next Resume after the crash. Both exclude server startup. The test also
+reloads during play, moves to another browser, waits for encoder expiry
+and checks that End followed by ordinary Play starts an independent race.
 The baseline mode (`--baseline`) leaves the save option off. Its fresh
 worker must return to the opening, which counts as lost progress.
 
@@ -359,6 +364,14 @@ source and replacement used the optional private boot mapping.
 Add `--h264` to simulate a browser that cannot select AV1. Chromium
 must decode the actual H.264 stream and respond to boost. Run these
 variants one at a time, releasing the coordination lock between trials.
+
+Use `--race` to prepare one VM and have two browsers try to load the
+same saved flight. The test adds a second, synthetic save and damages
+only its checksum. The newer revision must be refused. Both browsers
+must see the backup warning. Exactly one can attach and show the
+recovered flight. The other must offer **Move here**. A new save must
+restore both copies to working order. Look for `single_winner` and
+`backup_repaired` in the report.
 
 Use `--release` for a separate run with **Keep ready** enabled. It cancels
 once and simulates a full disk at the account server. Both attempts must

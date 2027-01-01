@@ -20,6 +20,7 @@ CGROUP = Path("/sys/fs/cgroup")
 HOST_RESERVE = 32 * 1024
 SESSION_RESERVE = 8 * 1024
 UNIT_STOP_MIB = 5 * 1024
+EXIT_GRACE = 0.5  # seconds for the last threads of a pinned task to finish
 
 
 class Refused(RuntimeError):
@@ -284,7 +285,7 @@ def fields_rollup(path):
 
 
 def unreaped_member(pid, fd, groups):
-    """After pidfd exit, a zombie can still name its exact cgroup in procfs."""
+    """Until it is reaped, a pinned task still names its exact cgroup in procfs."""
     try:
         membership = Path(f"/proc/{pid}/cgroup").read_text()
         if not any(
@@ -327,7 +328,7 @@ def watch_exits(previous, groups):
                     # requires every expected group and its pressure counters.
                     continue
 
-        def exited():
+        def ended():
             result = set()
             for fd, event in poller.poll(0):
                 if event & select.POLLIN:
@@ -335,6 +336,32 @@ def watch_exits(previous, groups):
                     if pid in owned or unreaped_member(pid, fd, groups):
                         result.add(pid)
             return result
+
+        def exited(expected=frozenset()):
+            """Owned exits so far. Wait briefly for expected tasks that were pinned.
+
+            An exiting task leaves cgroup.procs before its last thread closes
+            the GPU and its descriptor reports the exit. Only tasks pinned
+            before the driver reading qualify. A new task never waits.
+            """
+            expected = set(expected)
+            waiting = {pid: fd for fd, pid in pinned.items() if pid in expected}
+            deadline = time.monotonic() + EXIT_GRACE
+            while True:
+                # Record membership while procfs still has it. The parent
+                # may reap the task as soon as it exits.
+                for pid, fd in waiting.items():
+                    if pid not in owned and unreaped_member(pid, fd, groups):
+                        owned.add(pid)
+                result = ended()
+                if (
+                    expected <= result
+                    or expected != waiting.keys()
+                    or not expected <= owned
+                    or time.monotonic() >= deadline
+                ):
+                    return result
+                time.sleep(0.005)
 
         yield exited
 
@@ -345,6 +372,7 @@ class Monitor:
         self.scope = scope
         self.units = units
         self.groups = []
+        self.retiring = set()
         self.baseline = None
         self.owned_contexts = set()
         self.samples = []
@@ -378,7 +406,17 @@ class Monitor:
             exc.sample = {"idle": idle, "admit": admit, **host}
             raise
         groups = [self.scope, *self.groups]
-        group_pids = [members(g) for g in groups]
+        group_pids, usage = [], []
+        for group in groups:
+            try:
+                pids = members(group)
+                usage.append(group_usage(group))
+            except FileNotFoundError:
+                if group not in self.retiring or group.exists():
+                    raise
+            else:
+                # A removed group cannot establish live GPU ownership.
+                group_pids.append(pids)
         if idle and self.baseline is None:
             self.baseline = processes
         unknown = processes.difference(self.baseline, *group_pids)
@@ -387,7 +425,7 @@ class Monitor:
             # the driver retires its context. Require a proven exit and
             # a second clean driver reading. A live or unowned process
             # always stops the trial, even if it disappears on a later read.
-            if not unknown <= exited():
+            if not unknown <= exited(unknown):
                 raise Refused("new foreign GPU context")
             fresh, current = gpu_sample()
             check(host | fresh, idle=idle, admit=admit)
@@ -399,7 +437,6 @@ class Monitor:
         self.owned_contexts = processes - self.baseline
         host["baseline_context_pids"] = len(self.baseline)
         host["trial_context_pids"] = len(self.owned_contexts)
-        usage = [group_usage(g) for g in groups]
         self.samples.append({**host, "groups": usage})
         return host
 
