@@ -320,3 +320,86 @@ async def test_guest_and_selected_settings_checked_even_with_healthy_viewer(gate
         with pytest.raises(vm_benchmark.Invalid, match="startup path"):
             await vm_benchmark.measure(config, login)
     assert calls == ["closed"] * 3
+
+
+async def test_transient_load_waits_outside_lock_and_rechecks_before_work(gate, monkeypatch):
+    path, locked = gate
+    calls = []
+    waits = []
+    exclusive = trial.host.exclusive
+
+    def acquire(path, wait):
+        waits.append(wait)
+        return exclusive(path, wait)
+
+    async def delay(seconds):
+        if seconds == 5:
+            with path.open() as reader:
+                fcntl.flock(reader, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                calls.append("free")
+        else:
+            locked()
+
+    def check(*_, **kwargs):
+        locked()
+        assert kwargs["idle"]
+        calls.append("check")
+        if len(calls) == 1:
+            raise trial.host.Refused("CPU pressure")
+
+    monkeypatch.setattr(trial.host, "exclusive", acquire)
+    monkeypatch.setattr(trial.host, "check", check)
+    monkeypatch.setattr(asyncio, "sleep", delay)
+    async with trial.hardware(path, wait=30) as counters:
+        locked()
+        assert counters["load_retries"] == 1
+        calls.append("trial")
+    assert calls == ["check", "free", "check", "trial"]
+    assert len(waits) == 2 and waits[0] == 30 and 0 < waits[1] <= 30
+
+
+@pytest.mark.parametrize("reason,wait", [("thermal headroom", 30), ("CPU pressure", 1), ("GPU busy", 0)])
+async def test_nontransient_or_short_wait_refuses_once(gate, monkeypatch, reason, wait):
+    path, locked = gate
+    checks = []
+
+    def refuse(*_, **kwargs):
+        locked()
+        checks.append(kwargs["idle"])
+        raise trial.host.Refused(reason)
+
+    monkeypatch.setattr(trial.host, "check", refuse)
+    with pytest.raises(trial.host.Refused, match=reason):
+        async with trial.hardware(path, wait=wait):
+            pytest.fail()
+    assert checks == [True]
+
+
+async def test_never_repeat_an_admitted_trial_or_wait_on_a_personal_game(gate, monkeypatch):
+    path, locked = gate
+    admitted = []
+
+    def reject_game():
+        locked()
+        raise RuntimeError
+
+    monkeypatch.setattr(trial.host, "check", lambda *_, **kwargs: locked())
+    with pytest.raises(trial.host.Refused, match="GPU busy"):
+        async with trial.hardware(path, wait=30):
+            admitted.append(True)
+            raise trial.host.Refused("GPU busy")
+    assert admitted == [True]
+    monkeypatch.setattr(trial.vm_demo, "check_idle", reject_game)
+    with pytest.raises(trial.host.Refused, match="another game"):
+        async with trial.hardware(path, wait=30):
+            pytest.fail()
+
+
+def test_detect_changed_checkpoint_disk_mode():
+    game = dict(game="slipstream", height=720, fps=60)
+    details = {"start": "Clean graphics checkpoint"}
+    session = dict(virtual=True, app="slipstream", height=720, fps=60, machine=details)
+    vm = SimpleNamespace(state=lambda: {"session": session})
+    assert vm_benchmark.active(vm, game) == "restored"
+    details["privateBoot"] = True
+    assert vm_benchmark.active(vm, game) == "restored-private-boot"

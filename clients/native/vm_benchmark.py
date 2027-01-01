@@ -110,6 +110,8 @@ def active(vm, config):
     ):
         raise Invalid("Expected the selected disposable VM")
     details = session.get("machine") or {}
+    if details.get("start") == "Clean graphics checkpoint" and details.get("privateBoot") is True:
+        return "restored-private-boot"
     # Map only known start modes. Do not export arbitrary guest metadata.
     return {
         "Fresh boot · shaders compiled": "boot",
@@ -165,6 +167,9 @@ def assets(game):
             folder / name
             for name in ("game", "flight.frag", "virgl/virtax-virgl", "virgl/libvirglrenderer.so.1")
         ]
+        checkpoint_vmm = ROOT / ".build/slipstream-checkpoint/virtax-vmm"
+        if checkpoint_vmm.is_file():
+            paths.append(checkpoint_vmm)
         helper = "mesa_vm.py"
     else:
         folder = ROOT / ".build/venus-gamecast"
@@ -261,7 +266,9 @@ async def run(args, output):
 def arguments(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lock", type=Path, required=True, help="Existing hardware coordination file")
-    parser.add_argument("--wait", type=int, default=0, help="Seconds to queue for each trial lock")
+    parser.add_argument(
+        "--wait", type=int, default=0, help="Seconds to wait for the lock and transient host load per trial"
+    )
     parser.add_argument("--out", type=Path, required=True, help="New file for anonymous measurements")
     parser.add_argument("--game", choices=GAMES, default="slipstream")
     parser.add_argument("--codec", choices=["av1", "h264"], default="av1")

@@ -28,7 +28,13 @@ should run first.
 ## Bounded runs
 
 Use a fresh output pathname on every invocation. The default lock request
-is nonblocking. Add `--wait 120` to queue up to two minutes for each turn.
+is nonblocking. Add `--wait 120` to allow two minutes per turn for the lock
+and transient host load. If CPU, GPU or video engines are busy before
+admission, the command releases the lock for at least five seconds, then
+rejoins the queue with the remaining time. A successful row reports any
+retries in `idle.load_retries`. A game or reservation, a failed safety
+check such as thermal pressure, or a failure after admission ends the
+comparison. No started trial is automatically repeated.
 
 ```sh
 mkdir -p .build/native-results
@@ -57,7 +63,8 @@ quality sets the same encoder target for both. Encoded bytes vary with
 the evolving game. Each run checks the server selection, game and dimensions
 and rejects mode changes, reconnects or a missing input response. The report
 also checks for changes to the launcher, client, worker, game build, driver,
-startup method or rendering path. Discard incomplete reports. A completed
+startup method (including a change between copied and privately mapped
+checkpoint disks) or rendering path. Discard incomplete reports. A completed
 report has `complete` set to true and `expected_runs` entries in `runs`.
 
 ## Measurement boundaries
