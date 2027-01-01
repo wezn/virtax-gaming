@@ -242,9 +242,8 @@ class Replay(Standby):
     """The normal client for a service which this process owns."""
 
     def __init__(self, folder, height):
+        super().__init__("replay", game="slipstream")
         self.spec = Game("Replay", height)
-        self.game = "slipstream"
-        self.unit = "replay"
         self.directory = folder
         self.socket = folder / "game.sock"
         self.service = self.task = None
@@ -296,15 +295,24 @@ async def replay(height, link):
             await unit.finish()
 
 
+def with_sound(source):
+    """Give Slipstream's player the sound of a normal game."""
+    for old, new, count in (
+        ("if (!flying) sound.", "sound.", 2),
+        ("['key','release',", "['key','release','audio',", 1),
+        ("if (options.virtual && app === 'slipstream') sound.close()\n  else sound", "sound", 1),
+    ):
+        if source.count(old) != count:
+            raise RuntimeError("The player's sound conditions changed. Update stream_replay")
+        source = source.replace(old, new)
+    return source
+
+
 async def audible(page):
-    """Give the replay both Slipstream's frame telemetry and a normal game's sound."""
+    """Use both Slipstream's frame telemetry and a normal game's sound."""
 
     async def player(route):
-        source = (server.WEB / "player.js").read_text()
-        allowed = "['key','release',"
-        if source.count("if (!flying) sound.") != 2 or source.count(allowed) != 1:
-            raise RuntimeError("Expected the player's two sound conditions")
-        source = source.replace("if (!flying) sound.", "sound.").replace(allowed, allowed + "'audio',")
+        source = with_sound((server.WEB / "player.js").read_text())
         await route.fulfill(body=source, content_type="text/javascript")
 
     await page.route("**/player.js", player)
@@ -325,6 +333,8 @@ async def run(args):
             link = LINKS[name]()
             async with replay(args.height, link) as (browser, url, unit):
                 data, stats = await trial(browser, url, unit, link, args, setup=audible)
+            if not data["sound"]:
+                raise RuntimeError("The player never scheduled any sound")
             result = {**summary(data, args.fps), "stats": stats}
             report["links"].setdefault(name, []).append(result)
             print(name, i + 1, json.dumps(result), flush=True)
