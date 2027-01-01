@@ -20,7 +20,7 @@ from playwright.async_api import async_playwright, expect
 
 from tools.launcher import accounts_fixture as fx
 from tools.launcher import accounts_test as at
-from tools.launcher import server, vm_demo, vm_test
+from tools.launcher import identity, server, vm_demo, vm_test
 from tools.launcher.library import RUNTIME, write
 from tools.launcher.players import Capacity, PlayerStandby, Settings
 
@@ -118,11 +118,9 @@ async def player_round(pw):
             await stack.close()
             # Stop only this round's player unit, never another session's.
             for unit in stack.accounts.users():
-                name = f"virtax-player-{unit['id']}-{GAME}"
+                name = identity.unit(unit["id"], GAME)
                 if (RUNTIME / name).exists():
-                    await server.run(
-                        "systemctl", "--user", "stop", f"virtax-player-{unit['id']}-{GAME}.service"
-                    )
+                    await server.run("systemctl", "--user", "stop", f"{name}.service")
 
 
 async def trials(rounds):

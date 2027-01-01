@@ -11,7 +11,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from tools.launcher import server, vm_check
+from tools.launcher import identity, server, vm_check
 from tools.launcher.library import PLAY, RUNTIME, Library, write
 from tools.launcher.standby import GAMES, Standby
 
@@ -32,7 +32,7 @@ def personal_game_active():
         or any(Standby(game=k).state()["phase"] != "off" for k in GAMES)
         or any(RUNTIME.glob("virtax-win-*/state.json"))
         # Invited players' VMs are live sessions too.
-        or any(RUNTIME.glob("virtax-player-*/state.json"))
+        or any(RUNTIME.glob(f"{identity.PREFIX}*/state.json"))
     )
 
 
