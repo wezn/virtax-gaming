@@ -179,8 +179,8 @@ async def test_only_the_launcher_sets_limits_and_reports_full_to_the_owner(tmp_p
 async def test_denied_slot_still_belongs_to_the_requesting_player():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
-        who = "a" * 16
-        other = "b" * 16
+        who = "u" + "a" * 12
+        other = "u" + "b" * 12
         viewer = standby.Standby(f"virtax-player-{who}-range", player=who)
         stranger = standby.Standby(f"virtax-player-{other}-range", player=other)
         directory = root / viewer.unit
@@ -209,5 +209,5 @@ async def test_cross_process_limit_does_not_raise_the_player_servers_limit(monke
     monkeypatch.setattr(standby.Standby, "enable", launch)
     capacity = Capacity(SimpleNamespace(max_vms=1, yield_to_owner=False), count=lambda: ["running"])
     with pytest.raises(ValueError, match="in use"):
-        await PlayerStandby("a" * 16, "range", capacity).enable()
+        await PlayerStandby("u" + "a" * 12, "range", capacity).enable()
     launch.assert_not_awaited()
