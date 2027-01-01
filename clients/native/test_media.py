@@ -1,6 +1,6 @@
-import sys
-
 """CPU-only checks. Including an SDL window without a display, GPU or sound device."""
+
+import sys
 
 import pytest
 
