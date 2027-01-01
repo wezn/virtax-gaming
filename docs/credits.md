@@ -20,6 +20,8 @@ The optional offline release includes the unmodified Python runtime wheels selec
 
 The optional Godot 4 checks use the [Godot 4.5.1 editor and export templates](https://godotengine.org/download/archive/4.5.1-stable/). The included probe contains the project source and export settings. Supply the editor and templates locally to build it.
 
+The optional [desktop app](../clients/native/INSTALL.md) bundles unmodified wheels of aiohttp, Pillow and their dependencies, with each license in its `.dist-info` folder. `/usr/share/doc/virtax-gaming-desktop/copyright` lists the versions. It uses the system's Python, FFmpeg, SDL 2, Opus and OpenGL. Its covers are the project's own artwork.
+
 ## Bundled fonts
 
 The browser serves Latin WOFF2 files locally. Each is distributed under the SIL Open Font License 1.1, included beside the font.

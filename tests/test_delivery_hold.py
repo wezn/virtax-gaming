@@ -60,6 +60,26 @@ async def test_a_burst_in_two_parts_is_not_a_slow_link():
     assert 19 in window.frames
 
 
+@pytest.mark.parametrize("gap, kept", [(0.010, True), (0.016, False)])
+async def test_a_queue_still_clearing_after_a_hold_is_not_a_slow_link(gap, kept):
+    now = 100.0
+    window = gamecast.FrameWindow(lambda: now)
+    for sequence in range(1, 13):
+        now += 1 / 60
+        window.offer(sequence, 30_000, 60)
+        window.discard(sequence)
+    window.frames = {n: (now, 30_000) for n in range(13, 26)}
+    window.inflight = 13 * 30_000
+    for sequence in range(13, 22):
+        now += gap
+        window.discard(sequence)
+    now += 0.005
+    assert await window.held(60) is kept
+    if kept:
+        # It gets one more stall limit, counted from here.
+        assert window.age(now + 0.1, now - 1) == pytest.approx(0.1)
+
+
 async def test_a_queue_that_returns_slowly_is_a_stall():
     window = await playing()
     async with asyncio.TaskGroup() as group:

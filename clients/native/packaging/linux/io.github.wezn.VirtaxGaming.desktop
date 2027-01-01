@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Virtax Gaming
+GenericName=Game streaming
+Comment=Play games from a Virtax Gaming library
+Exec=virtax-gaming-desktop
+Icon=io.github.wezn.VirtaxGaming
+Terminal=false
+Categories=Game;
+Keywords=games;streaming;remote;
+StartupWMClass=virtax-gaming
+StartupNotify=true
+SingleMainWindow=true
+PrefersNonDefaultGPU=false

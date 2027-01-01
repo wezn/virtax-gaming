@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.wezn.VirtaxGaming</id>
+  <name>Virtax Gaming</name>
+  <summary>Play games from a Virtax Gaming library</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <developer id="io.github.wezn">
+    <name>Virtax Gaming contributors</name>
+  </developer>
+  <description>
+    <p>An experimental viewer for games that run on someone else's computer. You need an invitation to a library.</p>
+    <p>Sign in with your browser, choose a game and come back later to where you paused it.</p>
+  </description>
+  <launchable type="desktop-id">io.github.wezn.VirtaxGaming.desktop</launchable>
+  <url type="homepage">https://github.com/wezn/virtax-gaming</url>
+  <url type="bugtracker">https://github.com/wezn/virtax-gaming/issues</url>
+  <content_rating type="oars-1.1" />
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>gamepad</control>
+  </supports>
+  <releases>
+    <release version="@VERSION@" date="@DATE@" type="development" />
+  </releases>
+</component>

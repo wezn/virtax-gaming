@@ -1,13 +1,13 @@
 # Experimental desktop viewer measurements
 
-Use the browser as the default. The Linux prototype is faster here but remains
-an experiment.
+Use the browser as the default. The Linux client is faster here but remains an
+experiment. These results predate its 10-bit AV1 support and the desktop app.
 
 | Question | Finding on this machine |
 | --- | --- |
 | Latency | Native led in all 20 real VM pairs. Its median key press to drawn picture was 4.3–9.7 ms shorter per mode, about a quarter to just over half of a 60 fps frame. |
 | Consistency | No clear difference in live play. Neither viewer missed a picture. Long gaps were rare in both and changed sides between series. |
-| Fidelity | No visible difference expected. Both were within two levels of each other on real game pictures, and Chromium was slightly closer to the reference. The browser can also use 10-bit AV1, which the desktop client lacks. |
+| Fidelity | No visible difference expected. Both were within two levels of each other on real game pictures, and Chromium was slightly closer to the reference. Only the browser could use 10-bit AV1 then. |
 | Resources | Native used about a fifth to two fifths of the CPU of a whole headless browser, and far less memory. |
 
 Both viewers ran on the server with software decoding and drawing. Most of
@@ -18,8 +18,9 @@ predict performance on another client.
 
 ### Should it be maintained?
 
-Keep this directory as an experiment and a measurement tool. Do not package it
-or point players to it. Each change to the stream needs matching work here, as
+Keep it optional and experimental, and keep the browser as the default. The
+[desktop app](INSTALL.md) exists for players who want one. These numbers alone do
+not justify it. Each change to the stream needs matching work here, as
 with the color tags, smaller pictures and 10-bit AV1. It also needs its own
 builds, drivers and sign-in support per platform. A few milliseconds measured
 before the display do not pay for that. Look again if a separate client with a

@@ -376,7 +376,13 @@ class FrameWindow:
             # at once are the first part of a burst, and the rest may follow.
             (first, _), (_, one), (last, two) = list(self.history)[-3:]
             if one + two < 2 * needed * (last - first):
-                return False
+                # A queue left by a hold can also take a while to clear. Carry
+                # on if it has shrunk steadily. A slow link only makes it grow.
+                recent = list(self.history)[-8:]
+                if sum(size for _, size in recent[1:]) < 1.25 * needed * (last - recent[0][0]):
+                    return False
+                self.resumed = start
+                return True
         end = start + self.HOLD_SECONDS
         while not self.changing():
             fresh = [draw for draw in self.history if draw[0] > start]

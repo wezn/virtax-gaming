@@ -135,7 +135,8 @@ first, so profiles never mix.
 
 This optional extension requires the invite-only HTTPS player server. Set
 `"native_pairing": true` in `accounts.json` and start the server when idle.
-Use a client that implements the [device flow](PLAYER-INTERFACES.md).
+Use the experimental [Linux desktop app](../../clients/native/INSTALL.md)
+or a client that implements the [device flow](PLAYER-INTERFACES.md).
 The separate owner bookmark accepts none of these credentials.
 
 1. Accept your own invitation in a trusted browser. Open **Account**.
