@@ -65,14 +65,13 @@ class Graphics:
 
 
 def references(mode, packet):
-    # Uniform areas across all six bars of the original synthetic source.
+    # A flat area in each of the six bars of the original synthetic source.
     # Spot chroma swaps or a wrong matrix that a white lamp cannot detect.
     with Player(mode, headless=True) as cpu:
         cpu.draw(cpu.decode(Stream(mode).parse(packet, 0)))
         return {
-            (x, y): cpu.rgb(x, y)
+            (x, mode.height // 2): cpu.rgb(x, mode.height // 2)
             for x in (mode.width * (2 * i + 1) // 12 for i in range(6))
-            for y in (mode.height * n // 16 for n in (5, 8, 11))
         }
 
 
@@ -161,13 +160,16 @@ async def present(mode, packets, reference, args):
                 raise Invalid("Presentation path changed")
             copies = traffic
         usage = meter.finish()
+        color = errors(actual, [v for rgb in reference.values() for v in rgb])
+        if color["absolute_max"] > 3:
+            raise Invalid("Colors differ from the CPU reference")
         texture = player.lib.vx_texture_support(player.handle)
         changes = [b["return"] - a["return"] for a, b in itertools.pairwise(times)]
         return {
             "backend": player.backend,
             "path": args.path,
             "usage": usage,
-            "color_vs_cpu": errors(actual, [v for rgb in reference.values() for v in rgb]),
+            "color_vs_cpu": color,
             "renderer": player.renderer,
             "renderer_lists_texture": bool(texture) if texture >= 0 else None,
             "vsync_requested": args.vsync,

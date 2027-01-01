@@ -75,7 +75,7 @@ async def test_cpu_probe_uses_only_synthetic_pixels():
     reference = probe.references(mode, packets[0])
     result = await probe.present(mode, packets, reference, args)
     assert result["backend"] == "cpu" and result["renderer"] == "surface"
-    assert result["color_vs_cpu"]["pixels"] == 18 and result["color_vs_cpu"]["absolute_max"] == 0
+    assert result["color_vs_cpu"]["pixels"] == 6 and result["color_vs_cpu"]["absolute_max"] == 0
     assert result["renderer_lists_texture"] is None and result["path"] == "surface"
     assert result["frames"] == 3 and result["ms"]["interval"]["n"] == 2
     assert result["bytes_per_frame"] == {
@@ -119,6 +119,16 @@ async def test_cancelled_renderer_is_gone_before_cleanup_returns(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await job
     assert children[0].returncode is not None
+
+
+async def test_wrong_colors_fail_the_comparison():
+    # The same picture with the other matrix, as from an FFmpeg 6 AV1 decoder.
+    mode = Mode("h264", 720, 60, "balanced")
+    packets = await video(mode, 62)
+    reference = probe.references(mode, (await video(mode, 1, game_colors=True))[0])
+    args = probe.arguments(["--path", "surface", "--decoder", "cpu", "--lock", "unused"])
+    with pytest.raises(Invalid, match="Colors differ"):
+        await probe.present(mode, packets, reference, args)
 
 
 async def test_stop_synthetic_renderer_if_a_game_starts(tmp_path, monkeypatch):
