@@ -8,6 +8,7 @@ Encoder start time and per-frame delay are fixed estimates from VM runs.
 
 import argparse
 import asyncio
+import hashlib
 import json
 import math
 import secrets
@@ -26,7 +27,7 @@ from tools.launcher import avc, server, vm_service
 from tools.launcher.flight_vm import HUD, KEYS
 from tools.launcher.library import ROOT, Library, write
 from tools.launcher.live_video import LiveVideo
-from tools.launcher.quality import SMALL, STREAMS, scaled_rate
+from tools.launcher.quality import AV1, AV1_DEEP, SMALL, STREAMS, scaled_rate
 from tools.launcher.standby import Game, Standby
 from tools.launcher.vm_sustain import LINKS, summary, trial
 from tools.viewer_link import simulated_link
@@ -56,22 +57,28 @@ async def record_all(codec, height, top, quality):
 async def clip(codec, fps, bitrate, size, height):
     """Encode a panning game picture once with the same encoder settings as play."""
     # Encoders receive the plain codec name and record_all the browser's profile.
-    key = "av1" if codec == "av1" else "h264", fps, bitrate, size, height
+    key = codec if codec in AV1 else "h264", fps, bitrate, size, height
     if key not in RECORDED:
         RECORDED[key] = await load(*key)
     return RECORDED[key]
 
 
+def encoding(codec, fps, bitrate, size, height):
+    if codec not in AV1:
+        return avc.encoder_args(fps, size, bitrate, pixel_format="yuv420p", height=height)
+    return gamecast.av1(
+        fps, "yuv420p", size=size, bitrate=bitrate, height=height, fast=fps > 60, deep=codec == AV1_DEEP
+    )
+
+
 async def load(codec, fps, bitrate, size, height):
     CLIPS.mkdir(mode=0o700, exist_ok=True)
-    path = CLIPS / f"{codec}-{size[1]}-{height}-{fps}-{bitrate}.bin"
+    args = encoding(codec, fps, bitrate, size, height)
+    # A clip from different encoder settings would measure an older player.
+    settings = hashlib.sha256(" ".join(args).encode()).hexdigest()[:10]
+    path = CLIPS / f"{codec}-{size[1]}-{height}-{fps}-{bitrate}-{settings}.bin"
     if not path.exists():
         width, tall = size
-        args = (
-            avc.encoder_args(fps, size, bitrate, pixel_format="yuv420p", height=height)
-            if codec != "av1"
-            else gamecast.av1(fps, "yuv420p", size=size, bitrate=bitrate, height=height, fast=fps > 60)
-        )
         pan = (
             f"scale={width * 3 // 2}:{tall * 3 // 2},"
             f"crop={width}:{tall}:x='(iw-ow)*(.5+.5*sin(t*2*PI/3))':y='(ih-oh)*(.5+.5*sin(t*2*PI/6))',"
@@ -85,18 +92,17 @@ async def load(codec, fps, bitrate, size, height):
             pan += ",scale=" + args[i + 1].replace("x", ":")
             del args[i : i + 2]
         async with slipstream.process(*source, pan, *args) as proc:
-            parser = avc.access_units if codec != "av1" else gamecast.ivf_frames
+            parser = gamecast.ivf_frames if codec in AV1 else avc.access_units
             frames = []
             try:
                 async for frame in parser(proc.stdout):
                     frames.append(frame)
             except (asyncio.IncompleteReadError, ValueError):
                 pass  # End of this finite recording.
-        # Loop on a whole number of two-second keyframe intervals.
-        keep = len(frames) // (fps * 2) * fps * 2
-        if not keep:
+        # Only the first frame is a keyframe, so a clip always repeats from there.
+        if len(frames) < fps * 2:
             raise RuntimeError("Could not record a replay clip")
-        path.write_bytes(b"".join(struct.pack("<I", len(f)) + f for f in frames[:keep]))
+        path.write_bytes(b"".join(struct.pack("<I", len(f)) + f for f in frames))
     data = path.read_bytes()
     frames, at = [], 0
     while at < len(data):
@@ -326,7 +332,7 @@ async def run(args):
         "label": args.label,
         "links": {},
     }
-    codec = "h264-52" if args.h264 else "av1"
+    codec = "h264-52" if args.h264 else AV1_DEEP
     await record_all(codec, args.height, args.fps, args.quality)
     for i in range(args.runs):
         for name in args.links:

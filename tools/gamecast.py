@@ -283,6 +283,8 @@ class FrameWindow:
 
     DRAIN_SECONDS = 2
     HOLD_SECONDS = 0.7
+    REPLACE_SECONDS = 0.5
+    FLOW_SECONDS = 0.06
 
     def __init__(self, clock=time.monotonic):
         self.clock = clock
@@ -332,6 +334,9 @@ class FrameWindow:
                 if self.inflight < 96 * 1024 or self.age(now, oldest) < self.best + slack:
                     break
             remaining = self.deadline() - self.age(now, oldest)
+            if self.replacing(now):
+                # The longer deadline lasts only while receipts keep coming.
+                remaining = min(remaining, self.history[-1][0] + self.FLOW_SECONDS - now)
             if remaining > 0:
                 await self.receipt(remaining)
             elif not await self.held(fps):
@@ -360,7 +365,7 @@ class FrameWindow:
         A slow link instead trickles and needs a smaller stream at once.
         """
         start = self.clock()
-        if len(self.history) < 8 or start - self.history[-1][0] < 0.06:
+        if len(self.history) < 8 or start - self.history[-1][0] < self.FLOW_SECONDS:
             return False
         needed = sum(size for _, size in self.history) / len(self.history) * fps
         end = start + self.HOLD_SECONDS
@@ -380,7 +385,20 @@ class FrameWindow:
         self.resumed = self.clock()
         return True
 
+    def replacing(self, now):
+        """Whether old video still arrives while a smaller stream's encoder starts."""
+        recovery = self.recovery
+        if self.selection or not self.switch_ready or not recovery:
+            return False
+        if not recovery.choice or not recovery.lowering or len(self.history) < 4:
+            return False
+        return now - self.history[-1][0] < self.FLOW_SECONDS
+
     def deadline(self):
+        if self.replacing(self.clock()):
+            # Stopping now would leave nothing to show until the encoder is
+            # ready. Late frames are better than a frozen picture.
+            return self.REPLACE_SECONDS
         return 0.26 if len(self.history) < 4 else max(0.17, min(0.32, self.best + 0.09))
 
     def offer(self, sequence, size, fps):
