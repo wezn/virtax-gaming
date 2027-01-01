@@ -116,6 +116,10 @@ A later change removes most of the pause at 12 Mbps. Old video kept trickling in
 
 Slipstream already switched without a long pause and did not change, at 52 to 56 ms. Results for Wi-Fi holds, a link just above the video rate, falls to 2 Mbps and the local link also stayed level. Routes with a long round trip keep the slower check, because the sender's own limit there can look like a slow link.
 
+Ten more Range runs, with two drops each, found the limit of that result. Eight again had a longest gap of 72 to 74 ms. In the other two, one on each of two builds, one of the drops still paused for 343 or 381 ms. Most drops now pass without a visible freeze, but not all.
+
+After a stall, the sender measures how fast the last frames arrived and picks a size that fits. It used to count its own pauses as slow delivery. On a route with 136 ms of added delay, a 15 Mbps link could measure as 3.6 Mbps and fall to 540p. It now counts only the time frames were on the way. Traces of the Slipstream H.264 network test showed 540p or lower at 9 or 12 Mbps in 2 of 8 runs before and 0 of 8 after.
+
 The fall to 2 Mbps is no better in a VM. Each one still leaves roughly a second of old video to drain. The last column there depends on one or two key presses per run which happened to fall in that second. Three earlier pairs of runs showed the same delay in both builds.
 
 The next encoder now starts while the stalled one exits. Uncompressed sound also gives way when it would use most of a collapsed link. The [replay](#repeat-the-sustained-tests) plays recorded video with a constant tone and tests sound without a VM. In three runs per build, falls to 2 Mbps previously disconnected the player four times per run and afterwards never did. Silence fell from 9.6 to 2.5 s per minute. On the drops to 12 Mbps there were half as many audible gaps, but total silence rose from 0.43 to 0.64 s per minute. After a hold, sound that has fallen behind the picture now catches up at 1.5% faster playback.
