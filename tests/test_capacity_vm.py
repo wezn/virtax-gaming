@@ -335,7 +335,8 @@ def test_check_prepared_sources_before_boot_and_reject_a_fresh_fallback(monkeypa
 
     from tools.launcher import capacity_host, flight_cache, vm_capacity, vm_check
 
-    image = Mock(private_boot=True)
+    image = Mock(private_boot=True, path=flight_cache.ROOT)
+    monkeypatch.setattr(vm_capacity, "assets", lambda marker, helper: helper)
     monkeypatch.setattr(vm_check, "windows", lambda: image)
     monkeypatch.setattr(flight_cache, "current", lambda: None)
     image.valid.return_value = False
@@ -349,7 +350,9 @@ def test_check_prepared_sources_before_boot_and_reject_a_fresh_fallback(monkeypa
     image.private_boot = True
     monkeypatch.setattr(flight_cache, "current", lambda: object())
     for profile in PROFILES.values():
-        vm_capacity.prepared(profile)
+        assert vm_capacity.prepared(profile) == (
+            "mesa_vm.py" if profile.game == "slipstream" else "venus_vm.py"
+        )
         session = {"machine": {"start": "fresh boot"}, "preparationMs": 1234}
         with pytest.raises(capacity_host.Refused, match="fell back"):
             vm_capacity.preparation(profile, session)
@@ -405,9 +408,9 @@ async def test_compute_diagnostic_has_no_viewer_or_player_credit(tmp_path, monke
         curve(PROFILES["range60"], [result])
 
 
-@pytest.mark.parametrize("phase", ["paused", "off"])
+@pytest.mark.parametrize(("phase", "changed"), [("paused", False), ("paused", True), ("off", False)])
 async def test_pause_expiry_stays_guarded_through_the_final_sample_and_teardown(
-    tmp_path, monkeypatch, phase
+    tmp_path, monkeypatch, phase, changed
 ):
     import os
     from contextlib import asynccontextmanager
@@ -420,7 +423,7 @@ async def test_pause_expiry_stays_guarded_through_the_final_sample_and_teardown(
 
     monitor = SimpleNamespace(samples=[{"driver": "test"}], units=set(), sample=Mock())
     monkeypatch.setattr(host, "Monitor", lambda *a, **kw: monitor)
-    monkeypatch.setattr(harness, "prepared", Mock())
+    monkeypatch.setattr(harness, "prepared", Mock(side_effect=["cache", "new" if changed else "cache"]))
     monkeypatch.setattr(harness, "measure", AsyncMock(return_value={"chromium": "test"}))
     monkeypatch.setattr(harness, "cleanup", AsyncMock())
     monkeypatch.setattr(harness, "resting", AsyncMock(return_value={"seats": [{"encoder_processes": 0}]}))
@@ -444,8 +447,12 @@ async def test_pause_expiry_stays_guarded_through_the_final_sample_and_teardown(
 
     monkeypatch.setattr(harness.vm_demo, "isolated", library)
     args = harness.arguments(["--hardware", "--pause-expiry", "--lock", "existing", "--out", "new"])
-    if phase == "paused":
+    if changed:
+        with pytest.raises(host.Refused, match="assets changed"):
+            await harness.trial(args, tmp_path)
+    elif phase == "paused":
         result = await harness.trial(args, tmp_path)
+        assert result["build"]["assets"] == "cache"
         assert result["paused_late"]["seats"][0]["encoder_processes"] == 0
     else:
         with pytest.raises(host.Refused, match="left pause"):
@@ -468,3 +475,67 @@ def test_response_splits_end_at_the_same_packet_and_reject_queued_pictures(profi
     assert failure["failures"] == ["input response"]
     assert failure["responses"] == EDGES - 1
     assert failure["input_max_ms"] < profile.p95_ms
+
+
+def test_cache_and_worker_helper_must_both_match(tmp_path, monkeypatch):
+    from tools import stage
+    from tools.launcher.vm_capacity import assets
+
+    monkeypatch.setattr(stage, "CHECKOUT", tmp_path)
+    helper = tmp_path / "worker/gpu/tests/test.py"
+    helper.parent.mkdir(parents=True)
+    helper.write_text("worker version one")
+    start = tmp_path / "ready.json"
+    start.write_text("first local cache record")
+    first = assets(start, helper.name)
+    helper.write_text("worker version two")
+    second = assets(start, helper.name)
+    start.write_text("second local cache record")
+    assert len({first, second, assets(start, helper.name)}) == 3
+
+
+def test_stalled_time_uses_each_groups_own_clock_without_adding_overlapping_waits(tmp_path, monkeypatch):
+    from tools.launcher import capacity_host as host
+
+    assert host.stalls(tmp_path) == {}
+    (tmp_path / "cpu.pressure").write_text("some avg10=0.15 total=50000\nfull avg10=0.01 total=10000\n")
+    (tmp_path / "io.pressure").write_text("some avg10=0.00 total=1000\n")
+    initial = host.stalls(tmp_path)
+    assert initial == {"cpu_stall_ms": 50, "io_stall_ms": 1}
+    (tmp_path / "cpu.pressure").write_text("some avg10=0.05 total=250000\n")
+    (tmp_path / "io.pressure").unlink()
+    after = host.stalls(tmp_path)
+    monkeypatch.setattr(host, "device_summary", lambda samples: {})
+
+    def snapshot(values, seconds):
+        row = dict(values, time=seconds, cpu_s=seconds, vmm_cpu_s=seconds / 4)
+        return dict(
+            scope=row,
+            viewer={"cpu_s": seconds},
+            relay={"cpu_s": 0},
+            seats=[row, dict(row, time=seconds * 2)],
+        )
+
+    result = host.interval(snapshot(initial, 0), snapshot(after, 2), [])
+    assert result["seats"][0]["cpu_stall_pct"] == 10
+    assert result["seats"][1]["cpu_stall_pct"] == 5
+    assert result["seats"][1]["cores"] == 0.5
+    assert result["seats"][1]["seconds"] == 4
+    assert result["seats"][1]["vmm_cpu_s"] == 0.5
+    assert "io_stall_pct" not in result["scope"]
+    assert "cpu_stall_ms" not in result["viewer"]
+    with pytest.raises(host.Refused, match="interval"):
+        host.interval(snapshot(after, 2), snapshot(initial, 0), [])
+
+
+def test_cgroup_file_charge_already_includes_temporary_files(tmp_path):
+    from tools.launcher import capacity_host as host
+
+    (tmp_path / "memory.events").write_text("high 0\nmax 0\noom 0\noom_kill 0\n")
+    (tmp_path / "memory.current").write_text(str(12 << 20))
+    (tmp_path / "memory.peak").write_text(str(13 << 20))
+    (tmp_path / "memory.stat").write_text(f"file {7 << 20}\nshmem {5 << 20}\nanon {4 << 20}\n")
+    (tmp_path / "cpu.stat").write_text("usage_usec 1000000\n")
+    sample = host.group_usage(tmp_path)
+    assert sample["charged_mib"] == 12
+    assert sample["tmpfs_mib"] == 5 and sample["other_file_mib"] == 2 and sample["anon_mib"] == 4
