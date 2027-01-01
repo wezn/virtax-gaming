@@ -329,9 +329,8 @@ class Monitor:
     def _sample(self, *, idle, admit):
         if vm_demo.personal_game_active():
             raise Refused("a personal game started")
-        for pattern in ("virtax-*-test-*/state.json", "virtax-*-demo-*/state.json"):
-            if any(p.parent.name not in self.units for p in vm_demo.RUNTIME.glob(pattern)):
-                raise Refused("a different disposable VM started")
+        if vm_demo.other_disposable_active(self.units):
+            raise Refused("a different disposable VM started")
         with watch_exits(self.owned_contexts, [self.scope, *self.groups]) as exited:
             return self._read(idle, admit, exited)
 

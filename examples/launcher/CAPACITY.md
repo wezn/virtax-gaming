@@ -94,6 +94,11 @@ both the owner and player launchers if they should share a stricter combined
 budget. A refusal leaves the requesting player's identity intact and
 reveals no other player's name, game or session.
 
+The player server counts the service's systemd runtime directory from
+startup through cleanup, including the intervals before and after its
+state file exists. An idle check also treats these directories as occupied.
+A directory alone never authorizes stopping a VM.
+
 ## Reproduce
 
 Run the deterministic CPU simulation first. It uses synthetic counters,
