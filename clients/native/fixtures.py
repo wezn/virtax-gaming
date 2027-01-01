@@ -3,6 +3,8 @@
 import asyncio
 import struct
 import subprocess
+from contextlib import asynccontextmanager
+from unittest.mock import patch
 
 from tools import gamecast
 from tools.launcher import avc
@@ -69,6 +71,18 @@ async def video(mode, count, *, flight=False, mbps=8, card=False):
     finally:
         await frames.aclose()
     return packets
+
+
+@asynccontextmanager
+async def simulated(*, frame):
+    """A fresh provider with in-process VM doubles and no host units."""
+    from tools.launcher import accounts_fixture, players
+
+    # A real player server retires orphaned units on startup. An empty
+    # throwaway account store can never own a systemd unit on this host.
+    with patch.object(players, "player_vms", list):
+        async with accounts_fixture.stack(frame=frame) as stack:
+            yield stack
 
 
 async def authorized(stack, account, *, games=None):
