@@ -316,7 +316,10 @@ process descriptors and checks their service membership before sampling.
 An exited task awaiting collection can already be absent from
 `cgroup.procs`. In this case the kernel must still report its exact
 trial cgroup and the same task number on the open process descriptor.
-Both paths require a descriptor-confirmed exit and a second safe GPU
+A task can also leave `cgroup.procs` while its last threads still close
+the GPU. If it was pinned before the reading and still names its exact trial
+cgroup, the guard waits up to half a second for its descriptor to report
+the exit. All paths require a descriptor-confirmed exit and a second safe GPU
 reading with no unexplained contexts. The interval's
 `verified_exits` records these events. Unknown or live external tasks
 still stop the trial.
