@@ -9,10 +9,17 @@ import types
 import pytest
 
 if sys.platform == "win32":
-    # The library is a Linux server. Its offline fixture only imports these, for
-    # owner checks that the tests don't reach. The app itself needs none of them.
+    # Some tests take key codes and test pictures from the library's server, which only
+    # runs on Linux. These let it load. Tests that start the server are skipped, and
+    # packaging/verify_app.py covers that path with the server in its own Linux.
     for name in ("fcntl", "pwd", "grp"):
         sys.modules.setdefault(name, types.ModuleType(name))
+    os.getuid = os.geteuid = lambda: 0
+
+    def pytest_configure():
+        from tools.launcher import accounts_fixture
+
+        accounts_fixture.stack = lambda *_, **__: pytest.skip("The library's server needs Linux")
 
 
 @pytest.fixture(scope="session")
