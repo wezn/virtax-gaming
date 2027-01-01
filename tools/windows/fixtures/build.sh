@@ -35,7 +35,7 @@ fixture() {
     fi
     local clang=(clang "--target=${triple%-mingw32}-windows-gnu" -std=c11 -O2 -Wall -Wextra -Werror
         -Wno-unused-parameter -Wno-missing-field-initializers -Wno-missing-braces -isystem "$deps/usr/$triple/include")
-    [[ -z $define ]] || clang+=("-D$define")
+    for define in $define; do clang+=("-D$define"); done
     "${clang[@]}" -c "$src/course.c" -o "$tmp/course.obj"
     "${clang[@]}" -c "$src/$source.c" -o "$tmp/backend.obj"
     for lib in kernel32 user32 gdi32 dsound dinput8 winmm dxguid msvcrt "$@"; do
@@ -53,6 +53,11 @@ fixture d3d12-x64 x64 d3d12 '' d3d12 dxgi d3dcompiler_47
 fixture opengl-x64 x64 opengl '' opengl32
 fixture opengl-x86 x86 opengl '' opengl32
 fixture ddraw-x86 x86 ddraw '' ddraw
+# These wait for the display instead of keeping their own time.
+fixture d3d12-vsync-x64 x64 d3d12 VSYNC d3d12 dxgi d3dcompiler_47
+fixture d3d11-vsync-x64 x64 d3d11 VSYNC d3d11 d3dcompiler_47
+fixture d3d9-vsync-x86 x86 d3d9 VSYNC d3d9 d3dcompiler_47
+fixture opengl-vsync-x64 x64 opengl VSYNC opengl32
 # A standalone, repeatable camera path for frame times. See tools/launcher/frames.py.
 for arch in x64 x86; do
     triple=x86_64-w64-mingw32 link=()

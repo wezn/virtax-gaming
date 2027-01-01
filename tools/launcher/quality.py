@@ -1,6 +1,7 @@
 """Video targets offered by the launcher, in megabits per second."""
 
 from collections import deque
+from itertools import pairwise
 
 
 def tiers(economy, balanced, high, ultra):
@@ -221,6 +222,32 @@ class Recovery:
         if smaller := smaller_picture(scaled or self.height, delivered):
             return floor, "economy", smaller
         return None
+
+    def falling(self, draws, trips):
+        """See a clear drop in speed while the old video still trickles in.
+
+        A pause in delivery is one long interval followed by a burst. Here
+        almost every interval is long and the newest frame waited in a queue.
+        """
+        if self.choice or len(draws) < 24 or len(trips) < 24:
+            return
+        recent = [(after - before, size) for (before, _), (after, size) in pairwise(list(draws)[-9:])]
+        if sum(wait > 1.6 / self.current[0] for wait, _ in recent) < 7:
+            return
+        base = sorted(trips)[2]
+        if trips[-1] - base < 0.03:
+            return
+        # The change itself can delay one frame. It says little about the
+        # speed that follows.
+        steady = sorted(recent)[:-1]
+        delivered = sum(size for _, size in steady) * 8e-6 / sum(wait for wait, _ in steady)
+        # The sender holds back above 96 KiB in flight. On a long route that
+        # alone looks like a slow link, so leave it to the longer check.
+        if delivered * base > 0.7 * 96 * 1024 * 8e-6:
+            return
+        if choice := self.reduce(delivered):
+            self.choice = choice
+            self.lowering = True
 
     def observe(self, sequence, draws, trips):
         # A link just below the encoder rate can alternate between

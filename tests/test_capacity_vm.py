@@ -218,15 +218,46 @@ async def test_capacity_flags_never_apply_to_personal_or_demo_services(monkeypat
     assert "--property=MemoryMax=8G" in args and "--property=CPUQuota=600%" in args
 
 
+def measured_fixture(n, token, profile=PROFILES["range60"]):
+    from tools.launcher.vm_capacity import dry_run
+
+    result = dry_run(profile, n)
+    for player in result["players"]:
+        player.update(
+            motion=80 if profile.game == "slipstream" else 1000,
+            buttons=0 if profile.game == "slipstream" else 40,
+            errors=0,
+        )
+    result.update(
+        source="hardware",
+        trial=token,
+        build={"driver": "test"},
+        playing={
+            "phase": "playing",
+            "seats": [
+                dict(encoder_processes=1, charged_mib=900, pss_mib=100, unreadable=0) for _ in range(n)
+            ],
+        },
+        cost={
+            "seats": [dict(cores=1.25) for _ in range(n)],
+            "viewer": {"cores": 2 * n},
+            "relay": {"cores": 0.2},
+            "available_mib": {"min": 63000},
+            **{
+                k: {"max": i + 1}
+                for i, k in enumerate(("cpu_pct", "gpu_pct", "encoder_pct", "decoder_pct", "gpu_c"))
+            },
+        },
+    )
+    return result
+
+
 def test_curve_rejects_duplicates_simulation_and_noncontiguous_passes():
     from tools.launcher.capacity import curve
     from tools.launcher.vm_capacity import dry_run
 
     p = PROFILES["range60"]
-
-    def fixture(n, token):
-        return dry_run(p, n) | {"source": "hardware", "trial": token, "build": {"driver": "test"}}
-
+    fixture = measured_fixture
     first, second = fixture(1, "a"), fixture(1, "b")
     with pytest.raises(ValueError):
         curve(p, [dry_run(p, 1)])
@@ -539,3 +570,154 @@ def test_cgroup_file_charge_already_includes_temporary_files(tmp_path):
     sample = host.group_usage(tmp_path)
     assert sample["charged_mib"] == 12
     assert sample["tmpfs_mib"] == 5 and sample["other_file_mib"] == 2 and sample["anon_mib"] == 4
+
+
+def test_only_owned_exits_between_reads_have_a_signal(tmp_path):
+    import subprocess
+    import sys
+
+    from tools.launcher import capacity_host as host
+
+    group = tmp_path / "cgroup.procs"
+    with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as child:
+        group.write_text(str(child.pid))
+        with host.watch_exits({child.pid}, [tmp_path]) as exited:
+            assert exited() == set()
+            group.write_text("")
+            with host.watch_exits({child.pid}, [tmp_path]) as foreign:
+                child.communicate(b"exit\n", timeout=5)
+                assert exited() == {child.pid}
+                assert foreign() == set()
+        with host.watch_exits({child.pid}, [tmp_path]) as later:
+            assert later() == set()
+
+
+@pytest.mark.parametrize("case", ["exited", "new", "live", "listed", "other", "hot"])
+def test_gpu_sampling_race_needs_positive_exit_and_second_safe_read(tmp_path, monkeypatch, case):
+    from unittest.mock import Mock
+
+    from tools.launcher import capacity_host as host
+
+    monitor = host.Monitor(tmp_path, set())
+    monitor.baseline = {1}
+    monitor.owned_contexts = {2, 3}
+    seen = {1, 2, 3, 4} if case == "new" else {1, 2, 3}
+    monkeypatch.setattr(host, "host_sample", lambda: ({"gpu_c": 45}, seen))
+    monkeypatch.setattr(host, "members", lambda group: {3})
+    monkeypatch.setattr(host, "group_usage", lambda group: {})
+    current = {"listed": {1, 2, 3}, "other": {1, 3, 4}}.get(case, {1, 3})
+    read = Mock(return_value=({"gpu_c": 80 if case == "hot" else 46}, current))
+    monkeypatch.setattr(host, "gpu_sample", read)
+
+    def check(usage, **kwargs):
+        if usage["gpu_c"] >= 75:
+            raise host.Refused("thermal headroom")
+
+    monkeypatch.setattr(host, "check", check)
+    exited = Mock(return_value=set() if case == "live" else {2})
+    if case == "exited":
+        result = monitor._read(False, False, exited)
+        assert result["verified_exits"] == result["trial_context_pids"] == 1
+        assert monitor.owned_contexts == {3}
+        assert monitor.baseline == {1}
+    else:
+        with pytest.raises(host.Refused, match="thermal" if case == "hot" else "foreign"):
+            monitor._read(False, False, exited)
+        assert not monitor.samples
+    assert read.call_count == int(case not in ("live", "new"))
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("distinct_fps", 55),
+        ("draws", 123),
+        ("repeats", 1),
+        ("input_p95_ms", None),
+        ("input_p95_ms", 50.01),
+        ("changes", 1),
+        ("responses", 79),
+        ("motion", 20),
+        ("buttons", 0),
+        ("reconnects", 1),
+        ("unexpected", 1),
+        ("errors", 1),
+    ],
+)
+def test_saved_passes_cannot_contradict_the_required_workload(key, value):
+    from tools.launcher.capacity import curve
+
+    report = measured_fixture(1, "a")
+    report["players"][0][key] = value
+    # Even an internally consistent summary cannot excuse a bad pass.
+    report["minimum_fps"] = report["players"][0]["distinct_fps"]
+    report["worst_p95_ms"] = report["players"][0]["input_p95_ms"]
+    with pytest.raises(ValueError, match="evidence"):
+        curve(PROFILES["range60"], [report])
+
+
+def test_curve_needs_independent_services_and_observed_encoders():
+    from tools.launcher.capacity import curve
+
+    report = measured_fixture(2, "a")
+    report["playing"]["seats"][0]["encoder_processes"] = 0
+    for run in (
+        report,
+        measured_fixture(2, "b") | {"playing": {}},
+        measured_fixture(2, "c") | {"cost": {}},
+    ):
+        with pytest.raises(ValueError, match="independent"):
+            curve(PROFILES["range60"], [run])
+
+
+@pytest.mark.parametrize("profile", PROFILES.values())
+def test_curve_separates_server_and_viewer_and_measures_fairness_within_each_trial(profile):
+    from tools.launcher.capacity import curve
+
+    a, b = [measured_fixture(2, t, profile) for t in ("a", "b")]
+    for run, delays in [(a, [21, 27]), (b, [32, 33])]:
+        for player, delay in zip(run["players"], delays, strict=True):
+            player["input_p95_ms"] = delay
+        run["worst_p95_ms"] = max(delays)
+    a["cost"]["seats"][0]["cores"] = 0.25
+    b["players"][0]["draws"] -= 2
+    b["players"][0]["distinct_fps"] -= 0.1
+    b["minimum_fps"] = b["players"][0]["distinct_fps"]
+    a["cost"]["gpu_c"]["max"] = 61
+    stopped = {k: a[k] for k in ("source", "profile", "requested")} | dict(
+        trial="stopped", stopped="host load"
+    )
+    result = curve(profile, [a, stopped, b])
+    row = result["curve"][0]
+    cost = row["cost"]
+    assert row["passed"] == 2 and row["stopped"] == 1 and row["worst_p95_ms"] == 33
+    assert result["highest_repeatable"] is None
+    assert cost["max_fps_spread"] == 0.1 and cost["max_p95_spread_ms"] == 6
+    assert cost["mean_service_cores"] == 2 and cost["mean_viewer_cores"] == 4
+    assert cost["mean_relay_cores"] == 0.2 and cost["mean_charge_mib"] == 1800
+    assert cost["mean_service_pss_mib"] == 200 and cost["peak_gpu_c"] == 61
+    b["playing"]["seats"][0]["unreadable"] = 1
+    a["cost"]["viewer"]["cores"] = None
+    a["cost"]["seats"][1]["cores"] = None
+    a["players"][0].update(failures=["input response"], input_p95_ms=None)
+    a.update(passed=False, worst_p95_ms=None)
+    cost = curve(profile, [a, b])["curve"][0]["cost"]
+    assert cost["mean_service_pss_mib"] is None and cost["mean_viewer_cores"] is None
+    assert cost["max_p95_spread_ms"] is None and cost["mean_service_cores"] is None
+    assert curve(profile, [stopped])["curve"][0]["cost"] is None
+
+
+def test_curve_reports_incomplete_files_without_echoing_the_input(tmp_path, monkeypatch, capsys):
+    import json
+    import sys
+
+    from tools.launcher import vm_capacity as harness
+
+    path = tmp_path / "private.json"
+    monkeypatch.setattr(harness.os, "umask", lambda mask: 0o077)
+    monkeypatch.setattr(sys, "argv", ["vm_capacity", "--curve", str(path)])
+    for value in ["", "{", "[]", json.dumps(harness.dry_run(PROFILES["range60"], 1))]:
+        path.write_text(value)
+        assert harness.main() == 2
+        err = capsys.readouterr().err
+        assert err and "private" not in err and "Traceback" not in err

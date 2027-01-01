@@ -92,24 +92,26 @@ Restart the launcher when idle. Open **VM games** or add `?view=vm` before the l
 
 ### Share shader discoveries
 
-A game compiles some shaders only when their effect first appears, which can freeze that frame. Slipstream has two such effects, an aurora and a storm. With this option one player's discovery prepares the effect for everyone who starts later. It is off by default. Add one key to the top level of `library.json`.
+A game compiles some shaders only when their effect first appears, which can freeze that frame. Each built-in game has two such effects, an aurora and a storm in Slipstream, and two moving backgrounds in Vector Range. With this option one player's discovery prepares the effect for everyone who starts later. It is off by default. Add one key to the top level of `library.json`.
 
 | `virtax_shared_shaders` | What it does |
 | --- | --- |
 | `"off"` | The ordinary game, without these effects. |
 | `"use"` | Start from the newest shared start. Never record anything about your game. |
-| `"contribute"` | Also record which of the two known effects you had to compile. |
+| `"contribute"` | Also record which of the game's two known effects you had to compile. |
 
 Invited players on the [account server](ACCOUNTS.md) can use shared starts, but `"contribute"` never applies to them. It is the host owner's choice, not theirs.
 
 The guest can only name effects this host already knows. The launcher stores each one as an empty file, so 48 reports of the same effect are still one file. It takes no file, cache, picture, input or snapshot from a player's VM.
 
-Nothing is built while people play. When the host is idle, run the builder yourself or from your own scheduler.
+Nothing is built while people play. When the host is idle, run the builder yourself or from your own scheduler. Use `range_shared` in place of `flight_shared` for Vector Range. Both take the same options.
 
 ```sh
 .venv/bin/python -m tools.launcher.flight_shared --build
 .venv/bin/python -m tools.launcher.flight_shared --status
 ```
+
+#### Slipstream starts from a VM snapshot
 
 The builder boots its own offline VM from the host's game files, draws each reported effect and saves a VM snapshot at the opening frame. It never opens a control connection to the VM it saves. Two test forks on separate networks must then show the same opening frame and the same pictures without compiling anything. Only then does one atomic rename offer the new start to the next player. The first build works before any discovery and gives players the fast start.
 
@@ -123,6 +125,14 @@ Each player gets private copies of the snapshot's memory and disk, a new network
 [Measured on the GB10](MEASUREMENTS.md#shared-shader-starts), shared starts removed two freezes of about 0.27 s per flight without a slower start.
 
 A snapshot saves the guest's memory and its list of graphics commands. The host replays that list for every fork, so the NVIDIA driver compiles the prepared shaders before the opening frame instead of during play. A shared start brings the small driver cache its clean builder filled, which makes this quicker. Each session gets a private copy. What its game adds is deleted with the VM. Forks of one snapshot also start with the same kernel memory layout. Treat them as sessions of the same trusted game, not as separate security domains for hostile programs.
+
+#### Vector Range boots a clean disk
+
+Venus cannot save a running Vulkan guest, so Vector Range never forks a VM. Its builder draws the reported effects, stops, and keeps only its disk. Every player boots a new VM with a private copy-on-write disk over that image. Two test boots on separate networks must first draw the same pictures as a cold machine without compiling during play.
+
+The disk holds the game's own DXBC files and DXVK's intermediate shaders. It holds no Vulkan pipelines and no driver cache. Each boot creates its pipelines again, in its own Vulkan context, before the opening picture. This adds about 0.6 s to the start and [removes the freezes](MEASUREMENTS.md#vector-range-clean-disks).
+
+The ordinary disk serves players until the first discovery. A generation uses about 1.2 GB and takes about 36 s to build and check. Its key also covers the Vulkan driver, device and pipeline cache UUIDs. If a shared disk does not start, the same launch continues from the ordinary one. Rebuild the [Range runtime](../../tools/windows/RANGE.md) before using the option, because older packages do not have these effects.
 
 ### An offline Windows game
 
@@ -161,7 +171,7 @@ Set `shader_cache` to `true` only if it is safe to launch the game unattended. O
 
 ## Prepare a host
 
-The tested development machine runs Ubuntu 24.04 ARM64 on an NVIDIA GB10 with KVM, a working GPU worker, a cached Ubuntu image, a user systemd manager and FFmpeg with NVIDIA AV1 and H.264 encoders. Use the [GPU setup](../../docs/setup.md#2-prepare-the-real-worker) and the [Windows runtime prerequisites](../../tools/windows/README.md#vector-range-inside-a-virtax-vulkan-vm). The Windows build expects local Wine, Box64, DXVK, MinGW and audio files. The Linux-only demo can skip the Windows build.
+The tested development machine runs Ubuntu 24.04 ARM64 on an NVIDIA GB10 with KVM, a working GPU worker, a cached Ubuntu image, a user systemd manager and FFmpeg with NVIDIA AV1 and H.264 encoders. Use the [GPU setup](../../docs/setup.md#2-prepare-the-real-worker) and the [Windows runtime prerequisites](../../tools/windows/README.md#vector-range-inside-a-virtax-vulkan-vm). The Windows build expects local Wine, Box64, DXVK, MinGW and audio files and the Venus lab in the worker checkout. Its first run downloads vkd3d-proton for Direct3D 12 and builds Mesa's OpenGL driver from the lab's source. The Linux-only demo can skip the Windows build.
 
 Use the matching sibling Virtax GPU checkout with the Gamecast VMM and monitor changes. These commands stage the private helper binaries for this application. They leave installed worker binaries and existing checkpoints alone.
 

@@ -23,7 +23,7 @@ Name one or more cases to run only those. The command exits with a nonzero statu
 | window | The game is running, its assets load and a window is on screen |
 | picture | Eight reference colors and a patch from the backend's own drawing path are correct in the video, and the picture moves |
 | controls | Space reaches the window and DirectInput, then releases. Relative mouse movement and a click arrive |
-| audio | The hit sound arrives in the player's audio stream, and again for each of three clicks after a silence. `sound_ms` is the delay from click to sound |
+| audio | The hit sound arrives in the player's audio stream, and again for each of three clicks after a silence. `sound_ms` is the delay from click to sound. `input_ms` is the median and longest of 20 delays from a key to the first picture that shows it, read at 60 fps without an encoder or network |
 | sustained | The picture stays correct and keeps moving for the whole `--seconds` interval |
 | exit | Escape ends the game normally and its save file is complete |
 | relaunch | A fresh VM starts without the previous save |
@@ -34,7 +34,7 @@ Three negative controls must stop at the window stage. One lacks an asset, one i
 
 ## Results
 
-Tested on 31 December 2026 on the NVIDIA GB10 with Box64 v0.4.4, Wine Staging 11.0, DXVK 3.2.1 and Mesa 25.2.8. Every row ran once with 5 seconds of sustained play.
+Tested on 31 December 2026 on the NVIDIA GB10 with Box64 v0.4.4, Wine Staging 11.0, DXVK 3.2.1, vkd3d-proton 3.2 and Mesa 26.3.3. Every row ran once with 5 seconds of sustained play.
 
 | Fixture | Last stage | Result |
 | --- | --- | --- |
@@ -45,16 +45,19 @@ Tested on 31 December 2026 on the NVIDIA GB10 with Box64 v0.4.4, Wine Staging 11
 | Direct3D 8, x86 | relaunch | Works |
 | DirectDraw 7, x86 | relaunch | Works, drawn in software |
 | OpenGL 3.3, x64 and x86 | relaunch | Works |
-| Direct3D 12, x64 | window | `D3D12CreateDevice` fails |
+| Direct3D 12, x64 | relaunch | Works |
+| Vertical sync on: Direct3D 12 and 11 x64, Direct3D 9 x86, OpenGL x64 | relaunch | Works at a steady 60 fps |
 | Missing asset | boot | Stops as expected and names the file |
 | Missing DLL | boot | Stops as expected and names the DLL |
 | ARM64 program | boot | Stops as expected |
 
 OpenGL reaches the GPU through Mesa's Zink driver and the same Vulkan device as DXVK. DirectDraw stays on Wine's software renderer, so 3D games for Direct3D 7 and older are not covered.
 
-DXVK draws every Direct3D 8 to 11 row. The offline builder installs its x64 and x86 DLLs once in the shared template, so an imported game needs none of its own. A DLL that a game ships next to its executable still wins.
+DXVK draws every Direct3D 8 to 11 row and vkd3d-proton draws Direct3D 12, for x64 games only. The offline builder installs these DLLs once in the shared template, so an imported game needs none of its own. A DLL that a game ships next to its executable still wins.
 
-The median frame took 8.3 ms at the fixtures' 120 fps limit, with a 99th percentile of 8.9 to 12.0 ms. The slowest frame is always one of the first: 19 to 103 ms, or 557 ms for Direct3D 8. Sound arrived 61 to 90 ms after a click.
+The virtual display has no vertical sync of its own. Mesa copies each picture to it in software, never reports one as shown and does not hold a game to the refresh rate. Direct3D games with vertical sync on would freeze after a few frames. [present.c](present.c) is a small Vulkan driver in front of Mesa's that hides the unusable wait and holds such games to 60 fps, the refresh rate Windows reports. Games with vertical sync off are not held. Set `VIRTAX_REFRESH_HZ` in the guest to try another rate.
+
+Without vertical sync, the median frame took 8.3 ms at the fixtures' 120 fps limit, with a 99th percentile of 8.9 to 10.0 ms. With it, the median was 16.7 ms and the 99th percentile 17.1 to 17.4 ms. Input took a median of 16 to 32 ms to show without vertical sync and 33 to 48 ms with it. The slowest frame is always one of the first: 18 to 125 ms, or 527 ms for Direct3D 8. Sound arrived 58 to 110 ms after a click.
 
 These programs draw simple scenes. A passing row shows that the graphics API, input, sound and lifecycle work together. It does not establish that a particular commercial game runs. Anti-cheat, online services, .NET and installers are outside this matrix.
 
@@ -98,6 +101,8 @@ These freely licensed games were tried this way, once or twice each, on the same
 | Game | API | Seen |
 | --- | --- | --- |
 | Chocolate Doom 3.1.0 with Freedoom, x64 and x86 | Direct3D 9 through SDL 2 | Started a level, walked and fired, with sound |
+| Platformer 3D, a Godot 4.8 demo, x64 | Direct3D 12 and Vulkan | Walked through the level at 60 fps, with sound |
+| Truck Town and Voxel, Godot 4.8 demos, x64 | Direct3D 12 | Menus by keyboard at 60 fps. No level was started |
 | GZDoom 4.14.2 with Freedoom, x64 | OpenGL | Started a level, walked and fired, with sound |
 | Xonotic 0.8.6, x64, 1.2 GB | OpenGL | Menu, sound and a recorded match |
 | OpenArena 0.8.8, x86 | OpenGL | Menus by keyboard, with sound. No match was started |

@@ -93,7 +93,7 @@ def private_boot(source, disk, vmm):
 class Template:
     def __init__(self, vx, runtime):
         self.vx = vx
-        self.path = runtime.parent / "range-template"
+        self.path = self.ordinary = runtime.parent / "range-template"
         self.host = None
         binaries = runtime.parent
         helpers = []
@@ -142,18 +142,22 @@ class Template:
                 or stamp.get("disk") != [fingerprint(self.path / f) for f in FILES]
             ):
                 return False
-            meta = read(self.path / "config.json")
-            return (
-                isinstance(meta, dict)
-                and meta.get("name") == self.vx.VM
-                and meta.get("size_mib") == 4096
-                and isinstance(meta.get("image"), dict)
-                and meta["image"].get("reference") == self.vx.IMAGE
-                and (self.path / "volume.ext4").stat().st_size == 4096 << 20
-                and (self.path / "volume.ext4").stat().st_mode & 0o777 == 0o400
-            )
+            return self.is_builder_disk(self.path)
         except (OSError, json.JSONDecodeError, UnicodeDecodeError):
             return False
+
+    def is_builder_disk(self, folder):
+        """Whether these two files are the detached disk of our own offline builder."""
+        meta, volume = read(folder / "config.json"), (folder / "volume.ext4").lstat()
+        return (
+            isinstance(meta, dict)
+            and meta.get("name") == self.vx.VM
+            and meta.get("size_mib") == 4096
+            and isinstance(meta.get("image"), dict)
+            and meta["image"].get("reference") == self.vx.IMAGE
+            and volume.st_size == 4096 << 20
+            and volume.st_mode & 0o777 == 0o400
+        )
 
     def invalidate(self):
         if not self.path.is_symlink():

@@ -3,12 +3,13 @@
 import fcntl
 import math
 import os
+import select
 import shutil
 import stat
 import subprocess
 import time
 import xml.etree.ElementTree as xml
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from threading import Lock
 
@@ -276,6 +277,37 @@ def fields_rollup(path):
         return {key.rstrip(":"): int(value) for key, value, *_ in map(str.split, file)}
 
 
+@contextmanager
+def watch_exits(previous, groups):
+    """Pin previously observed trial tasks across the GPU and cgroup reads."""
+    poller = select.poll()
+    pinned = {}
+    with ExitStack() as stack:
+        owned = set()
+        if previous:
+            for pid in previous:
+                try:
+                    fd = os.pidfd_open(pid)
+                except ProcessLookupError:
+                    continue
+                stack.callback(os.close, fd)
+                pinned[fd] = pid
+                poller.register(fd, select.POLLIN)
+            # Establish ownership again *after* opening the descriptors.
+            for group in groups:
+                try:
+                    owned.update(members(group))
+                except FileNotFoundError:
+                    # No evidence of ownership. The regular read below still
+                    # requires every expected group and its pressure counters.
+                    continue
+
+        def exited():
+            return owned & {pinned[fd] for fd, event in poller.poll(0) if event & select.POLLIN}
+
+        yield exited
+
+
 class Monitor:
     def __init__(self, scope, units, *, worker_pss=False):
         self.worker_pss = worker_pss
@@ -283,6 +315,7 @@ class Monitor:
         self.units = units
         self.groups = []
         self.baseline = None
+        self.owned_contexts = set()
         self.samples = []
         self.instances = {}
         self.encoders = {}
@@ -296,9 +329,12 @@ class Monitor:
     def _sample(self, *, idle, admit):
         if vm_demo.personal_game_active():
             raise Refused("a personal game started")
-        for pattern in ("virtax-*-test-*/state.json", "virtax-*-demo-*/state.json"):
-            if any(p.parent.name not in self.units for p in vm_demo.RUNTIME.glob(pattern)):
-                raise Refused("a different disposable VM started")
+        if vm_demo.other_disposable_active(self.units):
+            raise Refused("a different disposable VM started")
+        with watch_exits(self.owned_contexts, [self.scope, *self.groups]) as exited:
+            return self._read(idle, admit, exited)
+
+    def _read(self, idle, admit, exited):
         host, processes = host_sample()
         busy, total = cpu()
         old_busy, old_total = self.previous
@@ -314,11 +350,24 @@ class Monitor:
         group_pids = [members(g) for g in groups]
         if idle and self.baseline is None:
             self.baseline = processes
-        if processes.difference(self.baseline, *group_pids):
-            raise Refused("new foreign GPU context")
+        unknown = processes.difference(self.baseline, *group_pids)
+        if unknown:
+            # FFmpeg can exit after the driver lists its context but before
+            # cgroup.procs is read. Require a proven exit during this sample
+            # AND a second clean driver reading. A live or unowned process
+            # always stops the trial, even if it disappears on a later read.
+            if not unknown <= exited():
+                raise Refused("new foreign GPU context")
+            fresh, current = gpu_sample()
+            check(host | fresh, idle=idle, admit=admit)
+            if current.difference(self.baseline & processes, *group_pids):
+                raise Refused("new foreign GPU context")
+            processes &= current
+            host["verified_exits"] = len(unknown)
         self.baseline.intersection_update(processes)
+        self.owned_contexts = processes - self.baseline
         host["baseline_context_pids"] = len(self.baseline)
-        host["trial_context_pids"] = len(processes - self.baseline)
+        host["trial_context_pids"] = len(self.owned_contexts)
         usage = [group_usage(g) for g in groups]
         self.samples.append({**host, "groups": usage})
         return host
@@ -442,6 +491,7 @@ def device_summary(samples):
                 "max": max(values),
             }
     result["samples"] = len(samples)
+    result["verified_exits"] = sum(s.get("verified_exits", 0) for s in samples)
     return result
 
 

@@ -73,11 +73,13 @@ class Standby:
         # only the game worker paths and image, never a whole environment.
         worker = {"VIRTAX_SRC": CHECKOUT, "VIRTAX_MESA": STAGE}
         if self.game == "slipstream":
+            worker.update(VIRTAX_HOME=HOME, VIRTAX_IMAGE=IMAGE)
+        if not self.spec.portable:
             shared = configured(read(self.config, {}))
             if self.player and shared == "contribute":
                 # The host's choice is not an invited player's consent.
                 shared = "use"
-            worker.update(VIRTAX_HOME=HOME, VIRTAX_IMAGE=IMAGE, VIRTAX_SHARED_SHADERS=shared)
+            worker["VIRTAX_SHARED_SHADERS"] = shared
         if policy := admission.configured():
             worker.update(policy.environment())
         limits = []

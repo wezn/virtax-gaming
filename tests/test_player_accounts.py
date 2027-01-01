@@ -454,3 +454,29 @@ async def test_competing_starts_check_the_limit_after_the_first_state_is_publish
     with pytest.raises(ValueError, match="host is playing"):
         async with policy.admit("another"):
             pytest.fail("Lost the owner's priority")
+
+
+async def test_runtime_reservation_counts_even_if_the_service_has_not_published(tmp_path, monkeypatch):
+    # systemd creates RuntimeDirectory before starting the worker and
+    # removes it after shutdown. A restarted server can see either interval.
+    monkeypatch.setattr(players, "RUNTIME", tmp_path)
+    alice, bob = "u" + "a" * 12, "u" + "b" * 12
+    alice_unit = tmp_path / players.identity.unit(alice, "range")
+    bob_unit = tmp_path / players.identity.unit(bob, "range")
+    alice_unit.mkdir()
+    (tmp_path / "virtax-player-unrelated.lock").touch()
+    settings = players.Settings("https://games.example", "id", "app", max_vms=2, max_vms_per_player=1)
+    policy = players.Capacity(settings, owner=lambda: False)
+    with pytest.raises(ValueError, match="Your VM limit"):
+        async with policy.admit(alice):
+            pytest.fail("A starting VM already owns this player's place")
+    async with policy.admit(bob):
+        bob_unit.mkdir()
+    with pytest.raises(ValueError, match="Every game machine"):
+        async with policy.admit("u" + "c" * 12):
+            pytest.fail("The pool is full")
+    # A directory alone can block admission but must never become a stop target.
+    assert not players.player_vms()
+    alice_unit.rmdir()
+    async with policy.admit(alice):
+        pass
