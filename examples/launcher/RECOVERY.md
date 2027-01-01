@@ -78,6 +78,13 @@ service. The replacement took 2,014 ms to prepare. Loading the save
 took another 61 ms to picture and 90 ms to boost. All three receipts
 matched, including the original marker.
 
+`--race` also passed once on a real guest with the private boot mapping.
+The damaged newer revision was refused. Two browsers then tried to load
+the verified backup at 1 hit and (1.2869768142700195, 5,
+76.08655548095703). One attached, with the picture at 58 ms and boost at
+87 ms on the prepared VM. The other was offered **Move here**. Saving
+again left two intact copies.
+
 ### Comparison with the previous launcher
 
 On main at `625ae6f`, a matched run kept 1 hit across a refresh. The first
