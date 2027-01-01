@@ -90,6 +90,7 @@ async def released(vm):
 @asynccontextmanager
 async def library(baseline):
     vm_demo.check_idle()
+    # Baseline mode can run against older fixtures that sweep real player units.
     with tempfile.TemporaryDirectory() as tmp, patch.object(players, "release_orphans", AsyncMock()):
         stack = fx.Stack(Path(tmp) / "s", max_vms=1)
         write(

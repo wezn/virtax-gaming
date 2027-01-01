@@ -19,7 +19,7 @@ from aiohttp import web
 
 from tools.launcher import accounts_fixture as fx
 from tools.launcher import flight_save as saves
-from tools.launcher import flight_vm, players, standby, vm_service
+from tools.launcher import flight_vm, standby, vm_service
 from tools.launcher.library import ROOT, write
 
 BUILD = "a" * 64
@@ -374,8 +374,6 @@ async def test_account_save_then_service_exit_then_racing_restores(monkeypatch):
 
     monkeypatch.setattr(fx, "Machine", Guest)
     monkeypatch.setattr(saves, "build_id", lambda: BUILD)
-    # The disposable account database owns only its in-process test rooms.
-    monkeypatch.setattr(players, "release_orphans", AsyncMock())
     async with fx.stack(b"picture") as stack, fx.Browser(stack) as alice, fx.Browser(stack) as bob:
         write(
             stack.config,
