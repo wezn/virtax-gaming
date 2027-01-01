@@ -185,7 +185,7 @@ def builds(game):
     """Compare code and local binaries without collecting paths or host names."""
     root = Path(__file__).resolve().parent
     client = hashlib.sha256()
-    for path in sorted([*root.glob("*.py"), root / "observe.js", root / ".build/media.so"]):
+    for path in sorted([*root.glob("*.py"), *root.glob("*.js"), root / ".build/media.so"]):
         client.update(path.name.encode())
         client.update(path.read_bytes())
     worker = subprocess.run(
@@ -229,6 +229,7 @@ async def run(args, output):
         game=args.game,
         decoder="cpu",
         samples=args.samples,
+        hits=args.hits,
         replay=False,
         colors=False,
     )
@@ -267,10 +268,13 @@ def arguments(argv=None):
     parser.add_argument("--fps", type=int, choices=[60, 120], default=60)
     parser.add_argument("--samples", type=int, default=64)
     parser.add_argument("--rounds", type=int, default=1)
+    parser.add_argument("--hits", type=int, default=0, help="Extra Range audio check after the timing run")
     parser.add_argument("--login", action="store_true", help="One native test player over verified HTTPS")
     args = parser.parse_args(argv)
     if not 0 <= args.wait <= 900:
         parser.error("Lock wait must be between 0 and 900 seconds")
+    if not 0 <= args.hits <= 32 or (args.hits and args.game != "range"):
+        parser.error("Use 0 to 32 hits with Vector Range only")
     if args.login and args.rounds != 1:
         parser.error("The sign-in check runs once")
     if not 1 <= args.rounds <= 8 or not 4 <= args.samples <= 128 or args.samples % 2:

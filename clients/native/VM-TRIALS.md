@@ -81,3 +81,52 @@ never encoded. Neither these counts nor the application queue can observe
 those frames. A long gap exceeds 1.5 nominal periods. The timing run does
 not measure hardware input, physical display latency or speaker output.
 The two viewers get identical packets only in the separate replay.
+
+## Range hit sound
+
+Add `--hits 12` to a Range trial. After the last timed Space response and
+resource sample, each viewer resets the score, clicks the centered target,
+checks the first cell of the score bar and watches for 250 ms after the hit.
+The extra work is outside the response and frame interval distributions.
+Whole-session audio packet counts include this pass. For a simulated test
+with a deliberate delay before the score and the sound, use
+[response_check](MEASUREMENTS.md#check-the-input-clocks-without-a-vm).
+
+- `click_to_score_ms` ends at draw return for the first frame with a green
+  level above 160 at (690, 75). A missing score fails the trial.
+- `click_to_sound_ms` estimates the start of the first left-channel sample
+  above 64/32768 in magnitude in the balanced PCM stream. The two viewers
+  use the [same scheduling estimates as replay](MEASUREMENTS.md#synthetic-audio-timing)
+  plus the sample offset within the block, allowing for Web Audio playback rate.
+- `sound_minus_score_ms` subtracts the draw time from the estimated sound
+  time for that hit. Positive values place sound later. Compare the sample
+  counts with the score count. Unsounded hits yield no timing, and an
+  entirely silent pass has no sound distribution.
+
+This test relies on the built-in Range game being silent between shots.
+Queued audio can drain, be reset or be dropped later. The SDL dummy device
+and Web Audio clock do not tell us what would be audible at the speakers.
+
+## Conversion of game pictures
+
+Run a separate, untimed trial for each built-in game and codec.
+
+```sh
+.venv/bin/python -m clients.native.vm_colors --lock "$TRIAL_LOCK" \
+  --game slipstream --codec av1
+```
+
+This starts a fresh VM at 60 fps, presses and releases Space, and keeps
+only the first 60 consecutive compressed video payloads in memory, up to
+32 MiB. It tears down the VM and releases the lock before replaying those
+same payloads through both software clients. The test uses plain picture
+headers for both games. Only aggregate errors and color metadata leave
+the process.
+
+The reference is FFmpeg's CPU decode of those payloads, with the signaled
+limited-range YUV matrix applied to the corresponding 2×2 chroma sample.
+The check requires explicit 8-bit 4:2:0 metadata and a supported matrix.
+It uses the [replay RGB grid and error metrics](MEASUREMENTS.md#synthetic-fidelity).
+Differences include chroma interpolation and rounding. This compares
+conversion of decoded frames. It cannot recover encoder losses, evaluate
+the original render or establish which output looks better on a monitor.
