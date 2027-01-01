@@ -105,7 +105,9 @@ class Native:
             "present": present,
             "down": lit,
             "ack": picture.flight.ack if picture.flight else 0,
-            "serial": serial if serial >= 0 and not self.job["simulate"] else None,
+            "serial": serial
+            if serial >= 0 and not self.job["simulate"] and (picture.flight or self.job["stages"])
+            else None,
             "decode_us": timing.decode_us,
             "download_us": timing.download_us,
             "upload_us": timing.upload_us,
@@ -273,7 +275,9 @@ async def check_window(cdp):
 
 async def chromium(job, access, nonce):
     script = (HERE / "observe.js").read_text() + "\n" + (ROOT / "clients/native/hit_sync.js").read_text()
-    config = {k: job[k] for k in ("game", "fps", "codec", "seconds", "hits", "simulate", "headless")}
+    config = {
+        k: job[k] for k in ("game", "fps", "codec", "seconds", "hits", "simulate", "headless", "stages")
+    }
     async with browser(job["headless"]) as instance:
         page = await instance.new_page(no_viewport=True, accept_downloads=False)
         errors = []

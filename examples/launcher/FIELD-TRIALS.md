@@ -151,6 +151,39 @@ Never report an unmatched, interrupted or changed session as a win.
 Use `--local-vm --lock "$TRIAL_LOCK" --wait 180` instead of the remote,
 device and network arguments for a **software control on the host**.
 
+## Split the host delay
+
+`host` is usually the longest part of a response. Add `--stages` to a real
+VM run, local or remote, to divide it. Run these as their own blocks. Never
+pool them with ordinary sessions, because tracing adds work on the host.
+
+```sh
+.venv/bin/python -m tools.field --local-vm --lock "$TRIAL_LOCK" --wait 180 \
+  --game slipstream --pairs 2 --seconds 20 --stages --out .build/results/flight-stages.jsonl
+```
+
+The kit starts a traced copy of the game service in the same private unit.
+It reads FFmpeg's own frame counters, which contain a number and a size and
+no pixels. Each counter must match the index and byte count of the packet
+that reached the viewer. A damaged, missing or reordered counter leaves that
+frame's encoder times unknown.
+
+* `to_encoder` runs from the input's arrival to the picture's entry into the
+  encoder. It includes the input tunnel, the game, its frame schedule,
+  capture and the copy to FFmpeg. In Slipstream `guest_to_scanout` ends when
+  the matching monitor picture and game state are both available, and
+  `scanout_to_encoder` is the rest.
+* `encode_to_packet` runs from there to the parsed packet. Where the
+  completion notice arrived in order, `encode` and `mux_to_parser` divide it.
+  These two cover a subset of the frames. Check their `n` and
+  `encoder_split` before comparing them with the other rows.
+* `send_queue` runs from the parsed packet to the WebSocket send. It
+  includes waiting for the viewer to confirm earlier frames.
+
+Percentiles of separate stages do not add up. Use the `events` rows, where
+`to_encoder + encode_to_packet + send_queue = host`. Range also draws its
+frame counter in these runs, which makes its distinct rate measurable.
+
 ## Reading the records
 
 The output is private, append-only JSON Lines. It starts with inventory and
