@@ -88,6 +88,7 @@ def prepare_monitor(worker, renderer, profile=HOME, image=IMAGE, driver_cache=No
 
 @asynccontextmanager
 async def flight_worker(renderer, *, point=None, driver_cache=None):
+    """driver_cache names a folder for this worker alone. False keeps none."""
     if os.geteuid() == 0:
         raise RuntimeError("Run the game VM as an unprivileged user")
     mesa = gpu_tools("mesa_vm")
@@ -97,7 +98,9 @@ async def flight_worker(renderer, *, point=None, driver_cache=None):
         worker = mesa.Worker(HOME, home)
         try:
             if point:
-                await asyncio.to_thread(point.stage, home)
+                # A shared start can bring its clean builder's driver cache.
+                prepared = await asyncio.to_thread(point.stage, home)
+                driver_cache = prepared if driver_cache is None else driver_cache
             await asyncio.to_thread(prepare_monitor, worker, renderer, driver_cache=driver_cache)
             yield home
         finally:

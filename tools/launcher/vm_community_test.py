@@ -106,7 +106,7 @@ async def isolation():
     """Two forks at once, then a later one. A marker must stay in the fork that wrote it."""
     with flight_shared.STORE.pinned() as point:
         expect(point, "Build a generation first")
-        before = {f: (point.folder / f).stat().st_mtime_ns for f in flight_cache.FILES}
+        before = {f: (point.folder / f).stat().st_mtime_ns for f in FlightStore.files}
         async with flight_worker(flight_cache.RENDERER, point=point) as home:
             async with Virtax(home) as one, Virtax(home) as two:
                 forks = []
@@ -147,7 +147,7 @@ async def isolation():
                     "sibling memory": home / "machines" / sibling / "ram.raw",
                     "sibling disk": home / "disks" / sibling / "volume.ext4",
                     **{"staged " + f: home / "points" / point.name / f for f in flight_cache.FILES},
-                    **{"parent " + f: point.folder / f for f in flight_cache.FILES},
+                    **{"parent " + f: point.folder / f for f in FlightStore.files},
                 }
                 found = {}
                 for label, path in files.items():
@@ -162,7 +162,7 @@ async def isolation():
                     expect(
                         not await asyncio.to_thread(contains, path, needle), "A later fork has the marker"
                     )
-        after = {f: (point.folder / f).stat().st_mtime_ns for f in flight_cache.FILES}
+        after = {f: (point.folder / f).stat().st_mtime_ns for f in FlightStore.files}
         expect(before == after, "A session changed the shared generation")
         return {
             "forkSeconds": [f[2] for f in forks],
