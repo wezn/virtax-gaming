@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, WSMsgType, web
 
-from tools.launcher import identity, server
+from tools.launcher import flight_save, identity, server
 from tools.launcher.accounts import AccessDenied, Accounts
 from tools.launcher.library import CONFIG, PLAY, ROOT, RUNTIME, Library, read
 from tools.launcher.oidc import Provider, ProviderError
@@ -31,7 +31,7 @@ COOKIE = "__Host-virtax"
 LOGIN = "__Host-virtax-login"
 CSRF = "X-Virtax-CSRF"
 PAGES = {"signin.html", "account.html", "account.js", "account.css"}
-PROXIED = {"standby", "start", "stop", "shelf"}
+PROXIED = {"standby", "start", "stop", "shelf", "save"}
 SESSION = web.RequestKey("session", object)
 TENANTS = web.AppKey("tenants", dict)
 CHECK_STREAMS = 1.0
@@ -242,6 +242,12 @@ class Tenant:
         else:
             make = lambda key: PlayerStandby(user.id, key, capacity, config=config)  # noqa: E731
         self.machines = [make(key) for key in allowed]
+        if settings.get("virtax_slipstream_saves") is True and "slipstream" in allowed:
+            flight = next(vm for vm in self.machines if vm.game == "slipstream")
+            # Old guest builds and all other titles keep the ordinary VM path.
+            with contextlib.suppress(OSError):
+                if build := flight_save.build_id():
+                    flight.saves = flight_save.Slot(Path(storage), user.id, build)
         self.socket = socket.socket()
         self.socket.bind(("127.0.0.1", 0))
         self.port = self.socket.getsockname()[1]

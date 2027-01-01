@@ -13,7 +13,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from tools.launcher import admission, identity
+from tools.launcher import admission, flight_save, identity
 from tools.launcher.library import CONFIG, write
 from tools.launcher.quality import STREAMS, options
 from tools.launcher.standby import GAMES, game_spec
@@ -71,9 +71,13 @@ class VMService:
         self.preparation_ms = None
         self.next_encoder = None
         self.used = 0
+        self.save_build = getattr(machine, "save_build", None) if player and game == "slipstream" else None
+        self.park = None
 
     def publish(self, phase, *, full=False):
         self.phase = phase
+        if self.save_build:
+            self.park = secrets.token_hex(8) if phase == "paused" and self.machine.flight else None
         if phase in ("paused", "playing"):
             self.used = time.monotonic_ns()
         write(
@@ -87,6 +91,7 @@ class VMService:
                 "session": self.session,
                 "expires": round(time.time() + self.idle) if phase == "ready" else None,
                 **({"player": self.player} if self.player else {}),
+                **({"saveBuild": self.save_build, "park": self.park} if self.save_build else {}),
             },
         )
 
@@ -96,7 +101,11 @@ class VMService:
 
     async def release(self, request):
         data = await request.json()
-        if self.session or data.get("ticket") != self.ticket:
+        if (
+            self.session
+            or (self.phase == "ready" and self.using.locked())
+            or data.get("ticket") != self.ticket
+        ):
             raise web.HTTPConflict()
         self.publish("releasing")
         self.stop()
@@ -107,12 +116,35 @@ class VMService:
         fps = data.get("fps")
         if (
             self.phase != "ready"
+            or self.using.locked()
             or self.stopping
             or data.get("ticket") != self.ticket
             or type(fps) is not int
             or fps not in STREAMS[self.spec.height]
         ):
             raise web.HTTPConflict()
+        if "flight" in data:
+            if not self.save_build or data.get("build") != self.save_build:
+                raise web.HTTPConflict()
+            try:
+                saved = bytes.fromhex(data["flight"])
+                flight_save.validate(saved)
+            except (ValueError, TypeError):
+                raise web.HTTPConflict() from None
+            # Do not publish the session until the new, unclaimed guest
+            # has confirmed the entire flight. A failed import retires
+            # this copy, never falling through to the welcome screen.
+            async with self.using:
+                try:
+                    await self.machine.restore_flight(saved)
+                    if self.stopping or self.ticket != data.get("ticket") or self.machine.flight != saved:
+                        raise web.HTTPConflict()
+                except BaseException as exc:
+                    self.stop()
+                    self.publish("releasing")
+                    if not isinstance(exc, Exception):
+                        raise
+                    raise web.HTTPConflict() from None
         # Remain paused until a viewer has authenticated and connected.
         self.session = {
             "sid": secrets.token_hex(8),
@@ -137,6 +169,21 @@ class VMService:
         self.publish("paused")
         self.wake.set()
         return web.Response(status=204)
+
+    async def export(self, request):
+        data = await request.json()
+        if (
+            not self.save_build
+            or self.save_build != data.get("build")
+            or not self.park
+            or self.park != data.get("park")
+            or self.stopping
+            or self.phase != "paused"
+            or not self.session
+            or self.session["sid"] != data.get("sid")
+        ):
+            raise web.HTTPConflict()
+        return web.Response(body=self.machine.flight)
 
     async def end(self, request):
         data = await request.json()
@@ -308,6 +355,7 @@ class VMService:
         app = web.Application(client_max_size=1024)
         app.router.add_post("/claim", self.claim)
         app.router.add_post("/end", self.end)
+        app.router.add_post("/export", self.export)
         app.router.add_post("/release", self.release)
         app.router.add_get("/stream/{sid}", self.stream)
         return app
@@ -438,7 +486,10 @@ async def main():
     if game == "slipstream":
         from tools.launcher.flight_vm import FlightMachine
 
-        machine = FlightMachine(keep=mode == "keep", shared=shared)
+        build = os.environ.get(flight_save.ENV) if player else None
+        if build and not flight_save.BUILD.fullmatch(build):
+            raise ValueError("Invalid flight build")
+        machine = FlightMachine(keep=mode == "keep", shared=shared, save_build=build)
     else:
         markers = bool(
             game == "range"

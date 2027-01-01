@@ -28,7 +28,9 @@ a game.
 
 **[VM games](VM-GAMES.md)** lets you preload games in separate Virtax machines.
 Return to the library to pause one, switch games or move play to another
-screen. Ending a VM discards its progress. You can also run `./ptm vm-games`
+screen. Ending a VM discards unsaved progress. Invited players can keep
+[Slipstream saves](ACCOUNTS.md#save-a-slipstream-flight) when enabled.
+You can also run `./ptm vm-games`
 on a prepared GPU host for a temporary library with only the two sample games.
 
 **On a host desktop**, **Library** leaves your game running, even when you close the tab. **Resume**

@@ -128,6 +128,10 @@ main{padding:clamp(20px,2.3vw,36px) 0 70px}
   #recovery .icon{grid-area:1/2;align-self:start}
   #recoverAction{justify-self:start;max-width:100%}
 }
+#flightProgress{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:22px;
+  padding:14px 18px;background:#14202b;border:1px solid #87a4c42e;border-radius:16px}
+#flightProgress small{display:block;margin-top:4px;color:var(--muted);line-height:1.5}
+#flightProgress .sessionCopy{flex:1 1 220px}
 #otherPaused{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:-4px 0 24px}
 #otherPaused>span{font-size:14px;color:#b9c4d9;margin-right:4px}
 #otherPaused button{max-width:100%;height:36px;padding:0 14px;font-size:13px}

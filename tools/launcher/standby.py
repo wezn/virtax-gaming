@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from aiohttp import ClientError, ClientSession, ClientTimeout, UnixConnector
 
 from serve.virtax import HOME, IMAGE
-from tools.launcher import admission, identity
+from tools.launcher import admission, flight_save, identity
 from tools.launcher.community import configured
 from tools.launcher.library import CONFIG, ROOT, RUNTIME, read, windows_apps
 from tools.launcher.portable import Portable
@@ -45,6 +45,7 @@ class Standby:
         self.owner_pid = owner_pid
         # The internal player ID from tools.launcher.accounts, never a provider identity.
         self.player = player
+        self.saves = None
         self.config = config
         self.spec = game_spec(game, config)
         self.game = game
@@ -74,6 +75,8 @@ class Standby:
         worker = {"VIRTAX_SRC": CHECKOUT, "VIRTAX_MESA": STAGE}
         if self.game == "slipstream":
             worker.update(VIRTAX_HOME=HOME, VIRTAX_IMAGE=IMAGE)
+        if self.saves:
+            worker[flight_save.ENV] = self.saves.build
         if not self.spec.portable:
             shared = configured(read(self.config, {}))
             if self.player and shared == "contribute":
@@ -142,7 +145,13 @@ class Standby:
         try:
             async with ClientSession(connector=connector, timeout=ClientTimeout(total=6)) as client:
                 async with client.post("http://localhost/" + action, json=data) as response:
-                    if response.status != 204:
+                    if (
+                        action == "export"
+                        and response.status == 200
+                        and response.content_length == flight_save.FLIGHT.size
+                    ):
+                        return await response.read()
+                    if response.status != 204 or action == "export":
                         raise ValueError("The VM changed. Refresh your library and try again.")
         except (ClientError, TimeoutError) as exc:
             raise ValueError("The VM is unavailable. Refresh your library and try again.") from exc
@@ -150,8 +159,47 @@ class Standby:
     async def disable(self, ticket):
         await self.request("release", {"ticket": ticket})
 
-    async def claim(self, ticket, fps):
-        await self.request("claim", {"ticket": ticket, "fps": fps})
+    async def claim(self, ticket, fps, *, load=None):
+        data = {"ticket": ticket, "fps": fps}
+        if load is not None:
+            if (
+                not self.saves
+                or not isinstance(load, str)
+                or not flight_save.REVISION.fullmatch(load)
+                or self.state().get("saveBuild") != self.saves.build
+            ):
+                raise ValueError("This saved flight is unavailable.")
+            try:
+                flight = await asyncio.to_thread(self.saves.load, load)
+            except OSError:
+                raise ValueError("Could not read the saved flight.") from None
+            data.update(build=self.saves.build, flight=flight.hex())
+        await self.request("claim", data)
+
+    def progress(self, state):
+        slot = self.saves
+        info = slot.describe()
+        available = state.get("saveBuild") == slot.build
+        paused = state["phase"] == "paused" and available and state.get("park")
+        return {
+            **info,
+            "slot": slot.slot,
+            "canSave": bool(paused and info["status"] not in ("damaged", "unavailable")),
+            "canLoad": bool(
+                info.get("revision")
+                and (state["phase"] == "off" or (available and state["phase"] == "ready"))
+            ),
+            **({"park": paused} if paused else {}),
+        }
+
+    async def save(self, sid, park, revision):
+        if not self.saves:
+            raise ValueError("This game has no save slot.")
+        data = await self.request("export", {"sid": sid, "park": park, "build": self.saves.build})
+        try:
+            await asyncio.to_thread(self.saves.save, data, revision)
+        except OSError:
+            raise ValueError("Couldn't verify the save. Keep this VM paused and check storage.") from None
 
     async def end(self, sid, *, release=False):
         await self.request("end", {"sid": sid, "release": release})

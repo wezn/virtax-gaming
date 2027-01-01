@@ -10,7 +10,7 @@ from functools import partial
 from serve.game import PPM_HEADER, PPM_SIZE
 from serve.virtax import Virtax
 from tools import gamecast, slipstream
-from tools.launcher import avc, community, flight_cache, flight_shared
+from tools.launcher import avc, community, flight_cache, flight_save, flight_shared
 from tools.launcher.live_video import LiveVideo, after_opening
 from tools.launcher.quality import STREAMS, scaled_rate
 from tools.launcher.usage import READ_USAGE
@@ -94,6 +94,7 @@ class FlightState:
         self.changed = asyncio.Event()
         self.started = asyncio.Event()
         self.history = {}
+        self.on_picture = None
         # Only a game with weather reports the variants it had to compile.
         self.on_found = on_found
         self.found = 0
@@ -226,7 +227,11 @@ class FlightVideo:
                     raise gamecast.EncoderUnavailable("Encoder did not start") from exc
                 raise
             last = frame
-            yield hud + await anext(self.packets)
+            packet = await anext(self.packets)
+            if state.on_picture:
+                state.on_picture()
+                state.on_picture = None
+            yield hud + packet
 
     def detach(self):
         # The monitor has no persistent connection. Only the local FFmpeg
@@ -244,11 +249,13 @@ class FlightVideo:
 
 
 class FlightMachine:
-    def __init__(self, *, keep=True, shared="off"):
+    def __init__(self, *, keep=True, shared="off", save_build=None):
         self.stack = AsyncExitStack()
         self.lease = ExitStack()
         self.prepared = None
         self.keep = keep
+        self.save_build = save_build
+        self.flight = None
         if shared not in community.MODES:
             raise ValueError("Unknown shared shader setting")
         self.shared = shared
@@ -336,7 +343,21 @@ class FlightMachine:
         self.cloned = True
 
     async def prime(self, **settings):
+        self.flight = None
+        if self.save_build:
+            await flight_save.verify_guest(self.engine, self.vm, self.save_build)
         await self.video.prepare(self.clean, opening=True, **settings)
+
+    async def restore_flight(self, data):
+        # Called only on an unclaimed, paused machine. Never send the clean
+        # opening packet or reuse its codec references after importing a save.
+        await self.video.close()
+        await self.resume()
+        async with slipstream.tunnel(self.engine, self.vm) as link:
+            if await flight_save.exchange(link, restore=data) != data:
+                raise ValueError("Guest did not restore the saved flight")
+        await self.pause()
+        self.flight = data
 
     async def prepare_resume(self, **settings):
         # The immutable pre-input picture only primes the host encoder.
@@ -370,9 +391,20 @@ class FlightMachine:
     async def stream(self, ws, *, fps, codec, quality, on_tune=None, on_usage=None, on_detach=None):
         path = self.engine.home / "machines" / self.vm / "virgl.ctrl"
         async with slipstream.tunnel(self.engine, self.vm) as link:
+            actual = None
+            if self.save_build:
+                try:
+                    actual = await flight_save.exchange(link, play=True)
+                except OSError:
+                    raise ConnectionError("Guest did not confirm the flight") from None
+                if self.flight is not None and actual != self.flight:
+                    raise ValueError("Guest did not resume the frozen flight")
+                self.flight = None
             controls = Controls(link.stdin)
             pending = gamecast.FrameWindow()
             state = FlightState(None if self.shared == "off" else self.discovered)
+            if actual:
+                state.on_picture = partial(link.stdin.write, struct.pack("<II", 2, 0x80000040))
             live = LiveVideo(
                 self.video,
                 (path, state, controls),
@@ -380,13 +412,24 @@ class FlightMachine:
                 partial(FlightVideo.prepare, screen=self.clean),
                 codec,
             )
-            await gamecast.stream(
-                controls,
-                gamecast.receive(ws, controls, pending, on_usage=on_usage),
-                state.receive(link),
-                live.capture(ws, fps, pending, SIZE, quality=quality, on_tune=on_tune),
-                on_detach=on_detach,
-            )
+            try:
+                await gamecast.stream(
+                    controls,
+                    gamecast.receive(ws, controls, pending, on_usage=on_usage),
+                    state.receive(link),
+                    live.capture(ws, fps, pending, SIZE, quality=quality, on_tune=on_tune),
+                    on_detach=None if self.save_build else on_detach,
+                )
+            finally:
+                if self.save_build:
+                    # The input and HUD tasks have exited. Freeze the race
+                    # before pausing the VM. A failed export keeps it live.
+                    try:
+                        self.flight = await flight_save.exchange(link)
+                    except (OSError, ValueError, EOFError):
+                        logging.warning("Flight export unavailable. Resume the paused VM to retry.")
+                    if on_detach:
+                        on_detach()
 
     async def discard(self):
         await self.engine.remove(self.vm)

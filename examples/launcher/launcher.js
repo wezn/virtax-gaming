@@ -396,6 +396,8 @@ function sessionBanner(active) {
   $('#sessionHint').textContent = away ? (active.virtual ?
     'Move the same game here without losing your place. You’ll confirm before the other screen disconnects.' :
     'Choose Library on the other screen, then refresh here to resume the desktop.') :
+    machine(item)?.progress?.canSave && active.virtual ? 'Resume keeps this VM. Save flight keeps a copy after the session ends.' :
+    machine(item)?.progress && active.virtual ? 'This VM holds your place. Resume and fly before saving. Ending discards unsaved progress.' :
     active.virtual ? 'Your place is held in this VM. Ending it or restarting the host loses your progress.' :
     'Your games keep running. Save in each game before closing this desktop.'
 }
@@ -441,10 +443,50 @@ function setSession(active) {
   $('#switchGame').hidden = !switchTargets().length
   sessionBanner(active)
   showPaused()
+  showFlightSave()
   if (!$('#player').hidden && !busy) player.sync(active)
   if (data) updatePlay()
   restore?.()
   prepareConnection()
+}
+function showFlightSave() {
+  const vm = data.standby?.slipstream, slot = vm?.progress
+  const panel = $('#flightProgress')
+  panel.hidden = !slot || !!vm.viewer || (!slot.canSave && slot.status === 'empty')
+  if (panel.hidden) return
+  const save = $('#saveFlight'), loadSaved = $('#loadFlight')
+  save.hidden = !slot.canSave
+  loadSaved.hidden = !slot.canLoad
+  const score = slot.revision ? slot.hits + (slot.hits === 1 ? ' hit' : ' hits') + ' · ' + slot.gates + ' of 24 gates' : ''
+  const detail = {
+    empty:'Save this paused flight to your account.',
+    saved:'Saved flight · ' + score,
+    incompatible:'A flight from another build needs its original game version. Saving here keeps that copy.',
+    backup:'One copy is damaged. Available save · ' + score,
+    damaged:'The saved flight is damaged. Keep your current VM paused and contact the host.',
+    unavailable:'Save storage unavailable. Keep your current VM paused.'
+  }[slot.status]
+  if ($('#flightSlot').textContent !== detail) $('#flightSlot').textContent = detail
+  save.onclick = async () => {
+    if (busy) return
+    if (slot.revision && !await confirmAction('Update your saved flight?',
+      'Your paused flight will replace the save with ' + score + '.', 'Save flight', {positive:true})) return
+    if (busy) return
+    busy = true
+    version++
+    save.disabled = true
+    try {
+      update(await api('save', {sid:vm.session.sid, park:slot.park, revision:slot.revision}))
+      toast('Flight saved. You can load it after this session ends.')
+    } catch (error) {
+      await load()
+      recover('Couldn’t confirm the save', error.message, {focus:true, id:'slipstream'})
+    } finally {
+      busy = false
+      save.disabled = false
+    }
+  }
+  loadSaved.onclick = () => launch(app('slipstream'), null, false, slot.revision)
 }
 function showPaused() {
   const others = Object.values(data?.standby || {}).filter(vm =>
@@ -691,7 +733,7 @@ async function waitForVM(item, vm, signal) {
   }
   player.preparingVM('Connecting to your game…', 'connecting')
 }
-async function launch(item, selected = null, switching = false) {
+async function launch(item, selected = null, switching = false, loadFlight = null) {
   // Play can follow Keep ready before the server returns its ticket.
   // Wait for the reservation, never issue a competing one-off request.
   if (vmChanges && (view === 'vm' || item.vmOnly || pendingVMs.has(item.id))) {
@@ -705,6 +747,9 @@ async function launch(item, selected = null, switching = false) {
   }
   let vm = machine(item)
   const resumeGame = selected || resumable(item)
+  if (loadFlight !== null && (resumeGame || !vm?.progress?.canLoad || vm.progress.revision !== loadFlight)) {
+    return recover('The saved flight changed', 'Refresh the library before loading it.', {focus:true, id:item.id})
+  }
   const virtual = resumeGame ? resumeGame.virtual : usesVM(item)
   const issue = resumeGame && window.VideoDecoder ? null : problem(item, virtual)
   if (issue) return setup(virtual, item, issue)
@@ -771,6 +816,7 @@ async function launch(item, selected = null, switching = false) {
     launching.waitingForVM = false
     if (virtual && data.fastPlay) {
       const request = resumeGame ? {sid:resumeGame.sid} : {id:item.id, height:options.height, ticket:vm.ticket}
+      if (loadFlight !== null) request.loadFlight = loadFlight
       if (switching) request.switchFrom = session.sid
       if (moveFrom) request.moveFrom = moveFrom
       claimed = await player.claim(credential, request)
@@ -778,7 +824,7 @@ async function launch(item, selected = null, switching = false) {
       data.standby = claimed.state.standby
       setSession(claimed.state.session)
     } else if (!resumeGame) update(await api('start', {
-      id:item.id, height:options.height, fps:player.currentVideo().fps, ...(virtual ? {ticket:vm.ticket} : {})
+      ...(loadFlight !== null ? {loadFlight} : {}), id:item.id, height:options.height, fps:player.currentVideo().fps, ...(virtual ? {ticket:vm.ticket} : {})
     }))
     signal.throwIfAborted()
     if (!session || !same(item)) throw new Error('The game did not stay open. Check its installation.')
@@ -863,8 +909,9 @@ async function end(game = session) {
   const {name, sid, app} = game
   const fromLibrary = $('#player').hidden
   if (fromLibrary && session?.sid === sid && otherScreen()) return refresh()
-  const detail = game.virtual ?
-    'This deletes the VM, including progress saved only inside it. Cancel to keep your place.' :
+  const detail = game.virtual && data.standby?.[app]?.progress ?
+    'This deletes the VM and unsaved progress. Your last saved flight stays in your account.' :
+    game.virtual ? 'This deletes the VM, including progress saved only inside it. Cancel to keep your place.' :
     'This closes every game and launcher on the host desktop. Unsaved progress will be lost. Save in each game first.'
   // The stream can reconnect between status polls. Take a fresh observation
   // while confirming in the player, before leaving the connection. Library
@@ -1368,7 +1415,10 @@ async function poll() {
     } else if (session || changed) setSession(result.session)
     // A path change may close only the idle socket. A successful status
     // poll can reopen it without claiming a VM or starting any video.
-    else prepareConnection()
+    else {
+      showFlightSave()
+      prepareConnection()
+    }
   } catch (e) {
     if (current !== version || busy) return
     online(false)

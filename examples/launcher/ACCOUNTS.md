@@ -126,6 +126,40 @@ closes its open streams within about a second.
 Signing in as someone else in the same browser ends the previous session
 first, so profiles never mix.
 
+## Save a Slipstream flight
+
+This option is off by default. It applies only to invited players who
+can already open the built-in Slipstream VM. Rebuild the guest with
+`make -C examples/slipstream gamecast VIRTAX="$VIRTAX_SRC"`. In
+`library.json`, keep `"virtax_slipstream": true` and add
+`"virtax_slipstream_saves": true`. Restart the player server when idle.
+An already running VM keeps its original capabilities until it ends.
+
+1. Start a flight, fly through a gate and choose **Library**. **Resume**
+   goes back to the same paused machine. This still occupies a VM slot.
+2. Choose **Save flight**. Wait for the saved score. Saving again asks
+   before replacing the slot. If saving fails, keep the VM paused and
+   retry after checking storage. Closing a tab alone never writes a save.
+3. **End session** discards that VM and any progress since the save.
+   Choose **Load saved flight** to continue on a fresh copy. **Play**
+   on the ordinary card starts at the opening, even with a save present.
+   Loading never replaces a playing or paused VM. It uses the same
+   capacity checks as Play.
+
+The save holds only the game's simulation state. The account server keeps
+two generations in the player's private `saves/` directory. Each record
+uses 112 bytes before filesystem overhead. Up to 16 records and one
+incomplete write fit per player. Each save is specific to the executable,
+course and slot. Keep the previous game build for access to its saves.
+No host or guest profiles, login data, disk images or video are exported.
+
+If one record is damaged, the library offers the remaining verified copy.
+If storage is full, move obsolete builds' records to private backup
+storage while the server is stopped. Keep both generations together.
+Turning off the option hides saved flights and leaves their files intact.
+The owner bookmark, temporary demo, Vector Range and imported titles
+keep their existing behaviour.
+
 ## Recovery
 
 - **Lost or stolen device**: on another signed-in device, open Account and
@@ -145,9 +179,10 @@ first, so profiles never mix.
 - **Provider down**: players who are already signed in keep playing. New
   sign-ins and confirmations fail with a plain message until it returns.
 - **Database damaged**: stop the server and move `accounts.sqlite3` away.
-  Every player is signed out and needs a new invite. The per-player folders
-  in `~/.local/share/virtax-gaming/players/` hold only favorites and the
-  identity file, so they can be deleted.
+  Every player is signed out and needs a new invite. Protect the per-player
+  folders in `~/.local/share/virtax-gaming/players/`. They can include
+  saved flights. Restoring the matching private database backup preserves
+  the ID binding. A new invitation does not transfer old saves.
 
 ## Store sign-ins
 
@@ -198,12 +233,34 @@ was checked for what a player could reach:
 
 | Module | Owner behaviour | For players |
 | --- | --- | --- |
-| `server.py` | A bookmark token in the fragment, `Bearer` on APIs, the token as the first stream message, strict `Origin`, Tailscale headers trusted only on the owner's Unix socket | Each player library listens on loopback TCP with its own random token, so `trusted_owner` never applies. The player server sets `Host`, `Origin` and `Bearer` itself and forwards only `Content-Type` and `Accept`. It proxies only `library`, `status`, `keyboards`, `standby`, `start`, `stop`, `shelf`, art and streams. Claims, `moveFrom` transfers and `switchFrom` resumes only reach that player's own machines. |
+| `server.py` | A bookmark token in the fragment, `Bearer` on APIs, the token as the first stream message, strict `Origin`, Tailscale headers trusted only on the owner's Unix socket | Each player library listens on loopback TCP with its own random token, so `trusted_owner` never applies. The player server sets `Host`, `Origin` and `Bearer` itself and forwards only `Content-Type` and `Accept`. It proxies only `library`, `status`, `keyboards`, `standby`, `start`, `save`, `stop`, `shelf`, art and streams. Claims, `moveFrom` transfers and `switchFrom` resumes only reach that player's own machines. |
 | `library.py` | Host apps, commands, discovery, shortcuts, imports, art | `PlayerLibrary` keeps only granted VM games, strips commands and actions, hides discovery and shortcuts, refuses previews, and allows only favorite and played edits. Art is served only for games in that filtered library. |
 | `session.py` | The single host desktop session and its X input | Replaced with `HostOnly`, which refuses every desktop start and control. |
 | `standby.py` | Per-game VM units | Per-player units from the identity contract, with capacity and owner-yield checks before any unit starts. A VM owned by someone else is reported as unavailable. |
 | `vm_service.py` | The VM lifecycle and the stream relay | Refuses a player VM outside its own unit and records the player. Capacity-trial markers and temporary-owner following never apply to players. |
 | `launcher.js` | Reads the token from the fragment and keeps it in memory. It never stores it. | With no fragment it asks `/account/session` for a per-session CSRF value, kept in memory only. It sends that value as `X-Virtax-CSRF` and as the first stream message. A 401 or stream close 4401 returns to sign-in. No credential is written to `localStorage` or `sessionStorage`; only display preferences from `preferences.js` are. |
+
+### Library contract for flight saves
+
+`/api/library` and `/api/status` include `standby.slipstream.progress`
+only for the enabled account and a save-aware build. Use `phase` and
+`session` for a live Resume. Use `canSave` and `canLoad` for the two
+separate disk actions. The sole visible slot is 1. A saved or backup
+record includes `hits`, `gates` and a random `revision`. An empty slot
+has an empty revision. `incompatible` identifies a save from a different
+game build. Damaged or unavailable storage disables both
+actions when no good copy can be read.
+
+- To save, POST `{sid, park, revision}` to `/api/save` with the usual
+  account CSRF header. Use the session ID and the pause token from the
+  same status response. A new attachment or changed save invalidates
+  stale requests.
+- To load, add `loadFlight` with the selected revision to the ordinary
+  ready-ticket claim. A failed load never claims a fresh opening as a
+  successful restore. A stale request needs a fresh status check.
+- The browser never supplies a player, save bytes, build, path or guest
+  command. Only the private service socket can export an exact paused
+  flight. A new guest must return every byte before it can play.
 
 ## Test it
 
@@ -254,3 +311,30 @@ no measurable difference to input delay or frame time. In every player round
 the VM recorded the right player, the second player got
 "Every game machine is in use", and revoking the first player sent them to
 sign-in within 129–543 ms and released the VM within 1.2 s.
+
+### Verify a save and a fresh worker
+
+Run the offline store, guest protocol and simulated account checks first.
+
+```sh
+.venv/bin/python -m pytest -q tests/test_flight_save.py
+```
+
+On an idle, prepared GPU host, run one bounded trial per invocation.
+On a shared host, supply the operator's existing coordination file. This
+test never creates a lock file. It makes its own local library, provider
+and player and stops only that player's test service.
+
+```sh
+.venv/bin/python -m tools.launcher.vm_save_test --lock "$GPU_LOCK"
+.venv/bin/python -m tools.launcher.vm_save_test --matrix --lock "$GPU_LOCK"
+```
+
+The short run measures click to first painted video frame and to a visible
+boost response. It checks an exact guest receipt including score, position,
+elapsed time and a private marker. The marker stays out of the report.
+The extended run also reloads while playing, reconstructs the local player
+server, moves to another browser, waits for encoder expiry and checks
+that End followed by ordinary Play creates an independent new race.
+The baseline mode (`--baseline`) leaves the save option off. Its fresh
+worker must return to the opening, which counts as lost progress.
