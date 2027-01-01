@@ -17,7 +17,9 @@ checkpoint.
 - The exact pre-capture monitor picture, including its frame number.
   A clean opening or a fresh boot fails the check.
 - An independent 8 KiB random file written and synced in the private guest
-  before play. The test compares its digest inside the restored machine.
+  before play. The restored machine re-reads it with direct I/O, so a
+  copy left in the restored page cache cannot hide a missing disk write.
+  `direct_disk_match` records that check.
 - Working controls. The HUD must first match the saved tick, then report
   a new boost and turn on a frame the monitor actually produced. The
   simulation must advance and keep its original marker.
@@ -99,6 +101,25 @@ worker showed the same scanout after 3.04 s and responded after 3.08 s.
 Reading the archive repopulated about 805 MiB of file cache. Cache
 eviction advice applies only to this test's archive and does not
 guarantee a cold drive.
+
+Three later trials added the direct disk read and longer flights. Each
+restored the complete flight, picture and disk file twice, once beside the
+paused source and once from disk alone.
+
+| Flight | Hits | VirGL journal | Archive | Handoff | Anonymous and tmpfs released | Scanout from disk | Control from disk |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 gate, 1.6 s | 1 | 0.56 MB | 844.3 MB | 4.75 s | 1,094 MiB | 3.01 s | 3.06 s |
+| 12 gates, 14.2 s | 3 | 4.03 MB | 853.3 MB | 5.46 s | 1,100 MiB | 3.51 s | 3.56 s |
+| 22 gates, 25.6 s | 4 | 7.19 MB | 855.9 MB | 5.73 s | 1,103 MiB | 3.94 s | 3.99 s |
+
+There is one trial per row. The journal grew by about 0.3 MB for each
+second of flight. Import time stayed near 1.5 s, so the extra restore time
+falls between import and the first matching picture, which includes journal
+replay. At that rate a flight would meet the 512 MiB budget after roughly
+half an hour. That is an extrapolation, not a measurement. The 1-gate run
+also held 944 MiB of ordinary file cache before capture. The cause was not
+investigated. Its 4.72 GiB peak is not comparable with the 3.83 GiB peak
+of the longer runs.
 
 ## Limits
 
