@@ -54,6 +54,11 @@ def temporary_session(origin, cookies):
     raise Refused("Use a temporary sign-in. Leave Remember this device unchecked.")
 
 
+async def account_session(page, origin, *, wait_ms=300_000):
+    await page.wait_for_url(origin + "/", timeout=wait_ms)
+    return temporary_session(origin, await page.context.cookies(origin))
+
+
 async def sign_in(origin):
     """Use the existing OIDC page and its login binding in a disposable profile."""
     from playwright.async_api import Error, async_playwright
@@ -67,8 +72,7 @@ async def sign_in(origin):
                 context = await browser.new_context(accept_downloads=False)
                 page = await context.new_page()
                 await page.goto(origin + "/signin")
-                await page.wait_for_url(origin + "/", timeout=300_000)
-                return temporary_session(origin, await context.cookies(origin))
+                return await account_session(page, origin)
             finally:
                 await browser.close()
     except Error:

@@ -62,6 +62,24 @@ lit and dark pictures on the SDL surface. The third opens the same test
 card in a window. Hold Space to light the panel and press F12 to exit.
 There is no game or hardware timing claim in this simulation.
 
+For the actual invitation and returning-player pages on the same simulated
+game, install `libnss3-tools` (for `certutil`) and use sandboxed Chromium.
+
+```sh
+.venv/bin/python -m playwright install chromium --only-shell
+.venv/bin/python -m clients.native.demo --browser-login
+```
+
+Both the browser test and the paired benchmarks require a working Chromium
+sandbox. If local policy supports a different trusted headless shell, set
+`VIRTAX_TEST_CHROMIUM` to its absolute executable path. Only disposable tests
+use this setting. The sign-in test first requires an untrusted certificate
+error. It provisions the throwaway CA in new NSS databases under a temporary
+browser home. It redeems an invitation, signs out, opens a separate profile
+and signs a test player back in. The native client validates the temporary
+cookie and verifies the server against the same CA. The test removes the
+browser home on exit and leaves the system and user trust stores alone.
+
 ## Connect to an authorized library
 
 For the [disposable owner demo](../../examples/launcher/VM-GAMES.md#run-a-separate-demo)

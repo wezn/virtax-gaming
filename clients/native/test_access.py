@@ -1,6 +1,7 @@
 import asyncio
 import secrets
 import ssl
+from types import SimpleNamespace
 
 import aiohttp
 import pytest
@@ -10,7 +11,7 @@ from tools.launcher import accounts_fixture as fx
 from tools.launcher import players
 
 from .access import COOKIE, Access, Disconnected, Gateway, Refused
-from .fixtures import authorized, simulated
+from .fixtures import authorized
 from .login import player_origin, temporary_session
 
 
@@ -74,7 +75,7 @@ def test_temporary_cookie_policy():
 
 
 async def test_verified_tls_and_filtered_catalog():
-    async with simulated(frame=b"x") as stack:
+    async with fx.stack(frame=b"x") as stack:
         access = await authorized(stack, "alice", games=("slipstream",))
         with pytest.raises(aiohttp.ClientConnectorCertificateError):
             async with Gateway(access):
@@ -137,7 +138,7 @@ async def test_owner_authorization_and_redirects_never_forward_credentials(unuse
 
 
 async def test_exclusive_viewer_transfer_and_cross_player_rejection():
-    async with simulated(frame=b"x") as stack:
+    async with fx.stack(frame=b"x") as stack:
         async with (
             Gateway(await authorized(stack, "alice", games=("range",)), ca=stack.ca) as a,
             Gateway(await authorized(stack, "alice"), ca=stack.ca) as b,
@@ -180,7 +181,7 @@ async def test_exclusive_viewer_transfer_and_cross_player_rejection():
 
 
 async def test_revocation_while_attached_and_wrong_first_message():
-    async with simulated(frame=b"x") as stack:
+    async with fx.stack(frame=b"x") as stack:
         access = await authorized(stack, "alice", games=("range",))
         async with Gateway(access, ca=stack.ca) as api:
             game = (await api.games("h264", 60, "balanced"))["range"]
@@ -234,16 +235,15 @@ def test_private_input_pipe_does_not_supply_move_consent(monkeypatch, capsys):
 async def test_simulation_cannot_inspect_or_retire_host_player_units(monkeypatch):
     scans, stops = [], []
 
-    def host_units():
+    def host_units(*_):
         scans.append(True)
         return []
 
     async def stop(*args):
         stops.append(True)
 
-    monkeypatch.setattr(players, "player_vms", host_units)
+    monkeypatch.setattr(players, "RUNTIME", SimpleNamespace(glob=host_units))
     monkeypatch.setattr(players.server, "run", stop)
-    async with simulated(frame=b"x") as stack:
+    async with fx.stack(frame=b"x") as stack:
         await authorized(stack, "alice", games=("range",))
     assert not scans and not stops
-    assert players.player_vms is host_units

@@ -10,8 +10,8 @@ from aiohttp import WSMsgType
 
 from tools.launcher import accounts_fixture as fx
 
-from .access import Gateway
-from .fixtures import authorized, simulated, video
+from .access import Gateway, Refused
+from .fixtures import authorized, video
 from .login import private_process
 from .media import Player
 from .playback import Playback, play
@@ -72,12 +72,17 @@ class Check:
                 await self.changed.wait()
 
 
-async def run(codec, window=False):
+async def run(codec, window=False, *, browser_login=False):
     mode = Mode(codec, 720, 60, "balanced")
     pictures = [packet[5:] for packet in await video(mode, 2, card=True)]
     with patch.object(fx.Machine, "stream", card):
-        async with simulated(frame=pictures) as stack:
-            access = await authorized(stack, "alice", games=("slipstream",))
+        async with fx.stack(frame=pictures) as stack:
+            if browser_login:
+                from . import browser_fixture
+
+                access = await browser_fixture.player(stack, "slipstream")
+            else:
+                access = await authorized(stack, "alice", games=("slipstream",))
             async with Gateway(access, ca=stack.ca) as api:
                 game = (await api.games(codec, 60, "balanced"))["slipstream"]
                 with Player(mode, headless=not window) as player:
@@ -96,9 +101,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--window", action="store_true", help="Use the keyboard in an SDL window")
     parser.add_argument("--codec", choices=("av1", "h264"), default="av1")
+    parser.add_argument(
+        "--browser-login", action="store_true", help="Check the actual sign-in page in Chromium"
+    )
     args = parser.parse_args()
     private_process()
-    result = asyncio.run(run(args.codec, args.window))
+    try:
+        result = asyncio.run(run(args.codec, args.window, browser_login=args.browser_login))
+    except Refused as exc:
+        raise SystemExit(str(exc)) from None
+    except Exception:
+        raise SystemExit("Could not complete the test. Check the build, encoders and display.") from None
     if result:
         print(json.dumps(result))
 
