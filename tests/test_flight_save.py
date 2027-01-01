@@ -198,6 +198,52 @@ slot.save(sys.stdin.buffer.read(), sys.argv[4])
     assert not stage.exists()
 
 
+@pytest.mark.parametrize("fault", ["short", "full"])
+def test_kernel_write_failure_preserves_both_generations(slot, fault):
+    # A per-process limit and /dev/full exercise the kernel errors without
+    # filling a shared filesystem or changing the test runner's limits.
+    slot.save(race(), "")
+    flight, replacement = race(), race()
+    rev = slot.save(flight, slot.describe()["revision"])
+    folder = slot.storage / "saves"
+    before = {p.name: p.read_bytes() for p in folder.iterdir()}
+    child = """
+import errno, os, resource, signal, sys
+from pathlib import Path
+from tools.launcher.flight_save import STAGING, Slot
+storage, player, build, rev, fault = sys.argv[1:]
+if fault == "short":
+    signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (51, 51))
+else:
+    open_file = os.open
+    def redirect_staging(path, flags, *args, **kw):
+        fd = open_file(path, flags, *args, **kw)
+        if path == STAGING:
+            assert flags & os.O_EXCL
+            with open("/dev/full", "wb", buffering=0) as full:
+                os.dup2(full.fileno(), fd)
+        return fd
+    os.open = redirect_staging
+try:
+    Slot(Path(storage), player, build).save(sys.stdin.buffer.read(), rev)
+except OSError as exc:
+    assert exc.errno == (errno.EFBIG if fault == "short" else errno.ENOSPC)
+else:
+    raise AssertionError("expected a write failure")
+"""
+    subprocess.run(
+        [sys.executable, "-c", child, slot.storage, slot.player, slot.build, rev, fault],
+        check=True,
+        cwd=ROOT,
+        input=replacement,
+        timeout=5,
+    )
+    assert {p.name: p.read_bytes() for p in folder.iterdir()} == before
+    assert slot.load(rev) == flight
+    assert slot.load(slot.save(replacement, rev)) == replacement
+
+
 @pytest.mark.parametrize("damage", ["short", "bit", "oversize"])
 def test_corruption_recovers_only_the_verified_previous_flight(slot, damage):
     first, second, third = race(), race(), race()
@@ -566,3 +612,134 @@ async def test_demo_owner_and_unsupported_games_cannot_claim_or_export_saves(tmp
     assert not service.park and "saveBuild" not in json.loads((tmp_path / "state.json").read_text())
     with pytest.raises(web.HTTPConflict):
         await service.export(SimpleNamespace(json=AsyncMock(return_value={"sid": service.session["sid"]})))
+
+
+@pytest.mark.parametrize("fault", ["full", "stale", "damaged", "replaced", "build", "reconnected", None])
+async def test_release_only_after_a_matching_durable_save(monkeypatch, fault):
+    payload = race()
+
+    class Guest(fx.Machine):
+        save_build = BUILD
+        flight = payload
+
+    monkeypatch.setattr(fx, "Machine", Guest)
+    monkeypatch.setattr(saves, "build_id", lambda: BUILD)
+    async with fx.stack(b"picture", max_vms=1) as stack, fx.Browser(stack) as alice:
+        write(stack.config, {"apps": [], "virtax_slipstream": True, "virtax_slipstream_saves": True})
+        assert (await alice.sign_in("alice", invite=stack.invite([GAME])))[0] in (302, 303)
+        status, state, ws = await alice.launch(GAME, 720)
+        assert status == 200 and await fx.frame(ws)
+        player = (await (await alice.refresh()).json())["player"]
+        room, task = stack.rooms[player, GAME]
+        assert (
+            room.keep and not (await alice.library())[1]["standby"][GAME]["progress"]["canSaveAndRelease"]
+        )
+        await ws.close()
+        async with asyncio.timeout(3):
+            while not room.park or room.using.locked():  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
+        status, data = await alice.library()
+        slot = data["standby"][GAME]["progress"]
+        assert slot["canSaveAndRelease"] and slot["canSave"]
+        request = dict(sid=state["session"]["sid"], park=slot["park"], revision="", release=True)
+        for extra in ({"release": 1}, {"release": "true"}, {"flight": payload.hex()}):
+            assert (await alice.api("save", request | extra))[0] == 400
+        assert (await alice.post("/api/save", request, csrf=False)).status == 403
+
+        commit = saves.Slot.save
+
+        def intercepted(store, data, revision):
+            if fault == "full":
+                raise OSError(errno.ENOSPC, "full")
+            result = commit(store, data, revision)
+            if fault == "damaged":
+                (store.storage / "saves" / (store.key + ".0")).write_bytes(b"broken")
+            if fault == "replaced":
+                commit(store, race(), result)
+            if fault == "reconnected":
+                # An attachment through another library process changes the pause, even
+                # if the current sid and the visible score remain the same.
+                room.park = secrets.token_hex(8)
+            return result
+
+        monkeypatch.setattr(saves.Slot, "save", intercepted)
+        if fault == "stale":
+            request["revision"] = "0" * 16
+        if fault == "build":
+            monkeypatch.setattr(saves, "build_id", lambda: "b" * 64)
+        status, result = await alice.api("save", request)
+        assert payload[-16:].hex() not in json.dumps(result)
+        if fault:
+            assert status == 409 and room.phase == "paused" and not room.stopping
+            assert room.machine.flight == payload and room.keep and not task.done()
+            reconnect = await alice.stream(request["sid"])
+            try:
+                assert await fx.frame(reconnect)
+            finally:
+                await reconnect.close()
+        else:
+            assert status == 200
+            await asyncio.wait_for(task, 5)
+            assert not room.keep and room.stopping and "close" in room.machine.calls
+            slot = (await alice.library())[1]["standby"][GAME]["progress"]
+            assert slot["canLoad"] and not slot["canSaveAndRelease"]
+            assert slot["status"] == "saved" and slot["hits"] == 1 and slot["gates"] == 2
+            assert (await alice.api("save", request))[0] == 409
+
+
+async def test_release_requires_the_actual_flight_and_an_idle_viewer(tmp_path):
+    payload = race()
+    service = vm_service.VMService(
+        tmp_path, "ticket", SimpleNamespace(save_build=BUILD, flight=payload), game=GAME, player=ALICE
+    )
+    service.session = {"sid": "current"}
+    service.publish("paused")
+    command = dict(sid="current", park=service.park, build=BUILD, flight=payload.hex())
+
+    async def release(**changes):
+        return await service.release_saved(SimpleNamespace(json=AsyncMock(return_value=command | changes)))
+
+    for bad in ({"sid": "old"}, {"park": "old"}, {"build": "c" * 64}, {"flight": race().hex()}):
+        with pytest.raises(web.HTTPConflict):
+            await release(**bad)
+    async with service.using:
+        with pytest.raises(web.HTTPConflict):
+            await release()
+    service.viewer = object()
+    with pytest.raises(web.HTTPConflict):
+        await release()
+    service.viewer = None
+    assert service.phase == "paused" and not service.stopping
+    assert (await release()).status == 204
+    assert service.phase == "releasing" and service.stopping and not service.session
+    with pytest.raises(web.HTTPConflict):
+        await release()
+
+
+def test_release_pins_the_verified_generation_while_the_vm_checks_the_pause(slot):
+    payload = race()
+    rev = slot.save(payload, "")
+    assert rev == slot.save(payload, rev) == slot.describe()["revision"]
+    with slot.pinned(rev) as saved:
+        assert saved == payload
+        with pytest.raises(BlockingIOError):
+            slot.save(race(), rev)
+    slot.save(race(), rev)
+    with pytest.raises(ValueError):
+        with slot.pinned(rev):
+            pytest.fail("A different save must not release the VM")
+
+
+async def test_release_is_unavailable_on_older_services(slot, monkeypatch):
+    vm = standby.Standby(game=GAME)
+    vm.saves = slot
+    state = {"phase": "paused", "park": "now", "saveBuild": slot.build}
+    monkeypatch.setattr(vm, "state", lambda: state)
+    monkeypatch.setattr(vm, "request", request := AsyncMock(return_value=race()))
+    assert vm.progress(state)["canSave"] and not vm.progress(state)["canSaveAndRelease"]
+    with pytest.raises(ValueError, match="save in place"):
+        await vm.save("sid", "now", "", release=True)
+    request.assert_not_called()
+    await vm.save("sid", "now", "")
+    request.assert_awaited_once_with("export", {"sid": "sid", "park": "now", "build": slot.build})
+    assert slot.describe()["status"] == "saved"
