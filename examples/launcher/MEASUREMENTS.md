@@ -214,9 +214,9 @@ These are fresh boots from a private copy-on-write disk, not VM forks. Scripted 
 
 | Player | Slowest frame, sharing | Frames over 50 ms | Slowest frame, control | Frames over 50 ms |
 | --- | ---: | ---: | ---: | ---: |
-| Alice | 300.0 ms | 1 | CTL_A | 1 |
-| Bob | 454.8 ms | 1 | CTL_B | 2 |
-| Carol | 10.4 ms | 0 | CTL_C | 2 |
+| Alice | 300.0 ms | 1 | 315.6 ms | 1 |
+| Bob | 454.8 ms | 1 | 400.1 ms | 2 |
+| Carol | 10.4 ms | 0 | 376.4 ms | 2 |
 
 A build took 29 to 30 s, its test boots 6 to 7 s and publication 0.2 s. Each discovery was ready 36 to 37 s after the game ended, because the builder ran next. A file written to one player's disk never reached a second running copy, the shared disk or a later copy.
 
