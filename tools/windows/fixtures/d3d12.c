@@ -134,7 +134,7 @@ static void present(void) {
     turn(D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT);
     CHECK("frame", ID3D12GraphicsCommandList_Close(list));
     ID3D12CommandQueue_ExecuteCommandLists(queue, 1, (ID3D12CommandList **)&list);
-    CHECK("frame", IDXGISwapChain3_Present(swap, 0, 0));
+    CHECK("frame", IDXGISwapChain3_Present(swap, Vsync, 0));
     drain();
 }
 

@@ -169,6 +169,10 @@ void start(void) {
         fail(25, "window", "cannot create the game window", (long)GetLastError());
     SetForegroundWindow(window);
     say("STAGE window");
+    DEVMODEA mode = {.dmSize = sizeof mode};
+    if (EnumDisplaySettingsA(NULL, ENUM_CURRENT_SETTINGS, &mode))
+        say("Display %ux%u at %u Hz", (unsigned)mode.dmPelsWidth, (unsigned)mode.dmPelsHeight,
+            (unsigned)mode.dmDisplayFrequency);
     open_sound();
     say("STAGE audio");
     open_input();
@@ -206,6 +210,8 @@ void start(void) {
         QueryPerformanceCounter(&now);
         times[frame++ % (1 << 16)] = (int)((double)(now.QuadPart - last.QuadPart) * 1e6 / tick);
         last = now;
+        if (Vsync)
+            continue;
         // A steady 120 Hz update, without catching up after a stall.
         next += period;
         if (next < now.QuadPart)
