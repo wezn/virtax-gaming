@@ -41,7 +41,7 @@ static void open(HWND window) {
     CHECK("device", IDirect3D8_CreateDevice(d3d, 0, D3DDEVTYPE_HAL, window,
                                             D3DCREATE_HARDWARE_VERTEXPROCESSING, &mode, &device));
 #else
-    mode.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    mode.PresentationInterval = Vsync ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
     IDirect3D9 *d3d = Direct3DCreate9(D3D_SDK_VERSION);
     if (!d3d)
         fail(30, "device", "Direct3DCreate9", 0);

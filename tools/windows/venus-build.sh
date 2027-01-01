@@ -41,18 +41,30 @@ if [[ ! -f "$out/deps/.ready" || ! -f "$headers/Xdamage.h" || ! -f "$headers/Xco
         touch .ready
     )
 fi
-gl=$out/deps/opengl
-if [[ -z "$arm" && ! -f "$gl/.ready" ]]; then
+gl=$out/deps/opengl-26.3.3
+if [[ -z "$arm" && ! -d "$gl/ready" ]]; then
     # Native Mesa for OpenGL games. Box64 calls it directly, and its Zink
     # driver draws through the same Vulkan device as DXVK.
-    rm -rf "$gl"
-    mkdir "$gl"
+    bash "$root/tools/windows/opengl-build.sh" "$gl"
+fi
+d3d12=$out/deps/vkd3d-proton-3.2
+if [[ -z "$arm" && ! -f "$d3d12/.ready" ]]; then
+    # Direct3D 12 over the same Vulkan device. Wine's own d3d12 does not
+    # accept DXVK's graphics adapter.
+    rm -rf "$d3d12"
+    mkdir "$d3d12"
+    curl -fsSL --retry 3 -o "$d3d12/download" \
+        https://github.com/HansKristian-Work/vkd3d-proton/releases/download/v3.2/vkd3d-proton-3.2.tar.zst
+    echo "48c7bec7ce0846d045d97998a66a9d1a34bc7643ef6dae75a3cb81e810d08d9b  $d3d12/download" | sha256sum -c --quiet
+    tar --zstd -xf "$d3d12/download" -C "$d3d12" --strip-components=1 --no-same-owner
+    rm "$d3d12/download"
+    touch "$d3d12/.ready"
+fi
+if [[ -z "$arm" && ! -f "$out/deps/usr/include/vulkan/vk_icd.h" ]]; then
     (
-        cd "$gl"
-        apt-get download libegl1 libegl-mesa0 libglvnd0 libgl1 libglx0 libglx-mesa0 libgles2 libgbm1 mesa-libgallium libllvm20
-        for package in ./*.deb; do dpkg-deb -x "$package" .; done
-        rm ./*.deb
-        touch .ready
+        cd "$out/deps"
+        apt-get download libvulkan-dev
+        dpkg-deb -x libvulkan-dev_*.deb .
     )
 fi
 tmp=$(mktemp -d "$out/build-XXXXXXXX")
@@ -84,6 +96,13 @@ else
     # The builder installs these in its Wine prefix for imported games.
     mkdir dxvk
     cp -r "$ow"/dxvk-3.2.1/{x64,x32} dxvk/
+    cp "$d3d12"/x64/{d3d12,d3d12core}.dll dxvk/x64/
+    # Stands in front of Mesa's Vulkan driver in imported games.
+    mkdir present
+    cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -fvisibility=hidden -I"$out/deps/usr/include" \
+        "$root/tools/windows/present.c" -o present/libvirtax_present.so
+    printf '{"file_format_version":"1.0.1","ICD":{"library_path":"%s","api_version":"1.4.0"}}\n' \
+        /opt/venus/present/libvirtax_present.so > present/icd.json
 fi
 cc -std=c11 -O3 -Wall -Wextra -Werror -I"$out/deps/usr/include" "$root/tools/windows/venus.c" \
     -l:libX11.so.6 -l:libXext.so.6 -l:libXtst.so.6 -l:libXfixes.so.3 -l:libXdamage.so.1 -l:libXcomposite.so.1 -l:libyuv.so.0 -o relay
@@ -115,17 +134,15 @@ else
 fi
 if [[ -d dxvk ]]; then
     mkdir opengl
-    lib=$gl/usr/lib/aarch64-linux-gnu
-    cp -L "$lib"/lib{EGL,GL,GLX,GLESv2,GLdispatch,EGL_mesa,GLX_mesa}.so.[0-9] "$lib"/libgallium-*.so opengl/
-    cp "$gl/usr/share/glvnd/egl_vendor.d/50_mesa.json" opengl/
-    LD_LIBRARY_PATH="$lib" ldd opengl/*.so* > dependencies
+    cp "$gl"/ready/* opengl/
+    LD_LIBRARY_PATH="$gl/ready" ldd opengl/*.so* > dependencies
     if grep 'not found' dependencies >&2; then exit 1; fi
     awk '$2 == "=>" && $3 ~ /^\// {print $3}' dependencies | sort -u | while read -r path; do
         name=${path##*/}
         case "$name" in libc.so.6|libpthread.so.0|libdl.so.2|libm.so.6) continue ;; esac
         [[ -e "opengl/$name" ]] || cp -L "$path" opengl/
     done
-    runtime=(dxvk opengl "${runtime[@]}")
+    runtime=(dxvk opengl present "${runtime[@]}")
 fi
 tar -cf - game audio launch app relay fonts "${runtime[@]}" |
     zstd -q -T1 -3 -o runtime.tar.zst

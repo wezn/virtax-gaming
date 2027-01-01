@@ -104,9 +104,14 @@ if [[ -s "$lab/portable" ]]; then
     # Only this newly booted disk sees the host-selected game files. Test
     # its own D3D device before starting the Windows program.
     test -e "$lab/range-copy"
-    # The offline builder installed DXVK for Direct3D 8 to 11 in this prefix.
+    # The offline builder installed DXVK for Direct3D 8 to 11 and
+    # vkd3d-proton for x64 Direct3D 12 in this prefix.
     test -e "$lab/dxvk/installed"
-    export WINEDLLOVERRIDES="dxgi,d3d11,d3d10core,d3d9,d3d8=n,b;$WINEDLLOVERRIDES"
+    export WINEDLLOVERRIDES="dxgi,d3d12,d3d12core,d3d11,d3d10core,d3d9,d3d8=n,b;$WINEDLLOVERRIDES"
+    # Keep its pipeline cache out of the game's own folder.
+    export VKD3D_SHADER_CACHE_PATH='C:\D3D12Shaders'
+    # Vertical sync would freeze Direct3D games on this display. See present.c.
+    export VK_DRIVER_FILES=$lab/present/icd.json
     # Wine's OpenGL reaches the GPU through Mesa's Zink and the same Vulkan
     # driver. Look for these libraries last. DXVK does not need them.
     export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:$lab/opengl
@@ -222,6 +227,7 @@ if [[ -e "$lab/prepare-range" || -e "$lab/range-copy" ]]; then
             # DirectDraw games paint their window with GDI, which an OpenGL
             # surface in the same window would cover. Draw them in software.
             "${runner[@]}" "$WINE" reg add 'HKCU\Software\Wine\Direct3D' /v renderer /d gdi /f >registry.log 2>&1
+            mkdir "$WINEPREFIX/drive_c/D3D12Shaders"
             touch "$lab/dxvk/installed"
         fi
         mkdir -m 700 "$shaders"
