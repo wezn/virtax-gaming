@@ -112,8 +112,8 @@ class Exchange(device.DeviceCodeGrant):
     def query_user_grant(self, user_code):
         row = self.server.db.execute(
             "SELECT p.approved, s.user_id, s.revoked, s.absolute, s.seen, s.remember,"
-            " u.revoked AS removed FROM pairing p LEFT JOIN sessions s ON p.approver = s.id"
-            " LEFT JOIN users u ON u.id = s.user_id WHERE p.code = ?",
+            " u.expires, u.revoked AS removed FROM pairing p LEFT JOIN sessions s ON p.approver = s.id"
+            " LEFT JOIN player_access u ON u.id = s.user_id WHERE p.code = ?",
             (user_code,),
         ).fetchone()
         if row["approved"] is None:
@@ -124,6 +124,7 @@ class Exchange(device.DeviceCodeGrant):
             or not row["user_id"]
             or row["revoked"] is not None
             or row["removed"] is not None
+            or (row["expires"] is not None and self.server.now >= row["expires"])
             or self.server.now >= min(row["absolute"], row["seen"] + idle)
         ):
             self.server.db.execute("DELETE FROM pairing WHERE code = ?", (user_code,))
@@ -166,15 +167,18 @@ class Renewal(oauth.RefreshTokenGrant):
 
     def authenticate_refresh_token(self, refresh_token):
         row = self.server.db.execute(
-            "SELECT s.id, s.user_id, s.absolute FROM refreshes r JOIN native_devices n ON n.session = r.session"
-            " JOIN sessions s ON s.id = n.session JOIN users u ON u.id = s.user_id"
+            "SELECT s.id, s.user_id, MIN(s.absolute, COALESCE(u.expires, s.absolute)) AS absolute"
+            " FROM refreshes r JOIN native_devices n ON n.session = r.session"
+            " JOIN sessions s ON s.id = n.session JOIN player_access u ON u.id = s.user_id"
             " WHERE r.digest = ? AND r.used IS NULL AND n.origin = ? AND s.revoked IS NULL"
             " AND n.rotations < ?"
-            " AND u.revoked IS NULL AND s.absolute > ? AND s.seen > CASE s.remember WHEN 1 THEN ? ELSE ? END",
+            " AND u.revoked IS NULL AND (u.expires IS NULL OR u.expires > ?) AND s.absolute > ?"
+            " AND s.seen > CASE s.remember WHEN 1 THEN ? ELSE ? END",
             (
                 digest(refresh_token),
                 self.server.origin,
                 MAX_ROTATIONS,
+                self.server.now,
                 self.server.now,
                 self.server.now - REMEMBERED["idle"],
                 self.server.now - TEMPORARY["idle"],
@@ -226,6 +230,12 @@ class Server(oauth.AuthorizationServer):
         duration = ACCESS_SECONDS
         if request.refresh_token:
             duration = min(duration, request.refresh_token.absolute - self.now)
+        else:
+            expires = self.db.execute(
+                "SELECT expires FROM player_access WHERE id = ?", (request.user,)
+            ).fetchone()[0]
+            if expires is not None:
+                duration = min(duration, expires - self.now)
         return Tokens(
             token_type="Bearer",
             scope=scope,
@@ -337,11 +347,12 @@ def decide(accounts, session, origin, code, approve):
         if (
             not session.recent(now)
             or not db.execute(
-                "SELECT 1 FROM sessions s JOIN users u ON s.user_id = u.id"
+                "SELECT 1 FROM sessions s JOIN player_access u ON s.user_id = u.id"
                 " WHERE s.id = ? AND s.user_id = ? AND s.revoked IS NULL AND u.revoked IS NULL"
-                " AND s.absolute > ? AND s.seen > CASE s.remember WHEN 1 THEN ? ELSE ? END"
+                " AND (u.expires IS NULL OR u.expires > ?) AND s.absolute > ?"
+                " AND s.seen > CASE s.remember WHEN 1 THEN ? ELSE ? END"
                 " AND s.id NOT IN (SELECT session FROM native_devices)",
-                (session.id, session.user.id, now, now - REMEMBERED["idle"], now - TEMPORARY["idle"]),
+                (session.id, session.user.id, now, now, now - REMEMBERED["idle"], now - TEMPORARY["idle"]),
             ).fetchone()
         ):
             return web.json_response({"reauth": True, "error": "Confirm your sign-in first."}, status=401)
