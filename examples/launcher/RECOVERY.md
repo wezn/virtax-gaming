@@ -78,6 +78,12 @@ service. The replacement took 2,014 ms to prepare. Loading the save
 took another 61 ms to picture and 90 ms to boost. All three receipts
 matched, including the original marker.
 
+The same command was repeated on main after #86 and passed every step.
+Resume after the killed server took 173 / 203 ms to picture and control.
+A device transfer took 496 / 526 ms, and a resume after the encoder
+expired at 60.32 s took 417 / 454 ms. A fresh prepared worker loaded
+1 hit through 2 gates in 52 / 84 ms.
+
 `--race` also passed once on a real guest with the private boot mapping.
 The damaged newer revision was refused. Two browsers then tried to load
 the verified backup at 1 hit and (1.2869768142700195, 5,
