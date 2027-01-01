@@ -100,11 +100,9 @@ async def test_a_different_mode_discards_the_prepared_encoder(monkeypatch):
     assert closed == [True] and len(started) == 2
 
 
-async def test_a_failed_or_fast_encoder_starts_after_the_change_instead(monkeypatch):
-    _, queue, started, closed = fake(monkeypatch)
+async def test_a_failed_encoder_starts_after_the_change_instead(monkeypatch):
+    _, queue, _, closed = fake(monkeypatch)
     video = DesktopVideo()
-    await video.prepare(size=SIZE, codec="av1", fps=120, quality="high")
-    assert video.key is None and not started
     queue.put_nowait(None)
     await video.prepare(size=SIZE, codec="av1", fps=60, quality="high")
     assert video.key is None and closed == [True]

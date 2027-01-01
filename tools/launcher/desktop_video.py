@@ -16,8 +16,12 @@ from tools.launcher.quality import AV1, AV1_DEEP, STREAMS, scaled_rate
 # whole process instead, and start a new sequence at the first picture after it.
 # FFmpeg also leaves such a gap while NVENC starts. The limit keeps a capture
 # that is slow for good from sending only keyframes.
+def gap_seconds(fps):
+    return 2.5 / min(60, fps)
+
+
 def after_pause(fps):
-    gap = f"gt(t-ld(0),{2.5 / fps:.3f})"
+    gap = f"gt(t-ld(0),{gap_seconds(fps):.3f})"
     return ["-force_key_frames", f"expr:lt(n_forced,4)*{gap}+0*st(0,t)", "-forced-idr", "1"]
 
 
@@ -69,10 +73,6 @@ class DesktopVideo:
         return frames(self.process.stdout)
 
     async def prepare(self, *, size, codec, fps, quality, scaled=None):
-        if fps > 60:
-            # These captures count frames instead of using the clock. They
-            # would play a pause back as a burst of extra pictures.
-            return
         bitrate = scaled_rate(scaled, fps) if scaled else STREAMS[size[1]][fps][quality]
         args, frames = encoding(codec, fps, size, bitrate, height=scaled)
         try:
@@ -86,7 +86,7 @@ class DesktopVideo:
             self.process.send_signal(signal.SIGSTOP)
             # FFmpeg rounds times to whole pictures, and the first one after
             # the pause can count as late. Leave more than the gap it needs.
-            self.ready_at = asyncio.get_running_loop().time() + 5 / fps
+            self.ready_at = asyncio.get_running_loop().time() + 2 * gap_seconds(fps)
             self.key = codec, fps, args
         except (OSError, EOFError, ValueError, StopAsyncIteration):
             logging.warning("Will start the desktop encoder after the change", exc_info=True)

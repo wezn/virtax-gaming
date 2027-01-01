@@ -11,8 +11,10 @@ def test_fast_desktop_capture_states_its_frame_rate(monkeypatch, fps):
     args = gamecast.capture_args(fps, (1920, 1080))
     source = args[: args.index("-i")]
     assert source[source.index("-framerate") + 1] == str(fps)
-    # FFmpeg guesses the lower rates correctly and there drops duplicate
-    # pictures from the encoder's startup, which a fixed rate would keep.
+    # FFmpeg guesses the lower rates correctly.
     assert ("-r" in source) == (fps > 60)
     if fps > 60:
         assert source[source.index("-r") + 1] == str(fps)
+    # A stated rate replaces the capture times. Without them the encoder would
+    # keep every picture that piled up while it started.
+    assert any("RTCTIME" in arg for arg in args) == (fps > 60)
