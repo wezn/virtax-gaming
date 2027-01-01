@@ -131,3 +131,10 @@ The initial stream is 60 fps balanced AV1. Try `--codec h264`, `--fps 120`,
 for a software client. Use `--decoder cuda` or `--decoder vaapi` to make a
 missing hardware path fail explicitly during testing. The renderer, driver,
 FFmpeg build and device determine what is available.
+
+## Compare with Chromium
+
+The [paired replay and measurement notes](MEASUREMENTS.md) include exact
+commands, results for both codecs, accounting boundaries and limitations.
+These tests use generated packets and a temporary library. They do not need
+access to a real game or credentials.
