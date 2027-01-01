@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from test_standby import TICKET, Machine, wait_until
+from test_standby import ORIGIN, TICKET, Machine, app, wait_until
 
 from tools.launcher import admission, standby, vm_service
 from tools.launcher.admission import Limits, reserve
@@ -97,13 +97,15 @@ def test_never_follow_a_link_in_the_slot_directory(tmp_path):
 
 
 @asynccontextmanager
-async def unit(runtime, name, *, keep, expected="ready", machine=None):
+async def unit(runtime, name, *, keep, expected="ready", machine=None, limits=None):
     client = standby.Standby()
     client.directory = runtime / name
     client.directory.mkdir()
     client.socket = client.directory / "game.sock"
     guest = machine or Machine()
-    service = vm_service.VMService(client.directory, TICKET, guest, keep=keep, limits=Limits(2, 1))
+    service = vm_service.VMService(
+        client.directory, TICKET, guest, keep=keep, limits=limits or Limits(2, 1)
+    )
     runner = asyncio.create_task(service.run())
     try:
         await wait_until(lambda: service.phase == expected or runner.done())
@@ -164,6 +166,7 @@ async def test_teardown_keeps_the_slot_until_worker_cleanup_completes():
 async def test_only_the_launcher_sets_limits_and_reports_full_to_the_owner(tmp_path, monkeypatch, keep):
     monkeypatch.setenv(admission.TOTAL, "2")
     monkeypatch.setenv(admission.KEPT, "1")
+    monkeypatch.setenv(admission.RESUME, "0")
     monkeypatch.setattr(standby.secrets, "token_hex", lambda _: TICKET)
     process = AsyncMock(return_value=SimpleNamespace(wait=AsyncMock(return_value=0)))
     monkeypatch.setattr(standby.asyncio, "create_subprocess_exec", process)
@@ -175,6 +178,7 @@ async def test_only_the_launcher_sets_limits_and_reports_full_to_the_owner(tmp_p
     args = process.await_args.args
     assert "--setenv=VIRTAX_GAME_VM_LIMIT=2" in args
     assert "--setenv=VIRTAX_GAME_KEEP_LIMIT=1" in args
+    assert "--setenv=VIRTAX_GAME_RESUME_LIMIT=0" in args
 
 
 async def test_denied_slot_still_belongs_to_the_requesting_player():
@@ -212,6 +216,152 @@ async def test_cross_process_limit_does_not_raise_the_player_servers_limit(monke
     with pytest.raises(ValueError, match="in use"):
         await PlayerStandby("u" + "a" * 12, "range", capacity).enable()
     launch.assert_not_awaited()
+
+
+def test_spares_are_optional_and_cannot_exceed_the_resident_budget(monkeypatch, tmp_path):
+    monkeypatch.delenv(admission.TOTAL, raising=False)
+    monkeypatch.delenv(admission.KEPT, raising=False)
+    monkeypatch.setenv(admission.RESUME, "0")
+    with pytest.raises(ValueError):
+        admission.configured()
+    monkeypatch.setenv(admission.TOTAL, "2")
+    assert admission.configured() == Limits(2, 2, 0)
+    with admission.reserve_resume(tmp_path, admission.configured()) as available:
+        assert not available
+    for value in ("-1", "3", "all"):
+        monkeypatch.setenv(admission.RESUME, value)
+        with pytest.raises(ValueError):
+            admission.configured()
+    for budget in (None, Limits(1, 0)):
+        with admission.reserve_resume(tmp_path, budget) as available:
+            assert available and not list(tmp_path.iterdir())
+    assert admission.RESUME not in Limits(1, 1).environment()
+
+
+@pytest.mark.parametrize("release", ["reuse", "cancel", "timeout", "error"])
+async def test_spare_is_exclusive_until_hand_off_or_cleanup(tmp_path, monkeypatch, release):
+    budget = Limits(2, 0, 1)
+    a, b = Machine(), Machine()
+    first = vm_service.VMService(tmp_path / "first", TICKET, a, limits=budget)
+    second = vm_service.VMService(tmp_path / "second", TICKET, b, limits=budget)
+    take, prepared, finish = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def hold(**settings):
+        prepared.set()
+        await finish.wait()
+        if release == "error":
+            raise RuntimeError("No encoder")
+
+    during_close = []
+
+    async def closed():
+        with admission.reserve_resume(tmp_path, budget) as allowed:
+            during_close.append(allowed)
+
+    monkeypatch.setattr(vm_service, "RESUME_SECONDS", 0.05)
+    a.prepare_resume.side_effect = hold
+    a.video.close.side_effect = closed
+    job = asyncio.create_task(first.prepare_resume(take))
+    try:
+        await asyncio.wait_for(prepared.wait(), timeout=1)
+        await asyncio.wait_for(second.prepare_resume(asyncio.Event()), timeout=1)
+        b.prepare_resume.assert_not_awaited()
+        with reserve(tmp_path, budget, keep=False) as player:
+            assert player
+        if release == "cancel":
+            job.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await job
+        else:
+            if release == "reuse":
+                take.set()
+            finish.set()
+            await asyncio.wait_for(job, timeout=1)
+        assert during_close == ([] if release == "reuse" else [False])
+    finally:
+        job.cancel()
+        await asyncio.gather(job, return_exceptions=True)
+    with admission.reserve_resume(tmp_path, budget) as allowed:
+        assert allowed
+
+
+async def test_full_spare_pool_preserves_pause_and_resume_at_the_selected_quality(tmp_path):
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        limits = Limits(1, 1, 0)
+        async with unit(root, "game", keep=True, limits=limits) as (vm, room, machine):
+            await vm.claim(TICKET, 60)
+            sid = room.session["sid"]
+            machine.prime.assert_awaited_once()
+            client, _ = app(tmp_path, vm)
+            async with client:
+                for _ in range(2):
+                    async with client.ws_connect(
+                        f"/stream/{sid}?fps=60&quality=high", headers=ORIGIN
+                    ) as ws:
+                        await ws.send_str("private")
+                        assert await ws.receive_bytes() == b"guest frame"
+                    await wait_until(lambda: room.next_encoder and room.next_encoder[1].done())
+                    assert room.phase == "paused" and room.session["sid"] == sid
+                    with reserve(root, limits, keep=True) as slot:
+                        assert not slot
+            machine.prepare_resume.assert_not_awaited()
+            assert len(machine.streams) == 2
+            assert all(s["fps"] == 60 and s["quality"] == "high" for s in machine.streams)
+
+
+def test_resume_check_is_a_single_disposable_game():
+    from tools.launcher.vm_capacity import arguments
+
+    flag = ["--resume-check"]
+    hardware = ["--hardware", "--lock", "existing", "--out", "new"]
+    assert arguments([*flag, *hardware]).resume_check
+    for other in (
+        [],
+        [*hardware, "--pause-expiry"],
+        [*hardware, "--compute-only"],
+        [*hardware, "--players", "2"],
+    ):
+        with pytest.raises(SystemExit):
+            arguments([*flag, *other])
+
+
+@pytest.mark.parametrize("case", ["same", "lost", "replaced", "failed", "earlier failure"])
+async def test_resume_requires_both_workloads_on_the_same_paused_game(case, monkeypatch):
+    from tools.launcher import capacity_host as host
+    from tools.launcher import vm_capacity as harness
+    from tools.launcher.capacity import PROFILES, curve
+
+    previous = {"phase": "paused", "session": {"sid": "original"}}
+    after = previous if case != "replaced" else {"phase": "paused", "session": {"sid": "different"}}
+    states = iter([{"phase": "off"} if case == "lost" else previous, after])
+    rooms = [("local", SimpleNamespace(state=lambda: next(states)))]
+    monitor = SimpleNamespace(encoders={"original": {10}}, instances={"original": {11}})
+    initial = dict(
+        passed=case != "earlier failure",
+        setup=[{"click_to_draw_ms": 100}],
+        players=[{"seat": 0}],
+        paused={},
+    )
+    again = dict(initial, passed=case != "failed", setup=[{"click_to_draw_ms": 125}])
+    play = AsyncMock(return_value=again)
+    monkeypatch.setattr(harness, "play", play)
+    profile = PROFILES["range60"]
+    attempt = harness.resumed(profile, rooms, "browser", monitor, initial)
+    if case in ("lost", "replaced"):
+        with pytest.raises(host.Refused):
+            await attempt
+        if case == "lost":
+            play.assert_not_awaited()
+        return
+    result = await attempt
+    assert result["passed"] == (case == "same")
+    assert result["source"] == "resume-check" and result["capacity"] is None
+    assert [s["click_to_draw_ms"] for s in result["setup"]] == [100, 125]
+    assert not monitor.encoders and monitor.instances == {"original": {11}}
+    play.assert_awaited_once_with(profile, rooms, "browser", monitor, resume=True)
+    with pytest.raises(ValueError, match="matched hardware"):
+        curve(profile, [result])
 
 
 @pytest.mark.parametrize("exiting", [0, 1])
@@ -263,3 +413,42 @@ def test_failed_reservation_releases_the_keep_permit(tmp_path):
             assert not full
     with reserve(tmp_path, budget, keep=True) as next_game:
         assert next_game
+
+
+@pytest.mark.parametrize(
+    "limit,counts,accepted",
+    [(0, [0, 0], True), (0, [1], False), (1, [1, 1], False), (1, [0, 1], True), (2, [2, 0], False)],
+)
+def test_trial_verifies_published_spare_limit(monkeypatch, limit, counts, accepted):
+    from tools.launcher import vm_capacity
+
+    monkeypatch.setenv(admission.TOTAL, "2")
+    monkeypatch.setenv(admission.RESUME, str(limit))
+    snapshot = {"seats": [{"encoder_processes": n} for n in counts]}
+    if accepted:
+        vm_capacity.check_spares(snapshot)
+    else:
+        with pytest.raises(vm_capacity.host.Refused, match="spare"):
+            vm_capacity.check_spares(snapshot)
+
+
+@pytest.mark.parametrize("policy", [None, Limits(2, 1, 1)])
+async def test_reject_changed_limits_before_opening_a_vm(monkeypatch, policy):
+    from tools.launcher import vm_capacity
+
+    class Monitor:
+        def __init__(self, *args, **kwargs):
+            self.samples = []
+
+        def sample(self, **kwargs):
+            self.samples.append({"driver": "test"})
+
+    monkeypatch.setattr(admission, "configured", lambda: policy)
+    monkeypatch.setattr(vm_capacity.host, "Monitor", Monitor)
+    monkeypatch.setattr(vm_capacity, "prepared", lambda _: "prepared")
+    monkeypatch.setattr(vm_capacity, "comparison", lambda *_: {})
+    monkeypatch.setattr(vm_capacity.asyncio, "sleep", AsyncMock())
+    args = SimpleNamespace(worker_pss=False, compute_only=False, profile="range60")
+    expected = {"driver": "test", "assets": "prepared", "admission": {"total": 2, "kept": 1, "resume": 0}}
+    with pytest.raises(vm_capacity.host.Refused, match="admission"):
+        await vm_capacity.trial(args, "scope", expected=expected)

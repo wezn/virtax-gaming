@@ -55,7 +55,7 @@ a lower bound. Report each profile separately.
 
 ## Limit reservations on a shared account
 
-An operator can set two optional environment variables on the **library**
+An operator can set optional environment variables on the **library**
 process. Use the same values for every launcher sharing that Linux user
 manager. A browser cannot set these limits.
 
@@ -66,6 +66,13 @@ manager. A browser cannot set these limits.
   (0 through the VM limit). It defaults to the VM limit. A value one below
   the VM limit leaves space for at least one on-demand launch when only
   kept machines are resident.
+- `VIRTAX_GAME_RESUME_LIMIT` optionally caps spare encoders for paused
+  games (0 through the VM limit). By default each disconnected game can
+  prime an encoder for one minute. With a limit, a game that finds no
+  free slot skips this step. Its VM and input state stay private and it
+  starts the encoder when the viewer returns. This can increase the wait
+  for the first picture on resume. It changes neither the initial preload
+  nor the settings for active play. Zero disables all pause spares.
 
 For example, if the workload has passed at two players, setting
 `VIRTAX_GAME_VM_LIMIT=2` and `VIRTAX_GAME_KEEP_LIMIT=1` allows two one-off
@@ -146,6 +153,26 @@ To inspect the same one-player session after the spare encoder's timeout,
 add `--pause-expiry`. This extends only the paused observation. The trial
 keeps the lock and safety checks active until cleanup. Look for a paused
 VM and zero `encoder_processes` in `paused_late`.
+
+To check a requested reconnect, use `--resume-check` on a single hardware
+player. After the normal workload and pause observation, a fresh viewer
+must resume the same session and VMM, pass the input challenge and finish
+the identical 20-second test again. A new encoder on the requested
+connection is allowed. These reports contribute no capacity credit.
+
+```bash
+VIRTAX_GAME_VM_LIMIT=1 VIRTAX_GAME_RESUME_LIMIT=0 \
+    .venv/bin/python -m tools.launcher.vm_capacity --hardware --lock "$CAPACITY_LOCK" \
+    --profile range60 --resume-check --out "$results/resume-no-spare.json"
+```
+
+Compare with a separate trial using a limit of 1. Check
+`paused.seats[0].encoder_processes`, the two `setup` entries in play and
+resume order, and each player's input delay and distinct fps. The
+`click_to_draw_ms` field measures the click event through the first
+decoded canvas draw, excluding page navigation. The runner refuses a
+paused sample above the spare limit and records the policy in
+`build.admission` when enabled. Use the same limits throughout a curve.
 
 ### Check peer isolation
 

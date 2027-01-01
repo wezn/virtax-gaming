@@ -6,6 +6,11 @@
   const log = {request:null, changes:0, reconnects:0, errors:0, edges:[], frames:[],
     native_av1:true, motion:0, buttons:0, audioPackets:0}
   let start, end, latest, previousStrip, flight, edge, claimed = false
+  let clicked, firstDraw = null
+  window.capacityStartClick = () => document.addEventListener('click', () => {
+    clicked = now()
+  }, {capture:true, once:true})
+  window.capacityFirstDraw = () => firstDraw
   let audioCount = 0
   window.capacityAudioCount = () => audioCount
   const recording = at => at >= start && at < end
@@ -102,6 +107,7 @@
       for (let i = 0; i < 8; i++) serial |= Number(bit(72 + 16 * i)) << i
     }
     if (latest && at < latest.at) log.errors++
+    if (firstDraw === null && at >= clicked) firstDraw = at - clicked
     latest = {at, serial, down}
     if (at < start) log.before = [serial, down]
     if (recording(at)) {

@@ -8,29 +8,37 @@ from dataclasses import dataclass
 
 TOTAL = "VIRTAX_GAME_VM_LIMIT"
 KEPT = "VIRTAX_GAME_KEEP_LIMIT"
+RESUME = "VIRTAX_GAME_RESUME_LIMIT"
 
 
 @dataclass(frozen=True)
 class Limits:
     total: int
     kept: int
+    resume: int | None = None
 
     def environment(self):
-        return {TOTAL: self.total, KEPT: self.kept}
+        values = {TOTAL: self.total, KEPT: self.kept}
+        if self.resume is not None:
+            values[RESUME] = self.resume
+        return values
 
 
 def configured():
     """Only the operator can configure this. Never use a viewer's request."""
-    if TOTAL not in os.environ and KEPT not in os.environ:
+    if not any(key in os.environ for key in (TOTAL, KEPT, RESUME)):
         return None
     try:
         total = int(os.environ[TOTAL])
         kept = int(os.environ.get(KEPT, total))
-        if 0 <= kept <= total <= 64 and total > 0:
-            return Limits(total, kept)
+        resume = int(os.environ[RESUME]) if RESUME in os.environ else None
+        if 0 <= kept <= total <= 64 and total > 0 and (resume is None or 0 <= resume <= total):
+            return Limits(total, kept, resume)
     except (KeyError, ValueError):
         pass
-    raise ValueError(f"Set {TOTAL} between 1 and 64 and {KEPT} between 0 and the VM limit.")
+    raise ValueError(
+        f"Set {TOTAL} between 1 and 64 and both {KEPT} and {RESUME} between 0 and the VM limit."
+    )
 
 
 @contextmanager
@@ -50,6 +58,12 @@ def reserve(runtime, limits, *, keep):
             return
         with _reserve(runtime, "slot", range(limits.total)) as resident:
             yield resident
+
+
+def reserve_resume(runtime, limits):
+    """Only an unused encoder on a paused VM competes for these slots."""
+    slots = None if limits is None or limits.resume is None else range(limits.resume)
+    return _reserve(runtime, "resume", slots)
 
 
 @contextmanager
