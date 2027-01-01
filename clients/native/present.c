@@ -235,10 +235,11 @@ static void color(Gl *g, const AVFrame *f) {
     g->Uniform3f(g->scale, code / y, code / c, code / c);
     g->Uniform3f(g->offset, full ? 0 : 16 * step / y, 128 * step / c, 128 * step / c);
     g->Uniform1i(g->paired, g->pair);
-    // H.264 and AV1 place chroma beside the left luma column unless they say otherwise.
-    int top_left = f->chroma_location == AVCHROMA_LOC_TOPLEFT;
-    int centered = f->chroma_location == AVCHROMA_LOC_CENTER;
-    g->Uniform2f(g->chroma, centered ? 0 : .5f / f->width, top_left ? .5f / f->height : 0);
+    // The server averages four pixels for each chroma sample, which puts it at their
+    // center, and never labels this. FFmpeg then reports left for H.264 and nothing
+    // for AV1. Only a top left position is certain to come from the stream.
+    int corner = f->chroma_location == AVCHROMA_LOC_TOPLEFT;
+    g->Uniform2f(g->chroma, corner ? .5f / f->width : 0, corner ? .5f / f->height : 0);
     g->Uniform2f(g->size, f->width, f->height);
     g->Uniform1f(g->dither, 1.f / ((1 << g->bits) - 1));
     g->Uniform1f(g->bias, g->deep && g->bits < 10);
