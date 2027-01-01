@@ -8,7 +8,7 @@ Serving remote viewers needs its own measurement.
 
 | Workload | Highest repeatable count | Worst input p95 at that count | Lowest distinct fps | Next count |
 | --- | ---: | ---: | ---: | --- |
-| Range 1080p60 | **3** | 47.6 ms (limit 50) | 59.85 | Four passed once, then missed latency at 50.7 ms |
+| Range 1080p60 | **3** | 47.6 ms (limit 50) | 59.85 | Four passed once, then missed latency at 50.7 ms. A later build also [missed at four](#range-again-on-a-later-build) |
 | Range 1080p120 | **2** | 35.3 ms (limit 40) | 119.95 | Three not measured |
 | Slipstream 720p60 | **3** | 33.1 ms (limit 50) | 60.00 | Four not measured |
 
@@ -20,6 +20,7 @@ nothing about whether the workload would have passed.
 
 The Slipstream rows above and below used its earlier 720p picture. All rows
 used 8-bit AV1. The next section repeats some of them with the sharper picture.
+Range at 60 Hz has not been repeated with it.
 
 ## With the sharper picture
 
@@ -156,15 +157,54 @@ and encoder.
 
 Each shot sent nine audio packets to its own viewer and none to the other.
 The VM test overlapped low-priority offline tests. Three other attempts hit a
-safety stop and have no result. Slipstream has not completed this test.
+safety stop and have no result.
 
-## Changes that have not shown a gain
+With two Slipstream players at 720p60, closing the first viewer left its VM
+paused. The second player held 60.0 fps at 33.2 ms, and neither viewer received
+audio. Two other attempts were refused or stopped. The encoder and VM
+interruptions have not been run on Slipstream.
 
-An experimental Range capture schedule aims to reduce the latency spread
-between players. Two single-player pairs at 60 Hz gave p95 of 42.3 and 36.1 ms
-before, and 35.7 and 33.8 ms after. Background CPU differed by more than ten
-points in both pairs, so this is not evidence of a benefit. It has not been
-tested with several players and is not enabled.
+## Resuming without a spare encoder
+
+[`VIRTAX_GAME_RESUME_LIMIT`](CAPACITY.md#limit-reservations-on-a-shared-account)
+can stop paused games from holding a spare encoder. One Slipstream run per
+setting at 720p60:
+
+| Spare limit | Click to first picture on resume | Paused service PSS | Resumed play |
+| ---: | ---: | ---: | --- |
+| 1 | 30 ms | 760 MiB | 60.0 fps, 33.2 ms p95 |
+| 0 | 368 ms | 616 MiB | 60.0 fps, 33.2 ms p95 |
+
+## Range again on a later build
+
+Gaming `74d36fe` and worker `14c17a042`, Range at 1080p60 with 8-bit AV1 and the
+same pass criteria. The candidate differs only in when the guest samples the newest
+Range frame. It is not merged. The builds alternated in order.
+
+| VMs | Current: passes | Current: worst p95 per run (ms) | Candidate: passes | Candidate: worst p95 per run (ms) |
+| ---: | ---: | --- | ---: | --- |
+| 1 | 2/2 | 42.8, 39.1 | 2/2 | 35.8, 34.5 |
+| 2 | 2/2 | 47.2, 41.4 | 2/2 | 35.8, 41.6 |
+| 3 | 2/2 | 48.6, 44.6 | 2/2 | 34.7, 40.3 |
+| 4 | 3/4 | 48.3, 49.7, **50.2**, 49.4 | 4/4 | 46.6, 40.3, 41.3, 42.9 |
+
+Every player answered all 80 inputs at 59.9 fps or more. The highest repeatable
+count is **3** for the current build and **4** for the candidate. The fourth
+current run was a comparison after its series had already failed, and cannot
+restore the count. Five players were refused before any VM started, because the
+projected host CPU of 79 to 80% is above the 75% limit. One candidate attempt at
+two players stopped for CPU pressure at the idle check.
+
+**The candidate froze for longer.** At four players, the median of each
+player's longest gap between pictures was 42.6 ms, against 28.0 ms. Six of its
+16 player runs had a gap over 50 ms, the longest 120.1 ms. None of the 16 current
+runs did. No cause has been found. The candidate met a median-gap rule written
+before the last runs, but that rule did not consider the longest freezes. It
+needs an explanation and a repeat with the sharper picture before it can be a
+default.
+
+At 120 Hz with one player, both builds passed twice, at 34.0 and 32.7 ms for the
+current build and 34.5 and 36.6 ms for the candidate.
 
 ## Repeat the tests
 
