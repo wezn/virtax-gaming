@@ -603,9 +603,9 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                             return error("This app is unavailable on the host.", 404)
                         await sessions.start(key, h, fps, apps[key].on_stop)
                     library.edit({"played": key})
-                case "save", {"sid": str(sid), "park": str(park), "revision": str(revision)} if (
-                    len(data) == 3
-                ):
+                case "save", {"sid": str(sid), "park": str(park), "revision": str(revision), **options}:
+                    if options and (len(options) != 1 or options.get("release") is not True):
+                        return error("Invalid save options.")
                     active = by_id(snapshot(), sid)
                     if (
                         not active
@@ -616,7 +616,7 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                         or (viewer and viewer.sid == sid)
                     ):
                         raise ValueError("Pause the current flight before saving.")
-                    await machines["slipstream"].save(sid, park, revision)
+                    await machines["slipstream"].save(sid, park, revision, **options)
                 case ("stop" | "action") as method, {"sid": str(sid)}:
                     active = by_id(snapshot(), sid)
                     if method == "stop" and active:

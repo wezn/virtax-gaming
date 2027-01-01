@@ -207,12 +207,18 @@ class Slot:
             **validate(record.data),
         }
 
-    def load(self, revision):
+    @contextmanager
+    def pinned(self, revision):
+        """Keep the verified save current until the service accepts a handoff."""
         with self._folder() as folder:
             record, _ = self._latest(folder)
             if not record or revision != record.revision:
                 raise ValueError("The saved flight changed. Refresh the library.")
-            return record.data
+            yield record.data
+
+    def load(self, revision):
+        with self.pinned(revision) as data:
+            return data
 
     def save(self, data, expected):
         validate(data)
@@ -223,7 +229,7 @@ class Slot:
             if current and current.data == data and not damaged:
                 # A prior rename may have succeeded before a failed directory sync.
                 os.fsync(folder)
-                return
+                return current.revision
             # Always replace the other generation. Even a damaged newer file
             # can never displace the only valid copy on a failed write.
             index = 1 - current.index if current else 0
@@ -258,6 +264,7 @@ class Slot:
                 verified = self._read(folder, index)
                 if not verified or verified.data != data or verified.number != number:
                     raise OSError("Could not verify flight")
+                return verified.revision
             finally:
                 try:
                     os.unlink(STAGING, dir_fd=folder)
