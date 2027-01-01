@@ -63,3 +63,55 @@ def test_aim_controller_motion_independent_of_poll_rate():
     assert inputs.button(0, True, 400, 300, 800, 600) == []
     assert inputs.pad(None, 0.01) == []
     assert inputs.button(0, False, 400, 300, 800, 600) == [["button", 0, False]]
+
+
+def test_guest_can_switch_between_menu_and_aim_before_a_cursor_hint_arrives():
+    from tools.gamecast import Input
+
+    class Guest(Input):
+        def __init__(self):
+            self.motion_received = []
+            self.hidden = False
+
+        def cursor_hidden(self):
+            return self.hidden
+
+        def motion(self, relative, x, y):
+            self.motion_received.append((relative, x, y))
+
+        def flush(self):
+            pass
+
+    guest = Guest()
+    inputs = Controls("imported", 1080)
+    inputs.automatic = True
+
+    def move(dx, dy):
+        (event,) = inputs.move(400, 300, dx, dy, 800, 600)
+        guest.event(event)
+
+    move(120, 55)
+    assert guest.motion_received == [(False, 960, 540)]
+    guest.hidden = True
+    move(2, -1)  # No camera travel before the user clicks.
+    point, button = inputs.button(0, True, 400, 300, 800, 600)
+    assert button == ["button", 0, True]
+    guest.event(point)
+    assert len(guest.motion_received) == 1
+    move(3, -2)
+    assert guest.motion_received[-1] == (True, 3, -2)
+    move(257, 0)
+    assert inputs.move(3, 1, 4, -1, 800, 600) == []  # Letterbox
+    move(4, 1)
+    assert len(guest.motion_received) == 2
+    move(-1, 1)
+    assert guest.motion_received[-1] == (True, -1, 1)
+    guest.hidden = False
+    move(-10, 6)
+    assert guest.motion_received[-1] == (False, 960, 540)
+    guest.hidden = True
+    assert inputs.focus(False) == [["release"]]
+    inputs.focus(True)
+    move(1, 1)
+    move(2, 1)
+    assert len(guest.motion_received) == 4

@@ -65,6 +65,7 @@ class Controls:
         self.held = {}
         self.sequence = 0
         self.locked = False
+        self.automatic = self.aim = self.anchored = False
         self.reset_pad()
 
     def reset_pad(self):
@@ -74,6 +75,7 @@ class Controls:
 
     def release(self):
         self.held.clear()
+        self.aim = self.anchored = False
         self.reset_pad()
         return [["release"]]
 
@@ -131,7 +133,21 @@ class Controls:
                 return [["move", dx, dy]]
             return []
         position = self.point(x, y, w, h)
-        return [["point", *position]] if position else []
+        if not position:
+            self.anchored = False
+            return []
+        return [self.pointer(position, dx, dy)]
+
+    def pointer(self, position, dx=0, dy=0):
+        if not self.automatic:
+            return ["point", *position]
+        # Let the guest choose using its actual cursor state. A cursor hint
+        # can arrive after a menu opens or closes. Never derive camera
+        # travel from scaled window coordinates, a warp or a re-entry.
+        if not (self.aim and self.anchored) or max(abs(dx), abs(dy)) > 256:
+            dx = dy = 0
+        self.anchored = True
+        return ["point", *position, dx, dy]
 
     def button(self, code, down, x, y, w, h):
         if self.flight or not self.focused or code not in (0, 1, 2):
@@ -140,9 +156,11 @@ class Controls:
         if down and not self.locked:
             position = self.point(x, y, w, h)
             if not position:
+                self.anchored = False
                 return []
             if not self.range:
-                events.append(["point", *position])
+                self.aim = True
+                events.append(self.pointer(position))
         return events + self.hold("mouse", "button", code, down)
 
     def pad(self, state, now):
