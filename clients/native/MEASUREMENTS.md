@@ -141,3 +141,24 @@ paths affect the results.
 The SDL surface was closer to this mathematical reference. The fixed sampling
 phase and synthetic pattern limit how far that observation carries. It does
 not establish a visible benefit on a desktop, a game, or a color-managed display.
+
+## Check the input clocks without a VM
+
+Use the same sandboxed browser setup and run
+
+```sh
+.venv/bin/python -m clients.native.response_check
+.venv/bin/python -m clients.native.response_check --codec h264
+```
+
+A simulated guest receives Space, waits 50 ms and changes the picture. On
+the Slipstream stream it acknowledges the input number before it sets the
+boost flag. For Range it changes the light in the encoded picture. The native
+probe and the browser's existing `tools/launcher/vm_bench.js` must both see
+the change on a drawn picture. The opening press and release prime each
+game. Six subsequent transitions must each include the delay, allowing
+1 ms for clock precision.
+
+Both clients passed all 48 measured transitions across the two game formats
+and two codecs. This checks the endpoints only. It does not measure the
+response of a game, OS input dispatch or physical display.

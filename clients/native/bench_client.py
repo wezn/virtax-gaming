@@ -194,6 +194,8 @@ async def native(config, access, ca):
 
 
 async def chromium(config, bookmark):
+    from playwright.async_api import expect
+
     from . import browser_fixture
 
     # Same local-only Playwright software fixture as the browser library tests.
@@ -239,9 +241,7 @@ async def chromium(config, bookmark):
             await page.wait_for_timeout(60)
             inputs = []
         else:
-            await page.wait_for_function(
-                "document.querySelector('#stats').textContent.includes('fps')", timeout=12000
-            )
+            await expect(page.locator("#stats")).to_contain_text("fps", timeout=12000)
             await page.wait_for_timeout(400)
             meter = Meter()
             begin, end, inputs = await page.evaluate(
