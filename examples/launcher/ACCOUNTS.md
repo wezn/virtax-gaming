@@ -346,9 +346,13 @@ and player and stops only that player's test service.
 The short run measures click to first painted video frame and to a visible
 boost response. It checks an exact guest receipt including score, position,
 elapsed time and a private marker. The marker stays out of the report.
-The extended run also reloads while playing, reconstructs the local player
-server, moves to another browser, waits for encoder expiry and checks
-that End followed by ordinary Play creates an independent new race.
+The extended run reconnects through a separate test server, then kills
+that process during play. The independent VM must pause. The next server
+opens the same account database, checks the complete flight and resumes it.
+`library_restart` times the first reconnect and `process_loss` times the
+next Resume after the crash. Both exclude server startup. The test also
+reloads during play, moves to another browser, waits for encoder expiry
+and checks that End followed by ordinary Play starts an independent race.
 The baseline mode (`--baseline`) leaves the save option off. Its fresh
 worker must return to the opening, which counts as lost progress.
 

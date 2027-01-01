@@ -9,6 +9,8 @@ import asyncio
 import errno
 import json
 import os
+import signal
+import sys
 import tempfile
 import time
 from contextlib import asynccontextmanager, nullcontext
@@ -16,6 +18,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+from aiohttp import web
 from playwright.async_api import async_playwright, expect
 
 from tools.launcher import accounts_fixture as fx
@@ -203,15 +206,91 @@ async def resume(page, vm, expected):
     return result
 
 
+async def serve_test_library():
+    """Open only the fixture's database and existing VM. Never start or sweep units."""
+    folder, port, issuer, owner, directory = json.loads(sys.stdin.buffer.readline())
+    root, origin = Path(folder), f"https://localhost:{port}"
+    tls = root / "tls"
+    settings = fx.Settings(origin, issuer, fx.CLIENT, fx.SECRET, str(tls / "ca.pem"))
+    provider = fx.Provider(
+        issuer, fx.CLIENT, settings.redirect_uri, client_secret=fx.SECRET, ca_file=settings.ca_file
+    )
+    if not (root / "accounts.sqlite3").is_file() or not (root / "library.json").is_file():
+        raise ValueError("Expected an existing test library")
+    accounts_db = fx.Accounts(root / "accounts.sqlite3", players=root / "players")
+    if [row["id"] for row in accounts_db.users()] != [identity.check(owner)]:
+        raise ValueError("Expected one test player")
+
+    def standby(player, game):
+        if player != owner or game != GAME:
+            raise ValueError("Unexpected test VM")
+        vm = players.PlayerStandby(player, game, capacity=None, config=root / "library.json")
+        vm.directory = Path(directory)
+        vm.socket = vm.directory / "game.sock"
+        vm.enable = vm.request = AsyncMock(side_effect=ValueError("Only reconnect is available"))
+        return vm
+
+    app = players.application(
+        settings,
+        accounts_db,
+        provider,
+        standby=standby,
+        config=root / "library.json",
+        units=lambda: [],
+        stop=AsyncMock(),
+    )
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    try:
+        context = fx.server_context(tls / "server.pem", tls / "server.key")
+        await web.TCPSite(runner, "127.0.0.1", port, ssl_context=context, reuse_address=True).start()
+        print("ready", flush=True)
+        await asyncio.to_thread(sys.stdin.buffer.read, 1)
+    finally:
+        await runner.cleanup()
+
+
+@asynccontextmanager
+async def disposable_server(stack, vm):
+    """The provider, browser, VM service and hardware lock stay with the parent."""
+    child = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "tools.launcher.vm_save_test",
+        "--test-server",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        args = [str(stack.folder), stack.port, stack.issuer, vm.player, str(vm.directory)]
+        child.stdin.write(json.dumps(args).encode() + b"\n")
+        await child.stdin.drain()
+        if await asyncio.wait_for(child.stdout.readline(), 8) != b"ready\n":
+            raise RuntimeError("The disposable player server did not start")
+        yield
+    finally:
+        if child.returncode is None:
+            child.kill()
+        await child.wait()
+    assert child.returncode == -signal.SIGKILL
+
+
 async def matrix(stack, page, vm, device, report, initial):
-    # Model library process loss by closing and reconstructing both HTTP
-    # servers and their account connection. The VM unit is independent.
     sid = vm.state()["session"]["sid"]
     await stack.stop()
+    async with disposable_server(stack, vm):
+        await refresh(page)
+        assert await export(vm) == initial
+        report["library_restart"] = await resume(page, vm, initial)
+    # Abrupt loss during play. No browser disconnect command or orderly HTTP shutdown.
+    await vm_demo.wait_for(vm, "paused")
+    recovered = await export(vm)
+    assert vm.state()["session"]["sid"] == sid and recovered[-16:] == initial[-16:]
     await stack.start()
     await refresh(page)
-    assert await export(vm) == initial
-    report["library_restart"] = await resume(page, vm, initial)
+    assert await export(vm) == recovered
+    report["process_loss"] = await resume(page, vm, recovered)
     # Lose the viewer abruptly during play, without choosing Library first.
     await refresh(page)
     await vm_demo.wait_for(vm, "paused")
@@ -405,12 +484,16 @@ if __name__ == "__main__":
     parser.add_argument("--lock", type=Path, help="existing coordination file on a shared GPU host")
     parser.add_argument("--preload", action="store_true", help="prepare the replacement before clicking")
     parser.add_argument("--h264", action="store_true", help="simulate a browser without AV1 support")
+    parser.add_argument("--test-server", action="store_true", help=argparse.SUPPRESS)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--baseline", action="store_true")
     mode.add_argument("--matrix", action="store_true")
     mode.add_argument("--release", action="store_true", help="test Save and release with Keep ready on")
     args = parser.parse_args()
     os.umask(0o077)
+    if args.test_server:
+        asyncio.run(serve_test_library())
+        raise SystemExit
     with capacity_host.exclusive(args.lock) if args.lock else nullcontext():
         vm_demo.check_idle()
         active, total = capacity_host.cpu()
