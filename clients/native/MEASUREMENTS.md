@@ -190,6 +190,67 @@ The untimed reference pass samples frames 1, 60 and 120 at this rate.
 | 1080p AV1 | 30 / 28.18 | `c8c9e7f961b7` | 40.19 | 39.19 | 45.89 | 4 |
 | 1080p H.264 | 30 / 29.96 | `39ea63d05827` | 40.36 | 38.88 | 43.98 | 4 |
 
+## Hardware decoding and presentation
+
+On a prepared GB10 whose SDL has an OpenGL renderer, run each mode twice with
+`TRIAL_LOCK` set as in the [VM trials](VM-TRIALS.md#prerequisites).
+
+```sh
+.venv/bin/python -m clients.native.gpu_probe --lock "$TRIAL_LOCK" \
+  --path all --height 1080 --fps 60 --codec av1 --game-colors
+.venv/bin/python -m clients.native.gpu_probe --lock "$TRIAL_LOCK" \
+  --path all --height 1080 --fps 60 --codec av1 --game-colors --reverse
+```
+
+This encodes a synthetic picture first, then holds the lock for one short
+render per path, each in a fresh process with the same packets. Each run drops
+one second, then times three. The color tags are those of the VM encoders.
+Before timing, a flat spot in each of six color bars must match the CPU
+reference within 3 levels. This check exposed the
+[AV1 matrix error](https://github.com/wezn/virtax-gaming/pull/85) in FFmpeg 6.1.
+All accepted runs were within one level.
+
+The clock runs from the start of packet parsing until `glFinish` returns after
+the swap. The surface path has no GPU work and stops when the RGB conversion
+returns. SDL used its offscreen video driver and NVIDIA's OpenGL. There is no
+window system, compositor, swap interval or display in these numbers. Ranges
+are the two runs, in milliseconds.
+
+| Source | Path | p50 | p95 | p99 | Cores |
+| --- | --- | --- | --- | --- | --- |
+| 720p60 AV1 | CPU decode, RGB surface | 2.50–2.81 | 3.11–3.51 | 3.49–4.34 | 0.19–0.22 |
+|  | CPU decode, SDL texture | 2.55–2.59 | 3.19–3.33 | 3.62–3.62 | 0.20–0.20 |
+|  | CUDA decode, SDL texture | 1.34–1.35 | 1.93–2.02 | 2.57–2.58 | 0.05–0.05 |
+|  | CUDA decode, direct | 1.24–1.26 | 1.61–1.89 | 3.62–4.81 | 0.03–0.04 |
+| 1080p60 AV1 | CPU decode, RGB surface | 4.66–4.66 | 5.47–5.63 | 5.76–5.83 | 0.41–0.42 |
+|  | CPU decode, SDL texture | 4.22–4.82 | 5.03–5.38 | 5.40–5.76 | 0.39–0.44 |
+|  | CUDA decode, SDL texture | 1.78–1.96 | 2.10–2.31 | 2.31–2.64 | 0.05–0.06 |
+|  | CUDA decode, direct | 1.63–1.67 | 1.82–1.97 | 1.97–2.44 | 0.04–0.04 |
+| 1080p60 H.264 | CPU decode, RGB surface | 2.27–2.29 | 2.69–2.94 | 2.94–3.04 | 0.16–0.18 |
+|  | CPU decode, SDL texture | 1.30–1.37 | 1.52–1.57 | 1.65–1.71 | 0.09–0.10 |
+|  | CUDA decode, SDL texture | 1.54–1.58 | 2.05–2.10 | 2.23–2.33 | 0.05–0.05 |
+|  | CUDA decode, direct | 1.40–1.43 | 1.76–2.14 | 2.33–4.47 | 0.04–0.04 |
+| 1080p120 AV1 | CPU decode, RGB surface | 4.28–4.41 | 5.26–5.29 | 5.78–5.80 | 0.72–0.73 |
+|  | CPU decode, SDL texture | 3.79–3.84 | 4.46–4.60 | 4.81–4.93 | 0.66–0.68 |
+|  | CUDA decode, SDL texture | 1.67–1.84 | 1.97–2.33 | 2.17–2.74 | 0.10–0.10 |
+|  | CUDA decode, direct | 1.56–1.62 | 1.90–1.98 | 2.15–2.29 | 0.06–0.06 |
+
+Hardware decoding matters for AV1. At 1080p it took about 0.9 ms against
+3.5–4.5 ms on four CPU threads, and the CPU use fell by a factor of about
+seven. H.264 gained no time from it at 1080p60.
+
+For each CUDA frame the ordinary path copies 1.38 MB (720p) or 3.11 MB
+(1080p) from the decoder to CPU memory, then uploads it again. Those two calls
+take 0.5–0.7 ms together. The direct path replaced both with one copy between
+GPU surfaces, which took 0.5–0.6 ms including the wait for its completion. It
+was 0.10–0.33 ms faster at the median. It had seven gaps above 1.5 frame
+periods across its 16 runs, and the ordinary CUDA path had none. This small
+and uneven gain does not justify a second renderer tied to CUDA and OpenGL,
+so it is not part of the client. The code remains on the unmerged
+[`wezn/native-cuda-present-8947`](https://github.com/wezn/virtax-gaming/tree/3416d1cfe2f5014110cda50f0f2ab5fb5a30ec33/clients/native)
+branch for anyone with a discrete GPU, where copies across the bus may
+cost more than they do in the GB10's shared memory.
+
 ## Check the input clocks without a VM
 
 Use the same sandboxed browser setup and run

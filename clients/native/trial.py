@@ -72,6 +72,9 @@ async def finish(cleanup):
 
 
 def check_others(vm):
+    if vm is None:  # A synthetic renderer trial owns no VM.
+        idle()
+        return
     # A test login is a real, random player unit. Check just the presence
     # of the other runtime directories, without opening anyone's state file.
     runtime = vm_demo.RUNTIME
