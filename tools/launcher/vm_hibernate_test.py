@@ -11,6 +11,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import struct
 import subprocess
 import sys
@@ -410,5 +411,8 @@ if __name__ == "__main__":
             print("Checkpoint trial failed in the isolated worker", type(exc).__name__, file=sys.stderr)
             raise SystemExit(1) from None
     else:
+        # Unwind through child.wait() on ordinary termination as on Ctrl+C.
+        # A running systemd unit is independent of the launching process.
+        signal.signal(signal.SIGTERM, signal.default_int_handler)
         with capacity_host.exclusive(args.lock) if args.lock else nullcontext():
             launch(args.gates, args.fault)
