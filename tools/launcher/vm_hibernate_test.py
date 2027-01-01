@@ -30,7 +30,12 @@ from tools.launcher import capacity_host, flight_cache, flight_save, vm_demo
 from tools.launcher.flight_vm import FlightMachine
 from tools.stage import CHECKOUT, STAGE
 
-DISK = "cd /opt/quay && sha256sum .disk-proof"
+# The guest's page cache also survives a full RAM snapshot. Re-read the
+# file using direct I/O so cached data cannot hide a missing disk write.
+DISK = (
+    'cd /opt/quay && test "$(stat -c %s .disk-proof)" = 8192 && '
+    "dd if=.disk-proof iflag=direct bs=8192 count=1 status=none | sha256sum"
+)
 CONTROL = struct.Struct("<II")
 MAX_ARCHIVE = 2 << 30
 
@@ -101,10 +106,11 @@ async def play(source, gates):
     disk = await source.engine.script(
         source.vm,
         "cd /opt/quay && test ! -e .disk-proof && umask 077 && "
-        "dd if=/dev/urandom of=.disk-proof bs=8192 count=1 status=none conv=fsync && sha256sum .disk-proof",
+        "dd if=/dev/urandom of=.disk-proof bs=8192 count=1 status=none conv=fsync && "
+        'test "$(stat -c %s .disk-proof)" = 8192 && sha256sum < .disk-proof',
         timeout=5,
     )
-    require(re.fullmatch(r"[a-f0-9]{64}  \.disk-proof\n", disk), "Missing private disk marker")
+    require(re.fullmatch(r"[a-f0-9]{64}  -\n", disk), "Missing private disk marker")
     async with slipstream.tunnel(source.engine, source.vm) as link:
         require(await flight_save.exchange(link, play=True) is None, "Expected an unplayed start")
         link.stdin.write(CONTROL.pack(1, 16))  # Boost through the first gate.
@@ -130,6 +136,7 @@ async def verify(machine, expected, *, start=None):
     require(picture(await engine.screen(vm)) == expected.picture, "Different scanout")
     times = {"scanout_ms": ms(start)}
     require(await engine.script(vm, DISK, timeout=5) == expected.disk, "Different disk")
+    times["direct_disk_match"] = True
     await flight_save.verify_guest(engine, vm, machine.save_build)
     async with slipstream.tunnel(engine, vm) as link:
         if await flight_save.exchange(link, play=True) != expected.flight:
