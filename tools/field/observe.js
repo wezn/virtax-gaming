@@ -6,7 +6,7 @@
   const wait = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)))
   const packets = new Map(), formats = new Set()
   const data = {frames:[], edges:[], sync:[], audio_packets:0, format_ok:true}
-  let generation = 0, active, lamp, current, videoOK = true, ready
+  let generation = 0, active, lamp, brightness, current, videoOK = true, ready
   window.fieldReady = new Promise(resolve => { ready = resolve })
   localStorage.setItem('virtax-fps', String(job.fps))
   localStorage.setItem('virtax-quality', 'balanced')
@@ -63,6 +63,19 @@
       request.done()
     }
   }
+  async function serial(row, frame) {
+    try {
+      const line = await brightness(frame, {x:0, y:8, width:224, height:2})
+      if (!line || line[200] >= 60 || line[216] <= 190) return
+      let code = 0
+      for (let bit = 0; bit < 8; bit++) {
+        const y = line[72 + bit * 16]
+        if (y >= 60 && y <= 190) return
+        code |= Number(y > 190) << bit
+      }
+      row.serial = code
+    } catch { /* Unknown motion when a decoder hides its luma plane. */ }
+  }
   const draw = CanvasRenderingContext2D.prototype.drawImage
   CanvasRenderingContext2D.prototype.drawImage = function(frame, ...args) {
     const decoded = now()
@@ -79,6 +92,7 @@
     if (data.decoded_size?.[0] !== width || data.decoded_size?.[1] !== height) data.decoded_size = null
     videoOK &&= width === 1920 && height === 1080
     if (lamp && (ready || current)) observe(row, frame, current)
+    if (job.stages && job.game === 'range' && brightness) serial(row, frame)
     if (window.hitProbe) {
       // The GPU canvas may be scaled to more pixels than the video.
       window.hitProbe.picture({getImageData:(x,y) => this.getImageData(
@@ -95,7 +109,9 @@
   }
 
   document.addEventListener('DOMContentLoaded', async () => {
-    lamp = (await import('/metrics.js')).lamp
+    const metrics = await import('/metrics.js')
+    lamp = metrics.lamp
+    brightness = metrics.brightness
   })
   const ticks = []
   function tick(time) {
