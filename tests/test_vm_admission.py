@@ -4,7 +4,8 @@ import asyncio
 import subprocess
 import sys
 import tempfile
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -211,3 +212,54 @@ async def test_cross_process_limit_does_not_raise_the_player_servers_limit(monke
     with pytest.raises(ValueError, match="in use"):
         await PlayerStandby("u" + "a" * 12, "range", capacity).enable()
     launch.assert_not_awaited()
+
+
+@pytest.mark.parametrize("exiting", [0, 1])
+def test_a_kept_game_can_use_either_newly_free_slot(tmp_path, exiting):
+    budget = Limits(2, 1)
+    with ExitStack() as a, ExitStack() as b:
+        players = (a, b)
+        for player in players:
+            assert player.enter_context(reserve(tmp_path, budget, keep=False))
+        players[exiting].close()
+        with reserve(tmp_path, budget, keep=True) as offered:
+            assert offered
+            with reserve(tmp_path, budget, keep=False) as full:
+                assert not full
+            players[1 - exiting].close()
+            with reserve(tmp_path, budget, keep=True) as kept_full:
+                assert not kept_full
+            with reserve(tmp_path, budget, keep=False) as available:
+                assert available
+
+
+def test_every_departure_order_respects_resident_and_kept_counts(tmp_path):
+    # Fill three places in all eligible orders. Any subset can leave first.
+    for kept in range(4):
+        budget = Limits(3, kept)
+        for kinds in product((False, True), repeat=3):
+            if sum(kinds) > kept:
+                continue
+            for staying in product((False, True), repeat=3):
+                with ExitStack() as cleanup:
+                    holders = [cleanup.enter_context(ExitStack()) for _ in kinds]
+                    for player, keep in zip(holders, kinds, strict=True):
+                        assert player.enter_context(reserve(tmp_path, budget, keep=keep))
+                    for player, stay in zip(holders, staying, strict=True):
+                        if not stay:
+                            player.close()
+                    active_kept = sum(a and b for a, b in zip(kinds, staying, strict=True))
+                    for keep in (True, False):
+                        expected = sum(staying) < budget.total and (not keep or active_kept < kept)
+                        with reserve(tmp_path, budget, keep=keep) as available:
+                            assert available == expected
+
+
+def test_failed_reservation_releases_the_keep_permit(tmp_path):
+    budget = Limits(1, 1)
+    with reserve(tmp_path, budget, keep=False) as occupied:
+        assert occupied
+        with reserve(tmp_path, budget, keep=True) as full:
+            assert not full
+    with reserve(tmp_path, budget, keep=True) as next_game:
+        assert next_game
