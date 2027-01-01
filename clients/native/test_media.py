@@ -1,13 +1,15 @@
 """CPU-only checks. Including an SDL window without a display, GPU or sound device."""
 
+import re
 import sys
+from pathlib import Path
 
 import pytest
 
 from tools.launcher.audio import Opus
 
 from .fixtures import video
-from .media import DecodeError, MediaError, Player
+from .media import DecodeError, MediaError, Player, library
 from .protocol import Mode, Sound, Stream
 
 
@@ -111,6 +113,17 @@ async def test_window_audio_and_muting(monkeypatch):
             player.audio(Sound(b"\xff", True))
         with pytest.raises(MediaError):
             player.audio(Sound(bytes(99), False))
+
+
+def test_every_call_has_its_types():
+    # Without them Python cuts a 64-bit address short, which only fails on some systems.
+    folder = Path(__file__).parent
+    calls = {
+        n for f in folder.glob("*.c") for n in re.findall(r"^API [^(\n]*?(vx_\w+)\(", f.read_text(), re.M)
+    }
+    lib = library()
+    assert len(calls) > 40
+    assert all(name in vars(lib) and vars(lib)[name].argtypes is not None for name in calls)
 
 
 def test_new_window_fits_the_screen(monkeypatch):

@@ -71,6 +71,7 @@ def library():
         ("message", None, data),
         ("awake", None, num),
         ("resize", None, ptr, num, num),
+        ("fit", None, ptr),
         ("icon", None, ptr, data, num),
         ("sound", num, ptr, data),
         ("sound_name", data, ptr, num),
