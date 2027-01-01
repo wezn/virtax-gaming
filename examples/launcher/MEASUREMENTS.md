@@ -196,7 +196,21 @@ With the previous encoder settings, 13 of 30 replays with one early drop to 12 M
 | To 11 Mbps, 30 ms round trip | 8 / 8 | 0 → 0 | 70 → 70 ms | 155 → 165 ms |
 | To 9 or 10 Mbps, 30 ms round trip | 16 / 16 | 16 → 16 | 307 to 319 → 307 to 316 ms | 183 to 210 → 182 to 207 ms |
 
-At 9 or 10 Mbps the old stream still reaches its limit before the player notices the drop. Older replay results above used clips with the previous encoder settings. The replay now records new clips whenever those settings change.
+At 9 or 10 Mbps the old stream still reached its limit before the player noticed the drop, because eight frames take longer than that to arrive. Four slow frames in a row are now enough if they took at least 90 ms together. These runs compare the build without and with that change, again with one early drop and a 30 ms round trip.
+
+| Drop | Source | Runs | Runs with a pause over 150 ms | Longest gap, median | Input, 99th percentile |
+| --- | --- | ---: | ---: | ---: | ---: |
+| To 10 Mbps | Replay | 4 / 4 | 4 → 0 | 323 → 72 ms | 209 → 202 ms |
+| To 9 Mbps | Replay | 4 / 4 | 4 → 0 | 312 → 79 ms | 213 → 230 ms |
+| To 8 Mbps | Replay | 4 / 4 | 4 → 0 | 307 → 74 ms | 507 → 254 ms |
+| To 6 Mbps | Replay | 4 / 4 | 4 → 4 | 277 → 279 ms | 506 → 504 ms |
+| To 9 Mbps | Slipstream VM, AV1 | 3 / 3 | 3 → 0 | 370 → 66 ms | 465 → 155 ms |
+| To 9 Mbps | Range VM, H.264 | 2 / 2 | 2 → 0 | 356 → 68 ms | 478 → 201 ms |
+| To 8, 9 or 10 Mbps | Range VM, AV1 | 12 / 12 | 0 → 0 | 85 → 85 ms | 176 → 154 ms |
+
+Range with AV1 sends about 18 Mbps before the drop, so it never built up a long queue. Nothing improved there. At 6 Mbps four frames already take too long. Accepting three would fix that, but it took one short Wi-Fi hold for a slow link and no longer caught the drop to 10 Mbps. With four, 14 replays of Wi-Fi holds and steady links and 7 VM runs never changed the picture size.
+
+Older replay results above used clips with the previous encoder settings. The replay now records new clips whenever those settings change.
 
 After a stall, the sender measures how fast the last frames arrived and picks a size that fits. It used to count its own pauses as slow delivery. On a route with 136 ms of added delay, a 15 Mbps link could measure as 3.6 Mbps and fall to 540p. It now counts only the time frames were on the way. Traces of the Slipstream H.264 network test showed 540p or lower at 9 or 12 Mbps in 2 of 8 runs before and 0 of 8 after.
 

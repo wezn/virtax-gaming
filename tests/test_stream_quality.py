@@ -498,6 +498,10 @@ def test_a_clear_drop_lowers_quality_before_the_queue_stalls():
     assert not result(trickle, [t + 0.1 for t in waited], held=0.012)
     # One long delay as the route changes does not hide the new speed.
     assert result([(0.15 + t, size) for t, size in trickle], waited) == (120, "economy", 720)
+    # A deeper drop delays each frame for longer, so fewer have to arrive.
+    deep = [(i / 120, 30_000) for i in range(1, 5)] + [(0.033 + 0.027 * i, 30_000) for i in range(1, 5)]
+    assert result(deep, waited)[2] and not result([*deep[:-1], (0.117, 30_000)], waited)
+    assert not result(deep, waited, held=0.012)
     # Too few slow frames, a game drawing slowly by itself and a Wi-Fi hold.
     assert not result(trickle[:6], waited)
     assert not result(trickle, [0.04] * 24)

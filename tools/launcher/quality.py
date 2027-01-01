@@ -238,8 +238,14 @@ class Recovery:
             return
         gaps = ((after - before, size) for (before, _), (after, size) in pairwise(list(draws)[-9:]))
         recent = [(gap - held, size) for (gap, size), held in zip(gaps, list(idle)[-8:], strict=True)]
-        if sum(wait > 1.6 / self.current[0] for wait, _ in recent) < 7:
-            return
+        slow = [wait > 1.6 / self.current[0] for wait, _ in recent]
+        if sum(slow) < 7:
+            # At 10 Mbps, eight frames can take longer than the old stream is
+            # allowed to fall behind. Four slow ones in a row are enough if
+            # together they took long enough. Three also match some holds.
+            recent = recent[-4:]
+            if not all(slow[-4:]) or sum(wait for wait, _ in recent) < 0.09:
+                return
         if trips[-1] - sorted(trips)[2] < 0.03:
             return
         # The change itself can delay one frame. It says little about the
