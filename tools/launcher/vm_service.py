@@ -91,7 +91,11 @@ class VMService:
                 "session": self.session,
                 "expires": round(time.time() + self.idle) if phase == "ready" else None,
                 **({"player": self.player} if self.player else {}),
-                **({"saveBuild": self.save_build, "park": self.park} if self.save_build else {}),
+                **(
+                    {"saveBuild": self.save_build, "park": self.park, "releaseSaved": True}
+                    if self.save_build
+                    else {}
+                ),
             },
         )
 
@@ -170,8 +174,7 @@ class VMService:
         self.wake.set()
         return web.Response(status=204)
 
-    async def export(self, request):
-        data = await request.json()
+    def parked_flight(self, data):
         if (
             not self.save_build
             or self.save_build != data.get("build")
@@ -183,7 +186,21 @@ class VMService:
             or self.session["sid"] != data.get("sid")
         ):
             raise web.HTTPConflict()
-        return web.Response(body=self.machine.flight)
+        return self.machine.flight
+
+    async def export(self, request):
+        return web.Response(body=self.parked_flight(await request.json()))
+
+    async def release_saved(self, request):
+        data = await request.json()
+        # A new attachment, even one with the same session ID, invalidates
+        # the export. No await between checking this pause and retiring it.
+        flight = self.parked_flight(data)
+        if self.using.locked() or self.viewer is not None or data.get("flight") != flight.hex():
+            raise web.HTTPConflict()
+        self.keep = False
+        self.reset()
+        return web.Response(status=204)
 
     async def end(self, request):
         data = await request.json()
@@ -356,6 +373,7 @@ class VMService:
         app.router.add_post("/claim", self.claim)
         app.router.add_post("/end", self.end)
         app.router.add_post("/export", self.export)
+        app.router.add_post("/release-saved", self.release_saved)
         app.router.add_post("/release", self.release)
         app.router.add_get("/stream/{sid}", self.stream)
         return app

@@ -6,6 +6,7 @@ The baseline mode can run from a pre-save checkout to measure in-memory resume.
 
 import argparse
 import asyncio
+import errno
 import json
 import os
 import tempfile
@@ -259,11 +260,40 @@ async def matrix(stack, page, vm, device, report, initial):
     await refresh(page)
 
 
-async def run(*, baseline=False, extended=False, preload=False, h264=False):
+async def save_and_release(page, vm, expected):
+    release = page.locator("#releaseFlight")
+    confirm = page.locator("#confirmAction")
+    assert vm.state()["keep"] and vm.saves.describe()["status"] == "empty"
+    await release.click()
+    await expect(page.locator("#confirmTitle")).to_contain_text("Slipstream")
+    await expect(page.locator("#confirm p")).to_contain_text("Keep ready will turn off.")
+    await page.keyboard.press("Escape")
+    await expect(page.locator("#confirm")).to_be_hidden()
+    await expect(release).to_be_focused()
+    assert await export(vm) == expected
+    # Only the synthetic account's filesystem error is simulated. Test
+    # the real VM still owns the same paused flight after the refusal.
+    with patch.object(type(vm.saves), "save", side_effect=OSError(errno.ENOSPC, "test")):
+        await release.click()
+        await confirm.click()
+        await expect(page.locator("#recovery")).to_be_visible()
+    assert await export(vm) == expected and vm.saves.describe()["status"] == "empty"
+    await page.locator("#dismissRecovery").click()
+    await release.click()
+    start = time.monotonic()
+    await confirm.click()
+    await released(vm)
+    return round((time.monotonic() - start) * 1000, 1)
+
+
+async def run(*, baseline=False, extended=False, preload=False, h264=False, release=False):
     report = {"baseline": baseline}
     async with library(baseline, h264=h264) as (stack, page, vm, device):
         await page.locator("#vmTab").click()
         card = page.locator(".game[data-id=slipstream] .card")
+        if release:
+            await page.locator(".game[data-id=slipstream] .standby").click()
+            await vm_demo.wait_for(vm, "ready", seconds=35)
         await card.click()
         report["new"] = await timing(page)
         session = vm.state()["session"]
@@ -283,6 +313,11 @@ async def run(*, baseline=False, extended=False, preload=False, h264=False):
         await pause(page, vm)
         if extended:
             await matrix(stack, page, vm, device, report, await export(vm))
+        group = (await encoder_group(vm)).parent
+        usage = capacity_host.group_usage(group)
+        report["paused_mib"] = {
+            k: v for k, v in usage.items() if k in ("anon_mib", "tmpfs_mib", "charged_mib")
+        }
         if not baseline:
             from tools.launcher.flight_save import FLIGHT
 
@@ -291,23 +326,28 @@ async def run(*, baseline=False, extended=False, preload=False, h264=False):
             x, y, z, _, _, _, _, gates, hits, mask, _, _ = FLIGHT.unpack(expected)
             assert hits >= 1 and gates >= 1 and x != 0 and z >= 55
             report["saved"] = {"x": x, "y": y, "z": z, "gates": gates, "hits": hits, "mask": mask}
-            await page.locator("#saveFlight").click()
+            if release:
+                report["release_ms"] = await save_and_release(page, vm, expected)
+            else:
+                await page.locator("#saveFlight").click()
             await expect(page.locator("#flightSlot")).to_contain_text("Saved flight")
+            if not release:
+                await expect(page.locator("#saveFlight")).to_be_focused()
             revision = vm.saves.describe()["revision"]
             assert vm.saves.load(revision) == expected
             report["stored_bytes"] = sum(f.stat().st_size for f in (vm.saves.storage / "saves").iterdir())
-        group = (await encoder_group(vm)).parent
-        usage = capacity_host.group_usage(group)
-        report["paused_mib"] = {
-            k: v for k, v in usage.items() if k in ("anon_mib", "tmpfs_mib", "charged_mib")
-        }
-        # Stop only our synthetic unit, after confirming its owner and ticket.
-        state = vm.state()
-        if state.get("player") != vm.player or state["phase"] != "paused" or state["session"]["sid"] != sid:
-            raise RuntimeError("The test session changed")
-        status = await server.run("systemctl", "--user", "stop", vm.unit + ".service")
-        assert not status
-        await released(vm)
+        if not release:
+            # Stop only our synthetic unit, after confirming its owner and ticket.
+            state = vm.state()
+            if (
+                state.get("player") != vm.player
+                or state["phase"] != "paused"
+                or state["session"]["sid"] != sid
+            ):
+                raise RuntimeError("The test session changed")
+            status = await server.run("systemctl", "--user", "stop", vm.unit + ".service")
+            assert not status
+            await released(vm)
         assert not group.exists()
         await refresh(page)
         if baseline or preload:
@@ -368,6 +408,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--baseline", action="store_true")
     mode.add_argument("--matrix", action="store_true")
+    mode.add_argument("--release", action="store_true", help="test Save and release with Keep ready on")
     args = parser.parse_args()
     os.umask(0o077)
     with capacity_host.exclusive(args.lock) if args.lock else nullcontext():
@@ -378,6 +419,12 @@ if __name__ == "__main__":
         busy, ticks = capacity_host.cpu()
         host["cpu_pct"] = 100 * (busy - active) / max(1, ticks - total)
         capacity_host.check(host, idle=True)
-        trial = run(baseline=args.baseline, extended=args.matrix, preload=args.preload, h264=args.h264)
+        trial = run(
+            baseline=args.baseline,
+            extended=args.matrix,
+            preload=args.preload,
+            h264=args.h264,
+            release=args.release,
+        )
         asyncio.run(asyncio.wait_for(trial, 180))
         vm_demo.check_idle()

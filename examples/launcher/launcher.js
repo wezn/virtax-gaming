@@ -454,8 +454,9 @@ function showFlightSave() {
   const panel = $('#flightProgress')
   panel.hidden = !slot || !!vm.viewer || (!slot.canSave && slot.status === 'empty')
   if (panel.hidden) return
-  const save = $('#saveFlight'), loadSaved = $('#loadFlight')
+  const save = $('#saveFlight'), release = $('#releaseFlight'), loadSaved = $('#loadFlight')
   save.hidden = !slot.canSave
+  release.hidden = !slot.canSaveAndRelease
   loadSaved.hidden = !slot.canLoad
   const score = slot.revision ? slot.hits + (slot.hits === 1 ? ' hit' : ' hits') + ' · ' + slot.gates + ' of 24 gates' : ''
   const detail = {
@@ -467,25 +468,39 @@ function showFlightSave() {
     unavailable:'Save storage unavailable. Keep your current VM paused.'
   }[slot.status]
   if ($('#flightSlot').textContent !== detail) $('#flightSlot').textContent = detail
-  save.onclick = async () => {
+  async function savePaused(freeVM) {
     if (busy) return
-    if (slot.revision && !await confirmAction('Update your saved flight?',
-      'Your paused flight will replace the save with ' + score + '.', 'Save flight', {positive:true})) return
+    const overwrite = slot.revision ? 'Your paused flight will replace the save with ' + score + '. ' : ''
+    if (freeVM) {
+      const detail = overwrite + 'Once your save is verified, this VM will close and free its slot. ' +
+        (vm.keep ? 'Keep ready will turn off. ' : '') + 'Load your flight later when a VM is available.'
+      if (!await confirmAction('Save and release Slipstream?', detail, 'Save and release', {positive:true})) return
+    } else if (overwrite && !await confirmAction('Update your saved flight?',
+      overwrite.trim(), 'Save flight', {positive:true})) return
     if (busy) return
     busy = true
     version++
-    save.disabled = true
+    // Disabling the focused button moves keyboard and pad focus to the body.
+    const restore = !freeVM && document.activeElement === save && rememberFocus('dialog')
+    save.disabled = release.disabled = true
     try {
-      update(await api('save', {sid:vm.session.sid, park:slot.park, revision:slot.revision}))
-      toast('Flight saved. You can load it after this session ends.')
+      const request = {sid:vm.session.sid, park:slot.park, revision:slot.revision}
+      if (freeVM) request.release = true
+      update(await api('save', request))
+      toast(freeVM ? 'Flight saved. Releasing the VM…' : 'Flight saved. You can load it after this session ends.')
     } catch (error) {
       await load()
-      recover('Couldn’t confirm the save', error.message, {focus:true, id:'slipstream'})
+      recover(freeVM ? 'Check your flight and VM' : 'Couldn’t confirm the save',
+        error.message, {focus:true, id:'slipstream'})
     } finally {
       busy = false
-      save.disabled = false
+      save.disabled = release.disabled = false
+      if (freeVM) returnFocus('slipstream')
+      else if (restore && data.standby?.slipstream?.session?.sid === vm.session.sid) restore()
     }
   }
+  save.onclick = () => savePaused(false)
+  release.onclick = () => savePaused(true)
   loadSaved.onclick = () => launch(app('slipstream'), null, false, slot.revision)
 }
 function showPaused() {

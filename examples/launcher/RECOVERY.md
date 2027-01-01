@@ -3,8 +3,9 @@
 Choose **Resume** for the VM that still holds the game. If the host enables
 [account saves](ACCOUNTS.md#save-a-slipstream-flight), **Save flight** records
 a Slipstream race on disk and keeps that VM paused. **End session** discards
-unsaved changes. **Load saved flight** starts a separate, verified copy when
-the original VM is gone. **Play** still opens a new game.
+unsaved changes. **Save and release** frees the slot after verifying the
+saved flight and the current pause. **Load saved flight** starts a separate,
+verified copy when the original VM is gone. **Play** still opens a new game.
 
 ## What survives
 
@@ -55,6 +56,15 @@ different session ID, keep the original marker and advance from the
 saved position on input. End followed by ordinary Play gives a new
 marker and leaves the last save intact. No host was rebooted.
 
+In a separate run we terminated a disposable player server process
+during play. The guest paused on disconnect. Another process opened
+the same test account database and found the original VM. The recovered
+flight matched all 64 bytes, with 1 hit through 1 gate at
+(1.9445170164108276, 5, 80.54285430908203). Its first picture took
+30.2 ms and boost appeared at 60.1 ms from Resume. This run used a
+fresh process. The `--matrix` row above recreates the server objects
+and database connection inside one test process.
+
 ### Comparison with the previous launcher
 
 On main at `625ae6f`, a matched run kept 1 hit across a refresh. The first
@@ -74,6 +84,25 @@ anonymous memory and 950 MiB of shared memory on tmpfs. Saving alone
 leaves that charge in place. Stopping the test service removed the VM,
 its scratch storage and its cgroup. The charge includes the worker and
 host video processes. It does not measure a change in whole-host free RAM.
+
+### Saving and freeing a VM slot
+
+One more GB10 run used the optional private boot mapping on both workers,
+720p60 AV1 and a one-VM account limit. The player had **Keep ready**
+enabled. Cancelling **Save and release** left the same flight paused.
+An injected no-space error at the account server also kept that exact
+flight live. The disk error was simulated. Both guests were real.
+
+On retry the service closed in 573 ms from confirmation. Its cgroup
+disappeared. Just before saving it was charged 787 MiB, including
+318 MiB of anonymous memory and 451 MiB on tmpfs. The only persistent
+game record used 112 bytes. **Load saved flight** started a fresh worker
+on demand and showed 1 hit through 1 gate at 2,829 ms of race time.
+The guest matched every byte, including the private marker and position
+(1.2882072925567627, 5, 76.22528076171875). The first saved picture
+took 2,072 ms from Load and boost appeared at 2,101 ms. These timings
+include the encoder change in #73. Run `vm_save_test --release` to
+repeat the cancellation, storage failure, confirmed release and reload.
 
 ### Disposable disk check
 
@@ -108,6 +137,10 @@ flight released boost, and ending one game left the other resumable.
   A guest sync leaves the template unchanged. With the older
   file-copy fallback, the private worker discards the copy at cleanup.
   Vulkan guests have no supported live graphics capture here.
+- The optional Slipstream [private boot mapping](VM-GAMES.md) also
+  discards guest writes with the VM. Save flight reads the frozen game
+  state over a private connection. It works independently of the disk
+  layout.
 
 ## Reproduce
 
