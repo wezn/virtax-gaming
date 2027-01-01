@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from aiohttp import ClientError, ClientSession, ClientTimeout, UnixConnector
 
 from serve.virtax import HOME, IMAGE
-from tools.launcher import admission
+from tools.launcher import admission, identity
 from tools.launcher.library import CONFIG, ROOT, RUNTIME, read, windows_apps
 from tools.launcher.portable import Portable
 from tools.launcher.quality import options
@@ -39,7 +39,7 @@ class Standby:
     ):
         if owner_pid is not None and not (unit and ("-test-" in unit or "-demo-" in unit)):
             raise ValueError("Only temporary units may follow the launching process")
-        if player is not None and unit != f"virtax-player-{player}-{game}":
+        if player is not None and (owner_pid is not None or unit != identity.unit(player, game)):
             raise ValueError("A player's VM needs its own unit")
         self.owner_pid = owner_pid
         # The internal player ID from tools.launcher.accounts, never a provider identity.
@@ -104,7 +104,7 @@ class Standby:
             *(f"--setenv={name}={value}" for name, value in worker.items()),
             *([f"--setenv=VIRTAX_GAME_CATALOG={self.config}"] if self.spec.portable else []),
             *([f"--setenv=VIRTAX_GAME_TEMPORARY_OWNER={self.owner_pid}"] if self.owner_pid else []),
-            *([f"--setenv=VIRTAX_PLAYER_ID={self.player}"] if self.player else []),
+            *([f"--setenv={identity.ENV}={self.player}"] if self.player else []),
             f"--working-directory={ROOT}",
             str(ROOT / ".venv/bin/python"),
             "-m",
