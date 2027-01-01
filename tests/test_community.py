@@ -13,7 +13,7 @@ from serve.game import PPM_HEADER, PPM_SIZE, ROOT
 from serve.storage import InUse, atomic_json
 from serve.virtax import IMAGE, boot_spec
 from tools import slipstream
-from tools.launcher import community, flight_cache, flight_shared, flight_vm, standby
+from tools.launcher import community, flight_cache, flight_shared, flight_vm, identity, standby
 from tools.launcher.flight_shared import FlightStore
 from tools.launcher.library import Library, read, write
 from tools.launcher.server import configured_games
@@ -167,7 +167,7 @@ def test_the_host_setting_is_off_by_default_and_checked(tmp_path):
         flight_vm.FlightMachine(shared="on")
 
 
-@pytest.mark.parametrize("player,mode", [(None, "contribute"), ("p1", "use")])
+@pytest.mark.parametrize("player,mode", [(None, "contribute"), ("0" * 32, "use")])
 async def test_the_service_receives_only_the_mode(tmp_path, monkeypatch, player, mode):
     # The host's setting never opts in an invited player.
     config = tmp_path / "library.json"
@@ -175,7 +175,7 @@ async def test_the_service_receives_only_the_mode(tmp_path, monkeypatch, player,
     start = AsyncMock(side_effect=OSError("stop here"))
     monkeypatch.setattr(standby.asyncio, "create_subprocess_exec", start)
     with pytest.raises(OSError, match="stop here"):
-        unit = f"virtax-player-{player}-slipstream" if player else "virtax-slipstream-test-1"
+        unit = identity.unit(player, "slipstream") if player else "virtax-slipstream-test-1"
         await standby.Standby(unit, game="slipstream", config=config, player=player).enable()
     assert f"--setenv=VIRTAX_SHARED_SHADERS={mode}" in start.call_args.args
 

@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, WSMsgType, web
 
-from tools.launcher import server
+from tools.launcher import identity, server
 from tools.launcher.accounts import AccessDenied, Accounts
 from tools.launcher.library import CONFIG, PLAY, ROOT, RUNTIME, Library, read
 from tools.launcher.oidc import Provider, ProviderError
@@ -169,7 +169,7 @@ def owner_playing():
     if (PLAY / "current.json").exists():
         return True
     for state in RUNTIME.glob("virtax-*/state.json"):
-        if state.parent.name.startswith("virtax-player-"):
+        if identity.owner(state.parent.name) is not None:
             continue
         with contextlib.suppress(OSError, ValueError):
             if json.loads(state.read_text()).get("phase") == "playing":
@@ -178,7 +178,7 @@ def owner_playing():
 
 
 def player_vms():
-    return [p.parent.name for p in RUNTIME.glob("virtax-player-*/state.json")]
+    return [p.parent.name for p in RUNTIME.glob(f"{identity.PREFIX}*/state.json")]
 
 
 class Capacity:
@@ -203,8 +203,7 @@ class Capacity:
                 raise ValueError("Every game machine is in use. Try again later.")
             limit = self.settings.max_vms_per_player
             if limit is not None:
-                prefix = f"virtax-player-{player}-"
-                if sum(name.startswith(prefix) for name in machines) >= limit:
+                if sum(identity.owner(name) == player for name in machines) >= limit:
                     raise ValueError(
                         "Your VM limit is full. Resume a game or release a VM to start another."
                     )
@@ -213,7 +212,7 @@ class Capacity:
 
 class PlayerStandby(Standby):
     def __init__(self, player, game, capacity, **kwargs):
-        super().__init__(f"virtax-player-{player}-{game}", game=game, player=player, **kwargs)
+        super().__init__(identity.unit(player, game), game=game, player=player, **kwargs)
         self.capacity = capacity
 
     async def enable(self, **kwargs):
@@ -249,11 +248,7 @@ class Tenant:
         self.write_contract(storage)
 
     def write_contract(self, storage):
-        path = Path(storage) / "identity.json"
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.user.contract()))
-        tmp.chmod(0o600)
-        os.replace(tmp, path)
+        identity.write(storage, self.user.contract())
 
     async def start(self):
         self.runner = web.AppRunner(self.app, access_log=None, shutdown_timeout=2)
@@ -747,7 +742,7 @@ async def release_orphans(accounts):
     """Stop VM units whose player was revoked or no longer exists."""
     active = {u["id"] for u in accounts.users() if not u["revoked"]}
     for name in player_vms():
-        player = name.removeprefix("virtax-player-").split("-", 1)[0]
+        player = identity.owner(name)
         if player not in active:
             await server.run("systemctl", "--user", "stop", f"{name}.service")
 

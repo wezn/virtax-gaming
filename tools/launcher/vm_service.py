@@ -13,7 +13,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from tools.launcher import admission
+from tools.launcher import admission, identity
 from tools.launcher.library import CONFIG, write
 from tools.launcher.quality import STREAMS, options
 from tools.launcher.standby import GAMES, game_spec
@@ -430,6 +430,8 @@ async def main():
     os.umask(0o077)
     game, mode, ticket, codec, fps, quality = sys.argv[1:]
     config = Path(os.environ.get("VIRTAX_GAME_CATALOG", CONFIG / "library.json"))
+    # Refuse before any worker opens if a player VM is outside its own unit.
+    player = identity.from_environment(os.environ["RUNTIME_DIRECTORY"], game)
     spec = game_spec(game, config)
     settings = options({"codec": codec, "fps": fps, "quality": quality}, spec.height, 60, virtual=True)
     if game == "slipstream":
@@ -439,6 +441,7 @@ async def main():
     else:
         markers = bool(
             game == "range"
+            and player is None
             and os.environ.get("VIRTAX_CAPACITY_TRIAL") == "1"
             and os.environ.get("VIRTAX_GAME_TEMPORARY_OWNER")
             and "-test-" in Path(os.environ["RUNTIME_DIRECTORY"]).name
@@ -452,7 +455,7 @@ async def main():
         spec=spec,
         keep=mode == "keep",
         settings=settings,
-        player=os.environ.get("VIRTAX_PLAYER_ID") or None,
+        player=player,
         limits=admission.configured(),
     )
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -460,7 +463,9 @@ async def main():
     # Personal games outlive library restarts. Only temporary demos and tests
     # set this on their own randomly named transient units.
     owner = os.environ.get("VIRTAX_GAME_TEMPORARY_OWNER")
-    if owner and ("-test-" in room.directory.name or "-demo-" in room.directory.name):
+    # A player's game is never a temporary test, whatever its game ID contains.
+    temporary = "-test-" in room.directory.name or "-demo-" in room.directory.name
+    if owner and player is None and temporary:
         with follow_process(int(owner), room.stop):
             await room.run()
     else:
