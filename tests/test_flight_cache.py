@@ -183,7 +183,7 @@ async def test_flight_uses_an_unplayed_point_or_retries_in_a_new_worker(monkeypa
 async def test_retiring_private_point_cannot_invalidate_or_replace_builder(pristine, monkeypatch):
     cache.publish(pristine, POINT, b"clean", cache.recipe())
     monkeypatch.setattr(slipstream, "GAME", pristine)
-    (pristine / "game").touch()
+    (pristine / "game-1080").touch()
     (pristine / "flight.frag").touch()
     machine = flight_vm.FlightMachine(keep=False)
     machine.start_worker = AsyncMock()
@@ -211,9 +211,7 @@ async def test_after_end_missing_start_falls_back_to_a_new_unplayed_worker(monke
     machine.start_worker = AsyncMock()
     engine = machine.engine = AsyncMock()
     engine.reserve = Mock(return_value="one")
-    engine.screen.return_value = flight_vm.PPM_HEADER + bytes(
-        flight_vm.PPM_SIZE - len(flight_vm.PPM_HEADER)
-    )
+    engine.screen.return_value = flight_vm.HEADER + bytes(flight_vm.PICTURE - len(flight_vm.HEADER))
     engine.capture.return_value = "fresh-point", {}
     await machine.open()
     await machine.discard()
@@ -295,7 +293,7 @@ async def test_failed_optional_vmm_retries_with_a_new_worker_and_original_copy(
     cache.VMM.touch()
     monkeypatch.setattr(cache, "features", lambda binary: b"--virgl-checkpoint-base <path>")
     monkeypatch.setattr(slipstream, "GAME", pristine)
-    (pristine / "game").touch()
+    (pristine / "game-1080").touch()
     (pristine / "flight.frag").touch()
     machine = flight_vm.FlightMachine()
     engine = machine.engine = AsyncMock()
@@ -373,7 +371,7 @@ async def test_capacity_restore_never_rebuilds_or_invalidates_the_clean_start(
     point = cache.current()
     monkeypatch.setattr(slipstream, "GAME", pristine)
     monkeypatch.setattr(slipstream, "boot", AsyncMock())
-    (pristine / "game").touch()
+    (pristine / "game-1080").touch()
     (pristine / "flight.frag").touch()
     machine = flight_vm.FlightMachine(prepared_only=True)
     machine.start_worker = AsyncMock()

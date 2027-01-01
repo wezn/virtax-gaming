@@ -205,20 +205,28 @@ function finish(result) {
   $('#measure span').textContent = 'Test again'
   note.textContent = result || intro
 }
+// Brightness of a frame's pixels from 0 to 255, for one or more rows at even
+// positions, or nothing if the browser keeps them in another format.
+export async function brightness(frame, rect) {
+  const bytes = {I420:1, NV12:1, I420P10:2}[frame.format]
+  if (!bytes) return null
+  const data = new Uint8Array(rect.width * rect.height * 1.5 * bytes)
+  const [plane] = await frame.copyTo(data, {rect})
+  const row = data.subarray(plane.offset, plane.offset + rect.width * bytes)
+  return bytes === 1 ? row : Uint8Array.from({length:rect.width},
+    (_, x) => (row[2 * x] | row[2 * x + 1] << 8) >> 2)
+}
 let fallbackPixel, useCanvas = false
 export async function lamp(frame) {
   // Read just one 2×2 block of the decoded frame. Drawing a second copy of
   // the whole video to a CPU canvas for each probe can itself stall playback.
   const rect = frame.visibleRect
-  if (!useCanvas && rect && ['I420','NV12'].includes(frame.format)) {
+  if (!useCanvas && rect) {
     try {
       const x = (rect.x + Math.floor(rect.width / 3)) & ~1
       const y = (rect.y + Math.floor(rect.height * 75 / 1080)) & ~1
-      const block = new Uint8Array(6)
-      const [luma] = await frame.copyTo(block, {rect:{x, y, width:2, height:2}})
-      const level = block[luma.offset]
-      if (level > 190 || level < 60) return level > 190
-      return
+      const block = await brightness(frame, {x, y, width:2, height:2})
+      if (block) return block[0] > 190 ? true : block[0] < 60 ? false : undefined
     } catch {
       // Some hardware decoders don't expose their backing plane.
       useCanvas = true

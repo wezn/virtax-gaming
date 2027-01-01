@@ -22,7 +22,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from serve import runtimes, storage
-from serve.game import PPM_HEADER, PPM_SIZE, ROOT
+from serve.game import ROOT
 from serve.library import StorageFull
 from serve.virtax import HOME, IMAGE
 from tools import slipstream
@@ -72,7 +72,10 @@ class Proof:
 
 def picture(raw):
     require(
-        len(raw) == PPM_SIZE and raw.startswith(PPM_HEADER) and slipstream.serial(raw), "No played frame"
+        len(raw) == slipstream.LIBRARY_PICTURE
+        and raw.startswith(slipstream.LIBRARY_HEADER)
+        and slipstream.library_serial(raw),
+        "No played frame",
     )
     return hashlib.sha256(raw).digest()
 
@@ -158,7 +161,7 @@ async def verify(machine, expected, *, start=None):
                     row[1] == 3
                     and row[6] == 18
                     and row[9] > first[9]
-                    and slipstream.serial(await engine.screen(vm)) == row[0]
+                    and slipstream.library_serial(await engine.screen(vm)) == row[0]
                 ):
                     times["control_ms"] = ms(start)
                     break

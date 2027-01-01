@@ -67,6 +67,7 @@ static void scene(GLuint prog, float x, float y, float z, float vx, float vy, fl
                   uint32_t frame) {
     glUniform4f(glGetUniformLocation(prog, "flight"), x, y, z, vx * .019);
     glUniform4f(glGetUniformLocation(prog, "state"), flash, speed, frame & 65535, vy);
+    glUniform2f(glGetUniformLocation(prog, "screen"), W, H);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
 static void draw(GLuint prog, GLuint fbo, float x, float y, float z, float vx, float vy, float flash,
@@ -133,9 +134,9 @@ int main(int argc, char **argv) {
     if (library)
         fputs(" (flight-save-v1)", ready);
     if (effects)
-        fprintf(ready, " (library 3 effects %u)\n", warm);
+        fprintf(ready, " (library 4 effects %u)\n", warm);
     else
-        fputs(library ? " (library 2)\n" : "\n", ready);
+        fputs(library ? " (library 4)\n" : "\n", ready);
     fclose(ready);
     for (;;) {
         int fd = preview ? -1 : accept(server, NULL, NULL);

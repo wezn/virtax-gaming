@@ -98,7 +98,7 @@ class Playback:
 
     def title(self, picture):
         mode = self.stream.mode
-        text = f"Virtax Gaming | {mode.height}p {mode.codec} {self.player.backend} | {self.sound}"
+        text = f"Virtax Gaming | {self.player.height}p {mode.codec} {self.player.backend} | {self.sound}"
         if self.controls.locked:
             text += " | Esc to free mouse"
         if flight := picture.flight:

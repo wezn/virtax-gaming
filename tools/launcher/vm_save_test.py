@@ -192,7 +192,7 @@ async def timing(page, expected=None):
             await page.wait_for_timeout(20)
     assert not result.get("missingHud"), "Could not verify the painted flight"
     assert result["control_ms"] > result["picture_ms"] and not result["boost"]
-    assert result["codec"] in ("av01", "avc1") and result["height"] == 720
+    assert result["codec"] in ("av01", "avc1") and result["height"] == 1080
     if expected:
         from tools.launcher.flight_save import FLIGHT
 

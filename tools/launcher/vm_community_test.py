@@ -13,7 +13,6 @@ import tempfile
 import time
 from pathlib import Path
 
-from serve.virtax import Virtax
 from tools import slipstream
 from tools.launcher import flight_cache, flight_shared
 from tools.launcher.flight_shared import FlightStore
@@ -108,7 +107,7 @@ async def isolation():
         expect(point, "Build a generation first")
         before = {f: (point.folder / f).stat().st_mtime_ns for f in FlightStore.files}
         async with flight_worker(flight_cache.RENDERER, point=point) as home:
-            async with Virtax(home) as one, Virtax(home) as two:
+            async with slipstream.library_engine(home) as one, slipstream.library_engine(home) as two:
                 forks = []
                 for engine in (one, two):
                     start = time.monotonic()

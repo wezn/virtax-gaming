@@ -45,8 +45,22 @@ The two local runs on [worker d58db7187](https://github.com/wezn/virtax-arm64/co
 
 The earlier worker `2bc04c114` waited 15 ms after a capture. The [change now in the pinned worker](https://github.com/wezn/virtax-arm64/commit/d58db7187) counts readback toward the 15 ms interval and reserves at least 4 ms for the guest after a long readback. With the same relay, local median monitor request time was 16.18–16.28 ms on the original worker and 2.23–2.43 ms on the branch. The end-to-end median improved less because a request can spend part of its wait before the next image exists. These are short single-player runs on a shared host. They do not establish performance across the internet or capacity per GPU.
 
+## In the launcher
+
+The launcher runs a second build of the same game, `game-1080`. It draws
+1920 × 1080 and the host reads the monitor as NV12 through the worker's `N`
+command. Build both the game and a matching private monitor helper with:
+
+```sh
+make -C examples/slipstream gamecast VIRTAX="$VIRTAX_SRC"
+.venv/bin/python -m tools.launcher.vm_check --game slipstream --prepare
+```
+
+Run both commands again after updating. Until then the launcher reports that Slipstream
+needs setup. A flight saved with an earlier build cannot be loaded in the new one.
+
 ## Opt-in Gamecast player
 
-After building the flight game, run `.venv/bin/python -m tools.gamecast --source flight --port 7922`. This boots a fresh offline Virtax VM. The private URL appears in `.build/slipstream/link` after guest startup. Keep the link private. Open it in Chromium on localhost, click Start flight and use the controls above. The compact player shares its connection and video UI with the Windows stream. The flight guest retains its 720p60 video, keyboard protocol and silent audio path. The original Slipstream viewer carries the full race HUD.
+After building the flight game, run `.venv/bin/python -m tools.gamecast --source flight --port 7922`. This boots a fresh offline Virtax VM. The private URL appears in `.build/slipstream/link` after guest startup. Keep the link private. Open it in Chromium on localhost, click Start flight and use the controls above. The compact player shares its connection and video UI with the Windows stream. The standalone flight guest retains its 720p60 video, keyboard protocol and silent audio path. The original Slipstream viewer carries the full race HUD.
 
 With the player disconnected, run `.venv/bin/python -m tools.gamecast_test --source flight` for a browser check of frame delivery and guest input acknowledgements. Ctrl-C in the server terminal releases this VM and removes its link.

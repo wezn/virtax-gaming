@@ -43,6 +43,18 @@ EOF
 
 
 LIBRARY_MEMORY = 384
+LIBRARY_SIZE = (1920, 1080)
+# The monitor converts these for the encoder: every pixel's luma, then a
+# quarter as many pairs of blue and red. A full RGB picture is twice the size.
+LIBRARY_HEADER = b"NV12 %d %d\n" % LIBRARY_SIZE
+LIBRARY_PICTURE = len(LIBRARY_HEADER) + LIBRARY_SIZE[0] * LIBRARY_SIZE[1] * 3 // 2
+LIBRARY_SCREEN = b"N", LIBRARY_PICTURE
+# Name in the build folder and in the guest.
+LIBRARY_GAME = (("game-1080", "game"), ("flight.frag", "flight.frag"))
+
+
+def library_engine(home):
+    return Virtax(home, screen=LIBRARY_SCREEN)
 
 
 async def boot(engine, *, library=False, effects=None):
@@ -52,8 +64,8 @@ async def boot(engine, *, library=False, effects=None):
         await engine.boot(vm, None, None, extra, memory_mib=LIBRARY_MEMORY)
     else:
         await engine.boot(vm, None, None, ())
-    for name in ("game", "flight.frag"):
-        await engine.send(vm, GAME / name, "/opt/quay/" + name)
+    for name, dest in LIBRARY_GAME if library else ((n, n) for n in ("game", "flight.frag")):
+        await engine.send(vm, GAME / name, "/opt/quay/" + dest)
     renderer = await engine.script(
         vm,
         (LIBRARY_RUNTIME if library else INSTALL_RUNTIME)
@@ -72,7 +84,7 @@ exit 1
     renderer = renderer.splitlines()[-1]
     if not renderer.startswith("virgl"):
         raise RuntimeError(renderer)
-    ready = " (library 2)" if effects is None else f" (library 3 effects {effects})"
+    ready = " (library 4)" if effects is None else f" (library 4 effects {effects})"
     if library and not renderer.endswith(ready):
         raise RuntimeError("Rebuild Slipstream before enabling it in the library")
     log.info("Guest renderer %s", renderer.strip())
@@ -106,8 +118,19 @@ def tunnel(engine, vm, *, stdout=asyncio.subprocess.PIPE):
 
 
 def serial(raw):
-    start = len(PPM_HEADER)
-    return sum((raw[start + i * 3] > 127) << i for i in range(16))
+    """The game draws its frame number as 16 black or white pixels, top left."""
+    return sum((raw[len(PPM_HEADER) + i * 3] > 127) << i for i in range(16))
+
+
+def library_serial(raw):
+    return sum((raw[len(LIBRARY_HEADER) + i] > 127) << i for i in range(16))
+
+
+def hide_serial(pixels):
+    """Cover the frame number in a library picture with the pixels next to it."""
+    chroma = LIBRARY_SIZE[0] * LIBRARY_SIZE[1]
+    for start in (0, chroma):
+        pixels[start : start + 16] = pixels[start + 16 : start + 32]
 
 
 async def probe(engine, vm):
@@ -184,21 +207,21 @@ def encoder(reader):
     )
 
 
-async def read_monitor(path, buffer):
+async def read_monitor(path, buffer, header=PPM_HEADER, command=b"P"):
     # Keep a single raw frame between the display socket and the encoder.
     loop = asyncio.get_running_loop()
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         sock.setblocking(False)
         async with asyncio.timeout(5):
             await loop.sock_connect(sock, str(path))
-            await loop.sock_sendall(sock, b"P")
+            await loop.sock_sendall(sock, command)
             offset = 0
             while offset < len(buffer):
                 n = await loop.sock_recv_into(sock, buffer[offset:])
                 if not n:
                     raise RuntimeError("Short Virtax monitor frame")
                 offset += n
-            if buffer[: len(PPM_HEADER)] != PPM_HEADER:
+            if buffer[: len(header)] != header:
                 raise RuntimeError("Unexpected monitor format")
 
 

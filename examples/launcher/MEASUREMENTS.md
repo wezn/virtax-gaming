@@ -6,6 +6,70 @@ Use the [benchmark commands and timing definitions](VM-GAMES.md#measure-performa
 
 The [library measurements](LIBRARY-TESTS.md) cover finding games, reaching the player and recovering sessions. They separate simulated browser timings from a real Slipstream smoke check.
 
+## Picture quality
+
+Measured on 1 January 2027 against the build before the change, with balanced
+settings. Both built-in games stream sharper pictures:
+
+- Slipstream renders and streams 1920 × 1080 instead of 1280 × 720. The
+  worker hands over NV12 pictures. The earlier RGB path reached only 75 fps at
+  this size.
+- AV1 uses 10 bits when the browser can decode them. Both codecs spend more
+  encoder effort on each frame and send a keyframe only when a stream starts.
+  The regular keyframes used to take bits from the frames around them.
+- A browser with a GPU scales the picture to the exact pixels of the display
+  with a better filter. Software browsers keep the cheaper scaling.
+
+### Encoder settings
+
+We replayed lossless 1080p clips through the production FFmpeg arguments at
+the real frame rate and compared each decoded frame with its source. VMAF NEG
+is a 0 to 100 score that does not reward sharpening. The last column is the
+worst 1% of frames, where a viewer sees blur or blocks.
+
+| Clip and codec | Video | Mean VMAF NEG | Worst 1% VMAF NEG |
+| --- | ---: | ---: | ---: |
+| First-person movement, AV1 60 | 18 Mbps | 96.2 → 96.9 | 91.2 → 93.3 |
+| First-person movement, AV1 60 | 10 Mbps | 93.5 → 94.7 | 85.7 → 90.2 |
+| Moving menu and text, AV1 60 | 18 Mbps | 98.0 → 98.2 | 94.0 → 94.4 |
+| Moving menu and text, AV1 60 | 10 Mbps | 97.5 → 98.0 | 88.1 → 92.1 |
+| First-person movement, H.264 60 | 18 Mbps | 95.4 → 95.9 | 81.3 → 88.3 |
+| Slipstream canyon, AV1 120 | 30 Mbps | 99.9 → 100.0 | 97.8 → 98.2 |
+| Range, AV1 120 | 30 Mbps | 98.2 → 98.3 | 96.9 → 97.0 |
+
+The gain is largest at low bitrates and in the worst frames. At 30 Mbps both
+builds are already close to the source. Range's PSNR there fell from 59.8 to
+59.0 dB, far above a visible difference. The extra effort adds up to 1 ms of
+mean encoding time per frame.
+
+**Resolution matters more than the encoder for Slipstream.** A lossless 720p
+picture stretched to 1080p scores VMAF 73.9 against the same scene drawn at
+1080p. The 1080p stream scores above 91 even at 8 Mbps.
+
+### Cost during play
+
+Each row has six runs per build in real VMs, alternating between builds.
+Chromium decoded in software on the same machine. Values are medians over the
+runs. Input runs from a synthetic key event to the canvas draw.
+
+| Stream | Picture | Median input (ms) | p95 input (ms) | Received video (Mbps) |
+| --- | --- | ---: | ---: | ---: |
+| Range, AV1 120 | 1080p | 21.2 → 17.2 | 27.0 → 24.6 | 29.3 → 17.8 |
+| Range, AV1 60 | 1080p | 30.3 → 28.7 | 39.9 → 38.8 | 16.0 → 10.1 |
+| Range, H.264 120 | 1080p | 16.9 → 17.4 | 25.1 → 25.3 | 22.6 → 25.0 |
+| Slipstream, AV1 120 | 720p → 1080p | 17.8 → 24.6 | 23.6 → 30.4 | 14.1 → 31.0 |
+| Slipstream, AV1 60 | 720p → 1080p | 24.0 → 29.2 | 32.6 → 34.6 | 8.0 → 17.8 |
+| Slipstream, H.264 120 | 720p | 20.1 → 23.9 | 24.1 → 26.6 | 14.4 → 31.1 |
+| Slipstream, H.264 60 | 720p → 1080p | 25.8 → 30.3 | 33.4 → 34.5 | 8.4 → 18.4 |
+
+Every run held its target frame rate without lowering the quality. Range
+responds faster with AV1 and about as fast with H.264. Its AV1 stream is 37 to
+39% smaller. **Slipstream
+pays for 2.25 times as many pixels** with 4 to 7 ms more median latency and about
+twice the bandwidth. Choose Economy on a slower connection. The [capacity
+results](CAPACITY-RESULTS.md#with-the-sharper-picture) show the effect with
+several players. The sections below predate this change.
+
 ## Startup and input latency
 
 Tested on 31 December 2026 with the [dedicated Range runtime](../../tools/windows/RANGE.md), balanced AV1 and a 120 fps target. Vector Range ran at 1080p and Slipstream at 720p. The targets apply to medians. Lower times are better. Each GPU load ran in both orders on each build. We reran the original build under the same test conditions. The earlier results at the end of this report used a different mix of background activity.

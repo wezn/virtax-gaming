@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass
 from statistics import mean
 
 from tools.launcher.capacity_cost import phase_costs
-from tools.launcher.quality import STREAMS
+from tools.launcher.quality import AV1_DEEP, STREAMS
 
 WINDOW_MS = 20_000
 EDGES = 80
@@ -21,7 +21,7 @@ class Profile:
     fps: int
     mbps: int
     p95_ms: int
-    codec: str = "av1"
+    codec: str = AV1_DEEP
     quality: str = "balanced"
 
     def settings(self):
@@ -34,8 +34,8 @@ class Profile:
 PROFILES = {
     "range60": Profile("range", 1080, 60, 18, 50),
     "range120": Profile("range", 1080, 120, 30, 40),
-    "slipstream60": Profile("slipstream", 720, 60, 8, 50),
-    "slipstream120": Profile("slipstream", 720, 120, 14, 40),
+    "slipstream60": Profile("slipstream", 1080, 60, 18, 50),
+    "slipstream120": Profile("slipstream", 1080, 120, 30, 40),
 }
 
 

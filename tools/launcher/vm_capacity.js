@@ -5,7 +5,7 @@
   const packets = new Map()
   const log = {request:null, changes:0, reconnects:0, errors:0, edges:[], frames:[],
     native_av1:true, motion:0, buttons:0, audioPackets:0}
-  let start, end, latest, previousStrip, flight, edge, claimed = false
+  let start, end, latest, previousStrip, flight, edge, brightness, claimed = false
   let clicked, firstDraw = null
   window.capacityStartClick = () => document.addEventListener('click', () => {
     clicked = now()
@@ -79,18 +79,15 @@
     return decode.call(this, chunk)
   }
   async function evidence(frame, packet, at) {
-    const height = flight ? 720 : 1080
-    if (frame.displayHeight !== height || frame.displayWidth !== height * 16 / 9 ||
-        !['I420','NV12'].includes(frame.format)) {
+    // Read just one luma row. Slipstream removes its serial strip before
+    // encoding. Require both advancing game time and changing terrain.
+    const rect = flight ? {x:192,y:666,width:1536,height:2} : {x:0,y:8,width:192,height:2}
+    const native = frame.displayHeight === 1080 && frame.displayWidth === 1920
+    const strip = native && await brightness(frame, rect)
+    if (!strip) {
       log.native_av1 = false
       return
     }
-    // Read just two luma rows. Slipstream removes its serial strip before
-    // encoding. Require both advancing game time and changing terrain.
-    const rect = flight ? {x:128,y:444,width:1024,height:2} : {x:0,y:8,width:192,height:2}
-    const pixels = new Uint8Array(rect.width * 3)
-    const [plane] = await frame.copyTo(pixels, {rect})
-    const strip = pixels.subarray(plane.offset, plane.offset + rect.width)
     let {serial, down, ack} = packet
     if (flight) {
       if (previousStrip && latest && strip.every((v,i) => v === previousStrip[i])) serial = latest.serial
@@ -125,7 +122,10 @@
     return value
   }
 
-  window.capacityGame = game => { flight = game === 'slipstream' }
+  window.capacityGame = async game => {
+    flight = game === 'slipstream'
+    brightness = (await import('/metrics.js')).brightness
+  }
   window.capacityLamp = () => latest?.down
   window.capacityKey = down => key('Space', down)
   // Only the separate Range isolation diagnostic uses this unscored shot.

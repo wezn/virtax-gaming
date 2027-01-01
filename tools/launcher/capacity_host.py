@@ -474,7 +474,7 @@ def video_process(group, profile):
         b"-b:v": f"{profile.mbps}M".encode(),
         b"-framerate": str(profile.fps).encode(),
         b"-video_size": f"{profile.height * 16 // 9}x{profile.height}".encode(),
-        b"-preset": b"p2" if profile.game == "range" and profile.fps == 120 else b"p4",
+        b"-preset": b"p5" if profile.fps <= 60 else b"p4",
     }
     for flag, expected in mode.items():
         if flag not in args or args[args.index(flag) + 1] != expected:

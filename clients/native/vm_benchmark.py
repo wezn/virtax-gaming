@@ -165,7 +165,7 @@ def assets(game):
         folder = ROOT / ".build/slipstream"
         paths = [
             folder / name
-            for name in ("game", "flight.frag", "virgl/virtax-virgl", "virgl/libvirglrenderer.so.1")
+            for name in ("game-1080", "flight.frag", "virgl/virtax-virgl", "virgl/libvirglrenderer.so.1")
         ]
         checkpoint_vmm = ROOT / ".build/slipstream-checkpoint/virtax-vmm"
         if checkpoint_vmm.is_file():

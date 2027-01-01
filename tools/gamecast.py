@@ -197,13 +197,19 @@ def capture_args(fps, size):
     return args.split()
 
 
-async def video(ws, fps, pending, size, *, bitrate=None, height=None):
-    args = av1(fps, "bgr0", size=size, bitrate=bitrate, height=height)
+async def video(ws, fps, pending, size, *, bitrate=None, height=None, deep=False):
+    args = av1(fps, "bgr0", size=size, bitrate=bitrate, height=height, deep=deep)
     async with process(*capture_args(fps, size), *args) as proc:
         await send_ivf(ws, fps, pending, proc.stdout)
 
 
-def nvenc(fps, pixel_format, size, codec, bitrate, *, fast=False):
+# Every connection and video change starts a new encoder with a keyframe, and
+# the ordered link never loses a reference. A periodic keyframe would only
+# take bits from the frames around it and arrive late on a slow link.
+ONE_KEYFRAME = str(1 << 30)
+
+
+def nvenc(fps, pixel_format, size, codec, bitrate):
     if bitrate is None:
         # Retain the command-line and piped game sources' existing timing.
         mode, preset = "passthrough", "p2"
@@ -211,10 +217,12 @@ def nvenc(fps, pixel_format, size, codec, bitrate, *, fast=False):
     else:
         # X11 can burst duplicate timestamps while NVENC starts. Discard them
         # before encoding so clients don't have to decode a backlog of references.
-        mode, preset = "vfr", "p2" if fast else "p4"
+        # A slower preset keeps more texture in motion. Each step takes up to
+        # half a millisecond, so the modes that favor input stop at p4.
+        mode, preset = "vfr", "p5" if codec == "av1" and fps <= 60 else "p4"
         peak, buffer = round(bitrate * 1.23), round(bitrate * 2000 / fps)
     return f"""-fps_mode {mode} -pix_fmt {pixel_format} -c:v {codec}_nvenc -preset {preset}
-        -tune ull -zerolatency 1 -delay 0 -bf 0 -rc-lookahead 0 -g {fps * 2}
+        -tune ull -zerolatency 1 -delay 0 -bf 0 -rc-lookahead 0 -g {ONE_KEYFRAME}
         -b:v {bitrate}M -maxrate {peak}M -bufsize {buffer}k""".split()
 
 
@@ -227,8 +235,12 @@ def scale(size, height):
     return ["-filter_threads", "3", "-s:v", f"{height * 16 // 9}x{height}", "-sws_flags", method]
 
 
-def av1(fps, pixel_format, *, size=Input.size, bitrate=None, fast=False, height=None):
-    args = nvenc(fps, pixel_format, size, "av1", bitrate, fast=fast)
+def av1(fps, pixel_format, *, size=Input.size, bitrate=None, fast=False, height=None, deep=False):
+    args = nvenc(fps, pixel_format, size, "av1", bitrate)
+    if deep:
+        # The game still draws 8 bits per channel. Predicting with 10 avoids
+        # rounding errors that add up to bands in skies and dark scenes.
+        args += ["-highbitdepth", "1"]
     if fast:
         # At 1080p90/120 a software decoder has 8-11 ms per frame.
         args += ["-tile-rows", "2", "-tile-columns", "4"]

@@ -125,7 +125,7 @@ The default is 1080p at 60 fps on Balanced (18 Mbps). Higher frame
 rates need a game that can render that fast. The 90 and 120 fps options
 use AV1 at 900p or 1080p on the host desktop. Desktop H.264 is limited to
 60 fps. The VM player also supports 90 and 120 fps on compatible H.264
-decoders, including at Slipstream's native 720p. 1440p supports
+decoders. Slipstream sends those two rates at 720p. 1440p supports
 30 or 60 fps and 4K supports 30 fps. Set the game to fullscreen at the
 desktop resolution and use the player's fullscreen button for the most detail.
 

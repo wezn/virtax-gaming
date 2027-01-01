@@ -18,6 +18,37 @@ of their next trials stopped before any player was scored, one for host memory
 pressure and one for CPU pressure at the idle check. Those stops say
 nothing about whether the workload would have passed.
 
+The Slipstream rows above and below used its earlier 720p picture. All rows
+used 8-bit AV1. The next section repeats some of them with the sharper picture.
+
+## With the sharper picture
+
+Measured on 1 January 2027 with 10-bit AV1 and Slipstream at 1080p. Both
+builds of a row ran in the same session, taking turns where two runs are listed.
+The limits are unchanged. [What changed in the picture](MEASUREMENTS.md#picture-quality).
+
+| Workload | VMs | Build | Passes / completed | Lowest fps | Worst p95 (ms) | GPU | Encoder |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| Range 120 Hz | 2 | Before | 0/2 | 119.80 | 44.7 | 7% | 24% |
+| Range 120 Hz | 2 | After | 3/3 | 119.80 | 38.9 | 7% | 37% |
+| Slipstream 60 Hz | 2 | Before, 720p | 1/1 | 60.00 | 33.6 | 11% | 9% |
+| Slipstream 60 Hz | 2 | After, 1080p | 2/2 | 59.95 | 34.8 | 20% | 19% |
+| Slipstream 60 Hz | 3 | After, 1080p | 2/2 | 59.90 | 35.2 | 32% | 30% |
+| Slipstream 120 Hz | 2 | Before, 720p | 2/2 | 119.70 | 24.8 | 22% | 18% |
+| Slipstream 120 Hz | 1 | After, 1080p | 3/3 | 119.80 | 31.9 | 20% | 18% |
+| Slipstream 120 Hz | 2 | After, 1080p | 0/5 | 116.95 | 48.0 | 44% | 37% |
+
+**Two Slipstream players at 120 Hz no longer meet the 40 ms limit here.** They
+kept at least 116 distinct fps, and the slower one's p95 was 42 to 48 ms. The
+p95 of decoding and drawing in the two local viewers was 17 to 19 ms, against
+7 ms at 720p. Remote
+viewers decode on their own computers, but that has not been measured. The 60 Hz
+setting still fits three players.
+
+Starting to capture the next Slipstream picture during the current encode gave
+41.2 and 44.8 ms with two players, against 44.5 and 43.6 ms without. That is
+not a gain, so it was left out.
+
 ## Original baseline
 
 Gaming `e6cc19dc03` and worker `bda7a6b8a4`, balanced AV1. Range used 18 Mbps

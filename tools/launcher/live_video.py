@@ -183,7 +183,7 @@ class LiveVideo:
                 quality=quality,
                 on_tune=on_tune,
                 prefer_motion=True,
-                av1=partial(self.send, "av1"),
+                av1=partial(self.send, self.codec),
                 h264=partial(self.send, "h264"),
             )
         finally:

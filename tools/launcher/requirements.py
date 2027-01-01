@@ -36,7 +36,7 @@ def virtual(game):
         build = ROOT / ".build/slipstream"
         if any(
             not (build / name).is_file()
-            for name in ("game", "flight.frag", "virgl/virtax-virgl", "virgl/libvirglrenderer.so.1")
+            for name in ("game-1080", "flight.frag", "virgl/virtax-virgl", "virgl/libvirglrenderer.so.1")
         ):
             return "flight"
     else:

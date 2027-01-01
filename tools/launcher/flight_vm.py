@@ -7,16 +7,17 @@ import struct
 from contextlib import AsyncExitStack, ExitStack
 from functools import partial
 
-from serve.game import PPM_HEADER, PPM_SIZE
-from serve.virtax import Virtax
 from tools import gamecast, slipstream
 from tools.launcher import avc, community, flight_cache, flight_save, flight_shared
 from tools.launcher.live_video import LiveVideo, after_opening
-from tools.launcher.quality import STREAMS, scaled_rate
+from tools.launcher.quality import AV1, AV1_DEEP, STREAMS, scaled_rate
 from tools.launcher.usage import READ_USAGE
 from tools.launcher.worker import flight_worker
 
-SIZE = (1280, 720)
+SIZE = slipstream.LIBRARY_SIZE
+HEADER = slipstream.LIBRARY_HEADER
+PICTURE = slipstream.LIBRARY_PICTURE
+FAST_AVC_HEIGHT = 720
 KEYS = {
     "KeyA": 1,
     "ArrowLeft": 1,
@@ -81,10 +82,17 @@ class Controls:
 
 
 def encoding(codec, fps, bitrate, **kwargs):
-    if codec != "av1":
-        args = avc.encoder_args(fps, SIZE, bitrate, pixel_format="yuv420p", **kwargs)
+    if codec not in AV1:
+        if fps > 60:
+            # The whole canyon moves in every frame. A software H.264 decoder
+            # reaches only about 110 fps at 1080p, at any bitrate or preset.
+            kwargs["height"] = min(kwargs.get("height") or SIZE[1], FAST_AVC_HEIGHT)
+        args = avc.encoder_args(fps, SIZE, bitrate, pixel_format="nv12", **kwargs)
         return args, avc.access_units
-    return gamecast.av1(fps, "yuv420p", size=SIZE, bitrate=bitrate, **kwargs), gamecast.ivf_frames
+    args = gamecast.av1(
+        fps, "nv12", size=SIZE, bitrate=bitrate, fast=fps > 60, deep=codec == AV1_DEEP, **kwargs
+    )
+    return args, gamecast.ivf_frames
 
 
 class FlightState:
@@ -150,8 +158,8 @@ class FlightVideo:
         reader, self.writer = socket.socketpair()
         self.stack.enter_context(self.writer)
         self.writer.setblocking(False)
-        raw = f"""ffmpeg -nostdin -loglevel error -f rawvideo -pixel_format rgb24
-            -video_size 1280x720 -framerate {fps} -probesize 32 -analyzeduration 0 -i pipe:0
+        raw = f"""ffmpeg -nostdin -loglevel error -f rawvideo -pixel_format nv12
+            -video_size {SIZE[0]}x{SIZE[1]} -framerate {fps} -probesize 32 -analyzeduration 0 -i pipe:0
             -filter_threads 2 -colorspace smpte170m -color_range tv
             -color_primaries bt709 -color_trc iec61966-2-1""".split()
         prime = ["-force_key_frames", "expr:eq(n,1)", "-forced-idr", "1"] if warm else []
@@ -166,10 +174,10 @@ class FlightVideo:
     ):
         await self.close()
         if opening and (
-            len(screen) != PPM_SIZE or not screen.startswith(PPM_HEADER) or slipstream.serial(screen)
+            len(screen) != PICTURE or not screen.startswith(HEADER) or slipstream.library_serial(screen)
         ):
             raise ValueError("Expected Slipstream's initial scanout")
-        bitrate = scaled_rate(scaled, fps) if scaled else STREAMS[720][fps][quality]
+        bitrate = scaled_rate(scaled, fps) if scaled else STREAMS[SIZE[1]][fps][quality]
         args, parser = encoding(codec, fps, bitrate, height=scaled)
         try:
             async with asyncio.timeout(5):
@@ -177,11 +185,11 @@ class FlightVideo:
                 # primed the encoder. Make frame one independently decodable
                 # so Restore can discard frame zero without a second startup.
                 await self.start(fps, args, parser, warm=not opening or allow_restore)
-                pixels = memoryview(screen)[len(PPM_HEADER) :]
+                pixels = memoryview(screen)[len(HEADER) :]
                 if opening:
                     # Hide the frame counter just like the live scanout.
                     pixels = bytearray(pixels)
-                    pixels[:48] = pixels[48:96]
+                    slipstream.hide_serial(pixels)
                 await asyncio.get_running_loop().sock_sendall(self.writer, pixels)
                 packet = await anext(self.packets)
                 if opening:
@@ -203,8 +211,8 @@ class FlightVideo:
             last = 0
             yield picture
             await after_opening(pending, first_update=state.started)
-        raw = memoryview(bytearray(PPM_SIZE))
-        pixels = raw[len(PPM_HEADER) :]
+        raw = memoryview(bytearray(PICTURE))
+        pixels = raw[len(HEADER) :]
         loop = asyncio.get_running_loop()
         deadline = 0
         while True:
@@ -213,15 +221,15 @@ class FlightVideo:
                 await asyncio.sleep(max(0, deadline - loop.time()))
                 deadline = max(deadline + 1 / fps, loop.time())
             state.changed.clear()
-            await slipstream.read_monitor(path, raw)
-            frame = slipstream.serial(raw)
+            await slipstream.read_monitor(path, raw, HEADER, b"N")
+            frame = slipstream.library_serial(raw)
             if frame == last:
                 continue
             hud = await state.for_frame(frame)
             if hud is None:
                 continue
             # Mask the guest's frame counter, as in the standalone player.
-            pixels[:48] = pixels[48:96]
+            slipstream.hide_serial(pixels)
             try:
                 await loop.sock_sendall(self.writer, pixels)
             except ConnectionError as exc:
@@ -286,11 +294,11 @@ class FlightMachine:
 
     async def start_worker(self, point=None):
         home = await self.stack.enter_async_context(flight_worker(flight_cache.RENDERER, point=point))
-        self.engine = await self.stack.enter_async_context(Virtax(home))
+        self.engine = await self.stack.enter_async_context(slipstream.library_engine(home))
         await self.engine.check_room(1, captures=int(self.keep and not point))
 
     async def open(self):
-        if not all((slipstream.GAME / name).is_file() for name in ("game", "flight.frag")):
+        if not all((slipstream.GAME / name).is_file() for name in ("game-1080", "flight.frag")):
             raise RuntimeError("Build examples/slipstream first")
         self.cloned = False
         if self.shared != "off":
@@ -344,7 +352,7 @@ class FlightMachine:
         # The guest has compiled the shader and drawn its starting view.
         # No control channel has ever been opened against this machine.
         self.clean = await self.engine.screen(self.vm)
-        if not self.clean.startswith(PPM_HEADER) or slipstream.serial(self.clean):
+        if not self.clean.startswith(HEADER) or slipstream.library_serial(self.clean):
             raise RuntimeError("Expected Slipstream's unplayed starting view")
         if self.keep:
             self.point, _ = await self.engine.capture(self.vm)

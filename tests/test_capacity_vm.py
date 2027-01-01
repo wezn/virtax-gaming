@@ -310,7 +310,7 @@ def test_match_actual_encoder_profile_and_refuse_a_rate_change(monkeypatch, tmp_
 
     p = PROFILES[name]
     if p.game == "slipstream":
-        args = ["-video_size", "1280x720", "-framerate", str(p.fps)]
+        args = ["-video_size", "1920x1080", "-framerate", str(p.fps)]
         active, _ = flight_vm.encoding("av1", p.fps, p.mbps)
     else:
         args = venus.raw_args(p.fps)

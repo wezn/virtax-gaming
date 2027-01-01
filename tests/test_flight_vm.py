@@ -11,7 +11,7 @@ from tools import gamecast, slipstream
 from tools.launcher import flight_vm as flight
 from tools.launcher import worker
 from tools.launcher.library import Library, write
-from tools.launcher.quality import STREAMS, options
+from tools.launcher.quality import AV1_DEEP, AVC_HIGH, STREAMS, options
 from tools.launcher.server import configured_games
 
 
@@ -23,7 +23,7 @@ def test_guest_library_needs_no_host_command_and_preserves_existing_entries(tmp_
     assert {a["id"] for a in public} == {"range", "slipstream"}
     assert all(a["vmOnly"] and "command" not in a for a in public)
     games = configured_games(*catalog.load()[:2])
-    assert {vm.game: vm.spec.height for vm in games} == {"range": 1080, "slipstream": 720}
+    assert {vm.game: vm.spec.height for vm in games} == {"range": 1080, "slipstream": 1080}
     assert len({vm.socket for vm in games}) == 2
     settings["apps"] = [
         {"id": key, "name": key, "command": ["/bin/true"]} for key in ("range", "slipstream")
@@ -134,6 +134,17 @@ def test_720p_uses_only_its_own_rate_ladder():
     }
 
 
+@pytest.mark.parametrize("scaled,height", [(None, 720), (900, 720), (540, 540)])
+def test_fast_avc_fits_a_software_decoder_and_every_other_mode_keeps_1080p(scaled, height):
+    def output(codec, fps, size=None):
+        args, _ = flight.encoding(codec, fps, 30, height=size)
+        return args[args.index("-s:v") + 1] if "-s:v" in args else "native"
+
+    assert output(AVC_HIGH, 120, scaled) == f"{height * 16 // 9}x{height}"
+    assert output(AVC_HIGH, 60) == output("h264", 60) == "native"
+    assert output("av1", 120) == output(AV1_DEEP, 120) == "native"
+
+
 def test_refresh_changes_are_distinct_from_input_and_preserve_held_keys():
     writer = Mock()
     writer.transport.get_write_buffer_size.return_value = 0
@@ -234,7 +245,7 @@ async def test_flight_recovers_only_if_encoder_died_before_its_first_frame(monke
     frames = video.frames(None, state, 60)
     assert await anext(frames) == b"firstimage"
     state.changed.set()
-    monkeypatch.setattr(slipstream, "serial", lambda frame: 1)
+    monkeypatch.setattr(slipstream, "library_serial", lambda frame: 1)
     with pytest.raises(BrokenPipeError):
         await anext(frames)
 
@@ -242,7 +253,7 @@ async def test_flight_recovers_only_if_encoder_died_before_its_first_frame(monke
 @pytest.mark.parametrize("keep", [True, False])
 async def test_replace_only_from_a_verified_unplayed_frame(keep):
     machine = flight.FlightMachine(keep=keep)
-    screen = flight.PPM_HEADER + bytes(flight.PPM_SIZE - len(flight.PPM_HEADER))
+    screen = flight.HEADER + bytes(flight.PICTURE - len(flight.HEADER))
     engine = AsyncMock()
     engine.screen.return_value = screen
     engine.capture.return_value = "clean", {}

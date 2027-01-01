@@ -11,6 +11,7 @@ import pytest
 from tools import gamecast, venus
 from tools.launcher import avc, flight_vm, session
 from tools.launcher.quality import (
+    AV1_DEEP,
     AVC_HIGH,
     RATES,
     SMALL,
@@ -24,7 +25,7 @@ from tools.launcher.quality import (
 from tools.launcher.range_video import RangeVideo, encoding
 
 
-@pytest.mark.parametrize("height,encoder", [(1080, encoding), (720, flight_vm.encoding)])
+@pytest.mark.parametrize("height,encoder", [(1080, encoding), (1080, flight_vm.encoding)])
 async def test_only_a_high_profile_capable_vm_client_can_request_fast_avc(height, encoder):
     request = {"codec": AVC_HIGH, "fps": "120", "quality": "high"}
     assert options(request, height, 60)["codec"] == "av1"
@@ -48,6 +49,17 @@ async def test_only_a_high_profile_capable_vm_client_can_request_fast_avc(height
     args, parser = encoder(AVC_HIGH, 120, send.await_args.kwargs["bitrate"])
     assert parser is avc.access_units and args[args.index("-level:v") + 1] == "5.2"
     assert "h264_nvenc" in args
+
+
+@pytest.mark.parametrize("encoder", [encoding, flight_vm.encoding])
+def test_ten_bit_video_only_for_viewers_that_ask(encoder):
+    for codec in ("av1", AV1_DEEP):
+        for fps in (30, 60, 90, 120):
+            args, parser = encoder(codec, fps, 20)
+            assert parser is gamecast.ivf_frames
+            assert ("-highbitdepth" in args) is (codec == AV1_DEEP)
+            # A new connection starts a new encoder. Nothing else needs a keyframe.
+            assert int(args[args.index("-g") + 1]) > 120 * 3600 * 24
 
 
 def test_frame_budget_has_room_for_a_steady_round_trip():
@@ -387,8 +399,8 @@ def test_scaled_outputs_only_reduce_video_and_preserve_widescreen():
     assert smaller_picture(360, 5) is None
     for height, rate in SMALL.items():
         for codec in ("av1", "h264"):
-            for original, encode in ((1080, encoding), (720, flight_vm.encoding)):
-                if height >= original:
+            for encode in (encoding, flight_vm.encoding):
+                if height >= 1080:
                     continue
                 args, _ = encode(codec, 30, rate, height=height)
                 assert args[args.index("-s:v") + 1] == f"{height * 16 // 9}x{height}"

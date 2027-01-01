@@ -61,7 +61,7 @@ async def test_lost_player_process_keeps_the_same_session_and_guest():
     async with fx.stack(b"frame") as stack, fx.Browser(stack) as viewer:
         write(stack.config, {"apps": [], "virtax_slipstream": True})
         assert (await viewer.sign_in("alice", invite=stack.invite([game])))[0] in (302, 303)
-        status, info, original = await viewer.launch(game, 720)
+        status, info, original = await viewer.launch(game, 1080)
         assert status == 200 and await fx.frame(original)
         sid = info["session"]["sid"]
         owner = (await (await viewer.refresh()).json())["player"]

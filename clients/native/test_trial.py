@@ -145,8 +145,8 @@ async def test_invitation_scope_and_signout_without_starting_a_vm(tmp_path, monk
 
 @pytest.mark.parametrize("change", [dict(virtual=False), dict(app="range"), dict(fps=30), dict(height=360)])
 def test_session_must_match_requested_vm(change):
-    game = dict(game="slipstream", height=720, fps=60)
-    state = dict(virtual=True, app="slipstream", height=720, fps=60)
+    game = dict(game="slipstream", height=1080, fps=60)
+    state = dict(virtual=True, app="slipstream", height=1080, fps=60)
     vm = SimpleNamespace(state=lambda: {"session": state})
     vm_benchmark.active(vm, game)
     state.update(change)
@@ -396,9 +396,9 @@ async def test_never_repeat_an_admitted_trial_or_wait_on_a_personal_game(gate, m
 
 
 def test_detect_changed_checkpoint_disk_mode():
-    game = dict(game="slipstream", height=720, fps=60)
+    game = dict(game="slipstream", height=1080, fps=60)
     details = {"start": "Clean graphics checkpoint"}
-    session = dict(virtual=True, app="slipstream", height=720, fps=60, machine=details)
+    session = dict(virtual=True, app="slipstream", height=1080, fps=60, machine=details)
     vm = SimpleNamespace(state=lambda: {"session": session})
     assert vm_benchmark.active(vm, game) == "restored"
     details["privateBoot"] = True

@@ -6,7 +6,7 @@
   const pad = {connected:true, index:0, mapping:'standard', axes:[0,0,0,0],
     buttons:Array.from({length:17}, () => ({pressed:false}))}
   Object.defineProperty(navigator, 'getGamepads', {value:() => [pad]})
-  let sample, resolve, reject, timer, lamp
+  let sample, resolve, reject, timer, lamp, brightness
   let sockets = 0, changes = 0
   const draws = [], sweep = [], positions = []
   // Visit eight distinct positions per cycle. All are clear of the
@@ -18,7 +18,7 @@
     tracking = false
     return {sweep,positions}
   }
-  window.setupProbe = async () => { lamp = (await import('/metrics.js')).lamp }
+  window.setupProbe = async () => { ({lamp, brightness} = await import('/metrics.js')) }
   window.probeStats = () => ({sockets, changes, draws})
   window.armProbe = (source, down) => {
     sample = {source, down}
@@ -113,13 +113,15 @@
     return value
   }
 
+  async function middle(frame, x, width) {
+    const row = frame.displayWidth === 1920 && await brightness(frame, {x, y:540, width, height:2})
+    if (!row) throw Error('Expected a native 1080p YUV picture')
+    return row
+  }
+
   async function track(row, frame) {
-    if (frame.displayWidth !== 1920 || !['I420','NV12'].includes(frame.format)) {
-      throw Error('Expected a native 1080p YUV picture')
-    }
-    const strip = new Uint8Array(450*3)
-    const [plane] = await frame.copyTo(strip, {rect:{x:448,y:540,width:450,height:2}})
-    const position = path.find(p => strip[plane.offset + 512-p] > 185)
+    const strip = await middle(frame, 448, 450)
+    const position = path.find(p => strip[512-p] > 185)
     if (position) positions.push({...row,position})
   }
 
@@ -127,12 +129,8 @@
     if (request.source === 'mouse') {
       // The center of the Range target is white. Alternating 64 game pixels
       // moves it on and off a fixed spot well away from the crosshair.
-      if (frame.displayWidth !== 1920 || !['I420','NV12'].includes(frame.format)) {
-        throw Error('Expected a native 1080p YUV picture')
-      }
-      const pixel = new Uint8Array(6)
-      const [plane] = await frame.copyTo(pixel, {rect:{x:896,y:540,width:2,height:2}})
-      const luma = row.luma = pixel[plane.offset]
+      const [luma] = await middle(frame, 896, 2)
+      row.luma = luma
       if (request.down ? luma < 185 : luma > 125) return
     } else if (row.ack != null) {
       const active = ['stick','drag'].includes(request.source) ? row.right : row.boost

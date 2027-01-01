@@ -51,8 +51,7 @@ async () => {
   async function start(app) {
     locked = false
     player.pauseForSwitch()
-    const height = app === 'range' ? 1080 : 720
-    const game = {app, height, virtual:true, fps:120, quality:'balanced', rates:{120:{balanced:30}}}
+    const game = {app, height:1080, virtual:true, fps:120, quality:'balanced', rates:{120:{balanced:30}}}
     await player.prepare(app, game, app)
     player.watch(game, '', '', () => {})
     const frame = new VideoFrame(new Uint8Array(1024), {format:'RGBA', codedWidth:16, codedHeight:16, timestamp:1})

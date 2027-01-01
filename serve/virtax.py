@@ -118,7 +118,8 @@ class Virtax:
     hardware = True
     label = "Virtax GPU"
 
-    def __init__(self, home=HOME, *, bundle=None, restore_only=False, resume=None):
+    def __init__(self, home=HOME, *, bundle=None, restore_only=False, resume=None, screen=(b"P", PPM_SIZE)):
+        self.monitor, self.picture = screen  # Which picture to ask the monitor for, and its bytes.
         self.bundle = bundle
         self.restore_only = restore_only
         self.resume = resume
@@ -395,7 +396,7 @@ class Virtax:
         return json.loads(await self.script(vm, INPUT, seq, op, power))
 
     async def renderer(self, vm, cmd: bytes):
-        if vm not in self.machines or cmd not in (b"I", b"P"):
+        if vm not in self.machines or cmd not in (b"I", self.monitor):
             raise ValueError("Unknown monitor")
         async with asyncio.timeout(6):
             reader, writer = await asyncio.open_unix_connection(self.home / "machines" / vm / "virgl.ctrl")
@@ -405,9 +406,9 @@ class Virtax:
                 parts = bytearray()
                 while chunk := await reader.read(256 * 1024):
                     parts += chunk
-                    if len(parts) > PPM_SIZE:
+                    if len(parts) > self.picture:
                         raise ValueError("Oversize renderer reply")
-                if cmd == b"P" and len(parts) != PPM_SIZE:
+                if cmd == self.monitor and len(parts) != self.picture:
                     raise RuntimeError(f"Screen unavailable {bytes(parts[:120])!r}")
                 return bytes(parts)
             finally:
@@ -415,7 +416,7 @@ class Virtax:
                 await writer.wait_closed()
 
     async def screen(self, vm):
-        return await self.renderer(vm, b"P")
+        return await self.renderer(vm, self.monitor)
 
     @needs_space(POINT_GIB)
     async def capture(self, vm):

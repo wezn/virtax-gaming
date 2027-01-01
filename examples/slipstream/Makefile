@@ -1,10 +1,14 @@
 ROOT := ../..
 OUT := $(ROOT)/.build/slipstream
 VIRTAX ?= $(ROOT)/../virtax-gpu
+BUILD = $(CC) -O3 -Wall -Wextra -Werror -I$(ROOT)/game flight.c $(ROOT)/game/platform.c
+LIBS = -l:libEGL.so.1 -l:libOpenGL.so.0 -l:libgbm.so.1 -lz -lm
 .PHONY: all gamecast
+# The library plays in 1080p. The standalone lab keeps its 720p monitor.
 all:
 	mkdir -p $(OUT)
-	$(CC) -O3 -Wall -Wextra -Werror -I$(ROOT)/game flight.c $(ROOT)/game/platform.c -o $(OUT)/game -l:libEGL.so.1 -l:libOpenGL.so.0 -l:libgbm.so.1 -lz -lm
+	$(BUILD) -o $(OUT)/game $(LIBS)
+	$(BUILD) -DSCREEN_WIDTH=1920 -DSCREEN_HEIGHT=1080 -o $(OUT)/game-1080 $(LIBS)
 	cp flight.frag $(OUT)/
 
 # Use a dedicated copy in the private library. Never replace an installed

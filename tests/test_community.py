@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from serve.game import PPM_HEADER, PPM_SIZE, ROOT
+from serve.game import ROOT
 from serve.storage import InUse, atomic_json
 from serve.virtax import IMAGE, boot_spec
 from tools import slipstream
@@ -27,7 +27,7 @@ def host(tmp_path, monkeypatch):
     """A builder whose checkpoints are the right size but contain no VM."""
     game = tmp_path / "game"
     game.mkdir()
-    (game / "game").write_bytes(b"program")
+    (game / "game-1080").write_bytes(b"program")
     (game / "flight.frag").write_bytes(b"shader")
     monkeypatch.setattr(slipstream, "GAME", game)
     store = FlightStore(tmp_path / "community")
@@ -415,7 +415,7 @@ async def test_test_forks_must_draw_every_variant_without_compiling(tmp_path, mo
         engine.__aenter__.return_value = engine
         engine.reserve = Mock(return_value=f"fork{i}")
         engine.script.return_value = "same" if fault == "random" else str(i)
-    monkeypatch.setattr(flight_shared, "Virtax", Mock(side_effect=engines))
+    monkeypatch.setattr(slipstream, "library_engine", Mock(side_effect=engines))
     drawn = {"aurora": "a", "tempest": "x" if fault == "picture" else "b"}
     check = AsyncMock(return_value=(drawn, TEMPEST if fault == "compiled" else 0))
     store.pictures = check
@@ -429,11 +429,12 @@ async def test_test_forks_must_draw_every_variant_without_compiling(tmp_path, mo
 
 
 def test_pictures_ignore_only_the_frame_counter():
-    screen = bytearray(PPM_HEADER + bytes(PPM_SIZE - len(PPM_HEADER)))
+    header = slipstream.LIBRARY_HEADER
+    screen = bytearray(header + bytes(slipstream.LIBRARY_PICTURE - len(header)))
     first = flight_shared.hidden(bytes(screen))
-    screen[len(PPM_HEADER) + 47] = 255
+    screen[len(header) + 15] = 255
     assert flight_shared.hidden(bytes(screen)) == first
-    screen[len(PPM_HEADER) + 48] = 1
+    screen[len(header) + 16] = 1
     assert flight_shared.hidden(bytes(screen)) != first
     with pytest.raises(RuntimeError):
         flight_shared.hidden(b"P6")

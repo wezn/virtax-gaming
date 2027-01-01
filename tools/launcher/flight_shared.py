@@ -11,9 +11,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from serve.game import PPM_HEADER, PPM_SIZE
 from serve.storage import regular
-from serve.virtax import Virtax
 from tools import slipstream
 from tools.launcher import community, flight_cache
 from tools.launcher.worker import flight_worker
@@ -32,10 +30,12 @@ def arguments(effects):
 
 def hidden(screen):
     """A digest of the picture without its frame counter, which always differs."""
-    if len(screen) != PPM_SIZE or not screen.startswith(PPM_HEADER):
+    header = slipstream.LIBRARY_HEADER
+    if len(screen) != slipstream.LIBRARY_PICTURE or not screen.startswith(header):
         raise RuntimeError("Expected a complete Slipstream picture")
-    start = len(PPM_HEADER)
-    return hashlib.sha256(screen[:start] + screen[start + 48 :]).hexdigest()
+    pixels = bytearray(screen[len(header) :])
+    slipstream.hide_serial(pixels)
+    return hashlib.sha256(pixels).hexdigest()
 
 
 async def review(engine, vm, variant):
@@ -97,13 +97,13 @@ class FlightStore(community.Store):
 
     def game_build(self):
         digest = hashlib.sha256()
-        for name in ("game", "flight.frag"):
+        for name, _ in slipstream.LIBRARY_GAME:
             data = (slipstream.GAME / name).read_bytes()
             digest.update(struct.pack("<Q", len(data)) + data)
         return digest.hexdigest()
 
     def identity(self):
-        return {**flight_cache.recipe(), "display": [1280, 720]}
+        return {**flight_cache.recipe(), "display": list(slipstream.LIBRARY_SIZE)}
 
     def validate(self, path, name, effects):
         flight_cache.validate(path, name, arguments(effects))
@@ -126,7 +126,10 @@ class FlightStore(community.Store):
             flight_cache.copy(home / "points" / name, path, 0o400)
             pack(cache, path / DRIVER)
 
-        async with flight_worker(flight_cache.RENDERER, driver_cache=cache) as home, Virtax(home) as engine:
+        async with (
+            flight_worker(flight_cache.RENDERER, driver_cache=cache) as home,
+            slipstream.library_engine(home) as engine,
+        ):
             await engine.check_room(1, captures=1)
             reference = await slipstream.boot(engine, library=True, effects=0)
             first = await engine.screen(reference)
@@ -137,7 +140,7 @@ class FlightStore(community.Store):
             # Nothing ever opens an input connection to the captured machine.
             vm = await slipstream.boot(engine, library=True, effects=effects)
             opening = await engine.screen(vm)
-            if slipstream.serial(opening) or opening != first:
+            if slipstream.library_serial(opening) or opening != first:
                 raise RuntimeError("Preparing shaders changed the opening frame")
             name, _ = await engine.capture(vm)
             # Its renderer finishes writing the driver's files when it exits.
@@ -156,7 +159,7 @@ class FlightStore(community.Store):
         """Two forks on separate networks must start clean and draw without compiling."""
         point = self.open(path, expected)
         async with flight_worker(flight_cache.RENDERER, point=point) as home:
-            async with Virtax(home) as first, Virtax(home) as second:
+            async with slipstream.library_engine(home) as first, slipstream.library_engine(home) as second:
                 await first.check_room(2)
                 forks = []
                 for engine in (first, second):
