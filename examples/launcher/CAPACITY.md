@@ -116,8 +116,12 @@ prebuilt caches for both games. Build these once in their own exclusive
 window before collecting matched trials. Set `CAPACITY_LOCK` to the existing
 file agreed with all users of the host. Run one command at a time, including
 during preparation. The runner checks the Range copy-on-write template or
-Slipstream checkpoint before starting a worker. It rejects a fallback
-to a different startup path, even if that game subsequently plays well.
+Slipstream checkpoint before starting a worker. The disposable service
+also requires a prepared start. A missing template, a failed clone or a
+failed mapped boot stops the measurement without building a replacement,
+retrying on a different disk path or removing the readiness marker.
+Recheck the prepared assets separately before another trial. Ordinary
+games retain their usual recovery paths.
 For Slipstream, `setup[].private_boot` shows whether each VM used the
 [optional private boot mapping](VM-GAMES.md). A staged helper must work
 for every participant. The report identifies the helper by digest in

@@ -1242,3 +1242,39 @@ def test_resting_snapshots_without_rates_and_stopped_runs_keep_no_false_zeros():
     run["paused"] = run["playing"]
     with pytest.raises(ValueError, match="phase"):
         curve(profile, [run])
+
+
+@pytest.mark.parametrize("game", ["range", "slipstream"])
+@pytest.mark.parametrize("mode", ["capacity", "personal", "demo", "missing flag", "shared"])
+async def test_service_requires_prepared_assets_only_during_capacity(game, mode, tmp_path, monkeypatch):
+    import asyncio
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+
+    from tools.launcher import vm_service
+
+    suffix = {"personal": "", "demo": "-demo-123"}.get(mode, "-test-a012345678")
+    directory = tmp_path / f"virtax-{game}{suffix}"
+    monkeypatch.setenv("RUNTIME_DIRECTORY", str(directory))
+    monkeypatch.delenv("VIRTAX_PLAYER_ID", raising=False)
+    monkeypatch.setenv("VIRTAX_CAPACITY_TRIAL", "" if mode == "missing flag" else "1")
+    monkeypatch.setenv("VIRTAX_GAME_TEMPORARY_OWNER", "123")
+    monkeypatch.setenv("VIRTAX_SHARED_SHADERS", "use" if mode == "shared" else "off")
+    monkeypatch.setattr(
+        vm_service.sys, "argv", ["service", game, "once", "ticket", "av1", "60", "balanced"]
+    )
+    monkeypatch.setattr(vm_service.os, "umask", Mock())
+    monkeypatch.setattr(vm_service, "follow_process", lambda *_: nullcontext())
+    monkeypatch.setattr(asyncio.get_running_loop(), "add_signal_handler", Mock())
+
+    async def check(room):
+        assert room.machine.prepared_only == (mode == "capacity")
+        if game == "range":
+            assert room.machine.markers == (mode == "capacity")
+
+    monkeypatch.setattr(vm_service.VMService, "run", check)
+    if mode == "shared":
+        with pytest.raises(ValueError, match="ordinary prepared"):
+            await vm_service.main()
+    else:
+        await vm_service.main()

@@ -103,7 +103,17 @@ def runtime_path(program=None):
 class WindowsMachine:
     """Synchronous worker operations. Call serially, away from the HTTP loop."""
 
-    def __init__(self, *, markers=False, program=None, shared="off", point=None, build=None, review=None):
+    def __init__(
+        self,
+        *,
+        markers=False,
+        program=None,
+        shared="off",
+        point=None,
+        build=None,
+        review=None,
+        prepared_only=False,
+    ):
         self.stack = ExitStack()
         if shared not in community.MODES or (program and shared != "off"):
             raise ValueError("Unknown shared shader setting")
@@ -117,6 +127,7 @@ class WindowsMachine:
         self.found = 0
         self.offered = self.paused = False
         self.markers = markers
+        self.prepared_only = prepared_only
         self.program = program
         self.memory = 4096 if program else 2048
         # A game's own threads share the VM with DXVK, X and the capture. With
@@ -208,9 +219,13 @@ class WindowsMachine:
 
     def open_ordinary(self, vx, args, runtime):
         if self.build is None and self.template.valid():
+            if self.prepared_only and not self.template.private_boot:
+                raise RuntimeError("Expected a prepared private Range boot")
             self.use_template()
             fcntl.flock(self.build_lock, fcntl.LOCK_UN)
             return
+        if self.prepared_only:
+            raise RuntimeError("Expected a prepared Range template")
         if self.build is not None:
             # This disk never becomes the ordinary one. Let players start.
             fcntl.flock(self.build_lock, fcntl.LOCK_UN)
@@ -390,7 +405,7 @@ class WindowsMachine:
         except Exception:
             # A new runtime or a failed graphics check must never leave a
             # broken template permanently selected on subsequent attempts.
-            if not self.program:
+            if not self.program and not self.prepared_only:
                 fcntl.flock(self.build_lock, fcntl.LOCK_EX)
                 try:
                     if self.template.valid():
