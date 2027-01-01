@@ -210,6 +210,9 @@ Player accounts never collect, share or store anyone's store passwords.
 
 ## Identity contract
 
+See the [native pairing and save interfaces](PLAYER-INTERFACES.md) for the
+opt-in viewer protocol and the boundary between saves and private profiles.
+
 [`tools/launcher/identity.py`](../../tools/launcher/identity.py) defines one
 contract that every layer checks:
 
