@@ -10,7 +10,7 @@ from tools.launcher.quality import STREAMS
 WINDOW_MS = 20_000
 EDGES = 80
 MIN_FRACTION = 0.95
-MAX_PLAYERS = 4
+MAX_PLAYERS = 8
 
 
 @dataclass(frozen=True)

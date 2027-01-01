@@ -160,7 +160,7 @@ def test_memory_counts_shared_pages_only_in_proportion(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "argv", [["--hardware"], ["--players", "0"], ["--players", "5"], ["--wait", "901"], ["--lock", "file"]]
+    "argv", [["--hardware"], ["--players", "0"], ["--players", "9"], ["--wait", "901"], ["--lock", "file"]]
 )
 def test_invocations_are_bounded_and_default_offline(argv):
     from tools.launcher import vm_capacity
@@ -721,3 +721,234 @@ def test_curve_reports_incomplete_files_without_echoing_the_input(tmp_path, monk
         assert harness.main() == 2
         err = capsys.readouterr().err
         assert err and "private" not in err and "Traceback" not in err
+
+
+def prior_costs(limit):
+    reports = []
+    for count in range(1, limit + 1):
+        for index in range(2):
+            run = measured_fixture(count, f"{count}-{index}")
+            run["build"].update(
+                cpu_count=20, launcher="fixture", worker_pin="pin", chromium="browser", assets="game"
+            )
+            cost = run["cost"]
+            run["playing"]["scope"] = {"peak_mib": 320 * count}
+            cost["viewer"] = {"cores": 0.95 * count}
+            cost["scope"] = {"cores": 1.2 * count}
+            cost["shm_free_mib"] = {"min": 46000}
+            for key in ("cpu_pct", "gpu_pct", "encoder_pct", "decoder_pct"):
+                cost[key]["mean"] = 10 * count
+            reports.append(run)
+    return reports
+
+
+def test_next_step_projects_one_extra_share_and_never_credits_players():
+    from dataclasses import asdict
+
+    from tools.launcher.capacity_step import project
+
+    reports = prior_costs(4)
+    reports[-1]["cost"]["cpu_pct"]["mean"] = 58
+    reports[-2]["cost"]["gpu_pct"]["mean"] = 61
+    expected, plan = project(PROFILES["range60"], 5, reports)
+    assert expected == reports[0]["build"]
+    # Host plus one share of all services and scope, without adding viewer/relay again.
+    assert plan == {
+        "source": "projection",
+        "capacity": None,
+        "profile": asdict(PROFILES["range60"]),
+        "previous": 4,
+        "prior_minimum": {"available_mib": 63000, "shm_free_mib": 46000},
+        "requested": 5,
+        "estimated": {
+            "cpu_pct": 70.25,
+            "trial_cpu_pct": 61.25,
+            "scope_cores": 6.0,
+            "scope_peak_mib": 1600.0,
+            "gpu_pct": 76.25,
+            "encoder_pct": 50,
+            "decoder_pct": 50,
+        },
+        "blocked": [],
+    }
+    with pytest.raises(ValueError):
+        project(PROFILES["range60"], 6, reports)
+    with pytest.raises(ValueError):
+        project(PROFILES["range60"], 5, reports[1:])
+    with pytest.raises(ValueError):
+        project(PROFILES["range60"], 5, [*reports, reports[-1]])
+
+
+@pytest.mark.parametrize(
+    "key,field,value",
+    [
+        ("cpu_pct", "mean", 64),
+        ("gpu_pct", "mean", 64),
+        ("encoder_pct", "mean", 64),
+        ("decoder_pct", "mean", 64),
+        ("scope", "cores", 7.2),
+        ("available_mib", "min", 40959),
+        ("shm_free_mib", "min", 20479),
+    ],
+)
+def test_next_step_screens_worst_cost_across_repeats(key, field, value):
+    from tools.launcher.capacity_step import project
+
+    reports = prior_costs(4)
+    reports[-2]["cost"][key][field] = value
+    _, plan = project(PROFILES["range60"], 5, reports)
+    assert ("scope_cores" if key == "scope" else key) in plan["blocked"]
+
+
+def test_next_step_retains_a_failure_or_rejects_missing_counters():
+    from tools.launcher.capacity_step import project
+
+    runs = prior_costs(2)
+    runs.pop()
+    runs[-1]["players"][1]["failures"] = ["input p95"]
+    runs[-1]["passed"] = False
+    with pytest.raises(ValueError):
+        project(PROFILES["range60"], 2, runs)
+    runs[-1].update(stopped="hardware in use")
+    _, plan = project(PROFILES["range60"], 2, runs)
+    assert plan["previous"] == 1
+    for invalid in (None, -1, float("inf"), float("nan"), "2", True):
+        runs[0]["cost"]["scope"]["cores"] = invalid
+        with pytest.raises(ValueError):
+            project(PROFILES["range60"], 2, runs)
+
+
+def test_larger_trials_require_evidence_and_allow_an_offline_screen(tmp_path, capsys, monkeypatch):
+    import json
+    import sys
+
+    from tools.launcher import vm_capacity as runner
+
+    base = ["--hardware", "--lock", "lock", "--out", "unused"]
+    for count in range(5, 9):
+        with pytest.raises(SystemExit):
+            runner.arguments([*base, "--players", str(count)])
+        simulated = runner.dry_run(PROFILES["range60"], count)
+        assert simulated["passed"] and simulated["capacity"] is None
+    capsys.readouterr()
+    files = []
+    for i, run in enumerate(prior_costs(4)):
+        path = tmp_path / f"trial{i}.json"
+        path.write_text(json.dumps(run))
+        files.append(str(path))
+    options = ["--players", "5", "--previous", *files]
+    assert runner.arguments([*base, *options]).hardware
+    monkeypatch.setattr(runner.host, "exclusive", lambda *_: pytest.fail("Offline screen tried to launch"))
+    monkeypatch.setattr(sys, "argv", ["vm_capacity", *options])
+    assert runner.main() == 0
+    assert json.loads(capsys.readouterr().out)["source"] == "projection"
+    (tmp_path / "trial0.json").write_text("private")
+    assert runner.main() == 2
+    assert "private" not in capsys.readouterr().err
+
+
+async def test_refused_projection_does_not_take_the_hardware_lock(tmp_path, monkeypatch):
+    import json
+
+    from tools.launcher import vm_capacity as runner
+
+    runs = prior_costs(1)
+    runs[0]["cost"]["encoder_pct"]["mean"] = 45
+    files = []
+    for i, run in enumerate(runs):
+        path = tmp_path / f"run-{i}"
+        path.write_text(json.dumps(run))
+        files.append(str(path))
+    args = runner.arguments(
+        ["--hardware", "--lock", "lock", "--out", "unused", "--players", "2", "--previous", *files]
+    )
+    monkeypatch.setattr(runner.asyncio.get_running_loop(), "add_signal_handler", lambda *_: None)
+    monkeypatch.setattr(runner.host, "exclusive", lambda *_: pytest.fail("Unsafe projection took the lock"))
+    result = await runner.hardware(args, tmp_path)
+    assert result["stopped"] == "insufficient projected headroom"
+    assert result["projection"]["blocked"] == ["encoder_pct"]
+    assert result["capacity"] is None
+
+
+def test_next_step_respects_a_costly_first_pass_at_the_requested_count():
+    from tools.launcher.capacity_step import project
+
+    runs = prior_costs(2)[:-1]
+    runs[-1]["cost"]["encoder_pct"]["mean"] = 81
+    _, plan = project(PROFILES["range60"], 2, runs)
+    assert plan["blocked"] == ["encoder_pct"]
+    assert plan["estimated"]["encoder_pct"] == 81
+    runs[-1]["cost"]["encoder_pct"]["mean"] = 30
+    runs[0]["playing"]["scope"]["peak_mib"] = 2560
+    _, plan = project(PROFILES["range60"], 2, runs)
+    assert plan["blocked"] == ["scope_peak_mib"]
+
+
+@pytest.mark.parametrize(
+    "change", ["worker_pin", "driver", "launcher", "assets", "cpu_count", "current_load"]
+)
+async def test_changed_previous_build_or_load_is_rejected_before_any_vm(change, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from tools.launcher import capacity_host as host
+    from tools.launcher import vm_capacity as runner
+
+    settings = runner.arguments(["--hardware", "--players", "2", "--lock", "existing", "--out", "new"])
+    monitor = SimpleNamespace(samples=[{"driver": "test", "cpu_pct": 15}], sample=Mock())
+    monkeypatch.setattr(host, "Monitor", lambda *_, **kw: monitor)
+    monkeypatch.setattr(runner.asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(runner, "prepared", lambda profile: "game")
+    monkeypatch.setattr(runner.vm_demo, "isolated", lambda *_: pytest.fail("Unexpected launch"))
+    measured = runner.comparison("browser", "test") | {"assets": "game"}
+    message = "insufficient CPU headroom"
+    if change != "current_load":
+        measured[change] = "changed"
+        message = "different build or host"
+    with pytest.raises(host.Refused, match=message):
+        await runner.trial(
+            settings, tmp_path, expected=measured, projection={"estimated": {"trial_cpu_pct": 60}}
+        )
+    assert monitor.sample.call_count == 3
+
+
+async def test_allowed_step_runs_exactly_one_guarded_trial_and_keeps_its_failure(tmp_path, monkeypatch):
+    import json
+    from contextlib import contextmanager
+
+    from tools.launcher import vm_capacity as runner
+
+    trials = prior_costs(4)
+    files = []
+    for i, run in enumerate(trials):
+        path = tmp_path / f"previous-{i}"
+        path.write_text(json.dumps(run))
+        files.append(str(path))
+    args = runner.arguments(
+        ["--hardware", "--lock", "existing", "--out", "new", "--players", "5", "--previous", *files]
+    )
+    stages = []
+
+    @contextmanager
+    def lock(path, wait):
+        assert path == args.lock
+        stages.append("locked")
+        try:
+            yield
+        finally:
+            stages.append("released")
+
+    async def run(settings, scope, *, expected, projection):
+        assert stages == ["locked"]
+        assert settings.players == 5 and expected == trials[0]["build"]
+        assert not projection["blocked"] and projection["source"] == "projection"
+        stages.append("tested")
+        return {"source": "hardware", "passed": False}
+
+    monkeypatch.setattr(runner.asyncio.get_running_loop(), "add_signal_handler", lambda *_: None)
+    monkeypatch.setattr(runner.host, "exclusive", lock)
+    monkeypatch.setattr(runner, "trial", run)
+    result = await runner.hardware(args, tmp_path)
+    assert stages == ["locked", "tested", "released"]
+    assert not result["passed"] and result["source"] == "hardware"
+    assert result["projection"]["capacity"] is None

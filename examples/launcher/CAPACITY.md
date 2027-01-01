@@ -182,7 +182,44 @@ CPU are separate averages of per-trial totals. GPU and video engine peaks
 are whole-device samples. Unknown counters stay `null`, including service
 PSS if any process was unreadable. No cost is inferred for a stopped run.
 
-The harness starts one VM at a time, up to four. It keeps at least 32 GiB
+## Screen the next trial
+
+The original manual ladder ends at four. For a trial at five through
+eight players, pass all preceding reports from the same series to
+`--previous`. The same check is optional at two through four. The
+measurement must include the CPU count recorded by this version. For
+example, after two successful fresh trials at each count through four,
+preview one additional player without taking the lock or starting a VM.
+
+```bash
+.venv/bin/python -m tools.launcher.vm_capacity --profile range60 --players 5 \
+    --previous "$results"/range60-*.json
+```
+
+A projection has no player credit. Read `blocked` before proceeding. A
+missing repeat, completed failure, mixed builds or missing costs prevent
+advancement. The check takes the largest estimate across completed trials
+at the preceding count. It adds one average share of scope and service CPU
+to host utilization. It scales scope CPU and whole-device GPU, encode and
+decode utilization by the ratio of player counts. It also includes actual
+costs of any completed trial at the requested count without scaling them.
+
+A projection blocks at 75% host CPU, nine of the ten scope cores, 5 GiB
+peak scope memory or 80% on any GPU or video engine. Prior samples must also have left the full
+admission reserves in available memory and shared memory. Low estimates
+cannot guarantee good frame times or safe operation.
+
+For a single guarded hardware attempt add `--hardware --lock "$CAPACITY_LOCK"`
+and `--out` with a new filename. The estimate runs before queuing. The
+runner verifies the launcher, worker pin, prepared assets, CPU count and
+driver before starting any VM. It also checks that projected workload
+CPU plus current idle utilization still fit under the 75% threshold. The full comparison, including the actual
+browser version, must match after cleanup. Never omit a completed failure
+to proceed. Each repeat still needs its own exclusive window.
+
+## Live limits
+
+The harness starts one VM at a time. It keeps at least 32 GiB
 available on the host and 12 GiB free in shared memory, plus another 8 GiB
 before admission. It checks pressure and temperature, refuses a busy host,
 watches for another game or new foreign GPU context and aborts at 75 °C GPU
