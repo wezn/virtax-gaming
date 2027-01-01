@@ -242,6 +242,36 @@ def emit(data):
     print(json.dumps(data, allow_nan=False, separators=(",", ":")), flush=True)
 
 
+async def connected(reader, job, lock, wait):
+    """Cancel a queued or booting turn if its client goes away."""
+    ready = False
+    finished = asyncio.Event()
+
+    async def exchange(private):
+        nonlocal ready
+        ready = True
+        emit(private)
+        await finished.wait()
+
+    async def monitor():
+        if await reader.readline() != b"done\n" or not ready:
+            raise Invalid("client disconnected")
+        finished.set()
+
+    watcher = asyncio.create_task(monitor())
+    work = asyncio.create_task(serve(job, lock, wait, exchange))
+    try:
+        done, _ = await asyncio.wait((watcher, work), return_when=asyncio.FIRST_COMPLETED)
+        if watcher in done:
+            watcher.result()
+        return await work
+    finally:
+        for task in (watcher, work):
+            if not task.done() and not task.cancelling():
+                task.cancel()
+        await asyncio.gather(watcher, work, return_exceptions=True)
+
+
 async def main(args):
     reader = asyncio.StreamReader(limit=4096)
     await asyncio.get_running_loop().connect_read_pipe(
@@ -249,12 +279,7 @@ async def main(args):
     )
     job = json.loads(await asyncio.wait_for(reader.readline(), 10))
 
-    async def exchange(private):
-        emit(private)
-        if await reader.readline() != b"done\n":
-            raise Invalid("client disconnected")
-
-    emit(await serve(job, args.lock, args.wait, exchange))
+    emit(await connected(reader, job, args.lock, args.wait))
 
 
 if __name__ == "__main__":

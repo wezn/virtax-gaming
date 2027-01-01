@@ -332,3 +332,46 @@ def test_sanitized_record_has_only_relative_clock_times(monkeypatch):
     assert "frames" not in result and "edges" not in result
     assert "private" not in json.dumps(result)
     assert "exchanges" in result["sync"] and "received" not in json.dumps(result["sync"])
+
+
+@pytest.mark.parametrize("reply", [b"", b"done\n", b"unexpected\n"])
+async def test_disconnect_or_premature_done_during_admission_releases_turn(monkeypatch, reply):
+    reader = asyncio.StreamReader()
+    started = asyncio.Event()
+    cleaned = asyncio.Event()
+
+    async def queued(*args):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleaned.set()
+
+    monkeypatch.setattr(host, "serve", queued)
+    task = asyncio.create_task(host.connected(reader, job(), None, 0))
+    await started.wait()
+    reader.feed_data(reply)
+    reader.feed_eof()
+    with pytest.raises(timing.Invalid):
+        await task
+    assert cleaned.is_set()
+
+
+async def test_normal_close_waits_for_host_cleanup(monkeypatch):
+    reader = asyncio.StreamReader()
+    events = []
+
+    async def run(job, lock, wait, exchange):
+        await exchange({})
+        await asyncio.sleep(0)
+        events.append("released")
+        return {"ok": True}
+
+    def offer(_):
+        events.append("ready")
+        reader.feed_data(b"done\n")
+
+    monkeypatch.setattr(host, "serve", run)
+    monkeypatch.setattr(host, "emit", offer)
+    assert await host.connected(reader, job(), None, 0) == {"ok": True}
+    assert events == ["ready", "released"]
