@@ -40,7 +40,7 @@ The limits are unchanged. [What changed in the picture](MEASUREMENTS.md#picture-
 | Slipstream 120 Hz | 2 | After, 1080p | 0/5 | 116.95 | 48.0 | 44% | 37% |
 
 **Range at 60 Hz still fits three players.** See the
-[full comparison](#with-the-sharper-picture-1).
+[full comparison](#range-at-60-hz-with-the-sharper-picture).
 
 **Two Slipstream players at 120 Hz no longer meet the 40 ms limit here.** They
 kept at least 116 distinct fps, and the slower one's p95 was 42 to 48 ms. The
@@ -208,7 +208,7 @@ needs an explanation before it can be a default.
 At 120 Hz with one player, both builds passed twice, at 34.0 and 32.7 ms for the
 current build and 34.5 and 36.6 ms for the candidate.
 
-### With the sharper picture
+### Range at 60 Hz with the sharper picture
 
 Gaming `5785502` and worker `6610f78`, 10-bit AV1, with the same candidate commit
 on top. Each build passed twice at one to three players.
