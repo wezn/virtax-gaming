@@ -7,6 +7,7 @@ import hashlib
 import itertools
 import json
 import os
+import pickle
 import sys
 import time
 from pathlib import Path
@@ -20,7 +21,9 @@ from .fixtures import video
 from .login import private_process
 from .media import MediaError, Player
 from .protocol import Mode, Stream
-from .trial import bounded, hardware, supervise
+from .trial import bounded, finish, hardware, supervise
+
+ROOT = Path(__file__).parents[2]
 
 
 class Graphics:
@@ -179,6 +182,46 @@ async def present(mode, packets, reference, args):
         }
 
 
+def renderer():
+    """Time the presenter in its own process, away from the host safety checks."""
+    private_process()
+    try:
+        # Only plain data, and only from the parent's pipe.
+        mode, packets, reference, options = pickle.load(sys.stdin.buffer)
+        job = present(Mode(*mode), packets, reference, argparse.Namespace(**options))
+        print(json.dumps(asyncio.run(job), allow_nan=False))
+        return 0
+    except (Invalid, MediaError) as e:
+        print(str(e), file=sys.stderr)
+    except Exception as e:
+        print("Renderer failed", type(e).__name__, file=sys.stderr)
+    return 1
+
+
+async def isolated(mode, packets, reference, args):
+    options = {k: getattr(args, k) for k in ("path", "decoder", "vsync", "finish")}
+    job = (mode.codec, mode.height, mode.fps, mode.quality), packets, reference, options
+    child = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        "from clients.native.gpu_probe import renderer; raise SystemExit(renderer())",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        cwd=ROOT,
+    )
+    try:
+        out, error = await child.communicate(pickle.dumps(job))
+        if child.returncode:
+            raise Invalid(error.decode(errors="replace").strip()[-200:] or "Renderer stopped early")
+        return json.loads(out)
+    finally:
+        # The graphics work must be gone before the hardware lock is released.
+        if child.returncode is None:
+            child.kill()
+            await finish(child.wait())
+
+
 async def run(args):
     mode = Mode(args.codec, args.height, args.fps, "balanced")
     target = STREAMS[mode.height][mode.fps][mode.quality]
@@ -188,9 +231,11 @@ async def run(args):
         digest.update(len(data).to_bytes(4, "little"))
         digest.update(data)
     reference = references(mode, packets[0])
+    runs = []
     async with hardware(args.lock, wait=args.wait) as idle:
-        async with asyncio.timeout(30):
-            result = await supervise(None, lambda: present(mode, packets, reference, args))
+        for variant in variants(args):
+            async with asyncio.timeout(30):
+                runs.append(await supervise(None, lambda v=variant: isolated(mode, packets, reference, v)))
     return {
         "synthetic": True,
         "height": mode.height,
@@ -200,15 +245,35 @@ async def run(args):
         "matrix": "smpte170m" if args.game_colors else "bt709",
         "video_sha256": digest.hexdigest(),
         "idle": idle,
-        **result,
+        "runs": runs,
     }
+
+
+def variants(args):
+    if args.path != "all":
+        return [args]
+    # One bounded turn with identical packets for each path.
+    rows = [
+        argparse.Namespace(**{**vars(args), "path": path, "decoder": decoder, "finish": finish})
+        for path, decoder, finish in (
+            ("surface", "cpu", False),
+            ("texture", "cpu", False),
+            ("texture", "cuda", False),
+            ("direct", "cuda", False),
+            ("texture", "cpu", True),
+            ("texture", "cuda", True),
+            ("direct", "cuda", True),
+        )
+    ]
+    return rows[::-1] if args.reverse else rows
 
 
 def arguments(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--lock", type=Path, required=True, help="Existing hardware coordination file")
     p.add_argument("--wait", type=int, default=0)
-    p.add_argument("--path", choices=("surface", "texture", "direct"), required=True)
+    p.add_argument("--path", choices=("surface", "texture", "direct", "all"), required=True)
+    p.add_argument("--reverse", action="store_true", help="Run all paths in the opposite order")
     p.add_argument("--decoder", choices=("cpu", "cuda"), default="cuda")
     p.add_argument("--height", type=int, choices=(720, 1080), default=720)
     p.add_argument("--fps", type=int, choices=(60, 120), default=60)
@@ -220,8 +285,10 @@ def arguments(argv=None):
     args = p.parse_args(argv)
     if not (0 <= args.wait <= 900 and 1 <= args.seconds <= 10):
         p.error("Use a lock wait of 0 to 900 seconds and a sample of 1 to 10 seconds")
-    if (args.vsync or args.finish) and args.path == "surface":
-        p.error("Swap interval and GL completion apply only to graphics paths")
+    if (args.vsync or args.finish) and args.path in ("surface", "all"):
+        p.error("Choose one graphics path for swap interval or GL completion")
+    if args.reverse and args.path != "all":
+        p.error("Only a comparison of all paths has an order")
     if args.path == "direct" and args.decoder != "cuda":
         p.error("Direct presentation requires CUDA")
     return args

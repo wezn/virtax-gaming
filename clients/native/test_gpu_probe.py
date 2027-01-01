@@ -18,6 +18,8 @@ from .protocol import Mode
         ["--path", "direct", "--decoder", "cpu"],
         ["--path", "surface", "--vsync"],
         ["--path", "surface", "--finish"],
+        ["--path", "all", "--finish"],
+        ["--path", "direct", "--reverse"],
         ["--path", "texture", "--seconds", "0"],
         ["--path", "direct", "--wait", "901"],
     ],
@@ -25,6 +27,16 @@ from .protocol import Mode
 def test_incompatible_arguments(options):
     with pytest.raises(SystemExit):
         probe.arguments(["--lock", "example", *options])
+
+
+def test_one_turn_covers_every_path_in_either_order():
+    def order(*extra):
+        args = probe.arguments(["--lock", "example", "--path", "all", *extra])
+        return [(v.path, v.decoder, v.finish) for v in probe.variants(args)]
+
+    assert order("--reverse") == order()[::-1]
+    assert len(set(order())) == 7 and order()[3] == ("direct", "cuda", False)
+    assert all(decoder == "cuda" for path, decoder, _ in order() if path == "direct")
 
 
 def test_expected_markers():
@@ -73,6 +85,40 @@ async def test_cpu_probe_uses_only_synthetic_pixels():
         "device_bytes": 0,
     }
     assert "parse_to_gl_finish" not in result["ms"]
+
+
+async def test_host_checks_stay_out_of_the_measured_process():
+    mode = Mode("h264", 720, 60, "balanced")
+    packets = await video(mode, 90)
+    args = probe.arguments(["--path", "surface", "--decoder", "cpu", "--lock", "unused"])
+    job = asyncio.create_task(probe.isolated(mode, packets, probe.references(mode, packets[0]), args))
+    # The safety checks start nvidia-smi from the parent every second.
+    while not job.done():
+        sibling = await asyncio.create_subprocess_exec("sleep", "0.05")
+        await sibling.wait()
+    result = await job
+    assert result["frames"] == 30 and result["usage"]["processes"] == 1
+
+
+async def test_cancelled_renderer_is_gone_before_cleanup_returns(monkeypatch):
+    children = []
+    started = asyncio.Event()
+    start = asyncio.create_subprocess_exec
+
+    async def record(*args, **kwargs):
+        children.append(await start(*args, **kwargs))
+        started.set()
+        return children[-1]
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", record)
+    mode = Mode("h264", 720, 60, "balanced")
+    args = probe.arguments(["--path", "surface", "--decoder", "cpu", "--lock", "unused"])
+    job = asyncio.create_task(probe.isolated(mode, [b""] * 600, {}, args))
+    await started.wait()
+    job.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await job
+    assert children[0].returncode is not None
 
 
 async def test_stop_synthetic_renderer_if_a_game_starts(tmp_path, monkeypatch):
