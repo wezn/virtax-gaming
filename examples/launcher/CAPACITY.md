@@ -247,8 +247,11 @@ trial timeout is 140 s plus cleanup. Keep the normal driver limits in place.
 A monitored task can exit between the driver's context list and the service
 process list. The guard pins previously seen test processes with Linux
 process descriptors and checks their service membership before sampling.
-It accepts a disappearance only on proof of exit during the sample and
-a second safe GPU reading with no unexplained contexts. The interval's
+An exited task awaiting collection can already be absent from
+`cgroup.procs`. In this case the kernel must still report its exact
+trial cgroup and the same task number on the open process descriptor.
+Both paths require a descriptor-confirmed exit and a second safe GPU
+reading with no unexplained contexts. The interval's
 `verified_exits` records these events. Unknown or live external tasks
 still stop the trial.
 

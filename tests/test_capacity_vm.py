@@ -1058,3 +1058,60 @@ def test_numeric_alias_cannot_select_a_service(index):
     run["players"][1]["seat"] = index
     with pytest.raises(ValueError, match="independent seat"):
         curve(PROFILES["range60"], [run])
+
+
+def test_unreaped_owned_task_requires_pidfd_exit_and_exact_cgroup(monkeypatch, tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from tools.launcher import capacity_host as host
+
+    group = Path("/proc/self/cgroup").read_text().strip()
+    if not group.startswith("0::/"):
+        pytest.skip("The trial monitor requires cgroup v2")
+    unit = host.CGROUP / group.removeprefix("0::/")
+    # Simulate a read that missed the task. Do not move any process.
+    monkeypatch.setattr(host, "members", lambda group: set())
+    with subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE) as child:
+        with host.watch_exits({child.pid}, [unit]) as observed:
+            assert not observed()
+            child.stdin.write(b"done\n")
+            child.stdin.flush()
+            os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+            assert observed() == {child.pid}
+            # Also cover a task already missing when the next sample begins.
+            with host.watch_exits({child.pid}, [unit]) as late:
+                assert late() == {child.pid}
+            with host.watch_exits({child.pid}, [tmp_path]) as foreign:
+                assert not foreign()
+            with host.watch_exits(set(), [unit]) as new:
+                assert not new()
+            child.wait(timeout=5)
+            assert not observed()
+
+
+@pytest.mark.parametrize("case", ["reaped", "other pid", "other group", "nested", "denied", "missing"])
+def test_uncertain_exit_cannot_prove_trial_membership(tmp_path, monkeypatch, case):
+    from pathlib import Path
+
+    from tools.launcher import capacity_host as host
+
+    monkeypatch.setattr(host, "CGROUP", tmp_path)
+    unit = tmp_path / "trial.service"
+    unit.mkdir()
+
+    def read(path):
+        if case == "denied":
+            raise PermissionError
+        if path == Path("/proc/22/cgroup"):
+            return {
+                "other group": "0::/another.service\n",
+                "nested": "0::/trial.service/worker\n",
+            }.get(case, "0::/trial.service\n")
+        assert path == Path("/proc/self/fdinfo/11")
+        return {"reaped": "Pid:\t-1\n", "other pid": "Pid:\t23\n", "missing": ""}.get(case, "Pid:\t22\n")
+
+    monkeypatch.setattr(Path, "read_text", read)
+    assert not host.unreaped_member(22, 11, [unit])
