@@ -161,7 +161,9 @@ class FlightVideo:
             )
         self.packets = parser(self.process.stdout)
 
-    async def prepare(self, screen, *, fps, codec, quality, scaled=None, opening=False):
+    async def prepare(
+        self, screen, *, fps, codec, quality, scaled=None, opening=False, allow_restore=False
+    ):
         await self.close()
         if opening and (
             len(screen) != PPM_SIZE or not screen.startswith(PPM_HEADER) or slipstream.serial(screen)
@@ -171,7 +173,10 @@ class FlightVideo:
         args, parser = encoding(codec, fps, bitrate, height=scaled)
         try:
             async with asyncio.timeout(5):
-                await self.start(fps, args, parser, warm=not opening)
+                # The claim can choose Play or a saved race after we have
+                # primed the encoder. Make frame one independently decodable
+                # so Restore can discard frame zero without a second startup.
+                await self.start(fps, args, parser, warm=not opening or allow_restore)
                 pixels = memoryview(screen)[len(PPM_HEADER) :]
                 if opening:
                     # Hide the frame counter just like the live scanout.
@@ -356,18 +361,24 @@ class FlightMachine:
         self.flight = None
         if self.save_build:
             await flight_save.verify_guest(self.engine, self.vm, self.save_build)
-        await self.video.prepare(self.clean, opening=True, **settings)
+        await self.video.prepare(self.clean, opening=True, allow_restore=bool(self.save_build), **settings)
 
     async def restore_flight(self, data):
-        # Called only on an unclaimed, paused machine. Never send the clean
-        # opening packet or reuse its codec references after importing a save.
-        await self.video.close()
-        await self.resume()
-        async with slipstream.tunnel(self.engine, self.vm) as link:
-            if await flight_save.exchange(link, restore=data) != data:
-                raise ValueError("Guest did not restore the saved flight")
-        await self.pause()
-        self.flight = data
+        # Only a save-aware, unclaimed VM can take this path. Discard
+        # the clean picture before import, even if the guest refuses.
+        if not self.save_build:
+            raise ValueError("This game has no save slot")
+        self.video.opening = None
+        try:
+            await self.resume()
+            async with slipstream.tunnel(self.engine, self.vm) as link:
+                if await flight_save.exchange(link, restore=data) != data:
+                    raise ValueError("Guest did not restore the saved flight")
+            await self.pause()
+            self.flight = data
+        except BaseException:
+            await self.video.close()
+            raise
 
     async def prepare_resume(self, **settings):
         # The immutable pre-input picture only primes the host encoder.
