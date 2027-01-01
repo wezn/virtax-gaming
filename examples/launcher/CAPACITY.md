@@ -8,6 +8,9 @@ consume memory and encoder slots. Both count as zero players. The separate
 [CUDA contention test](VM-GAMES.md#measure-gpu-contention) measures competition
 from compute work, which also counts as zero players.
 
+The [GB10 results](CAPACITY-RESULTS.md) give the measured counts, resource use
+and the points that remain unmeasured.
+
 ## Fixed local test
 
 Use balanced AV1 over loopback with the launcher's normal NVENC presets, the
