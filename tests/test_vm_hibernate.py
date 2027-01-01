@@ -76,6 +76,32 @@ async def test_mismatched_replay_never_counts_as_a_handoff(tmp_path, monkeypatch
     assert "handoff_ms" not in report
 
 
+@pytest.mark.parametrize("reason", [trial.DifferentFlight, trial.DamagedArchive])
+async def test_marker_fault_rejects_only_a_wrong_guest_receipt(tmp_path, monkeypatch, reason):
+    source, proof, report = machine(tmp_path), evidence(), {}
+    monkeypatch.setattr(trial, "capture", AsyncMock(return_value="digest"))
+
+    async def restore(path, digest, build, compared):
+        assert compared.disk == proof.disk and compared.picture == proof.picture
+        assert compared.flight[:-16] == proof.flight[:-16]
+        assert compared.flight[-16:] != proof.flight[-16:]
+        assert source.resume.await_count == 0
+        raise reason("Rejected copy")
+
+    monkeypatch.setattr(trial, "restore", restore)
+    monkeypatch.setattr(trial, "verify", verified := AsyncMock(return_value={"control_ms": 80}))
+    attempt = trial.handoff(source, tmp_path / "test.vxpt", proof, report, "marker")
+    if reason is trial.DifferentFlight:
+        assert await attempt is None
+    else:
+        with pytest.raises(trial.DamagedArchive):
+            await attempt
+    source.resume.assert_awaited_once()
+    verified.assert_awaited_once_with(source, proof)
+    assert report == {"source_regained_control": True, "fallback": {"control_ms": 80}}
+    source.close.assert_not_called()
+
+
 async def test_live_source_stays_until_verified_then_only_disk_remains(tmp_path, monkeypatch):
     source, proof, events = machine(tmp_path), evidence(), []
     monkeypatch.setattr(trial, "FlightMachine", Mock(return_value=source))

@@ -63,12 +63,17 @@ checks host load and existing sessions, and releases access after cleanup.
 .venv/bin/python -m tools.launcher.vm_hibernate_test --lock "$GPU_LOCK" --gates 12
 .venv/bin/python -m tools.launcher.vm_hibernate_test --lock "$GPU_LOCK" --fault limit
 .venv/bin/python -m tools.launcher.vm_hibernate_test --lock "$GPU_LOCK" --fault corrupt
+.venv/bin/python -m tools.launcher.vm_hibernate_test --lock "$GPU_LOCK" --fault marker
 ```
 
 The offline pytest cases simulate the workers. The other commands use
 real guests. The limit test sets a 4 KiB export budget. The corruption
 test changes one byte of the new private archive after the file sync.
-A successful fault test reports `source_regained_control`.
+The marker test loads an intact archive into another worker. It changes
+one bit of the marker expected by the verifier, keeping the score and
+position identical. Only a mismatched guest receipt can pass this test.
+A successful fault test reports `source_regained_control` after checking
+the original VM against the unchanged proof and sending new input.
 
 `scanout_ms` and `control_ms` run from the start of checksum verification
 through the matching worker picture and the first matching frame with

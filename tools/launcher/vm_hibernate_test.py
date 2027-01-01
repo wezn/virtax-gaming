@@ -17,7 +17,7 @@ import sys
 import tempfile
 import time
 from contextlib import asynccontextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from serve import runtimes, storage
@@ -39,6 +39,10 @@ class CheckFailure(ValueError):
 
 
 class DamagedArchive(CheckFailure):
+    pass
+
+
+class DifferentFlight(CheckFailure):
     pass
 
 
@@ -127,7 +131,8 @@ async def verify(machine, expected, *, start=None):
     require(await engine.script(vm, DISK, timeout=5) == expected.disk, "Different disk")
     await flight_save.verify_guest(engine, vm, machine.save_build)
     async with slipstream.tunnel(engine, vm) as link:
-        require(await flight_save.exchange(link, play=True) == expected.flight, "Different flight")
+        if await flight_save.exchange(link, play=True) != expected.flight:
+            raise DifferentFlight("Different flight")
         saved = flight_save.FLIGHT.unpack(expected.flight)
         first = await hud(link)
         require(
@@ -232,7 +237,13 @@ async def handoff(source, path, expected, report, fault):
                 file.write(bytes([original[0] ^ 1]))
                 file.flush()
                 os.fsync(file.fileno())
-        report["verification"] = await restore(path, digest, source.save_build, expected)
+        proof = expected
+        if fault == "marker":
+            # The archive and actual guests stay intact. Make only the verifier
+            # expect a different private marker with the same score and position.
+            changed = expected.flight[:-1] + bytes([expected.flight[-1] ^ 1])
+            proof = replace(expected, flight=changed)
+        report["verification"] = await restore(path, digest, source.save_build, proof)
         await paused(source)
         require(not fault, "Fault did not prevent handoff")
         report["handoff_ms"] = ms(started)
@@ -240,10 +251,16 @@ async def handoff(source, path, expected, report, fault):
     except Exception as exc:
         await paused(source)
         await source.resume()
-        await verify(source, expected)
+        report["fallback"] = await verify(source, expected)
         report["source_regained_control"] = True
-        if (fault == "corrupt" and isinstance(exc, DamagedArchive)) or (
-            fault == "limit" and isinstance(exc, StorageFull) and report.get("write_limit_bytes") == 4096
+        if (
+            (fault == "marker" and isinstance(exc, DifferentFlight))
+            or (fault == "corrupt" and isinstance(exc, DamagedArchive))
+            or (
+                fault == "limit"
+                and isinstance(exc, StorageFull)
+                and report.get("write_limit_bytes") == 4096
+            )
         ):
             return None
         raise
@@ -378,7 +395,9 @@ if __name__ == "__main__":
     parser.add_argument("--lock", type=Path, help="existing coordination file on a shared GPU host")
     parser.add_argument("--unit", help=argparse.SUPPRESS)
     parser.add_argument("--gates", type=int, default=1, choices=range(1, 23), metavar="1-22")
-    parser.add_argument("--fault", choices=("limit", "corrupt"), help="prove the paused source survives")
+    parser.add_argument(
+        "--fault", choices=("limit", "corrupt", "marker"), help="prove the paused source survives"
+    )
     args = parser.parse_args()
     os.umask(0o077)
     if args.unit:
