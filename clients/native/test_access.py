@@ -90,7 +90,7 @@ async def test_verified_tls_and_filtered_catalog():
             async with api.attach(games["slipstream"], command) as (ws, session):
                 assert await fx.frame(ws)
             resume = await api.resume(games["slipstream"], session)
-            assert resume == {"sid": session.sid}
+            assert resume == {"sid": session.sid, "lastViewer": session.viewer}
             async with api.attach(games["slipstream"], resume) as (ws, again):
                 assert await fx.frame(ws)
                 assert again.sid == session.sid and again.viewer != session.viewer
@@ -247,3 +247,28 @@ async def test_simulation_cannot_inspect_or_retire_host_player_units(monkeypatch
     async with fx.stack(frame=b"x") as stack:
         await authorized(stack, "alice", games=("range",))
     assert not scans and not stops
+
+
+async def test_paused_between_resume_check_and_attach_cannot_revive_an_old_viewer():
+    async with fx.stack(frame=b"x") as stack:
+        async with (
+            Gateway(await authorized(stack, "alice", games=["range"]), ca=stack.ca) as a,
+            Gateway(await authorized(stack, "alice"), ca=stack.ca) as b,
+        ):
+            game = (await a.games("av1", 60, "balanced"))["range"]
+            async with a.attach(game, await a.prepare(game)) as (ws, first):
+                assert await fx.frame(ws)
+            delayed = await a.resume(game, first)
+            # Another authorized screen can play, then leave, while a
+            # reconnect command sits in transit. No concurrent viewer remains.
+            paused = (await b.games("av1", 60, "balanced"))["range"]
+            assert await b.prepare(paused) == delayed
+            async with b.attach(paused, await b.prepare(paused)) as (ws, second):
+                assert await fx.frame(ws)
+            current = await b.resume(paused, second)
+            with pytest.raises(Disconnected) as stale:
+                async with a.attach(game, delayed):
+                    pytest.fail("Stale reconnect resumed a newer paused session")
+            assert stale.value.code == 4004
+            async with b.attach(paused, current) as (ws, _):
+                assert await fx.frame(ws)

@@ -126,7 +126,10 @@ with `--fullscreen`. Moving an active game requires typing `MOVE` in the
 terminal for that particular viewer. Redirected credentials cannot approve
 a move. A newer attachment cancels the request. A dropped
 connection retries only the same session and stops if another viewer
-has played, access was removed, or the game ended. Closing the window
+has played, access was removed, or the game ended. The server rechecks
+the last viewer at attachment under its session lock. Servers predating
+this optional check only support the client-side status check, so update
+both ends to cover an intervening play and pause. Closing the window
 releases controls, leaves the VM paused and attempts to sign out the
 temporary account session. End the VM in the library to discard progress.
 

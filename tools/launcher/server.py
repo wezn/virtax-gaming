@@ -479,6 +479,19 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
             state = snapshot()
             if state["session"] and not state["session"].get("virtual"):
                 raise ValueError("Desktop already in use")
+            if "lastViewer" in command:
+                # Guard an automatic resume even if another screen both
+                # attached and paused since the last status request. Check
+                # before any transfer, claim or change to the viewer slot.
+                active = by_id(state, command.get("sid"))
+                if (
+                    not active
+                    or not isinstance(command["lastViewer"], str)
+                    or command["lastViewer"] != active.get("lastViewer")
+                    or "moveFrom" in command
+                    or "switchFrom" in command
+                ):
+                    raise ValueError("Previous screen changed")
             if "moveFrom" in command:
                 active = by_id(state, command.get("sid"))
                 entry = state["standby"].get(active["app"]) if active else None
