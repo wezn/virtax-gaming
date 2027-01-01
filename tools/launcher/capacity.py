@@ -3,6 +3,7 @@
 import math
 from bisect import bisect_right
 from dataclasses import asdict, dataclass
+from statistics import mean
 
 from tools.launcher.quality import STREAMS
 
@@ -195,6 +196,84 @@ def simulate(profile, seat=0):
     }
 
 
+def validate_measurement(profile, run):
+    """Recheck the original evidence before crediting a saved hardware pass."""
+    players = run["players"]
+    summary = cohort(profile, players)
+    if any(run[key] != summary[key] for key in ("requested", "minimum_fps", "worst_p95_ms", "passed")):
+        raise ValueError("Inconsistent player evidence")
+    playing = run.get("playing", {})
+    seats = playing.get("seats", [])
+    if (
+        playing.get("phase") != "playing"
+        or len(seats) != len(players)
+        or any(seat.get("encoder_processes") != 1 for seat in seats)
+        or len(run.get("cost", {}).get("seats", [])) != len(players)
+    ):
+        raise ValueError("Missing independent service measurements")
+
+    for player in players:
+        if player["failures"]:
+            continue  # Keep failed observations, including partial responses.
+        fps = player["distinct_fps"]
+        p95 = player["input_p95_ms"]
+        flight = profile.game == "slipstream"
+        if not (
+            math.isfinite(fps)
+            and fps >= profile.fps * MIN_FRACTION
+            and 0 <= player["repeats"] <= player["draws"]
+            and fps == (player["draws"] - player["repeats"]) * 1000 / WINDOW_MS
+            and p95 is not None
+            and 0 <= p95 <= profile.p95_ms
+            and player["responses"] == EDGES
+            and player.get("motion") == WINDOW_MS // (250 if flight else 20)
+            and player.get("buttons") == (0 if flight else 40)
+            and all(player.get(k) == 0 for k in ("unexpected", "errors", "changes", "reconnects"))
+        ):
+            raise ValueError("Inconsistent passing player evidence")
+
+
+def measured_costs(runs):
+    """Per-run totals first. Never sum overlapping host and process counters."""
+    intervals = [r["cost"] for r in runs]
+    snapshots = [r["playing"]["seats"] for r in runs]
+    people = [p for r in runs for p in r["players"]]
+
+    def average(values):
+        values = list(values)
+        return None if None in values else round(mean(values), 3)
+
+    def service_cores(interval):
+        cores = [s["cores"] for s in interval["seats"]]
+        return None if None in cores else sum(cores)
+
+    def spread(key):
+        if any(p[key] is None for p in people):
+            return None
+        values = [[p[key] for p in r["players"]] for r in runs]
+        return round(max(max(v) - min(v) for v in values), 3)
+
+    return {
+        "max_fps_spread": spread("distinct_fps"),
+        "max_p95_spread_ms": spread("input_p95_ms"),
+        "max_decoder_queue": max(p["decode_queue_max"] for p in people),
+        "max_input_bytes": max(p["queued_input_bytes_max"] for p in people),
+        "mean_service_cores": average(service_cores(c) for c in intervals),
+        "mean_relay_cores": average(c["relay"]["cores"] for c in intervals),
+        "mean_viewer_cores": average(c["viewer"]["cores"] for c in intervals),
+        "mean_charge_mib": average(sum(s["charged_mib"] for s in group) for group in snapshots),
+        "mean_service_pss_mib": average(
+            None if any(s["unreadable"] for s in group) else sum(s["pss_mib"] for s in group)
+            for group in snapshots
+        ),
+        "min_available_mib": min(c["available_mib"]["min"] for c in intervals),
+        **{
+            "peak_" + key: max(c[key]["max"] for c in intervals)
+            for key in ("cpu_pct", "gpu_pct", "encoder_pct", "decoder_pct", "gpu_c")
+        },
+    }
+
+
 def curve(profile, runs):
     """Summarize one matched hardware series. Each repetition must be independent."""
     attempts = {}
@@ -213,11 +292,7 @@ def curve(profile, runs):
             if not run.get("build") or (build is not None and run["build"] != build):
                 raise ValueError("Keep each build and viewer combination separate")
             build = run["build"]
-            summary = cohort(profile, run["players"])
-            if any(
-                run[key] != summary[key] for key in ("requested", "minimum_fps", "worst_p95_ms", "passed")
-            ):
-                raise ValueError("Inconsistent player evidence")
+            validate_measurement(profile, run)
         attempts.setdefault(count, []).append(run)
 
     highest = None
@@ -236,6 +311,7 @@ def curve(profile, runs):
                 "completed": len(completed),
                 "passed": passed,
                 "stopped": len(group) - len(completed),
+                "cost": measured_costs(completed) if completed else None,
                 "minimum_fps": min((r["minimum_fps"] for r in completed), default=None),
                 "worst_p95_ms": None if None in p95 else max(p95, default=None),
                 "failures": sorted({f for r in completed for p in r["players"] for f in p["failures"]}),
