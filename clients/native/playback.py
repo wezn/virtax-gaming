@@ -5,17 +5,20 @@ import ctypes as ct
 import json
 import time
 from contextlib import suppress
+from dataclasses import replace
 
 import aiohttp
 
-from .access import CLOSED, Disconnected, Refused
+from .access import CLOSED, Disconnected, Refused, SignedOut
 from .controls import KEYS, Controls
 from .media import DecodeError, MediaError
 from .protocol import Cursor, Mode, Picture, ProtocolError, Sound, Stream
 
 
 class Playback:
-    def __init__(self, player, game, *, muted=False):
+    def __init__(self, player, game, *, muted=False, overlay=None):
+        # An overlay takes input while it is open. The game keeps running.
+        self.overlay = overlay
         self.player = player
         self.game = game
         self.muted = muted
@@ -27,7 +30,8 @@ class Playback:
         self.opus_failed = False
         self.frames = self.audio_drops = self.changes = 0
         self.cursor_hidden = False
-        self.follow = False
+        self.follow = self.closed = False
+        self.back = True  # Ignore a button held since before play.
 
     async def send(self, event):
         await self.ws.send_str(json.dumps(event, separators=(",", ":")))
@@ -106,6 +110,8 @@ class Playback:
             if not flight.controls & 64:
                 text += " | R to start"
         self.player.lib.vx_title(self.player.handle, text.encode())
+        if self.overlay:
+            self.overlay.status(self)
 
     def relative(self, enabled):
         self.controls.anchored = False
@@ -114,12 +120,19 @@ class Playback:
         elif enabled:
             self.follow = False
 
+    def menu(self):
+        """Open the application's menu and let go of everything in the game."""
+        self.follow = False
+        self.relative(False)
+        self.overlay.open(self)
+        return self.controls.release()
+
     async def key(self, scan, down):
         key = KEYS.get(scan)
         if key in ("F9", "F10", "F11", "F12"):
             if down and self.controls.focused:
                 if key == "F12":
-                    return [["leave"]]
+                    return self.menu() if self.overlay else [["leave"]]
                 if key == "F11":
                     self.player.lib.vx_fullscreen(self.player.handle)
                 if key == "F10" and not self.controls.flight:
@@ -152,7 +165,18 @@ class Playback:
                 if not kind:
                     break
                 if kind == 6:
+                    self.closed = True
                     return
+                if kind == 10:
+                    # The output was unplugged. Continue on the system's default.
+                    if not self.player.sound():
+                        await self.audio_mode()
+                elif kind == 11:
+                    self.player.lib.vx_lose(handle)
+                if self.overlay and self.overlay.visible and kind not in (5, 7, 10, 11):
+                    if await self.overlay.event(kind, values) == "leave":
+                        return
+                    continue
                 if kind == 5:
                     if not values[0]:
                         self.follow = False
@@ -172,14 +196,26 @@ class Playback:
                     elif kind == 4 and not controls.flight:
                         output.append(["wheel", values[0]])
             now = time.monotonic()
-            if controls.focused and self.ready.is_set() and now >= next_poll:
+            if self.overlay and self.overlay.visible:
+                if controls.focused and await self.overlay.tick(now) == "leave":
+                    return
+                controls.reset_pad()
+            elif controls.focused and self.ready.is_set() and now >= next_poll:
                 next_poll = now + 0.004
                 if lib.vx_pad(handle, controls.flight, values):
                     state = (values[0] / 32767, values[1] / 32767, *(bool(x) for x in values[2:5]))
                     output += controls.pad(state, now)
+                    # Other games have no pad input. Back still opens the menu.
+                    back, self.back = state[4] and not self.back, state[4]
+                    if back and self.overlay and not (controls.flight or controls.range):
+                        output.append(["leave"])
             for event in output:
                 if event[0] == "leave":
-                    return
+                    if not self.overlay:
+                        return
+                    for release in self.menu():
+                        await self.send(release)
+                    break
                 await self.send(event)
             await asyncio.sleep(0.002 if controls.focused else 0.02)
 
@@ -207,16 +243,26 @@ class Playback:
                         await self.send(["release"])
 
 
-async def play(api, game, player, *, muted=False, command=None):
-    """Retry only a proven attachment. The server retains ownership of the VM."""
+async def play(
+    api, game, player, *, muted=False, command=None, overlay=None, formats=(), notify=None, tries=4
+):
+    """Retry only a proven attachment. The server retains ownership of the VM.
+
+    formats lists fallbacks for a picture that no decoder here can show.
+    Returns the last Playback, whose closed flag means the window was closed.
+    tries counts attempts in a row. Ten seconds of play start a new count.
+    """
+    formats = [codec for codec in formats if codec != game.mode.codec]
     if command is None:
         command = await api.prepare(game)
     previous = None
-    for attempt in range(4):
-        playback = Playback(player, game, muted=muted)
+    attempt = -1
+    while True:
+        attempt += 1
+        playback = Playback(player, game, muted=muted, overlay=overlay)
         try:
             if previous:
-                await asyncio.sleep(0.35 * 2 ** (attempt - 1))
+                await asyncio.sleep(min(3, 0.35 * 2 ** (attempt - 1)))
                 command = await api.resume(game, previous)
                 player.configure(game.mode)
             async with api.attach(game, command) as (ws, session):
@@ -224,20 +270,34 @@ async def play(api, game, player, *, muted=False, command=None):
                 playback.controls.automatic = session.auto_mouse and not (
                     playback.controls.range or playback.controls.flight
                 )
-                await playback.run(ws)
-                return
+                if notify:
+                    notify(None)
+                started = time.monotonic()
+                try:
+                    await playback.run(ws)
+                finally:
+                    if time.monotonic() - started > 10:
+                        attempt = 0
+                return playback
         except Disconnected as exc:
             if exc.code in CLOSED:
-                raise Refused(CLOSED[exc.code]) from None
+                kind = SignedOut if exc.code in (1008, 4401) else Refused
+                raise kind(CLOSED[exc.code]) from None
         except DecodeError:
-            if player.backend == "cpu" or player.decoder != "auto":
+            if player.backend != "cpu" and player.decoder == "auto":
+                player.decoder = "cpu"
+            elif formats:
+                game = replace(game, mode=replace(game.mode, codec=formats.pop(0)))
+            else:
                 raise
-            player.decoder = "cpu"
         except (aiohttp.ClientConnectorCertificateError, aiohttp.WSServerHandshakeError):
             raise Refused("The library refused the secure connection.") from None
         except (TimeoutError, aiohttp.ClientConnectionError, ConnectionError):
             pass
-        if not previous or attempt == 3:
+        if not previous or attempt >= tries - 1:
             raise Refused("Connection lost. Check the game in the library.")
         muted = playback.muted
-        print("Reconnecting to the same VM…", flush=True)
+        if notify:
+            notify("Reconnecting…")
+        else:
+            print("Reconnecting to the same VM…", flush=True)

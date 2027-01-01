@@ -46,9 +46,10 @@ software decoding and conversion to an offscreen SDL surface. Frames are
 submitted one at a time. It excludes fixture creation, transport, display
 synchronization and scanout. It cannot establish input latency.
 
-The desktop rendering path uploads YUV420P or NV12 to an SDL texture and
-uses a letterboxed viewport. The ordinary hardware decoder path downloads
-frames before upload. Copy counters cover explicit payload bytes and
+The desktop rendering path uploads the decoded planes to OpenGL 3.2 textures
+and converts them in one shader, letterboxed to the window. Without a usable
+OpenGL driver it falls back to SDL's renderer. The hardware decoder path
+downloads frames before upload. Copy counters cover explicit payload bytes and
 exclude padding, driver-internal work and any implicit SDL conversions.
 Stage timers measure calls on the CPU. A returned draw or present call
 does not establish when light reached a viewer.
@@ -159,15 +160,37 @@ and clears the click that enabled aiming. Let the controller rest before
 returning to play. Range and imported games can play 48 kHz stereo PCM
 or Opus. Slipstream is silent. No microphone input is requested.
 
-The initial stream is 60 fps balanced 8-bit AV1. The browser can use 10-bit
-AV1, which this client does not support. Try `--codec h264`, `--fps 120`,
-`--quality economy`, `--fullscreen`, `--vsync` or `--mute`. The default
+The initial stream is 60 fps balanced 8-bit AV1. `--codec auto` tests each
+decoder with a small still picture first. It then asks for 10-bit AV1, 8-bit
+AV1 or H.264, in that order, and moves to the next one if the real stream
+can't be decoded. At 120 fps it asks for 10-bit only if the GPU decodes it.
+Also try `--codec h264`, `--fps 120`, `--quality economy`, `--fullscreen`,
+`--vsync` or `--mute`. The default
 `--decoder auto` tries CUDA, VA-API and then software. Force `--decoder cpu`
 for a software client. Use `--decoder cuda` or `--decoder vaapi` to make a
 missing hardware path fail explicitly during testing. The renderer, driver,
 FFmpeg build and device determine what is available. FFmpeg before 7.0
 mislabels the color matrix of AV1 frames from its hardware decoders. The
 client reads the correct value from the first keyframe with the CPU decoder.
+
+## Picture and sound
+
+10-bit AV1 keeps smooth gradients smooth. The shader works on all ten bits and
+applies the stream's own matrix, range and chroma position. Most desktops show
+eight bits per color, so it then spreads the remainder over an 8x8 pattern.
+The server makes these pictures from an 8-bit game, so the gain is in the
+encoding, not in the source. This is standard dynamic range. HDR needs its own
+negotiation with the server, and a stream tagged as HDR is refused.
+
+Sound comes from the server's clock. A playback device runs slightly faster
+or slower, so a plain queue slowly empties or grows. The player resamples by
+up to 1% to hold 15 to 80 ms in the queue, depending on how evenly packets
+arrive. Simulated clocks that differ by 300 parts per million stay in step
+for an hour. Nothing here measures a real speaker.
+
+If the graphics device is reset or removed, the window is rebuilt with the
+last picture and play continues without a new keyframe. The tests simulate
+this loss. No test has removed a real GPU.
 
 ## Compare with Chromium
 

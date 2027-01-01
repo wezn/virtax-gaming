@@ -248,7 +248,7 @@ class Library:
         self.config = config
         self.state = state
 
-    def load(self):
+    def catalog(self):
         # A first visit can explain setup without creating or rewriting the host catalog.
         try:
             settings = read(self.config, {"apps": []})
@@ -279,6 +279,9 @@ class Library:
             if key in apps:
                 raise ValueError("Duplicate program ID")
             apps[key] = app
+        return settings, apps
+
+    def shelf(self):
         try:
             shelf = read(self.state, {"favorites": [], "recent": [], "shortcuts": {}})
         except (OSError, ValueError) as exc:
@@ -293,6 +296,11 @@ class Library:
             or not isinstance(shelf.get("imports", {}), dict)
         ):
             raise ValueError("Check shelf.json on the host. Keep a backup before repairing it.")
+        return shelf
+
+    def load(self):
+        settings, apps = self.catalog()
+        shelf = self.shelf()
         # Explicit host entries and named shortcuts win over automatic titles.
         if "steam" in apps:
             for number, title in shelf["shortcuts"].items():

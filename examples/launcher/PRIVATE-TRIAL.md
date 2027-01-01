@@ -1,0 +1,105 @@
+# Host guide for a private trial
+
+Use a private network you already control and separate provider accounts.
+This guide does not publish the service. The owner keeps the existing
+private bookmark. Give friends only the player origin and their individual
+invitations. No player needs the host bookmark, a host login or a store
+password. Run these commands locally as the server's Linux user.
+
+## Prepare two places
+
+1. Start with the [HTTPS and OIDC setup](ACCOUNTS.md#turn-it-on). Leave
+   accounts disabled until ready. Keep the listener on loopback behind an
+   existing trusted HTTPS proxy or on a private interface with TLS. Disable
+   access and request-body logging at the proxy, including callback queries
+   and authorization headers. Bypass shared caches. Never proxy the owner's
+   library at this origin.
+2. Use built-in, offline games that you can share. Enable the desired
+   `virtax_range` and/or `virtax_slipstream` flags in the host catalog.
+   Run `python -m tools.launcher.players games` for the actual grant IDs.
+   Host desktops, launcher entries, discovery folders, store sessions and
+   shortcuts stay private. A game grant confers no license or entitlement.
+3. If [capacity measurements](CAPACITY.md) support two guests, set
+   `max_vms` to 2, `max_vms_per_player` to 1 and `yield_to_owner` to true
+   in the player configuration. Preloads and paused guests still count.
+   The host's VM service limits also apply. Enable `native_pairing` only
+   for a client that follows the [device contract](PLAYER-INTERFACES.md).
+   Apply configuration changes by restarting the player server when idle.
+4. Run `python -m tools.launcher.players serve` in a dedicated terminal.
+   In a second terminal define a local helper for the commands below.
+
+```sh
+trial_players() { python -m tools.launcher.players "$@"; }
+trial_players games
+trial_players list
+```
+
+## Invite each friend separately
+
+For a two-hour visit with an hour to accept each invitation, use two new
+private files in a private runtime directory. Replace the sample labels
+with local nicknames. Do not paste the files into chat, logs or Git.
+
+```sh
+trial_players invite --label Alice --game slipstream --hours 1 \
+  --access-hours 2 --max-vms 1 --output "$XDG_RUNTIME_DIR/alice.invite"
+trial_players invite --label Bob --game slipstream --hours 1 \
+  --access-hours 2 --max-vms 1 --output "$XDG_RUNTIME_DIR/bob.invite"
+trial_players list
+```
+
+Share each file's contents with its intended recipient over a private
+channel and remove the file after delivery. The link is a one-use
+capability. The first **new** provider identity to redeem it becomes that
+player. The label is for the operator and does not verify who opened it.
+An already-enrolled identity returns to its own library without consuming
+a second invitation. Check the redemption privately with each friend.
+Cancel a misplaced unredeemed link. Revoke a misredeemed player immediately.
+
+An invite defaults to 24 hours and can last one minute to seven days.
+The optional access period starts at redemption and can last one minute
+to 365 days. Omission leaves the account active until revocation or a
+subsequent deadline. Browser, device and player deadlines all apply.
+The earliest applicable one ends access. Closing a device never extends
+the player's deadline. These deadlines require a correct host clock.
+
+## Operate the trial
+
+Use the short invite ID or full player ID from `trial_players list`.
+Timestamps are Unix seconds. Use the device ID from `devices` for a lost
+device. Device IDs are local references. No command needs a session token.
+
+| Command after `trial_players` | Effect |
+| --- | --- |
+| `cancel-invite "$invite"` | Cancel one unused link. Create a fresh link if needed. |
+| `grant "$alice" --game range --game slipstream` | Replace Alice's entire grant. A change closes her viewer when the library rebuilds and releases her withdrawn VMs. She can resume retained games. |
+| `quota "$alice" --max-vms 0` | Block new starts. Existing guests retain their places. Use 1 to 8 to tighten the host limits, or `--inherit` to remove this override. |
+| `expire "$alice" --hours 1` | Set access to end one hour from now. Only active accounts can be extended. |
+| `devices "$alice"` | List active browsers and paired apps, with coarse device details and last use. |
+| `remove-device "$alice" "$device"` | End only that device, including its renewal and open streams. Other devices can resume a paused game. |
+| `sign-out "$alice"` | End every browser and app session for Alice. She can sign in again with her own provider account. |
+| `revoke "$alice"` | Block sign-in and renewal, close streams and release her VMs. Keep her data for now. |
+
+A second browser shares the same player's limit. A confirmed screen move
+needs that player's current viewer lease. A full pool refuses new starts.
+Resume an existing game or ask its player to release an unused guest.
+Avoid stopping another player's service to make space.
+
+Device revocation takes effect on the next request and the server checks
+open streams about once per second. VM retirement can take longer. A
+disconnected player may lose unsaved progress when access expires.
+Arrange a save before planned withdrawal. To end a trial, cancel unused
+links and revoke each enrolled player. Stopping the server alone leaves
+the database, remembered devices and potentially paused services in place.
+Changing the feature flag takes effect at the next server start.
+
+## Recovery
+
+If a friend loses an entire provider account, revoke that player and
+invite the new identity separately. Never transfer profiles or saved
+state between identities. If an invitation file cannot be written, the
+new link is cancelled. A failed storage setup during redemption leaves
+the link unspent. Check private storage and remaining time before retrying.
+Before rolling back to software that predates quotas and deadlines, revoke
+affected accounts and cancel open invitations. Older servers cannot enforce
+these additional limits.

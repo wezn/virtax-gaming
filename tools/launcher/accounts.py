@@ -29,6 +29,7 @@ INVITE = re.compile(r"([0-9a-f]{8})\.([A-Za-z0-9_-]{43})")
 MINUTE, HOUR, DAY = 60, 3600, 86400
 INVITE_DEFAULT = DAY
 INVITE_LONGEST = 7 * DAY
+ACCESS_LONGEST = 365 * DAY
 # A remembered device returns without signing in until either limit passes.
 REMEMBERED = {"idle": 14 * DAY, "absolute": 30 * DAY}
 # A temporary session ends with the browser and soon after it goes unused.
@@ -68,6 +69,18 @@ CREATE TABLE IF NOT EXISTS invites (
     user_id TEXT REFERENCES users(id),
     revoked INTEGER
 );
+CREATE TABLE IF NOT EXISTS invite_terms (
+    invite TEXT PRIMARY KEY REFERENCES invites(id) ON DELETE CASCADE,
+    access_seconds INTEGER,
+    quota INTEGER
+);
+CREATE TABLE IF NOT EXISTS player_terms (
+    player TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    expires INTEGER,
+    quota INTEGER
+);
+CREATE VIEW IF NOT EXISTS player_access AS
+    SELECT users.*, t.expires, t.quota FROM users LEFT JOIN player_terms t ON users.id = t.player;
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,
     digest BLOB NOT NULL UNIQUE,
@@ -116,6 +129,16 @@ CREATE TABLE IF NOT EXISTS refreshes (
 );
 CREATE INDEX IF NOT EXISTS refreshes_session ON refreshes(session);
 """
+
+
+ACTIVE = "revoked IS NULL AND (expires IS NULL OR expires > ?)"
+
+
+def check_terms(access=None, quota=None):
+    if access is not None and (type(access) is not int or not MINUTE <= access <= ACCESS_LONGEST):
+        raise ValueError("Player access can last from one minute to 365 days.")
+    if quota is not None and (type(quota) is not int or not 0 <= quota <= 8):
+        raise ValueError("Choose a player VM limit from 0 to 8.")
 
 
 class AccessDenied(Exception):
@@ -184,6 +207,7 @@ class User:
     label: str
     role: str
     games: tuple[str, ...]
+    quota: int | None = None
 
     def contract(self):
         """The identity shared with the library, persistence and native agents.
@@ -245,10 +269,11 @@ class Accounts:
 
     # Invites -----------------------------------------------------------------
 
-    def invite(self, games, *, name, role="player", lifetime=INVITE_DEFAULT):
+    def invite(self, games, *, name, role="player", lifetime=INVITE_DEFAULT, access=None, quota=None):
         """Return the one-time code. Only its digest is stored."""
         if role not in ROLES:
             raise ValueError("Unknown role.")
+        check_terms(access, quota)
         if not isinstance(lifetime, int) or not MINUTE <= lifetime <= INVITE_LONGEST:
             raise ValueError("Invites expire after one minute to seven days.")
         games = games_list(games)
@@ -265,6 +290,8 @@ class Accounts:
                 " VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (key, digest(secret), name, role, json.dumps(games), now, now + lifetime),
             )
+            if access is not None or quota is not None:
+                db.execute("INSERT INTO invite_terms VALUES (?, ?, ?)", (key, access, quota))
         return f"{key}.{secret}"
 
     def check_invite(self, code, db=None):
@@ -295,7 +322,10 @@ class Accounts:
 
     def invites(self):
         with self.connect() as db:
-            rows = db.execute("SELECT * FROM invites ORDER BY created").fetchall()
+            rows = db.execute(
+                "SELECT invites.*, t.access_seconds, t.quota FROM invites"
+                " LEFT JOIN invite_terms t ON invites.id = t.invite ORDER BY created"
+            ).fetchall()
         now = self.now()
         return [
             {
@@ -304,6 +334,8 @@ class Accounts:
                 "role": row["role"],
                 "games": json.loads(row["games"]),
                 "expires": row["expires"],
+                "access_seconds": row["access_seconds"],
+                "quota": row["quota"],
                 "state": (
                     "revoked"
                     if row["revoked"] is not None
@@ -321,22 +353,25 @@ class Accounts:
     # Users -------------------------------------------------------------------
 
     def _user(self, row):
-        return User(row["id"], row["label"], row["role"], tuple(json.loads(row["games"])))
+        return User(row["id"], row["label"], row["role"], tuple(json.loads(row["games"])), row["quota"])
 
     def user(self, user_id):
         with self.connect() as db:
-            row = db.execute("SELECT * FROM users WHERE id = ? AND revoked IS NULL", (user_id,)).fetchone()
+            row = db.execute(
+                "SELECT * FROM player_access WHERE id = ? AND " + ACTIVE, (user_id, self.now())
+            ).fetchone()
         return self._user(row) if row else None
 
     def users(self):
+        now = self.now()
         with self.connect() as db:
-            rows = db.execute("SELECT * FROM users ORDER BY created").fetchall()
+            rows = db.execute("SELECT * FROM player_access ORDER BY created").fetchall()
             active = {
                 row["user_id"]: row["n"]
                 for row in db.execute(
                     "SELECT user_id, COUNT(*) AS n FROM sessions WHERE revoked IS NULL"
-                    " AND absolute > ? GROUP BY user_id",
-                    (self.now(),),
+                    " AND absolute > ? AND seen > CASE remember WHEN 1 THEN ? ELSE ? END GROUP BY user_id",
+                    (now, now - REMEMBERED["idle"], now - TEMPORARY["idle"]),
                 )
             }
         return [
@@ -346,7 +381,14 @@ class Accounts:
                 "role": row["role"],
                 "games": json.loads(row["games"]),
                 "revoked": row["revoked"] is not None,
-                "devices": active.get(row["id"], 0),
+                "expires": row["expires"],
+                "quota": row["quota"],
+                "expired": row["expires"] is not None and row["expires"] <= now,
+                "devices": (
+                    active.get(row["id"], 0)
+                    if row["revoked"] is None and (row["expires"] is None or row["expires"] > now)
+                    else 0
+                ),
             }
             for row in rows
         ]
@@ -358,12 +400,12 @@ class Accounts:
         now = self.now()
         with self.transaction() as db:
             row = db.execute(
-                "SELECT users.* FROM identities JOIN users ON users.id = identities.user_id"
+                "SELECT u.* FROM identities JOIN player_access u ON u.id = identities.user_id"
                 " WHERE issuer = ? AND subject = ?",
                 (issuer, subject),
             ).fetchone()
             if row:
-                if row["revoked"] is not None:
+                if row["revoked"] is not None or (row["expires"] is not None and now >= row["expires"]):
                     raise AccessDenied("This account no longer has access.")
                 # Never spend an invite on an account that already exists.
                 return self._user(row)
@@ -392,8 +434,15 @@ class Accounts:
                 != 1
             ):
                 raise AccessDenied("This invite was already used. Sign in with the account that used it.")
-            row = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-        self.storage(user_id)
+            db.execute(
+                "INSERT INTO player_terms SELECT ?, ? + access_seconds, quota"
+                " FROM invite_terms WHERE invite = ?",
+                (user_id, now, ticket["id"]),
+            )
+            row = db.execute("SELECT * FROM player_access WHERE id = ?", (user_id,)).fetchone()
+            # Provision before committing the one-use invite. A filesystem
+            # failure must leave it available to retry.
+            self.storage(user_id)
         return self._user(row)
 
     def storage(self, user_id):
@@ -409,10 +458,38 @@ class Accounts:
     def grant(self, user_id, games):
         with self.transaction() as db:
             changed = db.execute(
-                "UPDATE users SET games = ? WHERE id = ? AND revoked IS NULL",
-                (json.dumps(games_list(games)), user_id),
+                "UPDATE users SET games = ? WHERE id = ? AND id IN "
+                "(SELECT id FROM player_access WHERE " + ACTIVE + ")",
+                (json.dumps(games_list(games)), user_id, self.now()),
             ).rowcount
         return bool(changed)
+
+    def set_quota(self, user_id, quota):
+        check_terms(quota=quota)
+        with self.transaction() as db:
+            return bool(
+                db.execute(
+                    "INSERT INTO player_terms(player, quota)"
+                    " SELECT id, ? FROM player_access WHERE id = ? AND "
+                    + ACTIVE
+                    + " ON CONFLICT(player) DO UPDATE SET quota = excluded.quota",
+                    (quota, user_id, self.now()),
+                ).rowcount
+            )
+
+    def expire(self, user_id, access):
+        check_terms(access)
+        now = self.now()
+        with self.transaction() as db:
+            return bool(
+                db.execute(
+                    "INSERT INTO player_terms(player, expires)"
+                    " SELECT id, ? FROM player_access WHERE id = ? AND "
+                    + ACTIVE
+                    + " ON CONFLICT(player) DO UPDATE SET expires = excluded.expires",
+                    (now + access, user_id, now),
+                ).rowcount
+            )
 
     def revoke_user(self, user_id):
         now = self.now()
@@ -434,6 +511,13 @@ class Accounts:
         session_id = secrets.token_hex(8)
         csrf = secrets.token_urlsafe(24)
         with self.transaction() as db:
+            access = db.execute(
+                "SELECT * FROM player_access WHERE id = ? AND " + ACTIVE, (user.id, now)
+            ).fetchone()
+            if not access:
+                raise AccessDenied("This account no longer has access.")
+            user = self._user(access)
+            expires = min(now + limits["absolute"], access["expires"] or now + limits["absolute"])
             db.execute(
                 "INSERT INTO sessions (id, digest, user_id, remember, device, csrf, created, rotated,"
                 " seen, auth_time, absolute) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -451,9 +535,7 @@ class Accounts:
                     now + limits["absolute"],
                 ),
             )
-        return token, Session(
-            session_id, user, bool(remember), csrf, min(int(auth_time), now), now + limits["absolute"]
-        )
+        return token, Session(session_id, user, bool(remember), csrf, min(int(auth_time), now), expires)
 
     def resolve(self, token, *, touch=True, rotate=True, native_origin=None):
         """Cookies and native tokens use disjoint lookups and lifetimes."""
@@ -470,15 +552,16 @@ class Accounts:
             params = (hashed, hashed, now)
         with self.transaction() as db:
             row = db.execute(
-                "SELECT sessions.*, users.label, users.role, users.games, users.revoked AS user_revoked"
-                " FROM sessions JOIN users ON users.id = sessions.user_id"
+                "SELECT sessions.*, u.label, u.role, u.games, u.quota, u.expires, u.revoked AS user_revoked"
+                " FROM sessions JOIN player_access u ON u.id = sessions.user_id"
                 " LEFT JOIN native_devices n ON n.session = sessions.id WHERE " + clause,
                 params,
             ).fetchone()
             if not row or row["revoked"] is not None or row["user_revoked"] is not None:
                 return None
             limits = REMEMBERED if row["remember"] else TEMPORARY
-            if now >= row["absolute"] or now >= row["seen"] + limits["idle"]:
+            expires = min(row["absolute"], row["expires"] or row["absolute"])
+            if now >= expires or now >= row["seen"] + limits["idle"]:
                 db.execute("UPDATE sessions SET revoked = ? WHERE id = ?", (now, row["id"]))
                 return None
             replacement = None
@@ -492,38 +575,43 @@ class Accounts:
                 )
             elif touch and now - row["seen"] >= SEEN_RESOLUTION:
                 db.execute("UPDATE sessions SET seen = ? WHERE id = ?", (now, row["id"]))
-        user = User(row["user_id"], row["label"], row["role"], tuple(json.loads(row["games"])))
+        user = User(
+            row["user_id"], row["label"], row["role"], tuple(json.loads(row["games"])), row["quota"]
+        )
         return Session(
             row["id"],
             user,
             bool(row["remember"]),
             row["csrf"],
             row["auth_time"],
-            row["absolute"],
+            expires,
             replacement,
             native,
         )
 
     def alive(self, session_id):
-        """A cheap check for open streams. Expiry needs a request to extend it."""
+        """Stream traffic never extends the absolute, grant or bearer limit."""
         now = self.now()
         with self.connect() as db:
-            row = db.execute(
-                "SELECT sessions.absolute, sessions.revoked, users.revoked AS user_revoked"
-                " FROM sessions JOIN users ON users.id = sessions.user_id"
-                " LEFT JOIN native_devices n ON n.session = sessions.id"
-                " WHERE sessions.id = ? AND (n.session IS NULL OR n.access_until > ?)",
-                (session_id, now),
-            ).fetchone()
-        return bool(
-            row and row["revoked"] is None and row["user_revoked"] is None and now < row["absolute"]
-        )
+            return bool(
+                db.execute(
+                    "SELECT 1 FROM sessions s JOIN player_access u ON u.id = s.user_id"
+                    " LEFT JOIN native_devices n ON n.session = s.id"
+                    " WHERE s.id = ? AND (n.session IS NULL OR n.access_until > ?)"
+                    " AND s.revoked IS NULL AND u.revoked IS NULL AND (u.expires IS NULL OR u.expires > ?)"
+                    " AND s.absolute > ? AND s.seen > CASE s.remember WHEN 1 THEN ? ELSE ? END",
+                    (session_id, now, now, now, now - REMEMBERED["idle"], now - TEMPORARY["idle"]),
+                ).fetchone()
+            )
 
     def keep_alive(self, session_id):
-        """Count a playing stream as use, so a long game never hits the idle limit."""
+        """Count a playing stream as use without reviving a lapsed session."""
+        now = self.now()
         with self.transaction() as db:
             db.execute(
-                "UPDATE sessions SET seen = ? WHERE id = ? AND revoked IS NULL", (self.now(), session_id)
+                "UPDATE sessions SET seen = ? WHERE id = ? AND revoked IS NULL"
+                " AND absolute > ? AND seen > CASE remember WHEN 1 THEN ? ELSE ? END",
+                (now, session_id, now, now - REMEMBERED["idle"], now - TEMPORARY["idle"]),
             )
 
     def reauthenticated(self, session_id, auth_time):
@@ -542,9 +630,12 @@ class Accounts:
         now = self.now()
         with self.connect() as db:
             rows = db.execute(
-                "SELECT id, remember, device, created, seen, absolute FROM sessions"
-                " WHERE user_id = ? AND revoked IS NULL AND absolute > ? ORDER BY created",
-                (user_id, now),
+                "SELECT s.id, s.remember, s.device, s.created, s.seen,"
+                " MIN(s.absolute, COALESCE(u.expires, s.absolute)) AS absolute FROM sessions s"
+                " JOIN player_access u ON u.id = s.user_id"
+                " WHERE s.user_id = ? AND s.revoked IS NULL AND s.absolute > ? AND u.revoked IS NULL"
+                " AND (u.expires IS NULL OR u.expires > ?) ORDER BY s.created",
+                (user_id, now, now),
             ).fetchall()
         result = []
         for row in rows:
@@ -579,9 +670,16 @@ class Accounts:
                 (self.now(), user_id),
             ).rowcount
 
-    def revoked_users(self):
+    def grants(self):
+        """An empty set means removed. Unknown IDs are outside this store."""
+        now = self.now()
         with self.connect() as db:
-            return {row["id"] for row in db.execute("SELECT id FROM users WHERE revoked IS NOT NULL")}
+            return {
+                row["id"]: frozenset(json.loads(row["games"])) if row["active"] else frozenset()
+                for row in db.execute(
+                    "SELECT id, games, " + ACTIVE + " AS active FROM player_access", (now,)
+                )
+            }
 
 
 @contextmanager

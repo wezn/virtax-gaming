@@ -11,6 +11,9 @@ their own cookies and their own sign-in. Nothing in this guide opens public
 ingress, changes DNS or turns on a cloud service. If you want any of that,
 set it up yourself.
 
+See the [two-player operator guide](PRIVATE-TRIAL.md) for separate invitations,
+access deadlines, VM quotas and lost devices.
+
 ## What players get
 
 - Only the games you grant them, and only games that run in a disposable
@@ -68,17 +71,19 @@ set it up yourself.
    until stopped and refuses to start twice.
 
 To turn player accounts off, set `"enabled": false` or stop the server.
-Existing accounts stay in `~/.local/share/virtax-gaming/accounts.sqlite3`
-until you delete it.
+Stop the running server for this to take effect. Existing accounts stay in
+`~/.local/share/virtax-gaming/accounts.sqlite3`. Revoke access before shutdown
+to end active grants and release player services.
 
 ## Invite a friend
 
 ```sh
-python -m tools.launcher.players invite --label Sam --game virtax_range --hours 24
+python -m tools.launcher.players invite --label Sam --game range --hours 24
 ```
 
-This prints a link of the form `https://<origin>/invite#<code>`, and only
-once. Send it privately. Each invite:
+In a private terminal this prints a link of the form
+`https://<origin>/invite#<code>` once. Use `--output` with a new private
+file for non-interactive use. Send it privately. Each invite
 
 - works once, then is spent by the first account that signs in with it
 - expires after `--hours` (default 24 hours, at most 7 days)
@@ -87,7 +92,7 @@ once. Send it privately. Each invite:
   provider account. The code sits in the URL fragment, so it never reaches
   server logs, and the page removes it from the address bar.
 
-Other commands:
+Run `python -m tools.launcher.players --help` for the full command list.
 
 | Command | Effect |
 | --- | --- |

@@ -8,6 +8,7 @@ HUD = struct.Struct("<IIIBBBB")
 HEIGHTS = (360, 540, 720, 900, 1080, 1440, 2160)
 RATES = (30, 60, 90, 120)
 TIERS = ("economy", "balanced", "high", "ultra")
+CODECS = ("av1-10", "av1", "h264-52", "h264")
 
 
 class ProtocolError(ValueError):
@@ -22,7 +23,7 @@ class Mode:
     quality: str
 
     def __post_init__(self):
-        if self.codec not in ("av1", "h264", "h264-52") or self.quality not in TIERS:
+        if self.codec not in CODECS or self.quality not in TIERS:
             raise ProtocolError("Unsupported video format")
         if self.height not in HEIGHTS or self.fps not in RATES:
             raise ProtocolError("Unsupported video size or rate")

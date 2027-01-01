@@ -7,8 +7,9 @@ import sys
 import aiohttp
 
 from .access import Access, Gateway, Refused
+from .formats import Formats
 from .login import private_line, private_process, sign_in
-from .media import MediaError, Player
+from .media import BACKENDS, MediaError, Player
 from .playback import play
 from .protocol import RATES, TIERS, ProtocolError
 
@@ -36,7 +37,14 @@ async def run(options):
         access = await sign_in(private_line("HTTPS player origin: "))
     else:
         access = Access.bookmark(private_line("Private VM library link: ", stdin=options.link_stdin))
+    formats = []
     codec = "h264-52" if options.codec == "h264" and options.fps > 60 else options.codec
+    if codec == "auto":
+        backends = BACKENDS if options.decoder == "auto" else (options.decoder,)
+        formats = (await asyncio.to_thread(Formats.probe, backends)).order(options.fps)
+        if not formats:
+            raise MediaError("No video decoder works on this computer.")
+        codec = formats[0]
     async with Gateway(access) as api:
         games = await api.games(codec, options.fps, options.quality)
         if not games:
@@ -60,7 +68,7 @@ async def run(options):
                 player.lib.vx_controllers(player.handle)
             if options.fullscreen and player.lib.vx_fullscreen(player.handle):
                 raise MediaError("Fullscreen unavailable.")
-            await play(api, game, player, muted=options.mute, command=command)
+            await play(api, game, player, muted=options.mute, command=command, formats=formats)
 
 
 def main():
@@ -71,7 +79,7 @@ def main():
     )
     auth.add_argument("--account", action="store_true", help="Sign in to an invited player account")
     parser.add_argument("--game", help="Choose a VM game ID, or select one in the terminal")
-    parser.add_argument("--codec", choices=("av1", "h264"), default="av1")
+    parser.add_argument("--codec", choices=("auto", "av1-10", "av1", "h264"), default="av1")
     parser.add_argument("--fps", type=int, choices=RATES, default=60)
     parser.add_argument("--quality", choices=TIERS, default="balanced")
     parser.add_argument("--decoder", choices=("cpu", "auto", "cuda", "vaapi"), default="auto")
