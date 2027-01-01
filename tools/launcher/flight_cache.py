@@ -55,10 +55,10 @@ def recipe():
     }
 
 
-def validate(folder, name):
+def validate(folder, name, arguments=("--library",)):
     """Only the native, offline, single-disk format produced by this builder."""
     match = POINT.fullmatch(name)
-    spec = boot_spec(None, ("--library",))
+    spec = boot_spec(None, arguments)
     if not match or not all(regular(folder / f) and (folder / f).stat().st_size for f in FILES):
         raise ValueError("Invalid Slipstream checkpoint")
     data = read(folder / "config.json")

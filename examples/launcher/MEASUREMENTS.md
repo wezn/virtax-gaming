@@ -146,6 +146,68 @@ for game in range slipstream; do
 done
 ```
 
+## Shared shader starts
+
+[Shared shader starts](VM-GAMES.md#share-shader-discoveries) prepare Slipstream's two optional effects in a clean VM snapshot before the next player arrives. These results come from real VMs on the GB10 on 31 December 2026 and 1 January 2027. Players were scripted. They held boost at 120 fps through the game's own control tunnel, without a browser or a network link. The guest timed its own frames.
+
+### Three players in a row
+
+Alice meets the aurora. Bob starts from a snapshot prepared for it and then meets the storm. Carol starts from a snapshot prepared for both. In the control group the same players flew the same course from the startup-only snapshot and nobody contributed.
+
+| Player | Slowest frame, sharing | Frames over 50 ms | Slowest frame, control | Frames over 50 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Alice | 286.3 ms | 1 | 287.2 ms | 1 |
+| Bob | 277.1 ms | 1 | 268.4 ms | 2 |
+| Carol | 9.9 ms | 0 | 269.0 ms | 2 |
+
+Every player started with zero gates and time. Carol's guest compiled nothing during play. The 99th percentile stayed between 8.8 and 9.4 ms for everyone, because two slow frames in about 2,000 do not reach it. The gain is two missing freezes of about a quarter of a second. It is not a higher frame rate.
+
+Each build took 8 to 10 s, its two test forks 4 to 6 s and publication 0.2 s. Alice's discovery was ready for Bob 14.6 s after she met the aurora. Bob's took 346 s because the builder waited for its turn on the shared GPU. A generation uses about 0.85 GB of disk.
+
+Two forks of one snapshot ran at the same time on separate networks without internet. They had different names, addresses, random bytes and UUIDs. A random marker written to one fork's memory and disk was found only there. It was absent from the sibling, the files staged for both, the shared generation and a later fork.
+
+### What the fork adds
+
+Each row is the median of three new workers, in random order within a block. Time to first control starts before the private worker does and ends when a frame which includes the first input is on the guest's monitor. All 36 starts showed the same opening frame, byte for byte, and none failed.
+
+| Start | Effects prepared | First control | Slowest frame | Frames over 33 / 50 ms | Private files |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Cold boot | No | 3.74 s | 300.8 ms | 2 / 2 | 982 MiB |
+| Cold boot | Yes | 4.47 s | 9.9 ms | 0 / 0 | 984 MiB |
+| Warmed disk copy | No | 2.35 s | 250.7 ms | 2 / 2 | 1373 MiB |
+| Warmed disk copy | Yes | 2.79 s | 9.8 ms | 0 / 0 | 1373 MiB |
+| VM fork, startup only | No | 1.85 s | 273.2 ms | 2 / 2 | 1740 MiB |
+| **VM fork, shared effects** | Yes | **2.47 s** | **10.3 ms** | **0 / 0** | 1763 MiB |
+
+- **Preparing the effects removes the freezes.** It works the same way in a fork, a cold boot or a disk copy.
+- **Forking saves startup time.** With the same effects prepared, a fork was 2.0 s faster than a cold boot and 0.3 s faster than a warmed disk.
+- **It has costs.** Preparing two effects added 0.6 s to a fork's start, because the host compiles them again while it replays the snapshot. A fork also has the largest private files. They include all 384 MiB of guest memory and are full copies. Resident memory outside those files was 128 to 142 MiB per worker for every start.
+
+The warmed disk holds Mesa's own shader cache from a builder which drew both effects. That cache alone did not prevent the freezes.
+
+### The driver's cache
+
+The worker keeps no NVIDIA shader files, so the table above is cold at the driver. We repeated all six starts with a private copy of a cache filled by a clean, unattended VM.
+
+| Start | Effects prepared | First control | Slowest frame |
+| --- | --- | ---: | ---: |
+| Cold boot | No | 3.47 s | 62.7 ms |
+| Cold boot | Yes | 3.58 s | 10.2 ms |
+| Warmed disk copy | No | 2.34 s | 254.6 ms |
+| Warmed disk copy | Yes | 2.77 s | 10.3 ms |
+| VM fork, startup only | No | 1.49 s | 67.7 ms |
+| VM fork, shared effects | Yes | 1.58 s | 11.6 ms |
+
+A filled driver cache shortens a freeze but leaves it over 50 ms. It would also make a prepared fork 0.9 s faster. The library does not ship one yet.
+
+```sh
+.venv/bin/python -m tools.launcher.vm_community_test --out .build/story.json
+.venv/bin/python -m tools.launcher.shader_bench --runs 3 --out .build/starts.json
+.venv/bin/python -m tools.launcher.vm_shared_browser_test
+```
+
+The first two use temporary shared starts. The third plays through an isolated library in Chromium and needs a checkout without shared starts of its own. Add `--lock FILE` if other GPU trials on the host share a lock file.
+
 ## Earlier measurements
 
 The following results predate the dedicated runtime and opening-frame changes. They include longer tests of reservations, network changes, switching stream quality and the original Box64 player.

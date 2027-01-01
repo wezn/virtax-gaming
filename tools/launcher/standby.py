@@ -8,6 +8,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, UnixConnector
 
 from serve.virtax import HOME, IMAGE
 from tools.launcher import admission, identity
+from tools.launcher.community import configured
 from tools.launcher.library import CONFIG, ROOT, RUNTIME, read, windows_apps
 from tools.launcher.portable import Portable
 from tools.launcher.quality import options
@@ -72,7 +73,11 @@ class Standby:
         # only the game worker paths and image, never a whole environment.
         worker = {"VIRTAX_SRC": CHECKOUT, "VIRTAX_MESA": STAGE}
         if self.game == "slipstream":
-            worker.update(VIRTAX_HOME=HOME, VIRTAX_IMAGE=IMAGE)
+            shared = configured(read(self.config, {}))
+            if self.player and shared == "contribute":
+                # The host's choice is not an invited player's consent.
+                shared = "use"
+            worker.update(VIRTAX_HOME=HOME, VIRTAX_IMAGE=IMAGE, VIRTAX_SHARED_SHADERS=shared)
         if policy := admission.configured():
             worker.update(policy.environment())
         limits = []
