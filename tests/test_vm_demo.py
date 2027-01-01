@@ -63,3 +63,43 @@ async def test_failed_preload_closes_both_disposable_units(runtime, monkeypatch)
     check.assert_called_once_with(standby.GAMES, probe=False, check_library=False)
     assert {call.args[0].game for call in release.await_args_list} == {"range", "slipstream"}
     assert not list(runtime.iterdir())
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "virtax-range",
+        "virtax-slipstream",
+        "virtax-win-abcd",
+        "virtax-player-uaaaaaaaaaaaa-range",
+        "virtax-range-demo-abc",
+        "virtax-slipstream-test-abc",
+    ],
+)
+def test_idle_check_includes_units_before_first_state_and_during_cleanup(runtime, name):
+    unit = runtime / name
+    unit.mkdir()
+    with pytest.raises(RuntimeError, match="current game"):
+        vm_demo.check_idle()
+    assert not list(unit.iterdir())
+    unit.rmdir()
+    vm_demo.check_idle()
+
+
+def test_trial_detects_other_starting_services_before_their_first_state(runtime, monkeypatch):
+    from tools.launcher import capacity_host as host
+
+    own = "virtax-range-test-abc"
+    (runtime / own).mkdir()
+    (runtime / "virtax-range-test-unrelated.lock").touch()
+    monitor = host.Monitor(runtime, {own})
+    monkeypatch.setattr(monitor, "_read", lambda *_: {})
+    assert monitor.sample() == {}
+    foreign = runtime / "virtax-slipstream-demo-xyz"
+    foreign.mkdir()
+    with pytest.raises(host.Refused, match="different disposable"):
+        monitor.sample()
+    foreign.rmdir()
+    (runtime / "virtax-player-uaaaaaaaaaaaa-range").mkdir()
+    with pytest.raises(host.Refused, match="personal game"):
+        monitor.sample()
