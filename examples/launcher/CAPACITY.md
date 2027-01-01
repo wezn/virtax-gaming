@@ -105,7 +105,9 @@ For hardware, use a [prepared host](VM-GAMES.md#prepare-a-host) and set
 prebuilt caches for both games. Build these once in their own exclusive
 window before collecting matched trials. Set `CAPACITY_LOCK` to the existing
 file agreed with all users of the host. Run one command at a time, including
-during preparation.
+during preparation. The runner checks the Range copy-on-write template or
+Slipstream checkpoint before starting a worker. It rejects a fallback
+to a different startup path, even if that game subsequently plays well.
 
 ```bash
 results=$(mktemp -d .build/capacity-XXXXXXXX)
@@ -118,6 +120,27 @@ returns immediately unless `--wait` gives a queue timeout in seconds (at most
 900). Each run creates a new report. Exit codes are 0 for pass, 1 for failed
 quality or responsiveness, and 2 for a stopped trial or invalid invocation.
 Do not reuse a report path or send private worker logs.
+
+To inspect the same one-player session after the spare encoder's timeout,
+add `--pause-expiry`. This extends only the paused observation. The trial
+keeps the lock and safety checks active until cleanup. Look for a paused
+VM and zero `encoder_processes` in `paused_late`.
+
+For a separate compute-only sample, build the existing bounded CUDA load
+for this GB10. Run it on its own during an idle hardware window.
+
+```bash
+mkdir -p .build/measurements
+nvcc -O3 -arch=sm_121 tools/windows/gpu_load.cu -o .build/measurements/gpu_load
+.venv/bin/python -m tools.launcher.vm_capacity --hardware --lock "$CAPACITY_LOCK" \
+    --compute-only --out "$results/compute.json"
+```
+
+The compute diagnostic runs batches of four kernels with 2,500 iterations
+for six seconds. It uses no VM, encoder or viewer. The report shows
+completed kernels and device load, with zero players and no capacity
+estimate. The curve reader rejects it. Use the separate CUDA contention
+test for a simultaneous game and compute job.
 
 On workers where a different group owns the VMM, ordinary access to
 `smaps_rollup` or `io` can fail. With existing noninteractive sudo access
@@ -148,8 +171,19 @@ trial timeout is 140 s plus cleanup. Keep the normal driver limits in place.
 
 ## Read the report
 
+`setup` reports the service's preparation time and the time from opening
+a new browser page through the first verified draw. The latter includes
+navigation and connection setup. A stopped report can contain the last
+aggregate safety sample in `guard`.
 `players` gives per-screen evidence, including input backlog, decoder queue,
-packet-to-draw time and the largest gap. `cost` gives resource samples during
+packet-to-draw time and the largest gap. For the response frames,
+`input_to_packet_p95_ms` includes input forwarding, guest work, encoding
+and delivery over loopback. `response_decode_draw_p95_ms` covers that
+packet's arrival in the browser through drawing the decoded picture.
+These percentiles describe different parts of the path. Their sum is
+not the p95 of end-to-end delay.
+
+`cost` gives resource samples during
 play, including CPU seconds and core equivalents for each service, the
 launcher relay and the local viewer tree. The resource interval includes the
 1.5 s synchronized lead-in and a brief drain. The scoring window stays at
