@@ -73,6 +73,12 @@ def test_a_player_contributes_each_known_variant_once(store):
     assert machine.worker.script.call_count == 1
 
 
+def test_releasing_a_running_game_still_contributes(store):
+    machine = guest(WindowsMachine(shared="contribute"), "1\n")
+    machine.close()
+    assert store.pending()[0] == NEBULA
+
+
 @pytest.mark.parametrize("text", ["3\n", "1 2\n", "1\n" * 3, "../../etc\n", "1\n\0", "-1\n", "1"])
 def test_a_hostile_report_is_dropped_and_the_game_still_pauses(store, text):
     guest(WindowsMachine(shared="contribute"), text).pause()

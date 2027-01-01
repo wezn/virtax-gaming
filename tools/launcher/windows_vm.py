@@ -480,5 +480,8 @@ class WindowsMachine:
         self.vm = None
 
     def close(self):
+        # Ending a game without keeping it ready comes straight here.
+        if self.vm:
+            self.discovered()
         # The private worker also handles partial starts and failed boots.
         self.stack.close()
