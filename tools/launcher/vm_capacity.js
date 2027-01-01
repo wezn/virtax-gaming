@@ -6,6 +6,8 @@
   const log = {request:null, changes:0, reconnects:0, errors:0, edges:[], frames:[],
     native_av1:true, motion:0, buttons:0, audioPackets:0}
   let start, end, latest, previousStrip, flight, edge, claimed = false
+  let audioCount = 0
+  window.capacityAudioCount = () => audioCount
   const recording = at => at >= start && at < end
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
   async function until(at) {
@@ -22,7 +24,10 @@
         if (!(data instanceof ArrayBuffer)) return
         const view = new DataView(data), kind = view.getUint8(0)
         if ([5,7,10,11].includes(kind)) log.changes++
-        if (recording(now()) && (kind === 2 || kind === 9)) log.audioPackets++
+        if (kind === 2 || kind === 9) {
+          audioCount++
+          if (recording(now())) log.audioPackets++
+        }
         if (kind !== 1 && kind !== 8) return
         const packet = {at:now(), size:data.byteLength - (kind === 8 ? 21 : 5)}
         if (kind === 8) {
@@ -117,6 +122,15 @@
   window.capacityGame = game => { flight = game === 'slipstream' }
   window.capacityLamp = () => latest?.down
   window.capacityKey = down => key('Space', down)
+  // Only the separate Range isolation diagnostic uses this unscored shot.
+  window.capacityShot = () => {
+    const canvas = document.querySelector('#screen canvas')
+    canvas.focus({preventScroll:true})
+    for (const type of ['mousedown','mouseup']) {
+      canvas.dispatchEvent(new MouseEvent(type, {button:0, clientX:640, clientY:360,
+        bubbles:true, cancelable:true}))
+    }
+  }
   window.measureCapacity = async ({epoch, duration, schedule}) => {
     const canvas = document.querySelector('#screen canvas')
     canvas.focus({preventScroll:true})
