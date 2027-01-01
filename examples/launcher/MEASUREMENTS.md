@@ -240,6 +240,8 @@ Some early H.264 replays stopped for about 6 seconds. The replay tool was record
 
 ### Game frame rate on the host desktop
 
+See the [desktop controls](DESKTOP-VIDEO.md) for render-to-browser timings at 1080p120, 1440p60 and 4K30.
+
 Games in VMs report each new picture to the encoder. On the host desktop, FFmpeg copies the screen on its own timer instead. A test program drew numbered 1080p pictures on a private Xvfb display at a fixed rate. The launcher's 1080p60 balanced AV1 command captured them, and the decoded numbers show which pictures were new and how old each was when its video packet left the encoder. Each row covers four runs of 9 to 17 seconds.
 
 | Game frame rate | Repeated pictures per minute | Age when sent, median of each run |
