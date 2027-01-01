@@ -181,10 +181,12 @@ class Standby:
         info = slot.describe()
         available = state.get("saveBuild") == slot.build
         paused = state["phase"] == "paused" and available and state.get("park")
+        can_save = bool(paused and info["status"] not in ("damaged", "unavailable"))
         return {
             **info,
             "slot": slot.slot,
-            "canSave": bool(paused and info["status"] not in ("damaged", "unavailable")),
+            "canSave": can_save,
+            "canSaveAndRelease": can_save and state.get("releaseSaved") is True,
             "canLoad": bool(
                 info.get("revision")
                 and (state["phase"] == "off" or (available and state["phase"] == "ready"))
@@ -192,12 +194,24 @@ class Standby:
             **({"park": paused} if paused else {}),
         }
 
-    async def save(self, sid, park, revision):
+    async def save(self, sid, park, revision, *, release=False):
         if not self.saves:
             raise ValueError("This game has no save slot.")
-        data = await self.request("export", {"sid": sid, "park": park, "build": self.saves.build})
+        if release and self.state().get("releaseSaved") is not True:
+            raise ValueError("This VM can only save in place.")
+        claim = {"sid": sid, "park": park, "build": self.saves.build}
+        data = await self.request("export", claim)
         try:
-            await asyncio.to_thread(self.saves.save, data, revision)
+            saved = await asyncio.to_thread(self.saves.save, data, revision)
+            if release:
+                if await asyncio.to_thread(flight_save.build_id) != self.saves.build:
+                    raise ValueError("The game build changed. Keep this VM paused.")
+                # Reopen from disk, then hold the nonblocking shared lock
+                # until the service has checked the exact same paused tick.
+                with self.saves.pinned(saved) as current:
+                    if current != data:
+                        raise ValueError("The saved flight changed. Keep this VM paused.")
+                    await self.request("release-saved", {**claim, "flight": current.hex()})
         except OSError:
             raise ValueError("Couldn't verify the save. Keep this VM paused and check storage.") from None
 

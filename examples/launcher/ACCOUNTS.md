@@ -140,11 +140,18 @@ An already running VM keeps its original capabilities until it ends.
 2. Choose **Save flight**. Wait for the saved score. Saving again asks
    before replacing the slot. If saving fails, keep the VM paused and
    retry after checking storage. Closing a tab alone never writes a save.
+   To free the VM as well, choose **Save and release** and confirm. The
+   library reopens the saved flight and checks the current pause before
+   closing the VM. This also clears **Keep ready** for that game.
 3. **End session** discards that VM and any progress since the save.
    Choose **Load saved flight** to continue on a fresh copy. **Play**
    on the ordinary card starts at the opening, even with a save present.
    Loading never replaces a playing or paused VM. It uses the same
    capacity checks as Play.
+
+If someone resumed the game during the save, the release is refused.
+Check the score and VM state before trying again. A lost reply can mean
+the operation already finished. Loading a flight requires a free VM slot.
 
 The save holds only the game's simulation state. The account server keeps
 two generations in the player's private `saves/` directory. Each record
@@ -255,6 +262,12 @@ actions when no good copy can be read.
   account CSRF header. Use the session ID and the pause token from the
   same status response. A new attachment or changed save invalidates
   stale requests.
+- Only when `canSaveAndRelease` is true, a confirmed save may include
+  `"release": true`. The server checks the on-disk build, reopens and
+  locks the matching revision, then asks the service to release exactly
+  the exported tick. A changed pause, active viewer or mismatched receipt
+  prevents release. Older services still support ordinary saves. Read
+  status again after any conflict or unconfirmed request.
 - To load, add `loadFlight` with the selected revision to the ordinary
   ready-ticket claim. A failed load never claims a fresh opening as a
   successful restore. A stale request needs a fresh status check.
@@ -346,3 +359,9 @@ source and replacement used the optional private boot mapping.
 Add `--h264` to simulate a browser that cannot select AV1. Chromium
 must decode the actual H.264 stream and respond to boost. Run these
 variants one at a time, releasing the coordination lock between trials.
+
+Use `--release` for a separate run with **Keep ready** enabled. It cancels
+once and simulates a full disk at the account server. Both attempts must
+keep the original VM and flight. A confirmed retry must remove the VM
+service and cgroup before the test loads the flight on another worker.
+`release_ms` measures from confirmation through service cleanup.
