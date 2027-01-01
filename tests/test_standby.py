@@ -313,6 +313,7 @@ async def test_advance_connection_needs_an_authenticated_click_and_valid_reserva
                 {"id": "host"},
                 {"height": 900},
                 {"quality": ["bad"]},
+                {"lastViewer": None},
                 {"switchFrom": []},
                 {"switchFrom": "b" * 16},
                 {"fps": 600},
@@ -411,6 +412,7 @@ async def test_only_an_explicit_move_from_the_current_viewer_transfers_control(t
                     assert (await forbidden.receive()).data == 1008
                 for error in (
                     {"moveFrom": None},
+                    {"lastViewer": lease},
                     {"moveFrom": "stale"},
                     {"sid": "f" * 16},
                     {"quality": "wrong"},

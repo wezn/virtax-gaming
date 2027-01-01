@@ -255,6 +255,8 @@ class Gateway:
                 command["moveFrom"] = lease
             elif entry.get("phase") != "paused":
                 raise Refused("This game is in use. Check the library.")
+            elif "lastViewer" in entry["session"]:
+                command["lastViewer"] = identifier(entry["session"]["lastViewer"])
             return command
         if entry.get("phase") == "off":
             state = await self._api(
@@ -278,7 +280,7 @@ class Gateway:
 
     async def resume(self, game, previous):
         # A move, a replacement VM or an intervening viewer ends automatic
-        # retry. Never replay a claim ticket, lease or transfer confirmation.
+        # retry. lastViewer is a precondition, never a transfer request.
         for _ in range(20):
             entry = await self._status(game)
             if check_vm(entry, game) != previous.sid:
@@ -286,7 +288,7 @@ class Gateway:
             if entry["session"].get("lastViewer") != previous.viewer:
                 raise Refused(CLOSED[4010])
             if not entry.get("viewer") and entry.get("phase") == "paused":
-                return {"sid": previous.sid}
+                return {"sid": previous.sid, "lastViewer": previous.viewer}
             await asyncio.sleep(0.1)
         raise Refused(CLOSED[4009])
 
