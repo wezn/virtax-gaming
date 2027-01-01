@@ -142,6 +142,54 @@ The SDL surface was closer to this mathematical reference. The fixed sampling
 phase and synthetic pattern limit how far that observation carries. It does
 not establish a visible benefit on a desktop, a game, or a color-managed display.
 
+## Software replay at 120 fps
+
+Repeat the four replay commands with `--fps 120` and new output paths.
+The same sandboxed Chromium build, client, route, six-second steady window
+and alternating order were used here. The web player and launcher match
+app main `f1d8366`. Each row covers 2,880 draws and 2,876 intervals.
+The in-flight column counts pictures received by the application that it
+has yet to draw. The long-gap threshold is 12.5 ms. There were no missing
+pictures. All medians of per-run throughput were within 0.1 fps of 120.
+
+| Source | Viewer | Packet to draw p50 / p95 / p99 | Draw interval p50 / p95 / p99 | Peak in flight | Long gaps | Cores | PSS MiB |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 720p AV1 | Native | 2.24 / 2.87 / 3.14 | 8.34 / 9.28 / 9.65 | 1 | 0 | 0.43 | 56 |
+|  | Chromium | 5.20 / 6.10 / 6.60 | 8.30 / 9.60 / 10.10 | 3 | 3 | 1.54 | 829 |
+| 720p H.264 | Native | 0.96 / 1.35 / 1.41 | 8.36 / 9.05 / 9.30 | 1 | 0 | 0.16 | 51 |
+|  | Chromium | 4.20 / 5.10 / 5.40 | 8.40 / 9.30 / 9.90 | 2 | 2 | 1.26 | 840 |
+| 1080p AV1 | Native | 4.41 / 5.32 / 5.59 | 8.33 / 9.43 / 9.93 | 1 | 0 | 0.78 | 81 |
+|  | Chromium | 9.30 / 16.40 / 17.80 | 8.40 / 10.70 / 11.40 | 4 | 9 | 2.38 | 944 |
+| 1080p H.264 | Native | 2.11 / 2.84 / 2.92 | 8.40 / 9.03 / 9.35 | 1 | 0 | 0.34 | 61 |
+|  | Chromium | 7.00 / 16.80 / 25.00 | 8.30 / 9.40 / 10.40 | 3 | 8 | 1.90 | 913 |
+
+The pipeline delivered similar throughput while some Chromium packets took
+multiple frame periods to reach the application canvas. Native had the
+lower median in all 16 pairs, by 2.59–5.27 ms within individual pairs.
+Its p99 intervals were tighter at this rate and it had zero long gaps
+to Chromium's 22. The 60 fps series above had a different long-gap outcome.
+Pairs share the same machine and workload. They are repeat observations
+on one host, without statistical independence across draws.
+
+All 2,800 audio packets per mode and client were scheduled. For 48 paired
+pulses per mode the estimates below include the same dummy-device limitations.
+
+| Source | Native audio minus draw p50 / p95 / p99 | Chromium audio minus draw p50 / p95 / p99 | Native queue empty on arrival |
+| --- | --- | --- | ---: |
+| 720p AV1 | 0.14 / 2.14 / 2.24 | 9.19 / 29.94 / 30.41 | 45.2% |
+| 720p H.264 | 0.12 / 2.15 / 2.71 | 10.24 / 31.50 / 32.49 | 55.8% |
+| 1080p AV1 | 0.14 / 2.13 / 2.18 | 26.70 / 36.64 / 36.66 | 27.8% |
+| 1080p H.264 | 0.16 / 2.21 / 2.83 | 6.78 / 8.80 / 9.41 | 41.3% |
+
+The untimed reference pass samples frames 1, 60 and 120 at this rate.
+
+| Source | Target / measured video Mbps | SHA-256 prefix | Native PSNR dB | Chromium PSNR dB | Between viewers dB | Between viewers p99 absolute error |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 720p AV1 | 14 / 13.22 | `f031d289029f` | 40.25 | 39.23 | 45.81 | 4 |
+| 720p H.264 | 14 / 14.00 | `af6ee7bdb969` | 39.36 | 37.96 | 43.76 | 6 |
+| 1080p AV1 | 30 / 28.18 | `c8c9e7f961b7` | 40.19 | 39.19 | 45.89 | 4 |
+| 1080p H.264 | 30 / 29.96 | `39ea63d05827` | 40.36 | 38.88 | 43.98 | 4 |
+
 ## Check the input clocks without a VM
 
 Use the same sandboxed browser setup and run

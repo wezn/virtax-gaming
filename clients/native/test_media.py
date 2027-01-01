@@ -73,3 +73,56 @@ async def test_window_audio_and_muting(monkeypatch):
             player.audio(Sound(b"\xff", True))
         with pytest.raises(MediaError):
             player.audio(Sound(bytes(99), False))
+
+
+def test_sdl_virtual_controller_routing_and_hot_unplug(monkeypatch):
+    import ctypes as ct
+
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")
+    monkeypatch.setenv("SDL_RENDER_DRIVER", "software")
+    with Player(Mode("av1", 720, 60, "balanced")) as player:
+        lib, handle = player.lib, player.handle
+        num, ptr = ct.c_int, ct.c_void_p
+
+        def sdl(name, result, *args):
+            function = getattr(lib, "SDL_" + name)
+            function.argtypes, function.restype = args, result
+            return function
+
+        # SDL_INIT_GAMECONTROLLER. Never open a user's own controller here.
+        assert sdl("InitSubSystem", num, num)(0x2000) == 0
+        if sdl("NumJoysticks", num)():
+            pytest.skip("The virtual pad test requires an empty SDL input environment")
+        index = sdl("JoystickAttachVirtual", num, num, num, num, num)(1, 6, 21, 0)
+        assert index >= 0
+        pad = sdl("JoystickOpen", ptr, num)(index)
+        assert pad
+        axis = sdl("JoystickSetVirtualAxis", num, ptr, num, ct.c_int16)
+        button = sdl("JoystickSetVirtualButton", num, ptr, num, ct.c_uint8)
+        update = sdl("GameControllerUpdate", None)
+        state = (num * 6)()
+
+        def read(flight):
+            update()
+            assert lib.vx_pad(handle, flight, state) == 1
+            return state[:5]
+
+        try:
+            lib.vx_controllers(handle)
+            assert read(True) == [0] * 5
+            for i, position in enumerate((16000, -14000, 20000, -18000, 0, 30000)):
+                assert axis(pad, i, position) == 0
+            assert button(pad, 6, 1) == button(pad, 4, 1) == 0  # Start, Back
+            assert read(True) == [16000, -14000, 1, 1, 1]
+            assert read(False) == [20000, -18000, 1, 0, 1]
+            assert button(pad, 3, 1) == button(pad, 13, 1) == 0  # Y, D-pad left
+            assert read(False) == [-32767, -18000, 1, 1, 1]
+        finally:
+            sdl("JoystickClose", None, ptr)(pad)
+            assert sdl("JoystickDetachVirtual", num, num)(index) == 0
+        for _ in range(64):
+            if lib.vx_poll(handle, state) == 7:
+                break
+        else:
+            pytest.fail("No controller removal event")
+        assert lib.vx_pad(handle, False, state) == 0
