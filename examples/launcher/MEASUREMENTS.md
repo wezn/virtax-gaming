@@ -260,6 +260,27 @@ A prototype which captured after each new picture removed the repeats at 59.94, 
 
 The same setup showed that 90 and 120 fps host desktop streams received almost no video data. FFmpeg took the capture's microsecond clock for its frame rate, so NVENC divided the bitrate by a million frames a second. The capture now states its rate. With a detailed moving picture, 120 fps went from about 0.6 to 33 Mbps on Balanced (30 Mbps) and to 51 Mbps on High (48 Mbps). Pictures still left the encoder after about 5 ms. Streams at 30 and 60 fps and games in VMs were not affected.
 
+### Slow links on the host desktop
+
+Host desktop streams now lower and restore their video the way VM streams do. Before, a drop in speed stopped the picture for about half a second while a new encoder started. The stream then ran at 30 fps until it ended, even after the link recovered. Now it keeps the frame rate, lowers quality or picture size, and climbs back.
+
+The next encoder starts while the old one still plays. A screen capture can't wait for a request like a VM's, so FFmpeg is paused once it is ready. It continues at the switch with a new keyframe. In 72 checks over AV1, 10-bit AV1 and H.264 at 30 and 60 fps, the first picture shown was always captured after the pause. This only covers changes to 60 fps or less. A change to 90 or 120 fps still starts a cold encoder.
+
+A program drawing a detailed moving picture at 144 fps on a private Xvfb display was streamed at 1080p60 High in AV1 through the library's service and browser player. All of it ran on one machine with simulated links. Each run lasted about 20 seconds, and the desktop session program itself was not part of the test.
+
+| Link | Runs | Longest gap, median | Worst run | Average frame rate |
+| --- | ---: | ---: | ---: | ---: |
+| One early drop to 12 Mbps | 6 / 8 | 492 → 114 ms | 514 → 511 ms | 38 → 58 fps |
+| A late drop to 12 Mbps | 2 / 8 | 471 → 79 ms | 471 → 119 ms | 40 → 58 fps |
+| Longer Wi-Fi holds | 6 / 8 | 488 → 247 ms | 496 → 254 ms | 58 → 60 fps |
+| Short Wi-Fi holds | 2 / 4 | 98 → 96 ms | 99 → 100 ms | 60 → 60 fps |
+
+One of the 16 runs with a drop still froze for about 0.5 s, because the old stream reached its limit before the player noticed the drop. Key presses during a drop still took up to 0.8 s to show, as the old video had to arrive first. A fall to 2 Mbps paused for about 0.3 s. On a steady link nothing changed the picture size.
+
+The longer Wi-Fi holds used to restart 5 of 6 streams. The link had recovered and was clearing the waiting pictures faster than new ones came, but not fast enough for the sender, which took it for a slow link. The sender now carries on while the queue shrinks steadily. None of the 8 runs restarted. This rule applies to VM streams too. In 12 replays at 120 fps with holds and drops, one longer hold still restarted the stream.
+
+At 120 fps on a 100 Mbps link with a 40 ms round trip, the host desktop is not steady. Both builds built up a queue at the start and lowered quality in two runs each. Without a simulated link, both held 120 fps.
+
 ### Repeat the sustained tests
 
 ```bash
