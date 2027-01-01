@@ -101,6 +101,8 @@ else
     mkdir present
     cc -std=c11 -O2 -Wall -Wextra -Werror -fPIC -shared -fvisibility=hidden -I"$out/deps/usr/include" \
         "$root/tools/windows/present.c" -o present/libvirtax_present.so
+    cc -std=c11 -O2 -Wall -Wextra -Werror -I"$out/deps/usr/include" "$root/tools/windows/gpu_check.c" \
+        -l:libvulkan.so.1 -o present/gpu-check
     printf '{"file_format_version":"1.0.1","ICD":{"library_path":"%s","api_version":"1.4.0"}}\n' \
         /opt/venus/present/libvirtax_present.so > present/icd.json
 fi

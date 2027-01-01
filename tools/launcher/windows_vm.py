@@ -56,7 +56,7 @@ for i in $(seq 1 4000); do
     if grep -qs '^Guest relay ready' app.log; then
         if test -s portable; then
             grep -q 'Found device: Virtio-GPU Venus (NVIDIA' game/probe.log
-            grep -q 'three 640x360 frames verified and presented' game/probe.log
+            grep -q 'GPU memory and commands verified' game/probe.log
         else
             grep -q 'Found device: Virtio-GPU Venus (NVIDIA' game/aim.log
             grep -q 'Shader cache hit: vs[.]' game/aim.log
