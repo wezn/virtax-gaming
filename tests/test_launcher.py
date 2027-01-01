@@ -640,15 +640,17 @@ async def test_desktop_uses_viewers_rate_without_changing_game(
     assert published["tunable"] and published["autoMouse"]
     observed = []
 
-    async def record(codec, ws, frequency, pending, size, *, bitrate):
+    async def record(self, codec, ws, frequency, pending, size, *, bitrate):
+        # A desktop can lower and restore its video like a VM.
+        assert pending.recovery.target == (frequency, quality if observed == [] else "balanced", None)
+        assert pending.switch_ready
         observed.append((frequency, size, codec, bitrate))
         await ws.send_str("ready")
 
     async def windows(ws, frequency, *, size, capture):
-        await capture(ws, frequency, set(), size)
+        await capture(ws, frequency, session.gamecast.FrameWindow(), size)
 
-    monkeypatch.setattr(session.gamecast, "video", lambda *a, **kw: record("av1", *a, **kw))
-    monkeypatch.setattr(session, "h264_video", lambda *a, **kw: record("h264", *a, **kw))
+    monkeypatch.setattr(session.desktop_video.DesktopVideo, "send", record)
     monkeypatch.setattr(session.gamecast, "windows", windows)
     app = web.Application()
     app.router.add_get("/stream", desktop.stream)

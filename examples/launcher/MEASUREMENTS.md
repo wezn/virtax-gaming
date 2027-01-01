@@ -260,6 +260,35 @@ A prototype which captured after each new picture removed the repeats at 59.94, 
 
 The same setup showed that 90 and 120 fps host desktop streams received almost no video data. FFmpeg took the capture's microsecond clock for its frame rate, so NVENC divided the bitrate by a million frames a second. The capture now states its rate. With a detailed moving picture, 120 fps went from about 0.6 to 33 Mbps on Balanced (30 Mbps) and to 51 Mbps on High (48 Mbps). Pictures still left the encoder after about 5 ms. Streams at 30 and 60 fps and games in VMs were not affected.
 
+### Slow links on the host desktop
+
+Host desktop streams now lower and restore their video the way VM streams do. Before, a drop in speed stopped the picture for about half a second while a new encoder started. The stream then ran at 30 fps until it ended, even after the link recovered. Now it keeps the frame rate, lowers quality or picture size, and climbs back.
+
+The next encoder starts while the old one still plays. A screen capture can't wait for a request like a VM's, so FFmpeg is paused once it is ready. It continues at the switch with a new keyframe. In 120 checks over AV1 and 10-bit AV1 at 30 to 120 fps and H.264 at 30 and 60 fps, the first picture shown was always captured after the pause.
+
+A program drawing a detailed moving picture at 144 fps on a private Xvfb display was streamed at 1080p60 High in AV1 through the library's service and browser player. All of it ran on one machine with simulated links. Each run lasted about 20 seconds, and the desktop session program itself was not part of the test.
+
+| Link | Runs | Longest gap, median | Worst run | Average frame rate |
+| --- | ---: | ---: | ---: | ---: |
+| One early drop to 12 Mbps | 6 / 8 | 492 → 114 ms | 514 → 511 ms | 38 → 58 fps |
+| A late drop to 12 Mbps | 2 / 8 | 471 → 79 ms | 471 → 119 ms | 40 → 58 fps |
+| Longer Wi-Fi holds | 6 / 8 | 488 → 247 ms | 496 → 254 ms | 58 → 60 fps |
+| Short Wi-Fi holds | 2 / 4 | 98 → 96 ms | 99 → 100 ms | 60 → 60 fps |
+
+One of the 16 runs with a drop still froze for about 0.5 s, because the old stream reached its limit before the player noticed the drop. Key presses during a drop still took up to 0.8 s to show, as the old video had to arrive first. A fall to 2 Mbps paused for about 0.3 s. On a steady link nothing changed the picture size.
+
+The longer Wi-Fi holds used to restart 5 of 6 streams. The link had recovered and was clearing the waiting pictures faster than new ones came, but not fast enough for the sender, which took it for a slow link. The sender now carries on while the queue shrinks steadily. None of the 8 runs restarted. This rule applies to VM streams too. In 12 replays at 120 fps with holds and drops, one longer hold still restarted the stream.
+
+The first version of this change left streams at 90 and 120 fps with a flaw of their own. The capture counted pictures instead of using the clock, so it kept everything that piled up during the 0.3 s NVENC takes to start. A 120 fps stream opened with about 19 pictures in 50 ms and 117 Mbps over its first quarter second, and every change of quality did the same. Each picture now gets its real capture time back, and FFmpeg drops the pile as it does at 60 fps. That leaves 8 pictures and 59 Mbps, with the same steady rate. Changes to 90 and 120 fps can now also start early. These are four alternating runs per build at 1080p120 High, with the program drawing at 240 fps.
+
+| Link at 120 fps | Longest gap, median | Worst run | Average frame rate |
+| --- | ---: | ---: | ---: |
+| No simulated link | 18 → 18 ms | 26 → 22 ms | 120 → 120 fps |
+| Steady 100 Mbps, 40 ms round trip | 495 → 58 ms | 510 → 456 ms | 111 → 119 fps |
+| One early drop to 12 Mbps | 488 → 118 ms | 542 → 450 ms | 99 → 113 fps |
+
+On the steady link, all four earlier runs lowered their quality at least twice. Now two runs never did, and the other two still did after 5 and 10 seconds. The cause of those is not known.
+
 ### Repeat the sustained tests
 
 ```bash

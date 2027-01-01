@@ -192,10 +192,13 @@ def capture_args(fps, size):
     # desktop primaries and transfer separately so HD clients don't infer 709.
     # Above about 70 fps, FFmpeg takes x11grab's microsecond clock for the frame
     # rate. NVENC then spreads the bitrate over a million frames a second.
+    # Stating the rate makes it count pictures instead. Put the real times back,
+    # so the encoder drops what piled up while it started, as it does at 60 fps.
     rate = f"-r {fps}" if fps > 60 else ""
+    times = "-vf setpts=(RTCTIME-RTCSTART)/(TB*1000000)" if fps > 60 else ""
     args = f"""ffmpeg -nostdin -loglevel error -f x11grab -draw_mouse 0
         -video_size {width}x{height} -framerate {fps} {rate} -probesize 32 -analyzeduration 0
-        -i {os.environ["DISPLAY"]} -colorspace smpte170m -color_range tv
+        -i {os.environ["DISPLAY"]} {times} -colorspace smpte170m -color_range tv
         -color_primaries bt709 -color_trc iec61966-2-1"""
     return args.split()
 
@@ -376,7 +379,13 @@ class FrameWindow:
             # at once are the first part of a burst, and the rest may follow.
             (first, _), (_, one), (last, two) = list(self.history)[-3:]
             if one + two < 2 * needed * (last - first):
-                return False
+                # A queue left by a hold can also take a while to clear. Carry
+                # on if it has shrunk steadily. A slow link only makes it grow.
+                recent = list(self.history)[-8:]
+                if sum(size for _, size in recent[1:]) < 1.25 * needed * (last - recent[0][0]):
+                    return False
+                self.resumed = start
+                return True
         end = start + self.HOLD_SECONDS
         while not self.changing():
             fresh = [draw for draw in self.history if draw[0] > start]

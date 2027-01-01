@@ -4,12 +4,12 @@ import asyncio
 import contextlib
 import os
 import sys
-from functools import partial
 from pathlib import Path
 
 from aiohttp import web
 
 from tools import gamecast
+from tools.launcher import desktop_video
 from tools.launcher.avc import h264_video
 from tools.launcher.library import DATA, PLAY, ROOT, STATE, Library, write
 from tools.launcher.quality import (
@@ -229,8 +229,7 @@ class Desktop:
         try:
             await ws.prepare(request)
             settings = options(request.query, self.size[1], self.fps)
-            fps = settings.pop("fps")
-            await gamecast.windows(ws, fps, size=self.size, capture=partial(capture, **settings))
+            await desktop_video.stream(ws, self.size, **settings)
         except (ConnectionError, asyncio.IncompleteReadError):
             pass
         finally:

@@ -141,7 +141,7 @@ video bitrate, codec and frame rate. A still scene may use very little data.
 Open **Stream performance** for frame timing and the option to keep a
 small live readout on screen. If playback falls behind, the stream can
 reduce quality and then picture size. Your saved choice stays intact.
-VM streams also try to restore that choice when bandwidth returns.
+It also tries to restore that choice when bandwidth returns.
 
 If the GPU encoder cannot start twice, the host tries CPU H.264 at 30 fps.
 The player displays **H.264 CPU** and you can apply the settings again to
@@ -430,6 +430,9 @@ For friends with their own accounts, see [Invite-only player accounts](ACCOUNTS.
   For **Find games**, use **Check again** to repeat a scan without adding anything.
 
 ## Verify a checkout
+
+For a native and Chromium comparison on a separate device, use the
+[field trial kit](FIELD-TRIALS.md). It includes an offline test card.
 
 See the [library comparison and recovery checks](LIBRARY-TESTS.md) for
 before and after results, startup costs and the separate VM smoke test.
