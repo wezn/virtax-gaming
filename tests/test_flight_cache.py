@@ -216,6 +216,7 @@ async def test_after_end_missing_start_falls_back_to_a_new_unplayed_worker(monke
     await machine.discard()
     await machine.create()
     assert machine.vm == "fresh" and not machine.cloned
+    assert machine.prepared is None
     assert machine.start_worker.await_args_list == [call(point), call()]
     engine.capture.assert_awaited_once_with("fresh")
     point.clone.assert_awaited_once_with(engine, "one")

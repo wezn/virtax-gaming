@@ -282,6 +282,7 @@ class FlightMachine:
             # Keep the generation leased across worker replacement after End.
             point = self.prepared or self.lease.enter_context(flight_shared.STORE.pinned())
         else:
+            self.prepared = None
             point = await asyncio.to_thread(flight_cache.current)
         if point:
             try:
