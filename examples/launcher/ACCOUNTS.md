@@ -308,7 +308,20 @@ owner's bookmark library and once as an invited player through this server.
 The rounds alternate the order. Player rounds also check the `state.json`
 identity, that a second player is refused while the only VM slot is in use,
 and that revoking the player during play returns them to sign-in and releases
-the VM. Pass `--lock <file>` to share the host with other GPU trials.
+the VM. The host must be idle. On a shared host use the existing coordination
+file. For example, run these separately, giving other users a turn in between.
+
+```sh
+.venv/bin/python -m tools.launcher.accounts_vm_test --rounds 1 --path owner --lock "$GPU_LOCK"
+.venv/bin/python -m tools.launcher.accounts_vm_test --rounds 1 --path player --lock "$GPU_LOCK"
+```
+
+The test acquires that lock once per path, checks host load and reservations
+inside it and waits for the test runtime directory to disappear before
+unlocking. A busy lock skips the run by default. Use `--wait 60` to queue
+for up to one minute. Missing coordination files are never created. The
+test fails if the second player is admitted, sees the first player's VM
+or the wrong identity is recorded.
 
 On the GB10 development host (Ubuntu 24.04 ARM64, 720p60 AV1, 3 alternating
 rounds, 2026-12-31):
