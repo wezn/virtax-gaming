@@ -84,6 +84,12 @@ differed and the SHA-256 of the full 4 GiB template stayed unchanged.
 Boots took 2.40, 2.39 and 2.26 seconds. Each private volume file was a
 512-byte ticket occupying 4 KiB of disk blocks.
 
+The ordinary demo also passed both lifecycle checks. In `vm_idle_test`,
+the encoder exited after 60.6 seconds. A new browser recovered the same
+Range score and got a guest response. In `vm_switch_test --both`, both
+games kept their own progress across fullscreen switches. Moving the
+flight released boost, and ending one game left the other resumable.
+
 ## Storage and limits
 
 - One exposed slot per build. Each generation uses 112 bytes, comprising
