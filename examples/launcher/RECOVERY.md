@@ -3,8 +3,9 @@
 Choose **Resume** for the VM that still holds the game. If the host enables
 [account saves](ACCOUNTS.md#save-a-slipstream-flight), **Save flight** records
 a Slipstream race on disk and keeps that VM paused. **End session** discards
-unsaved changes. **Load saved flight** starts a separate, verified copy when
-the original VM is gone. **Play** still opens a new game.
+unsaved changes. **Save and release** frees the slot after verifying the
+saved flight and the current pause. **Load saved flight** starts a separate,
+verified copy when the original VM is gone. **Play** still opens a new game.
 
 ## What survives
 
@@ -54,6 +55,15 @@ The old service cgroup must disappear. The replacement must have a
 different session ID, keep the original marker and advance from the
 saved position on input. End followed by ordinary Play gives a new
 marker and leaves the last save intact. No host was rebooted.
+
+In a separate run we terminated a disposable player server process
+during play. The guest paused on disconnect. Another process opened
+the same test account database and found the original VM. The recovered
+flight matched all 64 bytes, with 1 hit through 1 gate at
+(1.9445170164108276, 5, 80.54285430908203). Its first picture took
+30.2 ms and boost appeared at 60.1 ms from Resume. This run used a
+fresh process. The `--matrix` row above recreates the server objects
+and database connection inside one test process.
 
 ### Comparison with the previous launcher
 
@@ -108,6 +118,10 @@ flight released boost, and ending one game left the other resumable.
   A guest sync leaves the template unchanged. With the older
   file-copy fallback, the private worker discards the copy at cleanup.
   Vulkan guests have no supported live graphics capture here.
+- The optional Slipstream [private boot mapping](VM-GAMES.md) also
+  discards guest writes with the VM. Save flight reads the frozen game
+  state over a private connection. It works independently of the disk
+  layout.
 
 ## Reproduce
 
