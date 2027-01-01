@@ -34,7 +34,7 @@ def test_one_turn_covers_every_path_in_either_order():
         return [(v.path, v.decoder, v.finish) for v in probe.variants(args)]
 
     assert order("--reverse") == order()[::-1]
-    assert len(set(order())) == 5 and order()[2] == ("texture", "cuda", False)
+    assert len(set(order())) == 9 and order()[2] == ("texture", "cuda", False)
 
 
 def test_expected_markers():

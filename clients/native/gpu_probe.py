@@ -95,8 +95,9 @@ async def present(mode, packets, reference, args):
         headless=not window,
         vsync=args.vsync,
         hidden=window,
+        presenter="direct" if args.path == "direct" else "sdl",
     ) as player:
-        if window and player.renderer != "opengl":
+        if window and player.renderer not in ("opengl", "direct"):
             raise Invalid("SDL's OpenGL renderer is unavailable")
         if window:
             player.lib.vx_show(player.handle)
@@ -258,8 +259,12 @@ def variants(args):
             ("surface", "cpu", False),
             ("texture", "cpu", False),
             ("texture", "cuda", False),
+            ("direct", "cpu", False),
+            ("direct", "cuda", False),
             ("texture", "cpu", True),
             ("texture", "cuda", True),
+            ("direct", "cpu", True),
+            ("direct", "cuda", True),
         )
     ]
     return rows[::-1] if args.reverse else rows
@@ -269,12 +274,12 @@ def arguments(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--lock", type=Path, required=True, help="Existing hardware coordination file")
     p.add_argument("--wait", type=int, default=0)
-    p.add_argument("--path", choices=("surface", "texture", "all"), required=True)
+    p.add_argument("--path", choices=("surface", "texture", "direct", "all"), required=True)
     p.add_argument("--reverse", action="store_true", help="Run all paths in the opposite order")
     p.add_argument("--decoder", choices=("cpu", "cuda"), default="cuda")
     p.add_argument("--height", type=int, choices=(720, 1080), default=720)
     p.add_argument("--fps", type=int, choices=(60, 120), default=60)
-    p.add_argument("--codec", choices=("av1", "h264"), default="av1")
+    p.add_argument("--codec", choices=("av1-10", "av1", "h264"), default="av1")
     p.add_argument("--seconds", type=int, default=3)
     p.add_argument("--game-colors", action="store_true", help="Use the VM encoder color tags")
     p.add_argument("--vsync", action="store_true")

@@ -1,6 +1,7 @@
 """One launcher's origin, one in-memory credential, VM-only operations."""
 
 import asyncio
+import inspect
 import json
 import re
 import ssl
@@ -15,6 +16,8 @@ from .protocol import MAX_PACKET, Mode, ProtocolError
 COOKIE = "__Host-virtax"
 ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 LEASE = re.compile(r"[0-9a-f]{16}")
+# The server's own covers for its built-in games, or a file from its art folder.
+ART = re.compile(r"/slipstream\.png|/art/[A-Za-z0-9][\w.-]{0,127}")
 TOKEN = re.compile(r"[a-zA-Z0-9_-]{43}")
 PREPARING = ("booting", "shaders", "loading", "resetting")
 CLOSED = {
@@ -28,6 +31,10 @@ CLOSED = {
 
 class Refused(RuntimeError):
     """An actionable message that contains no server or user data."""
+
+
+class SignedOut(Refused):
+    """The session expired, or the player or device was removed."""
 
 
 class Disconnected(ConnectionError):
@@ -148,7 +155,14 @@ def document(data):
 
 
 class Gateway:
-    def __init__(self, access, *, ca=None):
+    """One signed-in library.
+
+    An account session ends on exit unless keep is set.
+    """
+
+    def __init__(self, access, *, ca=None, keep=False):
+        self.keep = keep
+        self.me = {}
         # Owner links name the server's IPv4 loopback listener. Do not resolve
         # a bookmark hostname through a configurable DNS search path.
         self.origin = access.origin if access.account else access.origin.replace("localhost", "127.0.0.1")
@@ -178,6 +192,7 @@ class Gateway:
                 ):
                     raise Refused("Expected an invited player account.")
                 self.secret = csrf
+                self.me = me
             return self
         except BaseException:
             await self.http.close()
@@ -185,13 +200,17 @@ class Gateway:
 
     async def __aexit__(self, *exc):
         try:
-            if self.account:
+            if self.account and not self.keep:
                 with suppress(aiohttp.ClientError, Refused, ProtocolError, TimeoutError):
                     async with asyncio.timeout(3):
-                        await self._api("/account/signout", {})
+                        await self.sign_out()
         finally:
             self.secret = self.cookie = None
             await self.http.close()
+
+    async def sign_out(self):
+        await self._api("/account/signout", {})
+        self.keep = True  # Nothing is left to end.
 
     def _headers(self, *, stream=False, write=False):
         headers = {"Origin": self.origin}
@@ -213,8 +232,15 @@ class Gateway:
             headers=self._headers(write=write),
             allow_redirects=False,
         ) as response:
-            if response.status in (401, 403):
+            if response.status == 401:
+                raise SignedOut("Access refused. Check the library and sign in again.")
+            if response.status == 403:
                 raise Refused("Access refused. Check the library and sign in again.")
+            if response.status == 400 and response.content_type == "application/json":
+                # A plain reason such as "Every game machine is in use."
+                reason = document(await response.content.read(4096)).get("error")
+                if isinstance(reason, str) and reason.isprintable() and len(reason) <= 200:
+                    raise Refused(reason)
             if response.status != 200 or response.content_type != "application/json":
                 raise Refused("Library request refused. Check VM availability and permissions.")
             if self.account and path != "/account/signout" and (cookie := response.cookies.get(COOKIE)):
@@ -235,20 +261,57 @@ class Gateway:
                     raise ProtocolError("Oversized library reply")
             return document(raw)
 
+    async def library(self):
+        return await self._api("/api/library")
+
     async def games(self, codec, fps, quality):
-        return catalog(await self._api("/api/library"), codec, fps, quality)
+        return catalog(await self.library(), codec, fps, quality)
+
+    async def art(self, path):
+        """An image the library names for a visible game. None if it has no usable one."""
+        if not ART.fullmatch(path):
+            return None
+        async with self.http.get(
+            self.origin + path, ssl=self.ssl, headers=self._headers(), allow_redirects=False
+        ) as response:
+            if response.status != 200 or not response.content_type.startswith("image/"):
+                return None
+            raw = await response.content.read((8 << 20) + 1)
+            while len(raw) <= 8 << 20 and (more := await response.content.read(1 << 20)):
+                raw += more
+            return raw if len(raw) <= 8 << 20 else None
+
+    async def favorite(self, key, enabled):
+        return await self._api("/api/shelf", {"favorite": key, "enabled": enabled})
+
+    async def end(self, session):
+        """Discard a paused game, unless another screen has used it since it was listed."""
+        request = {"sid": identifier(session.get("sid")), "lastViewer": session.get("lastViewer")}
+        return await self._api("/api/stop", {**request, "ifIdle": True, "release": True})
+
+    async def cancel(self, game):
+        """Give back a VM that this client asked for but never played."""
+        entry = await self._status(game)
+        if not entry.get("session") and entry.get("phase") in (*PREPARING, "ready"):
+            await self._api(
+                "/api/standby",
+                {"id": game.key, "enabled": False, "ticket": identifier(entry.get("ticket"))},
+            )
 
     async def _status(self, game):
         state = await self._api("/api/status")
         return state.get("standby", {}).get(game.key, {})
 
-    async def prepare(self, game, *, confirm=None):
+    async def prepare(self, game, *, confirm=None, progress=None):
         entry = game.entry
         if entry.get("session"):
             command = {"sid": check_vm(entry, game)}
             if entry.get("viewer"):
                 lease = identifier(entry["viewer"])
-                if not confirm or not confirm():
+                approved = confirm and confirm()
+                if inspect.isawaitable(approved):
+                    approved = await approved
+                if not approved:
                     raise Refused(CLOSED[4009])
                 latest = await self._status(game)
                 if latest.get("viewer") != lease or check_vm(latest, game) != command["sid"]:
@@ -273,6 +336,8 @@ class Gateway:
         ticket = identifier(entry.get("ticket"))
         async with asyncio.timeout(210):
             while entry.get("phase") in PREPARING and entry.get("ticket") == ticket:
+                if progress:
+                    progress(entry["phase"])
                 await asyncio.sleep(0.1)
                 entry = await self._status(game)
         if entry.get("phase") != "ready" or entry.get("ticket") != ticket or entry.get("session"):
@@ -286,7 +351,10 @@ class Gateway:
             entry = await self._status(game)
             if check_vm(entry, game) != previous.sid:
                 raise Refused(CLOSED[4004])
-            if entry["session"].get("lastViewer") != previous.viewer:
+            if "lastViewer" not in entry["session"]:
+                # A restarted library can't tell whether anyone played since.
+                raise Refused("The library restarted. Your game is paused and ready to resume.")
+            if entry["session"]["lastViewer"] != previous.viewer:
                 raise Refused(CLOSED[4010])
             if not entry.get("viewer") and entry.get("phase") == "paused":
                 return {"sid": previous.sid, "lastViewer": previous.viewer}

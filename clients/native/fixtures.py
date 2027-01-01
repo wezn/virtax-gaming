@@ -30,10 +30,10 @@ def pattern(mode, card=False):
     return source
 
 
-async def video(mode, count, *, flight=False, mbps=8, card=False, game_colors=False):
+async def video(mode, count, *, flight=False, mbps=8, card=False, game_colors=False, source=None, trc=None):
     """Use the sender's own IVF/AVI readers. Never record a player's stream."""
-    source = pattern(mode, card)
-    if mode.codec == "av1":
+    source = source or pattern(mode, card)
+    if mode.codec in ("av1", "av1-10"):
         encoder = "-c:v libaom-av1 -usage realtime -cpu-used 8 -lag-in-frames 0 -tiles 2x2 -f ivf"
         reader = gamecast.ivf_frames
     else:
@@ -45,6 +45,8 @@ async def video(mode, count, *, flight=False, mbps=8, card=False, game_colors=Fa
     if game_colors:
         color[1] = "smpte170m"
         color.extend(["-color_primaries", "bt709", "-color_trc", "iec61966-2-1"])
+    if trc:
+        color.extend(["-color_trc", trc])
     command = [
         "ffmpeg",
         "-nostdin",
@@ -63,6 +65,8 @@ async def video(mode, count, *, flight=False, mbps=8, card=False, game_colors=Fa
         "-b:v",
         f"{mbps}M",
         *color,
+        "-pix_fmt",
+        "yuv420p10le" if mode.codec == "av1-10" else "yuv420p",
         *encoder.split(),
         "pipe:1",
     ]

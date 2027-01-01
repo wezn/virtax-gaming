@@ -1,42 +1,18 @@
 /* One decoder and one presentation target per viewer. The caller owns
  * scheduling. No FFmpeg object, event union or pixel pointer crosses the ABI. */
-#include <SDL.h>
-#include <libavcodec/avcodec.h>
+#include "media.h"
 #include <libavutil/hwcontext.h>
 #include <libavutil/time.h>
 #include <libswscale/swscale.h>
-#include <opus.h>
-#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-
-enum { STEREO_SAMPLES = 480, AUDIO_BYTES = STEREO_SAMPLES * 4 };
-typedef struct {
-    AVCodecContext *codec;
-    AVPacket *packet;
-    AVFrame *decoded, *download;
-    enum AVPixelFormat hardware;
-    int matrix; // AV1 only. Negative until read for an affected decoder.
-    int width, height, fresh;
-    struct SwsContext *convert;
-    SDL_Surface *surface;
-    SDL_Window *window;
-    SDL_Renderer *renderer;
-    SDL_Texture *texture;
-    SDL_GameController *pad;
-    SDL_AudioDeviceID sound;
-    OpusDecoder *opus;
-} Player;
-
-typedef struct {
-    int64_t packet_us, decode_us, download_us, upload_us, draw_us, present_us;
-    int packet_bytes, downloaded_bytes, uploaded_bytes, converted_bytes, lamp;
-} Timing;
 
 static void reset_decoder(Player *p) {
     avcodec_free_context(&p->codec);
     av_frame_unref(p->decoded);
     av_frame_unref(p->download);
+    av_frame_unref(p->reduced);
+    gl_forget(p);
     sws_freeContext(p->convert);
     p->convert = NULL;
     p->hardware = AV_PIX_FMT_NONE;
@@ -48,82 +24,155 @@ static void reset_decoder(Player *p) {
     p->surface = NULL;
 }
 
-void vx_close(Player *p) {
+static void close_window(Player *p) {
+    gl_close(p);
+    if (p->texture)
+        SDL_DestroyTexture(p->texture);
+    if (p->panel)
+        SDL_DestroyTexture(p->panel);
+    p->texture = p->panel = NULL;
+    if (p->renderer)
+        SDL_DestroyRenderer(p->renderer);
+    p->renderer = NULL;
+    if (p->window)
+        SDL_DestroyWindow(p->window);
+    p->window = NULL;
+}
+
+API void vx_close(Player *p) {
     if (!p)
         return;
     if (p->pad)
         SDL_GameControllerClose(p->pad);
-    if (p->sound)
-        SDL_CloseAudioDevice(p->sound);
+    sound_close(p);
     if (p->opus)
         opus_decoder_destroy(p->opus);
-    if (p->decoded && p->download)
+    if (p->decoded && p->download && p->reduced)
         reset_decoder(p);
+    av_frame_free(&p->reduced);
     av_frame_free(&p->download);
     av_frame_free(&p->decoded);
     av_packet_free(&p->packet);
-    if (p->renderer)
-        SDL_DestroyRenderer(p->renderer);
-    if (p->window)
-        SDL_DestroyWindow(p->window);
-    SDL_Quit();
+    close_window(p);
+    free(p->ui);
+    // Leave SDL running for another player, such as the one behind a probe.
+    if (p->systems)
+        SDL_QuitSubSystem(p->systems);
     free(p);
 }
 
-Player *vx_open(int width, int height, int headless, int vsync, int audio, int hidden) {
+static int open_window(Player *p, int target, int x, int y, int width, int height, uint32_t flags) {
+    flags |= SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+    if (target == OPENGL) {
+        SDL_GL_ResetAttributes();
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
+        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);
+        flags |= SDL_WINDOW_OPENGL;
+    }
+    p->window = SDL_CreateWindow("Virtax Gaming", x, y, width, height, flags);
+    if (!p->window)
+        return -1;
+    int software = 0;
+    if (target == OPENGL) {
+        p->gl = gl_open(p, &software);
+        // A software OpenGL costs more than SDL's own software renderer.
+        if (p->gl && (!software || SDL_getenv("VIRTAX_SOFTWARE_GL"))) {
+            p->target = OPENGL;
+            return 0;
+        }
+        close_window(p);
+        return -1;
+    }
+    p->renderer = SDL_CreateRenderer(p->window, -1, p->vsync ? SDL_RENDERER_PRESENTVSYNC : 0);
+    if (!p->renderer)
+        p->renderer = SDL_CreateRenderer(p->window, -1, SDL_RENDERER_SOFTWARE);
+    if (!p->renderer) {
+        close_window(p);
+        return -1;
+    }
+    p->target = RENDERER;
+    return 0;
+}
+
+static int restore_panel(Player *p);
+
+/* Replace a lost device, keeping the window's place and the last picture.
+ * The caller may also choose the other presenter. */
+API int vx_rebuild(Player *p, int target) {
+    if (!p->window || (target != OPENGL && target != RENDERER))
+        return -1;
+    int x, y, w, h;
+    uint32_t keep = SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_HIDDEN | SDL_WINDOW_MAXIMIZED;
+    uint32_t flags = SDL_GetWindowFlags(p->window) & keep;
+    char *title = SDL_strdup(SDL_GetWindowTitle(p->window));
+    SDL_GetWindowPosition(p->window, &x, &y);
+    SDL_GetWindowSize(p->window, &w, &h);
+    close_window(p);
+    int result = open_window(p, target, x, y, w, h, flags);
+    if (!result && title)
+        SDL_SetWindowTitle(p->window, title);
+    SDL_free(title);
+    return result ? -1 : restore_panel(p);
+}
+
+API Player *vx_open(int width, int height, int target, int vsync, int audio, int hidden) {
     Player *p = calloc(1, sizeof(*p));
     if (!p)
         return NULL;
     av_log_set_level(AV_LOG_QUIET);
+    p->vsync = vsync;
+    p->volume = 100;
+    p->show_video = 1;
     p->decoded = av_frame_alloc();
     p->download = av_frame_alloc();
+    p->reduced = av_frame_alloc();
     p->packet = av_packet_alloc();
-    if (!p->decoded || !p->download || !p->packet)
+    if (!p->decoded || !p->download || !p->reduced || !p->packet)
         goto fail;
-    if (!headless) {
-        if (SDL_Init(SDL_INIT_VIDEO))
+    if (target != SURFACE) {
+        SDL_SetHint(SDL_HINT_VIDEO_HIGHDPI_DISABLED, "0");
+        SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+        SDL_SetHint(SDL_HINT_APP_NAME, "Virtax Gaming");
+        if (SDL_InitSubSystem(SDL_INIT_VIDEO))
             goto fail;
-        uint32_t flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
-        if (hidden)
-            flags |= SDL_WINDOW_HIDDEN;
-        p->window = SDL_CreateWindow("Virtax Gaming", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                                     width, height, flags);
-        if (!p->window)
-            goto fail;
-        p->renderer = SDL_CreateRenderer(p->window, -1, vsync ? SDL_RENDERER_PRESENTVSYNC : 0);
-        if (!p->renderer)
-            p->renderer = SDL_CreateRenderer(p->window, -1, SDL_RENDERER_SOFTWARE);
-        if (!p->renderer)
+        p->systems = SDL_INIT_VIDEO;
+        SDL_StopTextInput();
+        SDL_EnableScreenSaver();
+        if (open_window(p, target, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height,
+                        hidden ? SDL_WINDOW_HIDDEN : 0))
             goto fail;
     }
-    if (audio && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
-        SDL_AudioSpec spec = {.freq = 48000, .format = AUDIO_S16LSB, .channels = 2, .samples = 256};
-        p->sound = SDL_OpenAudioDevice(NULL, 0, &spec, NULL, 0);
-        if (p->sound)
-            SDL_PauseAudioDevice(p->sound, 0);
-    }
+    if (audio)
+        vx_sound(p, NULL);
     return p;
 fail:
     vx_close(p);
     return NULL;
 }
 
-const char *vx_renderer(Player *p) {
+API const char *vx_renderer(Player *p) {
     SDL_RendererInfo info;
+    if (p->gl)
+        return "direct";
     if (p->renderer && !SDL_GetRendererInfo(p->renderer, &info))
         return info.name;
     return "surface";
 }
 
-int vx_vsync(Player *p) {
+API int vx_vsync(Player *p) {
     SDL_RendererInfo info;
+    if (p->gl)
+        return SDL_GL_GetSwapInterval() != 0;
     return p->renderer && !SDL_GetRendererInfo(p->renderer, &info) &&
            (info.flags & SDL_RENDERER_PRESENTVSYNC);
 }
 
 // An unsupported YUV format lets SDL convert through another texture.
 // A listed format does not rule out conversion inside the driver.
-int vx_texture_support(Player *p) {
+API int vx_texture_support(Player *p) {
     SDL_RendererInfo info;
     Uint32 format;
     if (!p->texture || !p->renderer || SDL_GetRendererInfo(p->renderer, &info) ||
@@ -159,7 +208,7 @@ static int device(Player *p, const AVCodec *decoder, const char *backend) {
     return -1;
 }
 
-int vx_configure(Player *p, int width, int height, int av1, const char *backend) {
+API int vx_configure(Player *p, int width, int height, int av1, const char *backend) {
     reset_decoder(p);
     int cpu = !strcmp(backend, "cpu");
     const AVCodec *decoder = avcodec_find_decoder_by_name(av1 ? (cpu ? "libdav1d" : "av1") : "h264");
@@ -207,7 +256,7 @@ static int wrong_matrix(const Player *p) {
 }
 
 /* Lets the offline tests check the keyframe reader without a hardware decoder. */
-int vx_av1_matrix(Player *p, const uint8_t *data, int length, int offset) {
+API int vx_av1_matrix(Player *p, const uint8_t *data, int length, int offset) {
     if (offset < 0 || length <= offset || av_new_packet(p->packet, length - offset) < 0)
         return -1;
     memcpy(p->packet->data, data + offset, length - offset);
@@ -216,7 +265,7 @@ int vx_av1_matrix(Player *p, const uint8_t *data, int length, int offset) {
     return matrix;
 }
 
-int vx_height(Player *p) { return p->height; }
+API int vx_height(Player *p) { return p->height; }
 
 /* The server may shrink a fast stream for software decoders. Accept a smaller
  * picture of the negotiated shape, but only when a stream begins. */
@@ -232,11 +281,44 @@ static int opening(Player *p, int width, int height) {
     return p->surface ? 0 : -1;
 }
 
-static AVFrame *pixels(Player *p) { return p->hardware == AV_PIX_FMT_NONE ? p->decoded : p->download; }
+AVFrame *picture(Player *p) { return p->hardware == AV_PIX_FMT_NONE ? p->decoded : p->download; }
+
+/* SDL's renderers take 8-bit samples only. Spread the lost two bits over each
+ * 2x2 block, so the average level of a smooth area stays exact. */
+static AVFrame *shallow(Player *p) {
+    static const uint8_t order[2][2] = {{0, 2}, {3, 1}};
+    AVFrame *src = picture(p), *f = p->reduced;
+    if (!is_deep(src))
+        return src;
+    int paired = is_paired(src), shift = paired ? 6 : 0;
+    if (!f->data[0]) {
+        f->format = paired ? AV_PIX_FMT_NV12 : AV_PIX_FMT_YUV420P;
+        f->width = src->width;
+        f->height = src->height;
+        if (av_frame_get_buffer(f, 0) < 0)
+            return NULL;
+    }
+    av_frame_copy_props(f, src);
+    for (int plane = 0; plane < (paired ? 2 : 3); plane++) {
+        int w = plane && !paired ? (src->width + 1) / 2 : src->width;
+        int h = plane ? (src->height + 1) / 2 : src->height;
+        for (int y = 0; y < h; y++) {
+            const uint16_t *in =
+                (const uint16_t *)(src->data[plane] + (ptrdiff_t)y * src->linesize[plane]);
+            uint8_t *out = f->data[plane] + (ptrdiff_t)y * f->linesize[plane];
+            const uint8_t *add = order[y & 1];
+            for (int x = 0; x < w; x++) {
+                unsigned v = ((in[x] >> shift) + add[(paired && plane ? x >> 1 : x) & 1]) >> 2;
+                out[x] = (uint8_t)(v > 255 ? 255 : v);
+            }
+        }
+    }
+    return f;
+}
 
 /* The server uses a single low-delay access unit per message with no B frames.
  * Don't acknowledge a buffered or undecodable picture, or one that changes size mid-stream. */
-int vx_decode(Player *p, const uint8_t *data, int length, int offset, Timing *t) {
+API int vx_decode(Player *p, const uint8_t *data, int length, int offset, Timing *t) {
     int64_t start = av_gettime_relative();
     if (!p->codec || length > (16 << 20) || offset < 0 || length <= offset)
         return -1;
@@ -269,13 +351,18 @@ int vx_decode(Player *p, const uint8_t *data, int length, int offset, Timing *t)
             av_frame_copy_props(p->download, src) < 0)
             return -1;
         t->download_us = av_gettime_relative() - decoded;
-        t->downloaded_bytes = p->width * p->height * 3 / 2;
+        t->downloaded_bytes = p->width * p->height * 3 / (is_deep(p->download) ? 1 : 2);
     }
-    AVFrame *frame = pixels(p);
-    if (frame->format != AV_PIX_FMT_YUV420P && frame->format != AV_PIX_FMT_NV12)
+    AVFrame *frame = picture(p);
+    if (frame->format != AV_PIX_FMT_YUV420P && frame->format != AV_PIX_FMT_NV12 && !is_deep(frame))
+        return -1;
+    // The server negotiates SDR only. Show nothing rather than wrong colors.
+    if (frame->color_trc == AVCOL_TRC_SMPTE2084 || frame->color_trc == AVCOL_TRC_ARIB_STD_B67 ||
+        frame->colorspace == AVCOL_SPC_BT2020_NCL || frame->colorspace == AVCOL_SPC_BT2020_CL)
         return -1;
     int x = (p->width / 3) & ~1, y = (p->height * 75 / 1080) & ~1;
-    t->lamp = frame->data[0][y * frame->linesize[0] + x];
+    const uint8_t *row = frame->data[0] + (ptrdiff_t)y * frame->linesize[0];
+    t->lamp = !is_deep(frame) ? row[x] : ((const uint16_t *)row)[x] >> (is_paired(frame) ? 8 : 2);
     return 0;
 }
 
@@ -297,96 +384,162 @@ static int surface_draw(Player *p, AVFrame *src) {
                : -1;
 }
 
-static SDL_Rect fit(int w, int h, int width, int height) {
+SDL_Rect fit(int w, int h, int width, int height) {
     int rw = SDL_min(w, (int)((int64_t)h * width / height));
     int rh = SDL_min(h, (int)((int64_t)w * height / width));
     return (SDL_Rect){(w - rw) / 2, (h - rh) / 2, rw, rh};
 }
 
-int vx_draw(Player *p, Timing *t) {
-    int64_t start = av_gettime_relative();
-    AVFrame *src = pixels(p);
-    if (!p->renderer) {
-        if (surface_draw(p, src))
-            return -1;
-        t->converted_bytes = p->width * p->height * 4;
-        t->draw_us = av_gettime_relative() - start;
-        return 0;
-    }
-    int nv12 = src->format == AV_PIX_FMT_NV12;
-    SDL_SetYUVConversionMode(src->color_range == AVCOL_RANGE_JPEG ? SDL_YUV_CONVERSION_JPEG
-                             : src->colorspace == AVCOL_SPC_BT709 ? SDL_YUV_CONVERSION_BT709
-                                                                  : SDL_YUV_CONVERSION_BT601);
-    if (!p->texture) {
-        p->texture = SDL_CreateTexture(p->renderer, nv12 ? SDL_PIXELFORMAT_NV12 : SDL_PIXELFORMAT_IYUV,
-                                       SDL_TEXTUREACCESS_STREAMING, p->width, p->height);
-        if (!p->texture)
-            return -1;
-        SDL_SetTextureScaleMode(p->texture, SDL_ScaleModeLinear);
-    }
-    uint8_t **d = src->data;
-    int *s = src->linesize;
-    int result = nv12 ? SDL_UpdateNVTexture(p->texture, NULL, d[0], s[0], d[1], s[1])
-                      : SDL_UpdateYUVTexture(p->texture, NULL, d[0], s[0], d[1], s[1], d[2], s[2]);
-    if (result)
-        return -1;
-    int64_t uploaded = av_gettime_relative();
-    t->uploaded_bytes = p->width * p->height * 3 / 2;
-    t->upload_us = uploaded - start;
+static int renderer_draw(Player *p, const AVFrame *src, Timing *t) {
+    int64_t start = av_gettime_relative(), uploaded = start;
     int w, h;
-    if (SDL_GetRendererOutputSize(p->renderer, &w, &h))
+    if (src && p->show_video && (t || !p->texture)) {
+        int nv12 = is_paired(src);
+        SDL_SetYUVConversionMode(src->color_range == AVCOL_RANGE_JPEG ? SDL_YUV_CONVERSION_JPEG
+                                 : src->colorspace == AVCOL_SPC_BT709 ? SDL_YUV_CONVERSION_BT709
+                                                                      : SDL_YUV_CONVERSION_BT601);
+        if (!p->texture) {
+            p->texture =
+                SDL_CreateTexture(p->renderer, nv12 ? SDL_PIXELFORMAT_NV12 : SDL_PIXELFORMAT_IYUV,
+                                  SDL_TEXTUREACCESS_STREAMING, p->width, p->height);
+            if (!p->texture)
+                return -1;
+            SDL_SetTextureScaleMode(p->texture, SDL_ScaleModeLinear);
+        }
+        uint8_t *const *d = src->data;
+        const int *s = src->linesize;
+        if (nv12 ? SDL_UpdateNVTexture(p->texture, NULL, d[0], s[0], d[1], s[1])
+                 : SDL_UpdateYUVTexture(p->texture, NULL, d[0], s[0], d[1], s[1], d[2], s[2]))
+            return -1;
+        uploaded = av_gettime_relative();
+        if (t) {
+            t->uploaded_bytes = p->width * p->height * 3 / 2;
+            t->upload_us = uploaded - start;
+        }
+    }
+    if (SDL_GetRendererOutputSize(p->renderer, &w, &h) ||
+        SDL_SetRenderDrawColor(p->renderer, 0, 0, 0, 255) || SDL_RenderClear(p->renderer))
         return -1;
-    SDL_Rect rect = fit(w, h, p->width, p->height);
-    if (SDL_RenderClear(p->renderer) || SDL_RenderCopy(p->renderer, p->texture, NULL, &rect) ||
-        SDL_RenderFlush(p->renderer))
+    if (p->texture && p->show_video) {
+        SDL_Rect rect = fit(w, h, p->width, p->height);
+        if (SDL_RenderCopy(p->renderer, p->texture, NULL, &rect))
+            return -1;
+    }
+    if (p->panel && p->show_ui && SDL_RenderCopy(p->renderer, p->panel, NULL, NULL))
         return -1;
-    t->draw_us = av_gettime_relative() - uploaded;
+    if (SDL_RenderFlush(p->renderer))
+        return -1;
+    if (t)
+        t->draw_us = av_gettime_relative() - uploaded;
     return 0;
 }
 
-void vx_present(Player *p, Timing *t) {
-    if (p->renderer) {
-        int64_t start = av_gettime_relative();
-        SDL_RenderPresent(p->renderer);
-        t->present_us = av_gettime_relative() - start;
+/* Without a timing record, draw the last picture again after a resize or a
+ * change to the panel. */
+API int vx_draw(Player *p, Timing *t) {
+    AVFrame *src = picture(p);
+    if (!src->data[0])
+        src = NULL;
+    if (p->lost)
+        return p->lost = 0, -1;
+    if (p->gl)
+        return gl_draw(p, src, t);
+    int64_t start = av_gettime_relative();
+    if (src && !(src = shallow(p)))
+        return -1;
+    if (p->renderer)
+        return renderer_draw(p, src, t);
+    if (!src || surface_draw(p, src))
+        return -1;
+    if (t) {
+        t->converted_bytes = p->width * p->height * 4;
+        t->draw_us = av_gettime_relative() - start;
     }
+    return 0;
+}
+
+API void vx_present(Player *p, Timing *t) {
+    int64_t start = av_gettime_relative();
+    if (p->gl)
+        SDL_GL_SwapWindow(p->window);
+    else if (p->renderer)
+        SDL_RenderPresent(p->renderer);
+    else
+        return;
+    if (t)
+        t->present_us = av_gettime_relative() - start;
+}
+
+/* The application's own controls, drawn over the picture or on their own. */
+static int restore_panel(Player *p) {
+    if (!p->ui)
+        return 0;
+    if (p->gl)
+        return gl_panel(p, 0, 0, 0, 0);
+    if (!p->renderer)
+        return -1;
+    if (p->panel)
+        SDL_DestroyTexture(p->panel);
+    p->panel = SDL_CreateTexture(p->renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING,
+                                 p->ui_width, p->ui_height);
+    if (!p->panel)
+        return -1;
+    SDL_SetTextureScaleMode(p->panel, SDL_ScaleModeLinear);
+    SDL_SetTextureBlendMode(p->panel, SDL_BLENDMODE_BLEND);
+    return SDL_UpdateTexture(p->panel, NULL, p->ui, p->ui_width * 4);
+}
+
+/* Copy a full panel, or one changed rectangle of a panel of the same size. */
+API int vx_panel(Player *p, const uint8_t *rgba, int width, int height, int x, int y, int w, int h) {
+    if (!p->window || width < 1 || height < 1 || width > 8192 || height > 8192 || x < 0 || y < 0 ||
+        w < 1 || h < 1 || x + w > width || y + h > height)
+        return -1;
+    int fresh = !p->ui || p->ui_width != width || p->ui_height != height;
+    if (fresh) {
+        if (w != width || h != height)
+            return -1;
+        uint8_t *ui = realloc(p->ui, (size_t)width * height * 4);
+        if (!ui)
+            return -1;
+        p->ui = ui;
+        p->ui_width = width;
+        p->ui_height = height;
+    }
+    for (int row = 0; row < h; row++)
+        memcpy(p->ui + ((size_t)(y + row) * width + x) * 4, rgba + (size_t)row * w * 4, (size_t)w * 4);
+    if (fresh || (!p->gl && !p->panel))
+        return restore_panel(p);
+    if (p->gl)
+        return gl_panel(p, x, y, w, h);
+    SDL_Rect rect = {x, y, w, h};
+    return SDL_UpdateTexture(p->panel, &rect, p->ui + ((size_t)y * width + x) * 4, width * 4);
+}
+
+/* Test-only. Report the device as lost on the next draw. */
+API void vx_lose(Player *p) { p->lost = 1; }
+
+API void vx_layers(Player *p, int video, int panel) {
+    p->show_video = video;
+    p->show_ui = panel;
+}
+
+/* Read the drawn window before presenting it, for tests and screenshots. */
+API int vx_read(Player *p, int x, int y, int w, int h, uint8_t *rgba) {
+    SDL_Rect rect = {x, y, w, h};
+    if (w < 1 || h < 1 || w > 8192 || h > 8192)
+        return -1;
+    if (p->gl)
+        return gl_read(p, x, y, w, h, rgba);
+    return p->renderer ? SDL_RenderReadPixels(p->renderer, &rect, SDL_PIXELFORMAT_RGBA32, rgba, w * 4)
+                       : -1;
 }
 
 /* Test-only sampling after drawing. No frame dumps or sampled player content. */
-int vx_rgb(Player *p, int x, int y) {
+API int vx_rgb(Player *p, int x, int y) {
     if (!p->surface || x < 0 || x >= p->width || y < 0 || y >= p->height)
         return -1;
     const uint8_t *bgra = (uint8_t *)p->surface->pixels + y * p->surface->pitch + x * 4;
     return (bgra[2] << 16) | (bgra[1] << 8) | bgra[0];
-}
-
-int vx_queued(Player *p) { return p->sound ? (int)SDL_GetQueuedAudioSize(p->sound) : -1; }
-
-void vx_silence(Player *p) {
-    if (p->sound)
-        SDL_ClearQueuedAudio(p->sound);
-    if (p->opus) {
-        opus_decoder_destroy(p->opus);
-        p->opus = NULL;
-    }
-}
-
-int vx_audio(Player *p, const uint8_t *packet, int size, int opus) {
-    if (!p->sound)
-        return -1;
-    int16_t pcm[STEREO_SAMPLES * 2];
-    if (opus) {
-        if (!p->opus)
-            p->opus = opus_decoder_create(48000, 2, NULL);
-        if (!p->opus || size <= 0 || size > 1276 ||
-            opus_decode(p->opus, packet, size, pcm, STEREO_SAMPLES, 0) != STEREO_SAMPLES)
-            return -1;
-        packet = (const uint8_t *)pcm;
-    } else if (size != AUDIO_BYTES)
-        return -1;
-    if (SDL_GetQueuedAudioSize(p->sound) > AUDIO_BYTES * 7)
-        return 1;
-    return SDL_QueueAudio(p->sound, packet, AUDIO_BYTES);
 }
 
 /* SDL stays on the main thread. Forward only physical codes and numeric
@@ -398,12 +551,18 @@ static void find_pad(Player *p) {
     }
 }
 
-void vx_controllers(Player *p) {
-    if (p->window && !SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER))
-        find_pad(p);
+API void vx_controllers(Player *p) {
+    if (!p->window)
+        return;
+    if (!(p->systems & SDL_INIT_GAMECONTROLLER)) {
+        if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER))
+            return;
+        p->systems |= SDL_INIT_GAMECONTROLLER;
+    }
+    find_pad(p);
 }
 
-int vx_pad(Player *p, int flight, int *values) {
+API int vx_pad(Player *p, int flight, int *values) {
     SDL_GameController *pad = p->pad;
     if (!pad || !SDL_GameControllerGetAttached(pad))
         return 0;
@@ -425,38 +584,141 @@ int vx_pad(Player *p, int flight, int *values) {
     return 1;
 }
 
-void vx_show(Player *p) {
+/* Every button as one mask, with the left stick as bits 24 to 27. */
+API int vx_buttons(Player *p) {
+    SDL_GameController *pad = p->pad;
+    if (!pad || !SDL_GameControllerGetAttached(pad))
+        return -1;
+    int mask = 0;
+    for (int i = 0; i < 15; i++)
+        mask |= SDL_GameControllerGetButton(pad, i) << i;
+    int x = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX);
+    int y = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
+    return mask | (y < -18000) << 24 | (y > 18000) << 25 | (x < -18000) << 26 | (x > 18000) << 27;
+}
+
+API void vx_show(Player *p) {
     if (p->window)
         SDL_ShowWindow(p->window);
 }
 
-int vx_focused(Player *p) {
+API int vx_focused(Player *p) {
     return p->window && (SDL_GetWindowFlags(p->window) & SDL_WINDOW_INPUT_FOCUS);
 }
 
-int vx_fullscreen(Player *p) {
+API int vx_fullscreen(Player *p) {
     int full = SDL_GetWindowFlags(p->window) & SDL_WINDOW_FULLSCREEN;
     return SDL_SetWindowFullscreen(p->window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
 }
 
-void vx_title(Player *p, const char *text) {
+API int vx_is_fullscreen(Player *p) {
+    return p->window && (SDL_GetWindowFlags(p->window) & SDL_WINDOW_FULLSCREEN);
+}
+
+API void vx_title(Player *p, const char *text) {
     if (p->window)
         SDL_SetWindowTitle(p->window, text);
 }
 
-int vx_relative(int locked) { return SDL_SetRelativeMouseMode(locked ? SDL_TRUE : SDL_FALSE); }
+API int vx_relative(int locked) { return SDL_SetRelativeMouseMode(locked ? SDL_TRUE : SDL_FALSE); }
 
-int vx_poll(Player *p, int *values) {
+/* Synchronize with the display or not. SDL's renderer can only choose when it opens. */
+API int vx_swap(Player *p, int enabled) {
+    p->vsync = enabled;
+    return vx_rebuild(p, p->target);
+}
+
+/* Window and drawable sizes differ on a scaled display. */
+API void vx_size(Player *p, int *values) {
+    values[0] = values[2] = p->width;
+    values[1] = values[3] = p->height;
+    if (!p->window)
+        return;
+    SDL_GetWindowSize(p->window, values, values + 1);
+    values[2] = values[0];
+    values[3] = values[1];
+    if (p->gl)
+        SDL_GL_GetDrawableSize(p->window, values + 2, values + 3);
+    else if (p->renderer)
+        SDL_GetRendererOutputSize(p->renderer, values + 2, values + 3);
+}
+
+/* The current display's refresh rate, or zero when it is unknown. */
+API int vx_refresh(Player *p) {
+    SDL_DisplayMode mode;
+    int display = p->window ? SDL_GetWindowDisplayIndex(p->window) : -1;
+    return display >= 0 && !SDL_GetCurrentDisplayMode(display, &mode) ? mode.refresh_rate : 0;
+}
+
+/* The application's own pages read text. A game only ever receives key codes. */
+API void vx_typing(Player *p, int enabled) {
+    p->typing = enabled;
+    if (enabled)
+        SDL_StartTextInput();
+    else
+        SDL_StopTextInput();
+}
+
+API const char *vx_text(Player *p) { return p->text; }
+
+/* Called only for an explicit Paste. */
+API const char *vx_clipboard(Player *p) {
+    char *text = SDL_GetClipboardText();
+    SDL_strlcpy(p->text, text ? text : "", sizeof(p->text));
+    SDL_free(text);
+    return p->text;
+}
+
+API int vx_browse(const char *url) { return SDL_OpenURL(url); }
+
+API void vx_message(const char *text) {
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Virtax Gaming", text, NULL);
+}
+
+/* Keep the display on during play. */
+API void vx_awake(int enabled) {
+    if (enabled)
+        SDL_DisableScreenSaver();
+    else
+        SDL_EnableScreenSaver();
+}
+
+API void vx_resize(Player *p, int width, int height) {
+    if (p->window)
+        SDL_SetWindowSize(p->window, width, height);
+}
+
+API void vx_hide(Player *p) {
+    if (p->window)
+        SDL_HideWindow(p->window);
+}
+
+API void vx_icon(Player *p, uint8_t *rgba, int size) {
+    SDL_Surface *icon = p->window ? SDL_CreateRGBSurfaceWithFormatFrom(rgba, size, size, 32, size * 4,
+                                                                       SDL_PIXELFORMAT_RGBA32)
+                                  : NULL;
+    if (icon)
+        SDL_SetWindowIcon(p->window, icon);
+    SDL_FreeSurface(icon);
+}
+
+API int vx_poll(Player *p, int *values) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         switch (event.type) {
         case SDL_KEYDOWN:
         case SDL_KEYUP:
-            if (event.key.repeat)
+            if (event.key.repeat && !p->typing)
                 break;
             values[0] = event.key.keysym.scancode;
             values[1] = event.type == SDL_KEYDOWN;
+            values[2] = event.key.keysym.mod;
             return 1;
+        case SDL_TEXTINPUT:
+            if (!p->typing)
+                break;
+            SDL_strlcpy(p->text, event.text.text, sizeof(p->text));
+            return 9;
         case SDL_MOUSEMOTION:
             values[0] = event.motion.x;
             values[1] = event.motion.y;
@@ -492,6 +754,15 @@ int vx_poll(Player *p, int *values) {
                 event.window.event == SDL_WINDOWEVENT_ENTER ||
                 event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)
                 return 8;
+            if (event.window.event == SDL_WINDOWEVENT_EXPOSED)
+                return 12;
+            break;
+        case SDL_RENDER_TARGETS_RESET:
+        case SDL_RENDER_DEVICE_RESET:
+            return 11;
+        case SDL_AUDIODEVICEREMOVED:
+            if (!event.adevice.iscapture && event.adevice.which == p->sound && p->sound)
+                return 10;
             break;
         case SDL_QUIT:
             return 6;

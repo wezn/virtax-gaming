@@ -1,0 +1,322 @@
+/* Draw one YUV picture and one RGBA panel with OpenGL 3.2.
+ *
+ * SDL's renderers only take 8-bit YUV. This path keeps 10-bit samples until the
+ * shader has applied the signaled matrix and range, then dithers once to the
+ * depth of the window. It loads every function through SDL, so the build and
+ * the package need no OpenGL library. */
+#include "media.h"
+#include <SDL_opengl.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define FUNCTIONS(X)                                                                                   \
+    X(PFNGLCREATESHADERPROC, CreateShader)                                                             \
+    X(PFNGLSHADERSOURCEPROC, ShaderSource)                                                             \
+    X(PFNGLCOMPILESHADERPROC, CompileShader)                                                           \
+    X(PFNGLDELETESHADERPROC, DeleteShader)                                                             \
+    X(PFNGLCREATEPROGRAMPROC, CreateProgram)                                                           \
+    X(PFNGLATTACHSHADERPROC, AttachShader)                                                             \
+    X(PFNGLLINKPROGRAMPROC, LinkProgram)                                                               \
+    X(PFNGLGETPROGRAMIVPROC, GetProgramiv)                                                             \
+    X(PFNGLUSEPROGRAMPROC, UseProgram)                                                                 \
+    X(PFNGLGETUNIFORMLOCATIONPROC, GetUniformLocation)                                                 \
+    X(PFNGLUNIFORM1IPROC, Uniform1i)                                                                   \
+    X(PFNGLUNIFORM1FPROC, Uniform1f)                                                                   \
+    X(PFNGLUNIFORM2FPROC, Uniform2f)                                                                   \
+    X(PFNGLUNIFORM3FPROC, Uniform3f)                                                                   \
+    X(PFNGLUNIFORMMATRIX3FVPROC, UniformMatrix3fv)                                                     \
+    X(PFNGLGENVERTEXARRAYSPROC, GenVertexArrays)                                                       \
+    X(PFNGLBINDVERTEXARRAYPROC, BindVertexArray)                                                       \
+    X(PFNGLACTIVETEXTUREPROC, ActiveTexture)                                                           \
+    X(void(APIENTRY *)(GLenum, GLint *), GetIntegerv)                                                  \
+    X(const GLubyte *(APIENTRY *)(GLenum), GetString)                                                  \
+    X(GLenum(APIENTRY *)(void), GetError)                                                              \
+    X(void(APIENTRY *)(GLsizei, GLuint *), GenTextures)                                                \
+    X(void(APIENTRY *)(GLenum, GLuint), BindTexture)                                                   \
+    X(void(APIENTRY *)(GLenum, GLenum, GLint), TexParameteri)                                          \
+    X(void(APIENTRY *)(GLenum, GLint), PixelStorei)                                                    \
+    X(void(APIENTRY *)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *),   \
+      TexImage2D)                                                                                      \
+    X(void(APIENTRY *)(GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *),   \
+      TexSubImage2D)                                                                                   \
+    X(void(APIENTRY *)(GLint, GLint, GLsizei, GLsizei), Viewport)                                      \
+    X(void(APIENTRY *)(GLfloat, GLfloat, GLfloat, GLfloat), ClearColor)                                \
+    X(void(APIENTRY *)(GLbitfield), Clear)                                                             \
+    X(void(APIENTRY *)(GLenum), Enable)                                                                \
+    X(void(APIENTRY *)(GLenum), Disable)                                                               \
+    X(void(APIENTRY *)(GLenum, GLenum), BlendFunc)                                                     \
+    X(void(APIENTRY *)(GLenum, GLint, GLsizei), DrawArrays)                                            \
+    X(void(APIENTRY *)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *), ReadPixels)
+
+#define FIELD(type, name) member_##name name;
+#define MEMBER(type, name) typedef __typeof__(type) member_##name;
+FUNCTIONS(MEMBER)
+
+struct Gl {
+    SDL_GLContext context;
+    FUNCTIONS(FIELD)
+    GLenum(APIENTRY *Reset)(void); // Optional. Reports a lost device.
+    GLuint video, panel, plane[3], ui, array;
+    GLint matrix, offset, scale, paired, chroma, size, dither, sharp, bias;
+    int width, height, deep, pair, bits;
+};
+
+static const char vertex[] =
+    "#version 150\n"
+    "out vec2 at;"
+    "void main(){vec2 p=vec2(gl_VertexID&1,gl_VertexID>>1);at=vec2(p.x,1.-p.y);"
+    "gl_Position=vec4(p*2.-1.,0.,1.);}";
+
+/* Luma uses a Catmull-Rom filter when the window is larger than the picture,
+ * like a browser's high quality scaling. At the same size every sample falls
+ * on a texel center and passes through unchanged. */
+static const char video[] =
+    "#version 150\n"
+    "uniform sampler2D a,b,c;uniform mat3 matrix;uniform vec3 offset,scale;uniform int paired,sharp;"
+    "uniform vec2 chroma,size;uniform float dither,bias;in vec2 at;out vec4 color;"
+    "float luma(vec2 t){if(sharp==0)return texture(a,t).r;"
+    "vec2 p=t*size,i=floor(p-.5)+.5,f=p-i;"
+    "vec2 w0=f*(-.5+f*(1.-.5*f)),w1=1.+f*f*(-2.5+1.5*f),w2=f*(.5+f*(2.-1.5*f)),w3=f*f*(-.5+.5*f);"
+    "vec2 w=w1+w2,l=(i-1.)/size,m=(i+w2/w)/size,h=(i+2.)/size;"
+    "return "
+    "texture(a,l).r*w0.x*w0.y+texture(a,vec2(m.x,l.y)).r*w.x*w0.y+texture(a,vec2(h.x,l.y)).r*w3.x*w0.y"
+    "+texture(a,vec2(l.x,m.y)).r*w0.x*w.y+texture(a,m).r*w.x*w.y+texture(a,vec2(h.x,m.y)).r*w3.x*w.y"
+    "+texture(a,vec2(l.x,h.y)).r*w0.x*w3.y+texture(a,vec2(m.x,h.y)).r*w.x*w3.y+texture(a,h).r*w3.x*w3."
+    "y;}"
+    "float bayer(ivec2 p){int v=0;for(int i=0;i<3;i++){int x=(p.x>>i)&1,y=(p.y>>i)&1;"
+    "v|=((x^y)<<(5-2*i))|(y<<(4-2*i));}return (float(v)+.5)/64.-.5;}"
+    "void main(){vec2 q=at+chroma;vec2 "
+    "uv=paired==1?texture(b,q).rg:vec2(texture(b,q).r,texture(c,q).r);"
+    "vec3 rgb=matrix*(vec3(luma(at),uv)*scale-offset);"
+    "if(bias>0.)rgb+=bayer(ivec2(gl_FragCoord.xy))*dither;color=vec4(clamp(rgb,0.,1.),1.);}";
+
+static const char panel[] =
+    "#version 150\n"
+    "uniform sampler2D a;in vec2 at;out vec4 color;void main(){color=texture(a,at);}";
+
+static GLuint program(Gl *g, const char *fragment) {
+    GLuint result = g->CreateProgram();
+    const char *sources[] = {vertex, fragment};
+    for (int i = 0; i < 2; i++) {
+        GLuint shader = g->CreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
+        g->ShaderSource(shader, 1, &sources[i], NULL);
+        g->CompileShader(shader);
+        g->AttachShader(result, shader);
+        g->DeleteShader(shader);
+    }
+    g->LinkProgram(result);
+    GLint ok = 0;
+    g->GetProgramiv(result, GL_LINK_STATUS, &ok);
+    return ok ? result : 0;
+}
+
+static GLuint texture(Gl *g) {
+    GLuint name = 0;
+    g->GenTextures(1, &name);
+    g->BindTexture(GL_TEXTURE_2D, name);
+    g->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    g->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    g->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    g->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    return name;
+}
+
+Gl *gl_open(Player *p, int *software) {
+    Gl *g = calloc(1, sizeof(*g));
+    if (!g)
+        return NULL;
+    g->context = SDL_GL_CreateContext(p->window);
+    if (!g->context)
+        goto fail;
+#define LOAD(type, name)                                                                               \
+    *(void **)&g->name = SDL_GL_GetProcAddress("gl" #name);                                            \
+    if (!g->name)                                                                                      \
+        goto fail;
+    FUNCTIONS(LOAD)
+    if (SDL_GL_ExtensionSupported("GL_KHR_robustness"))
+        *(void **)&g->Reset = SDL_GL_GetProcAddress("glGetGraphicsResetStatus");
+    else if (SDL_GL_ExtensionSupported("GL_ARB_robustness"))
+        *(void **)&g->Reset = SDL_GL_GetProcAddress("glGetGraphicsResetStatusARB");
+    const char *name = (const char *)g->GetString(GL_RENDERER);
+    *software = !name || strstr(name, "llvmpipe") || strstr(name, "softpipe") ||
+                strstr(name, "Software") || strstr(name, "GDI Generic") || strstr(name, "Basic Render");
+    g->video = program(g, video);
+    g->panel = program(g, panel);
+    if (!g->video || !g->panel)
+        goto fail;
+    g->GenVertexArrays(1, &g->array);
+    g->BindVertexArray(g->array);
+    for (int i = 0; i < 3; i++)
+        g->plane[i] = texture(g);
+    g->ui = texture(g);
+    g->UseProgram(g->panel);
+    g->Uniform1i(g->GetUniformLocation(g->panel, "a"), 3);
+    g->UseProgram(g->video);
+    g->Uniform1i(g->GetUniformLocation(g->video, "a"), 0);
+    g->Uniform1i(g->GetUniformLocation(g->video, "b"), 1);
+    g->Uniform1i(g->GetUniformLocation(g->video, "c"), 2);
+    g->matrix = g->GetUniformLocation(g->video, "matrix");
+    g->offset = g->GetUniformLocation(g->video, "offset");
+    g->scale = g->GetUniformLocation(g->video, "scale");
+    g->paired = g->GetUniformLocation(g->video, "paired");
+    g->chroma = g->GetUniformLocation(g->video, "chroma");
+    g->size = g->GetUniformLocation(g->video, "size");
+    g->dither = g->GetUniformLocation(g->video, "dither");
+    g->sharp = g->GetUniformLocation(g->video, "sharp");
+    g->bias = g->GetUniformLocation(g->video, "bias");
+    SDL_GL_GetAttribute(SDL_GL_RED_SIZE, &g->bits);
+    if (g->bits < 8 || g->bits > 16)
+        g->bits = 8;
+    SDL_GL_SetSwapInterval(p->vsync ? 1 : 0);
+    if (g->GetError() != GL_NO_ERROR)
+        goto fail;
+    return g;
+fail:
+    if (g->context)
+        SDL_GL_DeleteContext(g->context);
+    free(g);
+    return NULL;
+}
+
+/* Textures belong to the context. Deleting it releases them, even after a reset. */
+void gl_close(Player *p) {
+    if (p->gl)
+        SDL_GL_DeleteContext(p->gl->context);
+    free(p->gl);
+    p->gl = NULL;
+}
+
+/* The next picture may have another size or format. */
+void gl_forget(Player *p) {
+    if (p->gl)
+        p->gl->width = p->gl->height = 0;
+}
+
+static int healthy(Gl *g) {
+    return g->GetError() == GL_NO_ERROR && (!g->Reset || g->Reset() == GL_NO_ERROR);
+}
+
+static void upload(Gl *g, const AVFrame *f) {
+    int deep = is_deep(f), pair = is_paired(f), bytes = deep ? 2 : 1;
+    int whole = g->width != f->width || g->height != f->height || g->deep != deep || g->pair != pair;
+    GLenum kind = deep ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE;
+    g->PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    for (int i = 0; i < (pair ? 2 : 3); i++) {
+        int two = pair && i;
+        int w = i ? (f->width + 1) / 2 : f->width, h = i ? (f->height + 1) / 2 : f->height;
+        GLenum layout = two ? GL_RG : GL_RED;
+        g->ActiveTexture(GL_TEXTURE0 + i);
+        g->BindTexture(GL_TEXTURE_2D, g->plane[i]);
+        g->PixelStorei(GL_UNPACK_ROW_LENGTH, f->linesize[i] / (bytes * (1 + two)));
+        if (whole) {
+            GLint store = two ? (deep ? GL_RG16 : GL_RG8) : (deep ? GL_R16 : GL_R8);
+            g->TexImage2D(GL_TEXTURE_2D, 0, store, w, h, 0, layout, kind, f->data[i]);
+        } else
+            g->TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, layout, kind, f->data[i]);
+    }
+    g->PixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    g->width = f->width;
+    g->height = f->height;
+    g->deep = deep;
+    g->pair = pair;
+}
+
+static void color(Gl *g, const AVFrame *f) {
+    float kr = f->colorspace == AVCOL_SPC_BT709 ? .2126f : .299f;
+    float kb = f->colorspace == AVCOL_SPC_BT709 ? .0722f : .114f, kg = 1 - kr - kb;
+    float m[] = {
+        1, 1, 1, 0, -2 * (1 - kb) * kb / kg, 2 * (1 - kb), 2 * (1 - kr), -2 * (1 - kr) * kr / kg, 0};
+    g->UniformMatrix3fv(g->matrix, 1, GL_FALSE, m);
+    int full = f->color_range == AVCOL_RANGE_JPEG;
+    float step = g->deep ? 4 : 1, top = g->deep ? 1023 : 255;
+    // The texture returns a fraction of its storage. Recover the coded value.
+    float code = !g->deep ? 255.f : g->pair ? 65535.f / 64 : 65535.f;
+    float y = full ? top : 219 * step, c = full ? top : 224 * step;
+    g->Uniform3f(g->scale, code / y, code / c, code / c);
+    g->Uniform3f(g->offset, full ? 0 : 16 * step / y, 128 * step / c, 128 * step / c);
+    g->Uniform1i(g->paired, g->pair);
+    // H.264 and AV1 place chroma beside the left luma column unless they say otherwise.
+    int top_left = f->chroma_location == AVCHROMA_LOC_TOPLEFT;
+    int centered = f->chroma_location == AVCHROMA_LOC_CENTER;
+    g->Uniform2f(g->chroma, centered ? 0 : .5f / f->width, top_left ? .5f / f->height : 0);
+    g->Uniform2f(g->size, f->width, f->height);
+    g->Uniform1f(g->dither, 1.f / ((1 << g->bits) - 1));
+    g->Uniform1f(g->bias, g->deep && g->bits < 10);
+}
+
+int gl_draw(Player *p, const AVFrame *frame, Timing *t) {
+    Gl *g = p->gl;
+    if (SDL_GL_MakeCurrent(p->window, g->context))
+        return -1;
+    int64_t start = SDL_GetPerformanceCounter(), rate = SDL_GetPerformanceFrequency();
+    int w, h;
+    SDL_GL_GetDrawableSize(p->window, &w, &h);
+    g->Disable(GL_BLEND);
+    g->Viewport(0, 0, w, h);
+    g->ClearColor(0, 0, 0, 1);
+    g->Clear(GL_COLOR_BUFFER_BIT);
+    if (frame && p->show_video) {
+        SDL_Rect r = fit(w, h, frame->width, frame->height);
+        g->UseProgram(g->video);
+        if (t || !g->width) {
+            upload(g, frame);
+            color(g, frame);
+            if (t) {
+                t->uploaded_bytes = frame->width * frame->height * 3 / (is_deep(frame) ? 1 : 2);
+                t->upload_us = (SDL_GetPerformanceCounter() - start) * 1000000 / rate;
+            }
+        } else
+            for (int i = 0; i < 3; i++) {
+                g->ActiveTexture(GL_TEXTURE0 + i);
+                g->BindTexture(GL_TEXTURE_2D, g->plane[i]);
+            }
+        g->Uniform1i(g->sharp, r.h > frame->height);
+        g->Viewport(r.x, h - r.y - r.h, r.w, r.h);
+        g->DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+    if (p->show_ui && p->ui) {
+        g->Viewport(0, 0, w, h);
+        g->Enable(GL_BLEND);
+        g->BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        g->UseProgram(g->panel);
+        g->ActiveTexture(GL_TEXTURE3);
+        g->BindTexture(GL_TEXTURE_2D, g->ui);
+        g->DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+    if (t)
+        t->draw_us = (SDL_GetPerformanceCounter() - start) * 1000000 / rate - t->upload_us;
+    return healthy(g) ? 0 : -1;
+}
+
+/* Copy part of p->ui. An empty rectangle allocates a new panel. */
+int gl_panel(Player *p, int x, int y, int w, int h) {
+    Gl *g = p->gl;
+    if (SDL_GL_MakeCurrent(p->window, g->context))
+        return -1;
+    g->ActiveTexture(GL_TEXTURE3);
+    g->BindTexture(GL_TEXTURE_2D, g->ui);
+    g->PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    g->PixelStorei(GL_UNPACK_ROW_LENGTH, p->ui_width);
+    if (!w || !h)
+        g->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, p->ui_width, p->ui_height, 0, GL_RGBA,
+                      GL_UNSIGNED_BYTE, p->ui);
+    else
+        g->TexSubImage2D(GL_TEXTURE_2D, 0, x, y, w, h, GL_RGBA, GL_UNSIGNED_BYTE,
+                         p->ui + ((size_t)y * p->ui_width + x) * 4);
+    g->PixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    return healthy(g) ? 0 : -1;
+}
+
+/* Read drawn pixels before presenting them. Only tests and screenshots use this. */
+int gl_read(Player *p, int x, int y, int w, int h, uint8_t *rgba) {
+    Gl *g = p->gl;
+    int width, height;
+    if (SDL_GL_MakeCurrent(p->window, g->context))
+        return -1;
+    SDL_GL_GetDrawableSize(p->window, &width, &height);
+    g->PixelStorei(GL_PACK_ALIGNMENT, 1);
+    for (int row = 0; row < h; row++)
+        g->ReadPixels(x, height - 1 - y - row, w, 1, GL_RGBA, GL_UNSIGNED_BYTE,
+                      rgba + (size_t)row * w * 4);
+    return healthy(g) ? 0 : -1;
+}
