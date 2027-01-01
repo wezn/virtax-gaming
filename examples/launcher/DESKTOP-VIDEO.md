@@ -1,0 +1,157 @@
+# Measuring a host desktop stream
+
+The launcher can capture a game desktop at more than 1080p. A video setting
+alone cannot show whether the game drew that many pixels or whether consecutive
+pictures are different. The [desktop probe](../../tools/launcher/desktop_probe/measure.py)
+checks the stages separately.
+
+## Repeat the controls
+
+Use an otherwise idle, single-GPU Ubuntu ARM64 GB10 host with FFmpeg NVENC,
+Xvfb, XTest, XFixes, a C compiler and the development headers for EGL,
+OpenGL, X11 and Xext. Install the locked Python environment and Playwright
+Chromium headless shell. Set `VIRTAX_SRC` to the matching worker checkout.
+Set `LOCK` to the existing coordination file used by all GPU and VM trials
+on this host. Never recreate or externally lock that file for this command.
+
+```bash
+uv sync --frozen
+.venv/bin/python -m playwright install chromium --only-shell
+out=$(mktemp -d)
+probe() {
+    .venv/bin/python -m tools.launcher.desktop_probe.measure \
+        --lock "$LOCK" --wait 600 --seconds 15 --out "$out/$1.json" \
+        --height "$2" --fps "$3"
+}
+probe 1080p120 1080 120
+probe 1440p60 1440 60
+probe 2160p30 2160 30
+```
+
+Each invocation acquires the existing file once. It checks for active games
+and host load after acquisition, samples resource pressure during play,
+and releases the lock after cleanup. Exit 75 means the host was busy.
+Let other waiting trials run before repeating. Output paths must be fresh.
+
+The fixture uses a temporary library, a private Xvfb with an automatically
+assigned display number and a random cookie, a private Unix socket, and
+one authenticated loopback viewer. A native NVIDIA EGL program uses the
+project's [canyon shader](../slipstream/flight.frag) with a moving camera,
+particles, a dark ramp, text and 1-pixel lines. This is a synthetic host
+application. It does not boot Slipstream or access a player's desktop.
+The audio marker is generated in memory. Desktop systemd startup, game
+installation, login, microphone, PulseAudio and physical devices are outside
+this measurement.
+
+## Reading the report
+
+- **Source.** The renderer checks the GL viewport and 8-bit RGB channels,
+  then submits the native image with MIT-SHM. Each completed render carries
+  a new 16-bit serial and the current X11 Space key state. The source aims
+  for 150 Hz on a 120 fps stream and 90 Hz otherwise. Use `--render-fps` to
+  vary the source independently. A fast game can draw intermediate pictures
+  between capture ticks.
+- **Capture and encode.** The desktop checks the X dimensions. The report
+  records x11grab's requested size, counts compressed frames read from
+  FFmpeg and video messages at the Unix bridge independently and
+  inspects each encoder's first actual keyframe with ffprobe. Video
+  Mbps counts received compressed payload bytes in the timed interval,
+  excluding the five-byte message header. Audio counts its own messages.
+  Neither includes TCP, TLS or WebSocket overhead. The early controls
+  below counted packets at the bridge only, before separate counters
+  for the encoder and bridge were added.
+- **Decode and display.** The report records WebCodecs configuration,
+  coded, visible and display dimensions, plane format and color description.
+  The report also gives Chromium's acceleration status. The player uses
+  its normal canvas. The test reads a two-row strip from
+  each decoded frame to recover its serial. A draw with an unchanged serial
+  is a repeat. `missed_slots` counts the shortfall from the negotiated
+  target (30 for injected CPU fallback). `requested_slots_lost` uses the
+  requested rate even when it was unavailable. Check `scaled_draws`,
+  `modes`, `streams` and `bitstreams` before claiming a target was met.
+  A reduction can occur during startup before timed measurements begin.
+  Skipped renders count source pictures between captured serials. They
+  include deliberate sampling of a faster source.
+- **Timing.** Input runs from synthetic key dispatch through the real
+  launcher, XTest, game sampling, rendering, capture, encoding, loopback and
+  decode to the first canvas draw with the matching key state. The browser
+  alternates presses and releases with varying spacing. The report flags an
+  outstanding input at the end. Gap statistics use consecutive draws or
+  consecutive changed serials. The median and nearest-rank p95/p99 use the
+  browser clock. Only render-to-draw and host sampling use the separately
+  aligned monotonic clock.
+- **Presentation.** The fullscreen test emulates a matching screen at DPR 1.
+  CSS pixels multiplied by device pixel ratio give the intended output
+  size. Canvas backing size and the latest draws sampled by animation
+  callbacks are reported separately. A canvas draw can be superseded
+  before refresh. Headless Chromium cannot establish scanout rate, physical
+  scaling, panel quality or input-to-photon latency.
+- **Sound.** A change in the synthetic PCM level marks a host key change.
+  The signed offset is the scheduled Web Audio change minus the matching
+  picture draw. A positive number means audio later. Gaps count unscheduled
+  time between adjacent audio buffers. This excludes speakers and display
+  latency.
+- **Cost.** Samples report mean whole-host CPU, GPU, encoder, decoder and,
+  where available, power during the measurement. These include Chromium and
+  any other host work. GPU busy and encoder busy are independent counters.
+
+For a GB10 with the NVIDIA Vulkan ICD in `/usr/share/vulkan/icd.d`,
+`--vulkan` asks Chromium to use an accelerated ANGLE canvas and checks
+that it reports one. The default headless shell disables accelerated
+compositing even when WebGL identifies an NVIDIA device. The
+`video_decode` feature flag alone cannot establish hardware decoding.
+Check the decoder properties, if available, and video engine counters.
+
+Use `--codec av1` to simulate a browser lacking 10-bit AV1 or `--codec h264`
+to simulate no AV1. The selected decoder still processes real video.
+`--cpu` injects two NVENC startup failures and exercises libx264. Use
+`--exercise` for pointer mapping, resize, fullscreen HUD and reconnect
+checks. `--dip 12` simulates a link at 160 Mbps with 10 ms one-way delay
+dropping to 12 Mbps for four seconds, followed by manual restoration.
+For contention, build [the CUDA load](../../tools/windows/gpu_load.cu)
+as in [the VM tests](VM-GAMES.md#measure-gpu-contention) and supply its
+path with `--load`. It runs the 5,000-iteration, six-kernel batch.
+
+## First controls on the GB10
+
+Measured on the launcher at `fe26f5c` with Chromium headless shell
+161.0.8219.4, single viewer, balanced tier, 15 seconds per run.
+Each row uses a separate disposable desktop. Motion, text and particles
+are generated. These are loopback measurements with the probe enabled.
+
+| Requested | Source renders/s | Forwarded/s | Draws/s | Distinct/s | Repeats | Missed slots | Video Mbps | Animation samples/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1080p120 | 150.02 | 120.03 | 120.03 | 119.97 | 1 | 1 | 29.95 | 59.98 |
+| 1440p60 | 90.03 | 59.97 | 59.97 | 59.97 | 0 | 0 | 32.39 | 59.84 |
+| 2160p30 | 90.04 | 30.03 | 29.97 | 29.97 | 0 | 0 | 36.39 | 29.83 |
+
+All three reported the requested dimensions at the GL viewport, X desktop,
+capture, AV1 keyframe, decoded visible rectangle, canvas backing and
+emulated fullscreen viewport. The 8-bit source was encoded to 10-bit
+limited-range 4:2:0 AV1 Main, decoded as I420P10, with BT.709 primaries,
+sRGB transfer and a BT.470BG matrix. This is SDR. No physical monitor was
+measured. In particular, the headless animation loop observed only about
+half the 1080p120 draws.
+
+| Mode | Key changes | Input to draw ms | Changed picture gap ms | Longest gap ms | Render to draw ms | Packet to draw ms |
+| --- | ---: | --- | --- | ---: | --- | --- |
+| 1080p120 | 111 | 25.4 / 31.2 / 36.7 | 8.7 / 10.9 / 11.9 | 15.3 | 18.3 / 23.0 / 24.3 | 8.9 / 13.2 / 14.6 |
+| 1440p60 | 110 | 41.6 / 51.2 / 52.3 | 16.5 / 20.4 / 22.7 | 24.7 | 25.8 / 32.2 / 37.5 | 14.3 / 17.0 / 18.5 |
+| 2160p30 | 108 | 85.6 / 104.2 / 108.9 | 33.6 / 39.3 / 40.2 | 42.5 | 54.8 / 68.6 / 73.1 | 30.8 / 36.7 / 43.9 |
+
+Triples give p50 / p95 / p99. Each run used one socket, with no mode
+changes or outstanding keys. PCM averaged 1.54 Mbps with zero scheduled
+gaps. The median scheduled sound change followed the draw by 12.6, 13.7
+and 8.3 ms respectively. The near-end packet and draw counts can differ
+by one as the measurement window closes with frames in flight.
+
+| Mode | Host CPU % | GPU % | NVENC % | NVDEC % | Reported W |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1080p120 | 31.1 | 26.5 | 18.2 | 0 | 24.1 |
+| 1440p60 | 33.9 | 24.9 | 17.0 | 0 | 22.7 |
+| 2160p30 | 34.4 | 53.1 | 19.3 | 0 | 38.1 |
+
+Resource numbers are means, including the synthetic renderer, capture,
+launcher and headless client on the same machine. A hardware-decoding
+client and an actual network can give very different results. Use repeated
+matched runs to estimate a change of a few milliseconds.

@@ -1,0 +1,116 @@
+"""Offline checks for the desktop timing and fidelity measurements."""
+
+import os
+from unittest.mock import Mock
+
+import pytest
+
+from tools.launcher import capacity_host
+from tools.launcher.desktop_probe import host, measure
+
+
+@pytest.fixture
+def log():
+    # Four draws, but one duplicate and one intermediate game tick not captured.
+    return {
+        "start": 5,
+        "end": 105,
+        "target": 60,
+        "requested": {"height": 1440, "fps": 120},
+        "clock": [[0.1, 1000], [1, 999]],
+        "frames": [
+            [t, i, t - 2, 900, 1440, n, False, 0.75]
+            for i, (t, n) in enumerate([(10, 3), (24, 4), (40, 4), (80, 6)])
+        ],
+        "renders": {3: 1006, 4: 1020, 5: 1050, 6: 1070},
+        "encoded": [[1007, 60, 900], [1079, 60, 900], [1102, 60, 600]],
+        "traffic": [[1008, 1, 900], [1080, 4, 900]],
+        "samples": [{"at": 1010, "gpu_pct": 20}, {"at": 1300, "gpu_pct": 100}],
+        "received": 5,
+        "videoBytes": 125000,
+        "audioBytes": 12500,
+        "raf": [10, 40, 40, 80],
+        "sound": [],
+        "inputs": [[7, 3], [44, 36]],
+        "missing": False,
+        "sockets": 1,
+        "modes": [],
+    }
+
+
+def test_differentiate_renders_packets_draws_and_repeats(log):
+    report = measure.summary(log)
+    assert report["render_fps"] == 40
+    assert report["encoded_fps"] == 30
+    assert report["forwarded_fps"] == 20
+    assert report["canvas_ms"]["p99"] == 0.75
+    assert report["packet_fps"] == 50
+    assert report["draw_fps"] == 40
+    assert report["distinct_fps"] == 30
+    assert report["raf_samples_fps"] == report["raf_distinct_fps"] == 30
+    assert report["repeats"] == report["skipped_renders"] == 1
+    assert report["missed_slots"] == 3
+    assert report["requested_slots_lost"] == 9
+    assert report["at_requested_size"] == 4 and report["scaled_draws"] == 0
+    assert report["worst_fresh_gap"] == 56
+    assert report["fresh_gap_ms"]["p99"] == 56
+    assert report["worst_gap"] == 40
+    assert report["video_mbps"] == 10
+    assert report["audio_mbps"] == 1
+    assert report["host_mean"] == {"gpu_pct": 20}
+    assert report["render_to_draw_ms"]["p95"] == 20
+    assert report["input_ms"]["p50"] == 19.5
+
+
+@pytest.mark.parametrize("serial", [None, 2, 9])
+def test_reject_bad_markers(log, serial):
+    log["frames"][-1][5] = serial
+    with pytest.raises(ValueError):
+        measure.summary(log)
+
+
+def test_host_admission_and_teardown_share_the_existing_lock(tmp_path, monkeypatch):
+    lock = tmp_path / "lock"
+    lock.write_text("existing")
+    before = lock.stat()
+    monkeypatch.setattr(host, "build", Mock())
+    idle = Mock()
+    monkeypatch.setattr(host.vm_demo, "check_idle", idle)
+    monkeypatch.setattr(host.time, "sleep", Mock())
+
+    def sample(*args, **kwargs):
+        with pytest.raises(capacity_host.Refused, match="hardware in use"), capacity_host.exclusive(lock):
+            pytest.fail("host check outside lock")
+        return {}, None
+
+    monkeypatch.setattr(host, "sample", sample)
+    with pytest.raises(LookupError), host.trial(lock) as (folder, _):
+        assert folder.exists()
+        sample()
+        raise LookupError
+    assert not folder.exists()
+    idle.assert_called()
+    with capacity_host.exclusive(lock):
+        assert os.path.samestat(before, lock.stat())
+        assert lock.read_text() == "existing"
+    with pytest.raises(FileNotFoundError), host.trial(tmp_path / "missing"):
+        pytest.fail("must not create a coordination file")
+
+
+def test_scaled_video_and_sound_do_not_inflate_source_counts(log):
+    log["frames"][2][4] = 1080
+    log["sound"] = [[8, 2.01, 2, 0.01, 0.05], [18, 2.025, 2.01, 0.01, 0.2]]
+    report = measure.summary(log)
+    assert report["at_requested_size"] == 3
+    assert report["scaled_draws"] == report["sound_matches"] == 1
+    assert report["sound_gaps_ms"] == 5
+    assert report["scheduled_audio_minus_draw_ms"]["p50"] == 23
+
+
+def test_bad_clock_or_empty_interval_cannot_report_a_success(log):
+    log["renders"][3] = 1050
+    with pytest.raises(ValueError, match="precedes"):
+        measure.summary(log)
+    log["end"] = log["start"]
+    with pytest.raises(ValueError):
+        measure.summary(log)
