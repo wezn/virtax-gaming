@@ -431,6 +431,9 @@ For friends with their own accounts, see [Invite-only player accounts](ACCOUNTS.
 
 ## Verify a checkout
 
+For a native and Chromium comparison on a separate device, use the
+[field trial kit](FIELD-TRIALS.md). It includes an offline test card.
+
 See the [library comparison and recovery checks](LIBRARY-TESTS.md) for
 before and after results, startup costs and the separate VM smoke test.
 
