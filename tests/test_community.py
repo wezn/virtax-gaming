@@ -242,6 +242,7 @@ async def test_a_session_gets_the_shipped_driver_cache_unless_told_otherwise(mon
     monkeypatch.setattr(worker, "gpu_tools", lambda name: tools)
     async with worker.flight_worker("renderer", point=point, driver_cache=choice):
         assert prepare.call_args.kwargs["driver_cache"] == expected
+        assert prepare.call_args.kwargs["restore"] is True
 
 
 @pytest.mark.parametrize("stage", ["produce", "rehearse", "publish"])
@@ -461,6 +462,14 @@ async def test_a_player_pins_a_fork_or_falls_back_to_a_cold_boot(host, monkeypat
     try:
         with pytest.raises(BlockingIOError):
             fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        pinned = machine.prepared
+        await machine.discard()
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        await machine.create()
+        assert machine.prepared is pinned and clone.await_count == 2
+        assert machine.start_worker.await_count == 2
+        machine.start_worker.assert_awaited_with(pinned)
         await machine.close()
         fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
     finally:

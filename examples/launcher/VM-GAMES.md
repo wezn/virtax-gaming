@@ -74,6 +74,14 @@ A **paused game** keeps its current state in memory. The spare encoder is releas
 
 The optional Slipstream preparation step also saves this clean start locally in `.build/slipstream/clean-start`. It uses about 0.8 GiB of disk space on the test host. A separate builder with no viewer creates it. The next worker gets private files and a new offline network. The launcher checks the game, host, driver, worker and file versions, then verifies the restored screen byte for byte against the opening frame's digest. A missing or incompatible checkpoint falls back to a fresh boot. Run `--prepare` again after a host reboot or build change. Played sessions never update this cache.
 
+A restored flight already has a private boot disk and RAM. Once the opening
+frame matches, the worker releases its temporary checkpoint copy. It skips
+the extra base OS image used for a fresh boot. With **Keep ready**, ending
+a restored game retires that worker and checks the clean start again
+before preparing the next flight. This can add time between **End** and
+**Ready**. A paused flight keeps its worker and resumes in place. A
+missing checkpoint still falls back to a fresh boot.
+
 The host encodes AV1 or H.264. A compatible decoder can run either title at up to 120 fps. Other H.264 decoders use up to 60 fps. If the link falls behind, the stream can lower bitrate and picture size while keeping motion smooth. It measures delivery of real video frames before trying a higher setting. **Restore my settings** retries your preferred setting immediately. These changes leave the guest display and control coordinates alone.
 
 ## Add VM games to a personal library

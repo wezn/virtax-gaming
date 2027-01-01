@@ -66,6 +66,49 @@ def test_only_the_private_worker_uses_the_faster_monitor_and_a_copy_of_the_base(
         worker.image_cache(profile, "unavailable")
 
 
+def test_restored_worker_needs_no_copy_of_the_os_image(tmp_path):
+    renderer = tmp_path / "virtax-virgl"
+    renderer.touch()
+    renderer.with_name("libvirglrenderer.so.1").touch()
+    vm = SimpleNamespace(home=tmp_path / "restored", start=Mock())
+    wrapper = vm.home / "bin/virtax-virgl"
+    wrapper.parent.mkdir(parents=True)
+    wrapper.symlink_to(renderer)
+    worker.prepare_monitor(vm, renderer, tmp_path / "no-images", restore=True)
+    assert not (vm.home / "images").exists()
+    assert not wrapper.is_symlink()
+    vm.start.assert_called_once_with()
+
+
+@pytest.mark.parametrize("restore", [True, False])
+async def test_worker_skips_base_only_after_staging_a_checkpoint(tmp_path, monkeypatch, restore):
+    vm = Mock()
+    vm.cleanup.return_value = []
+    point = Mock() if restore else None
+    renderer = tmp_path / "monitor"
+    operations = []
+
+    def prepare(machine, chosen, *, restore, driver_cache):
+        assert driver_cache == tmp_path / "cache"
+        assert machine is vm and chosen == renderer
+        if restore:
+            point.stage.assert_called_once()
+        operations.append(restore)
+
+    monkeypatch.setattr(worker.os, "geteuid", lambda: 1234)
+    monkeypatch.setattr(worker, "gpu_tools", lambda _: SimpleNamespace(Worker=lambda *args: vm))
+    monkeypatch.setattr(worker, "scratch", lambda _: tmp_path)
+    monkeypatch.setattr(worker, "available_mib", lambda: 32768)
+    monkeypatch.setattr(worker, "prepare_monitor", prepare)
+    async with worker.flight_worker(renderer, point=point, driver_cache=tmp_path / "cache") as home:
+        assert operations == [restore]
+        if restore:
+            point.stage.assert_called_once_with(home)
+        assert home.is_dir()
+    vm.cleanup.assert_called_once_with()
+    assert not home.exists()
+
+
 async def test_flight_reaps_its_private_worker_if_preparation_fails(tmp_path, monkeypatch):
     vm = Mock()
     vm.cleanup.return_value = []

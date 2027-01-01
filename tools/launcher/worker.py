@@ -51,7 +51,7 @@ def image_cache(profile, image):
     raise RuntimeError(f"Cache the {image} base image in the GPU worker first")
 
 
-def prepare_monitor(worker, renderer, profile=HOME, image=IMAGE, driver_cache=None):
+def prepare_monitor(worker, renderer, profile=HOME, image=IMAGE, driver_cache=None, *, restore=False):
     if not renderer.is_file() or not renderer.with_name("libvirglrenderer.so.1").is_file():
         raise RuntimeError("Build the library monitor with make -C examples/slipstream gamecast")
     # Worker() created symlinks to the installed binaries in its own
@@ -72,6 +72,11 @@ def prepare_monitor(worker, renderer, profile=HOME, image=IMAGE, driver_cache=No
     with wrapper.open("x") as file:
         file.write(f'#!/bin/sh\nexport VIRTAX_GAMECAST=1\n{cache}exec {shlex.quote(str(renderer))} "$@"\n')
     wrapper.chmod(0o700)
+    if restore:
+        # A checkpoint already includes the entire boot disk. No image
+        # installation or fresh machine creation runs in this worker.
+        worker.start()
+        return
     # Copy only the cached base OS. Never point a temporary worker into
     # another catalog's writable images, disks or checkpoints.
     config = image_cache(profile, image)
@@ -97,11 +102,13 @@ async def flight_worker(renderer, *, point=None, driver_cache=None):
         home.mkdir(mode=0o700)
         worker = mesa.Worker(HOME, home)
         try:
-            if point:
+            if point is not None:
                 # A shared start can bring its clean builder's driver cache.
                 prepared = await asyncio.to_thread(point.stage, home)
                 driver_cache = prepared if driver_cache is None else driver_cache
-            await asyncio.to_thread(prepare_monitor, worker, renderer, driver_cache=driver_cache)
+            await asyncio.to_thread(
+                prepare_monitor, worker, renderer, driver_cache=driver_cache, restore=point is not None
+            )
             yield home
         finally:
             if left := await asyncio.to_thread(worker.cleanup):
