@@ -1,0 +1,158 @@
+# Virtax Gaming desktop experiments
+
+This optional Linux client lives entirely in this directory. The normal
+[VM library](../../examples/launcher/VM-GAMES.md) runs in the browser as before.
+The server, worker and release package need no extra dependencies.
+
+## Build on Linux
+
+Use CPython 3.12 or 3.13, uv, a C11 compiler, pkg-config, SDL 2.0.18 or later,
+libopus, FFmpeg with libdav1d and the H.264 decoder, and the corresponding
+development headers. The software fixtures also need FFmpeg's libaom and
+libx264 encoders. On Ubuntu 24.04 the packages are `build-essential pkg-config
+libsdl2-dev libopus-dev libavcodec-dev libavutil-dev libswscale-dev ffmpeg`.
+
+From the repository root, as a regular user, run
+
+```sh
+uv sync --locked
+make -C clients/native
+make -C clients/native test lint
+.venv/bin/python -m clients.native.replay --frames 60
+```
+
+The Python entry points use the repository's locked dependencies and load
+`clients/native/.build/media.so` by its location. Rebuild it after updating.
+`make -C clients/native clean` removes this build product.
+
+## Offline test
+
+The replay command generates a moving 720p test pattern with alternating
+dark and light markers. It passes FFmpeg's output through the launcher's
+actual IVF and Annex B packet readers, wraps the payloads in VM messages
+and checks the marker on every decoded RGB surface. No sign-in, VM, GPU,
+personal library, recording or sound device is needed. The tests also
+exercise a dummy SDL window and sound device, both video headers, encoder
+changes, malformed messages, PCM and Opus.
+
+The smoke test's unpaced median includes parsing, a padded packet copy,
+software decoding and conversion to an offscreen SDL surface. Frames are
+submitted one at a time. It excludes fixture creation, transport, display
+synchronization and scanout. It cannot establish input latency.
+
+The desktop rendering path uploads YUV420P or NV12 to an SDL texture and
+uses a letterboxed viewport. The ordinary hardware decoder path downloads
+frames before upload. Copy counters cover explicit payload bytes and
+exclude padding, driver-internal work and any implicit SDL conversions.
+Stage timers measure calls on the CPU. A returned draw or present call
+does not establish when light reached a viewer.
+
+## Try it without a GPU or real account
+
+```sh
+.venv/bin/python -m clients.native.demo
+.venv/bin/python -m clients.native.demo --codec h264
+.venv/bin/python -m clients.native.demo --window
+```
+
+The first two commands sign a temporary player into a local OIDC test
+provider, verify the throwaway CA, select a granted **simulated** VM,
+claim it, send Space down and up through the library and check the dark,
+lit and dark pictures on the SDL surface. The third opens the same test
+card in a window. Hold Space to light the panel and press F12 to exit.
+There is no game or hardware timing claim in this simulation.
+
+For the actual invitation and returning-player pages on the same simulated
+game, install `libnss3-tools` (for `certutil`) and use sandboxed Chromium.
+
+```sh
+.venv/bin/python -m playwright install chromium --only-shell
+.venv/bin/python -m clients.native.demo --browser-login
+```
+
+Both the browser test and the paired benchmarks require a working Chromium
+sandbox. If local policy supports a different trusted headless shell, set
+`VIRTAX_TEST_CHROMIUM` to its absolute executable path. Only disposable tests
+use this setting. The sign-in test first requires an untrusted certificate
+error. It provisions the throwaway CA in new NSS databases under a temporary
+browser home. It redeems an invitation, signs out, opens a separate profile
+and signs a test player back in. The native client validates the temporary
+cookie and verifies the server against the same CA. The test removes the
+browser home on exit and leaves the system and user trust stores alone.
+
+## Connect to an authorized library
+
+For the [disposable owner demo](../../examples/launcher/VM-GAMES.md#run-a-separate-demo)
+or a private loopback library, run
+
+```sh
+.venv/bin/python -m clients.native --game slipstream
+```
+
+Paste the full private link **at the hidden prompt**. For a remote owner
+host, forward its loopback port over SSH first. Only localhost or 127.0.0.1
+bookmarks with an explicit port are accepted. To read an existing private
+link file, set `VM_LINK_FILE` to its *filename* and run
+
+```sh
+.venv/bin/python -m clients.native --link-stdin --game slipstream < "$VM_LINK_FILE"
+```
+
+For an [invited player](../../examples/launcher/ACCOUNTS.md), accept the
+invitation once in the normal browser. Install Playwright's full Chromium
+on the client and run
+
+```sh
+.venv/bin/python -m playwright install chromium
+.venv/bin/python -m clients.native --account
+```
+
+Enter the HTTPS origin at the prompt. Complete sign-in in the new sandboxed
+browser window. Leave **Remember this device** unchecked. Only this fresh
+profile's temporary Virtax session cookie goes to the native client, in
+memory. No existing browser profile or provider cookie is imported. The
+window closes after login. The account server and provider need trusted
+certificates. If sandboxed Chromium or provider sign-in is unavailable,
+use the normal browser. Never disable these protections.
+
+Leave out `--game` to select a VM game in the terminal. Use the browser
+for desktop games, settings, invitations and ending a game. A new VM is
+requested without a standing reservation. A paused game resumes in place.
+Moving an active game requires typing `MOVE` in the terminal for that
+particular viewer. A newer attachment cancels the request. A dropped
+connection retries only the same session and stops if another viewer
+has played, access was removed, or the game ended. Closing the window
+releases controls, leaves the VM paused and attempts to sign out the
+temporary account session. End the VM in the library to discard progress.
+
+## Play
+
+| Control | Action |
+| --- | --- |
+| F9 | Mute or enable sound |
+| F10 | Capture or free the Range mouse. For imported games, follow cursor visibility |
+| Escape when captured | Release the pointer |
+| F11 | Toggle desktop fullscreen |
+| F12 or controller Back | Pause and exit |
+| Slipstream | R or Start to fly, arrows or left stick to steer, Space, A or right trigger to boost |
+| Vector Range | Move the mouse or right stick to aim, click, A or right trigger to fire, R or Y to reset |
+
+Physical keyboard positions match the web player. Imported games use
+absolute positions within the picture and relative motion when captured.
+A focus change releases held controls. Let the controller rest before
+returning to play. Range and imported games can play 48 kHz stereo PCM
+or Opus. Slipstream is silent. No microphone input is requested.
+
+The initial stream is 60 fps balanced AV1. Try `--codec h264`, `--fps 120`,
+`--quality economy`, `--fullscreen`, `--vsync` or `--mute`. The default
+`--decoder auto` tries CUDA, VA-API and then software. Force `--decoder cpu`
+for a software client. Use `--decoder cuda` or `--decoder vaapi` to make a
+missing hardware path fail explicitly during testing. The renderer, driver,
+FFmpeg build and device determine what is available.
+
+## Compare with Chromium
+
+The [paired replay and measurement notes](MEASUREMENTS.md) include exact
+commands, results for both codecs, accounting boundaries and limitations.
+These tests use generated packets and a temporary library. They do not need
+access to a real game or credentials.
