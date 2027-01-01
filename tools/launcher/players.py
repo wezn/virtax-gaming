@@ -25,6 +25,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, WSM
 from tools.launcher import device_grants, flight_save, identity, server
 from tools.launcher.accounts import AccessDenied, Accounts
 from tools.launcher.library import CONFIG, PLAY, ROOT, RUNTIME, Library, read
+from tools.launcher.local_files import private_bytes, publish
 from tools.launcher.oidc import Provider, ProviderError
 from tools.launcher.standby import Standby
 
@@ -46,6 +47,7 @@ FAILURES = {
     "used": "This invite was already used. Sign in with the account that used it.",
     "invite": "This invite link is no longer valid. Ask for a new one.",
     "revoked": "This account no longer has access.",
+    "storage": "Private storage is unavailable. Ask the host to check it and try again.",
     "mismatch": "Confirm with the same account you used to sign in.",
 }
 
@@ -128,6 +130,15 @@ class PlayerLibrary(Library):
     def __init__(self, user, storage, config=CONFIG / "library.json"):
         super().__init__(config, Path(storage) / "shelf.json")
         self.user = user
+
+    def read_shelf(self):
+        with identity.locked(self.state.parent, self.user.id) as (_, folder):
+            raw = private_bytes(folder, self.state.name, 32768)
+        return json.loads(raw) if raw is not None else {"favorites": [], "recent": [], "shortcuts": {}}
+
+    def write_shelf(self, shelf):
+        with identity.locked(self.state.parent, self.user.id) as (_, folder):
+            publish(folder, self.state.name, "shelf.tmp", json.dumps(shelf).encode())
 
     def load(self):
         # No host shelf, store discovery or imports in the player process.
@@ -268,8 +279,9 @@ class Tenant:
         self.games = user.games
         self.token = secrets.token_urlsafe(32)
         self.library = PlayerLibrary(user, storage, config)
-        settings, apps, _ = self.library.load()
-        allowed = list(apps)
+        self.guard = contextlib.ExitStack()
+        settings, apps = self.library.catalog()
+        allowed = [key for key in vm_games(settings, apps, config=config) if key in user.games]
         if standby:
             make = lambda key: standby(user.id, key)  # noqa: E731
         else:
@@ -291,12 +303,10 @@ class Tenant:
         self.runner = None
         self.client = None
         self.streams = {}
-        self.write_contract(storage)
-
-    def write_contract(self, storage):
-        identity.write(storage, self.user.contract())
 
     async def start(self):
+        _, folder = self.guard.enter_context(identity.locked(self.library.state.parent, self.user.id))
+        identity.publish_contract(folder, self.user.contract())
         self.runner = web.AppRunner(self.app, access_log=None, shutdown_timeout=2)
         await self.runner.setup()
         await web.SockSite(self.runner, self.socket).start()
@@ -335,11 +345,15 @@ class Tenant:
                     await machine.disable(state["ticket"])
 
     async def stop(self):
-        await self.close_streams()
-        if self.client:
-            await self.client.close()
-        if self.runner:
-            await self.runner.cleanup()
+        try:
+            await self.close_streams()
+            if self.client:
+                await self.client.close()
+            if self.runner:
+                await self.runner.cleanup()
+        finally:
+            self.socket.close()
+            self.guard.close()
 
 
 def static_file(name):
@@ -468,11 +482,18 @@ def application(
                 await retire(current, user.games)
                 if not (user := accounts.user(player)) or not accounts.alive(session.id):
                     raise web.HTTPUnauthorized()
-            tenant = Tenant(user, storage(player), capacity, config=config, standby=standby)
+            try:
+                path = storage(player)
+            except (OSError, ValueError):
+                raise web.HTTPServiceUnavailable() from None
+            tenant = Tenant(user, path, capacity, config=config, standby=standby)
             try:
                 await tenant.start()
                 if user != accounts.user(player) or not accounts.alive(session.id):
                     raise web.HTTPUnauthorized()
+            except (OSError, ValueError):
+                await tenant.stop()
+                raise web.HTTPServiceUnavailable() from None
             except BaseException:
                 await tenant.stop()
                 raise
@@ -616,6 +637,8 @@ def application(
             return response
         try:
             user = accounts.sign_in(issuer, subject, invite=pending.invite)
+        except (OSError, sqlite3.Error, ValueError):
+            return failed("storage")
         except AccessDenied as exc:
             text = str(exc)
             code = (
@@ -1009,6 +1032,7 @@ def admin(
     config=CONFIG / "library.json",
     units=player_vms,
     stop=stop_unit,
+    reservations=player_reservations,
 ):
     import argparse
     import sys
@@ -1054,6 +1078,8 @@ def admin(
     remove = player_command("remove-device", "sign out one lost device")
     remove.add_argument("device", help="device ID from devices")
     player_command("sign-out", "sign a player out on every device")
+    purge = player_command("purge", "preview removal of one revoked player and their private files")
+    purge.add_argument("--confirm", help="repeat the player ID to permanently delete the data")
     args = parser.parse_args(argv)
     if args.command == "serve":
         return serve(settings_path)
@@ -1127,6 +1153,14 @@ def admin(
                 if not accounts.end_session(args.device, user_id=args.player):
                     raise SystemExit("No such device for that player.")
                 print("Device signed out.")
+            case "purge":
+                from tools.launcher import player_cleanup
+
+                show(
+                    player_cleanup.purge(
+                        accounts, args.player, reservations=reservations, confirm=args.confirm
+                    )
+                )
             case "sign-out":
                 active(accounts.user(args.player))
                 print(f"Ended {accounts.end_all(args.player)} sessions.")
