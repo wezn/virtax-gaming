@@ -186,6 +186,22 @@ Percentiles of separate stages do not add up. Use the `events` rows, where
 `to_encoder + encode_to_packet + send_queue = host`. Range also draws its
 frame counter in these runs, which makes its distinct rate measurable.
 
+## Report the results
+
+```sh
+.venv/bin/python -m tools.field.report .build/results/flight-stages*.jsonl
+```
+
+Add `--json` for every aggregate and the count of failed, refused and
+incomplete sessions. The report contains no events or clock times. It keeps
+conditions and traced runs apart, and refuses to pool different builds or
+decoders. Intervals come from resampling whole pairs, because inputs within
+one session are not independent. Fewer than four complete pairs give no
+interval. With four to ten pairs treat the interval as a rough guide.
+
+The second table divides the mean response into stages, for all responses
+and for the slowest twentieth. It shows where the worst delays accumulate.
+
 ## Reading the records
 
 The output is private, append-only JSON Lines. It starts with inventory and
