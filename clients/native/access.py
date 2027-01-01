@@ -81,6 +81,7 @@ class Game:
 class Session:
     sid: str
     viewer: str
+    auto_mouse: bool = False
 
 
 def identifier(value):
@@ -314,4 +315,5 @@ class Gateway:
             sid = check_vm(state, game)
             if command.get("sid", sid) != sid:
                 raise ProtocolError("Unexpected VM session")
-            yield ws, Session(sid, identifier(state["session"].get("lastViewer")))
+            session = state["session"]
+            yield ws, Session(sid, identifier(session.get("lastViewer")), session.get("autoMouse") is True)

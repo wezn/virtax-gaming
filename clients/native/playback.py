@@ -108,6 +108,7 @@ class Playback:
         self.player.lib.vx_title(self.player.handle, text.encode())
 
     def relative(self, enabled):
+        self.controls.anchored = False
         if self.player.lib.vx_relative(enabled) == 0:
             self.controls.locked = enabled
         elif enabled:
@@ -122,11 +123,10 @@ class Playback:
                 if key == "F11":
                     self.player.lib.vx_fullscreen(self.player.handle)
                 if key == "F10" and not self.controls.flight:
-                    self.follow = not self.follow and not self.controls.range
+                    automatic = self.controls.automatic
+                    self.follow = automatic and not self.follow
                     self.relative(
-                        not self.controls.locked
-                        if self.controls.range
-                        else self.follow and self.cursor_hidden
+                        self.follow and self.cursor_hidden if automatic else not self.controls.locked
                     )
                     return self.controls.release()
                 if key == "F9":
@@ -160,6 +160,8 @@ class Playback:
                     output += controls.focus(bool(values[0]))
                 elif kind == 7:
                     output += controls.pad(None, time.monotonic())
+                elif kind == 8:
+                    controls.anchored = False
                 elif self.ready.is_set() and controls.focused:
                     if kind == 1:
                         output += await self.key(values[0], bool(values[1]))
@@ -219,6 +221,9 @@ async def play(api, game, player, *, muted=False, command=None):
                 player.configure(game.mode)
             async with api.attach(game, command) as (ws, session):
                 previous = session
+                playback.controls.automatic = session.auto_mouse and not (
+                    playback.controls.range or playback.controls.flight
+                )
                 await playback.run(ws)
                 return
         except Disconnected as exc:
