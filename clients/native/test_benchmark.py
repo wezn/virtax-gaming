@@ -4,7 +4,18 @@ import math
 
 import pytest
 
-from .benchmark import Invalid, distribution, errors, rgb, score, summary, timeline, validate
+from .benchmark import (
+    Invalid,
+    arguments,
+    average,
+    distribution,
+    errors,
+    rgb,
+    score,
+    summary,
+    timeline,
+    validate,
+)
 from .protocol import Mode
 
 
@@ -61,6 +72,32 @@ def test_rank_and_pooling():
     assert result["submit_to_output_ms"]["p50"] == 1.5
     assert result["draw_call_ms"]["p50"] == 1
     assert result["audio_minus_draw_ms"]["p50"] == 20.333
+
+
+def test_gpu_counters_cover_only_the_measured_window():
+    usage = {"at": 10, "seconds": 2}
+    samples = [(t, {"gpu_pct": t, "decoder_pct": 0, "watts": None}) for t in (9.9, 10, 11, 12)]
+    average(samples, usage)
+    assert usage["gpu_pct"] == 10.5 and usage["decoder_pct"] == 0 and "watts" not in usage
+    empty = {"at": 50, "seconds": 2}
+    average(samples, empty)
+    assert "gpu_pct" not in empty
+
+
+def test_gpu_completion_is_reported_beside_the_draw_call():
+    record = trial()
+    record["frames"] = [{**row, "done": row["draw"] + 1} for row in record["frames"]]
+    result = summary([score(record, CONFIG)])["chromium"]
+    assert result["packet_ms"]["p50"] == 3 and result["packet_to_done_ms"]["p50"] == 4
+
+
+@pytest.mark.parametrize(
+    "options", [["--gpu"], ["--lock", "x"], ["--finish"], ["--gpu", "--lock", "x", "--wait", "901"]]
+)
+def test_hardware_needs_the_lock(options, monkeypatch):
+    monkeypatch.setattr("sys.argv", ["benchmark", "--out", "unused", *options])
+    with pytest.raises(SystemExit):
+        arguments()
 
 
 def test_same_replay_window_counts_missing_first_middle_and_last_draws():

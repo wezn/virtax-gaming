@@ -228,11 +228,12 @@ def check_match(before, report, row):
 
 async def run(args, output):
     config = dict(
-        codec="av1" if args.codec == "av1" else "h264-52",
+        codec="h264-52" if args.codec == "h264" else args.codec,
         height=GAMES[args.game].height,
         fps=args.fps,
         game=args.game,
-        decoder="cpu",
+        decoder="cuda" if args.gpu else "cpu",
+        gpu=args.gpu,
         samples=args.samples,
         hits=args.hits,
         replay=False,
@@ -271,7 +272,8 @@ def arguments(argv=None):
     )
     parser.add_argument("--out", type=Path, required=True, help="New file for anonymous measurements")
     parser.add_argument("--game", choices=GAMES, default="slipstream")
-    parser.add_argument("--codec", choices=["av1", "h264"], default="av1")
+    parser.add_argument("--codec", choices=["av1-10", "av1", "h264"], default="av1")
+    parser.add_argument("--gpu", action="store_true", help="Decode and draw on the GPU in both viewers")
     parser.add_argument("--fps", type=int, choices=[60, 120], default=60)
     parser.add_argument("--samples", type=int, default=64)
     parser.add_argument("--rounds", type=int, default=1)
@@ -282,6 +284,8 @@ def arguments(argv=None):
         parser.error("Lock wait must be between 0 and 900 seconds")
     if not 0 <= args.hits <= 32 or (args.hits and args.game != "range"):
         parser.error("Use 0 to 32 hits with Vector Range only")
+    if args.gpu and args.hits:
+        parser.error("The hit check samples the software picture")
     if args.login and args.rounds != 1:
         parser.error("The sign-in check runs once")
     if not 1 <= args.rounds <= 8 or not 4 <= args.samples <= 128 or args.samples % 2:
