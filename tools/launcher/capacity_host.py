@@ -19,6 +19,7 @@ MIB = 1 << 20
 CGROUP = Path("/sys/fs/cgroup")
 HOST_RESERVE = 32 * 1024
 SESSION_RESERVE = 8 * 1024
+UNIT_STOP_MIB = 5 * 1024
 
 
 class Refused(RuntimeError):
@@ -189,13 +190,18 @@ def group_usage(group):
     if any(events[name] for name in ("high", "max", "oom", "oom_kill")):
         raise Refused("unit memory pressure")
     charged = int((group / "memory.current").read_text()) / MIB
-    if charged > 5 * 1024:
-        raise Refused("unit memory headroom")
+    # The kernel keeps a high-water mark even for a short-lived boot copy
+    # that disappears before the next sample. Compare before rounding.
+    peak = int((group / "memory.peak").read_text()) / MIB
+    if max(charged, peak) > UNIT_STOP_MIB:
+        refusal = Refused("unit memory headroom")
+        refusal.sample = {"charged_mib": charged, "peak_mib": peak}
+        raise refusal
     stat = fields(group / "memory.stat")
     cpu = fields(group / "cpu.stat")
     return {
         "charged_mib": round(charged, 1),
-        "peak_mib": round(int((group / "memory.peak").read_text()) / MIB, 1),
+        "peak_mib": round(peak, 1),
         "tmpfs_mib": round(stat["shmem"] / MIB, 1),
         "anon_mib": round(stat["anon"] / MIB, 1),
         # file already includes shmem. Do not bill tmpfs a second time.

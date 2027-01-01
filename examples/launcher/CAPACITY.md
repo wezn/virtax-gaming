@@ -205,7 +205,11 @@ decode utilization by the ratio of player counts. It also includes actual
 costs of any completed trial at the requested count without scaling them.
 
 A projection blocks at 75% host CPU, nine of the ten scope cores, 5 GiB
-peak scope memory or 80% on any GPU or video engine. Prior samples must also have left the full
+peak scope memory or 80% on any GPU or video engine. The largest recorded
+peak of any one VM service (`prior_service_peak_mib`) must also be below
+5 GiB. Include every recorded phase, even a late pause. Individual
+services can peak at different times, so the check uses the largest
+peak without summing or scaling them. Prior samples must also have left the full
 admission reserves in available memory and shared memory. Low estimates
 cannot guarantee good frame times or safe operation.
 
@@ -225,7 +229,9 @@ before admission. It checks pressure and temperature, refuses a busy host,
 watches for another game or new foreign GPU context and aborts at 75 °C GPU
 or 85 °C on any monitored thermal zone. Each test service has a 6 GiB
 memory high limit, an 8 GiB maximum, six cores of CPU quota and a 180 s
-lifetime. The guard stops above 5 GiB charged or on a pressure event. The
+lifetime. The guard stops above 5 GiB charged or on a pressure event. It checks
+both current usage and the kernel's peak for each new cgroup, so a
+temporary allocation between samples can also stop the trial. The
 trial timeout is 140 s plus cleanup. Keep the normal driver limits in place.
 
 A monitored task can exit between the driver's context list and the service
