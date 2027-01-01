@@ -72,6 +72,16 @@ def dry_run(profile, count):
     return {"source": "simulation", "capacity": None, **cohort(profile, players)}
 
 
+def assets(start, helper):
+    """Fingerprint a validated local cache and worker helper without logging their contents."""
+    from tools.stage import CHECKOUT
+
+    basis = hashlib.sha256()
+    for path in (start, CHECKOUT / "worker/gpu/tests" / helper):
+        basis.update(hashlib.sha256(path.read_bytes()).digest())
+    return basis.hexdigest()
+
+
 def prepared(profile):
     """Capacity trials should never turn into an unbounded first-run build."""
     from tools.launcher import flight_cache, vm_check
@@ -79,10 +89,11 @@ def prepared(profile):
     if profile.game == "slipstream":
         if flight_cache.current() is None:
             raise host.Refused("prepare a clean Slipstream checkpoint first")
-    else:
-        template = vm_check.windows()
-        if not template.private_boot or not template.valid():
-            raise host.Refused("prepare a copy-on-write Range template first")
+        return assets(flight_cache.ROOT / "ready.json", "mesa_vm.py")
+    template = vm_check.windows()
+    if not template.private_boot or not template.valid():
+        raise host.Refused("prepare a copy-on-write Range template first")
+    return assets(template.path / "version.json", "venus_vm.py")
 
 
 def preparation(profile, session):
@@ -334,7 +345,7 @@ async def trial(args, scope):
     if args.compute_only:
         return {"idle": idle, **await guarded(asyncio.create_task(compute(monitor)), monitor)}
     profile = PROFILES[args.profile]
-    await asyncio.to_thread(prepared, profile)
+    start = await asyncio.to_thread(prepared, profile)
     initial = comparison(None, None)
     rooms = []
     # Each library gets its own authentication, socket, shelf and owner.
@@ -366,6 +377,9 @@ async def trial(args, scope):
         finally:
             await cleanup([vm for _, vm in rooms])
     build = comparison(result.pop("chromium"), idle["driver"])
+    build["assets"] = await asyncio.to_thread(prepared, profile)
+    if start != build["assets"]:
+        raise host.Refused("prepared assets changed during trial")
     if initial["launcher"] != build["launcher"]:
         raise host.Refused("launcher changed during trial")
     return {"idle": idle, "build": build, **result}

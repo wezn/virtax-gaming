@@ -196,10 +196,28 @@ def group_usage(group):
         "charged_mib": round(charged, 1),
         "peak_mib": round(int((group / "memory.peak").read_text()) / MIB, 1),
         "tmpfs_mib": round(stat["shmem"] / MIB, 1),
+        "anon_mib": round(stat["anon"] / MIB, 1),
+        # file already includes shmem. Do not bill tmpfs a second time.
+        "other_file_mib": round((stat["file"] - stat["shmem"]) / MIB, 1),
         "cpu_s": cpu["usage_usec"] / 1e6,
         "throttle_ms": cpu.get("throttled_usec", 0) / 1000,
         "time": time.monotonic(),
     }
+
+
+def stalls(group):
+    """Cgroup PSI totals include tasks that exited before the next snapshot."""
+    values = {}
+    for kind in ("cpu", "io"):
+        try:
+            lines = (group / f"{kind}.pressure").read_text().splitlines()
+        except (FileNotFoundError, PermissionError):
+            continue
+        for line in lines:
+            if line.startswith("some "):
+                fields = dict(part.split("=", 1) for part in line.split()[1:])
+                values[kind + "_stall_ms"] = int(fields["total"]) / 1000
+    return values
 
 
 def counters(pid, group):
@@ -360,9 +378,11 @@ def snapshot(monitor, profile, phase):
         seats.append(
             {
                 **group_usage(group),
+                **stalls(group),
                 **mapped(members(group), group=group if monitor.worker_pss else None),
                 "encoder_processes": len(encoders),
                 "encoder_cpu_s": process_cpu(encoders),
+                "vmm_cpu_s": process_cpu(vmm),
             }
         )
     # Restrict viewer accounting to Playwright and the Chromium process tree.
@@ -379,10 +399,15 @@ def snapshot(monitor, profile, phase):
         raise Refused("missing browser processes")
     return {
         "phase": phase,
-        "scope": group_usage(monitor.scope),
+        "scope": {**group_usage(monitor.scope), **stalls(monitor.scope)},
         "seats": seats,
-        "viewer": {**mapped(viewer), "cpu_s": process_cpu(viewer), "processes": len(viewer)},
-        "relay": {**mapped({os.getpid()}), "cpu_s": time.process_time()},
+        "viewer": {
+            **mapped(viewer),
+            "cpu_s": process_cpu(viewer),
+            "processes": len(viewer),
+            "time": time.monotonic(),
+        },
+        "relay": {**mapped({os.getpid()}), "cpu_s": time.process_time(), "time": time.monotonic()},
     }
 
 
@@ -425,13 +450,29 @@ def interval(before, after, samples):
     delta = after["seats"][0]["time"] - before["seats"][0]["time"]
 
     def cost(one, two):
-        keys = ("cpu_s", "encoder_cpu_s", "throttle_ms", "reads_mib", "writes_mib")
-        row = {name: round(two[name] - one[name], 3) for name in keys if name in one}
+        keys = (
+            "cpu_s",
+            "encoder_cpu_s",
+            "vmm_cpu_s",
+            "throttle_ms",
+            "reads_mib",
+            "writes_mib",
+            "cpu_stall_ms",
+            "io_stall_ms",
+        )
+        row = {name: round(two[name] - one[name], 3) for name in keys if name in one and name in two}
         # A short-lived task may have disappeared between snapshots.
         for name, value in row.items():
             if value < 0:
                 row[name] = None
-        row["cores"] = round(row["cpu_s"] / delta, 3) if row["cpu_s"] is not None else None
+        elapsed = two["time"] - one["time"] if "time" in one else delta
+        if elapsed <= 0:
+            raise Refused("invalid process sampling interval")
+        row["seconds"] = round(elapsed, 3)
+        row["cores"] = round(row["cpu_s"] / elapsed, 3) if row["cpu_s"] is not None else None
+        for kind in ("cpu", "io"):
+            if (wait := row.get(kind + "_stall_ms")) is not None:
+                row[kind + "_stall_pct"] = round(wait / (elapsed * 10), 3)
         return row
 
     result["seconds"] = round(delta, 3)

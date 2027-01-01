@@ -151,8 +151,11 @@ and guests still run as the ordinary account. This option is off by default.
 Keep each build's reports together. To summarize a single matched series,
 pass its files to the reader. It rejects simulated results, different
 profiles, duplicate trial IDs and mismatches in the launcher fingerprint,
-worker pin, Chromium or driver. Check the actual binaries and cache versions
-separately. It reports the highest contiguous count
+worker pin, validated cache record, worker helper, Chromium or driver.
+The harness checks the cache record and helper again after teardown. The
+fingerprint records a digest and excludes file contents and local paths.
+Check separately staged binaries and the worker checkout as well.
+The reader reports the highest contiguous count
 with at least two passes and no completed failures. A safety stop remains
 visible and contributes no passing evidence.
 
@@ -187,8 +190,14 @@ not the p95 of end-to-end delay.
 play, including CPU seconds and core equivalents for each service, the
 launcher relay and the local viewer tree. The resource interval includes the
 1.5 s synchronized lead-in and a brief drain. The scoring window stays at
-20 s. The relay includes the test runner. Encoder CPU is part of the service
-total. The viewer includes Playwright and Chromium. The scope includes
+20 s. The relay includes the test runner. Encoder and VMM CPU are already
+part of the service total. The kernel includes guest time in VMM CPU.
+Each group's `seconds` gives its own sampling interval. When available,
+`cpu_stall_pct` and `io_stall_pct` use changes in the cgroup's pressure
+counters. They measure the fraction of time with at least one task waiting
+for the CPU or I/O. They can overlap. Read them alongside CPU throttling,
+viewer decode queues and input backlog. Keep the groups separate.
+The viewer includes Playwright and Chromium. The scope includes
 both the relay and viewer, plus sampling helpers. Local decoding competes
 with the server on this machine. Subtracting its CPU time does not measure
 remote-viewer capacity.
@@ -198,7 +207,10 @@ encoder processes. Preloaded and paused snapshots include short, two-second
 samples of resource use. A negative process counter difference, possible
 when a process exits, appears as `null`. Immediately after viewer loss the
 launcher can prime a spare encoder for a minute. Cgroup charges include kernel and temporary file
-memory. PSS divides shared mappings among processes. Private memory and
+memory. `tmpfs_mib` is the shared memory charge. `other_file_mib` excludes
+that charge. `anon_mib` includes private dirty pages of copy-on-write
+mappings. File pages can be charged to the cgroup that first loaded them.
+PSS divides shared mappings among processes. Private memory and
 the proportional share of shared pages are components of PSS. Never add
 these to PSS, add PSS to the cgroup charge, or sum RSS across VMs.
 `unreadable` counts processes missing from process-level measurements.
