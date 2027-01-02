@@ -602,20 +602,23 @@ class Accounts:
             native,
         )
 
-    def alive(self, session_id):
-        """Stream traffic never extends the absolute, grant or bearer limit."""
+    def session_user(self, session_id):
+        """Read current grants and device validity together without extending the session."""
         now = self.now()
         with self.connect() as db:
-            return bool(
-                db.execute(
-                    "SELECT 1 FROM sessions s JOIN player_access u ON u.id = s.user_id"
-                    " LEFT JOIN native_devices n ON n.session = s.id"
-                    " WHERE s.id = ? AND (n.session IS NULL OR n.access_until > ?)"
-                    " AND s.revoked IS NULL AND u.revoked IS NULL AND (u.expires IS NULL OR u.expires > ?)"
-                    " AND s.absolute > ? AND s.seen > CASE s.remember WHEN 1 THEN ? ELSE ? END",
-                    (session_id, now, now, now, now - REMEMBERED["idle"], now - TEMPORARY["idle"]),
-                ).fetchone()
-            )
+            row = db.execute(
+                "SELECT u.* FROM sessions s JOIN player_access u ON u.id = s.user_id"
+                " LEFT JOIN native_devices n ON n.session = s.id"
+                " WHERE s.id = ? AND (n.session IS NULL OR n.access_until > ?)"
+                " AND s.revoked IS NULL AND u.revoked IS NULL AND (u.expires IS NULL OR u.expires > ?)"
+                " AND s.absolute > ? AND s.seen > CASE s.remember WHEN 1 THEN ? ELSE ? END",
+                (session_id, now, now, now, now - REMEMBERED["idle"], now - TEMPORARY["idle"]),
+            ).fetchone()
+        return self._user(row) if row else None
+
+    def alive(self, session_id):
+        """Stream traffic never extends the absolute, grant or bearer limit."""
+        return self.session_user(session_id) is not None
 
     def keep_alive(self, session_id):
         """Count a playing stream as use without reviving a lapsed session."""

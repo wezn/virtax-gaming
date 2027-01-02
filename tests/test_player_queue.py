@@ -200,3 +200,45 @@ async def test_a_long_status_wait_does_not_return_a_reservation_after_withdrawal
         reply = await asyncio.wait_for(response, 3)
         assert reply.status == (401 if loss == "device" else 409)
         assert b"private" not in await reply.read() and not tenant.actions
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_lost_device_cannot_attach_or_edit_recents_after_a_slow_vm_claim(monkeypatch, stream):
+    monkeypatch.setattr(players, "CHECK_STREAMS", 60)
+    async with fx.stack(b"frame", native_pairing=True) as s, fx.Browser(s) as alice, Native(s) as app:
+        await alice.sign_in("alice", invite=s.invite(["range"]))
+        await app.pair(alice)
+        player = (await (await alice.refresh()).json())["player"]
+        assert (await app.api("standby", {"id": "range", "enabled": True}))[0] == 200
+        (vm,) = s.app[players.TENANTS][player].machines
+        rows = (await (await alice.get("/account/devices")).json())["devices"]
+        (lost,) = [row["id"] for row in rows if not row["current"]]
+        claim = vm.claim
+
+        async def remove_during_claim(*args):
+            await claim(*args)
+            assert s.accounts.end_session(lost, user_id=player)
+
+        monkeypatch.setattr(vm, "claim", remove_during_claim)
+        command = {
+            "id": "range",
+            "ticket": vm.state()["ticket"],
+            "height": 1080,
+            "fps": 60,
+            "codec": "av1",
+            "quality": "balanced",
+        }
+        if stream:
+            ws = await app.stream("ready")
+            await ws.send_json(command)
+            assert await fx.closed(ws) == 4401
+        else:
+            assert (await app.api("start", command))[0] == 401
+        info = (await alice.library())[1]
+        assert info["recent"] == [] and info["standby"]["range"]["phase"] == "paused"
+        assert s.rooms[player, "range"][0].machine.streams == 0
+        resumed = await alice.stream(info["session"]["sid"])
+        try:
+            assert await fx.frame(resumed)
+        finally:
+            await resumed.close()

@@ -351,8 +351,8 @@ class Tenant:
     async def forward(self, request, allowed, *, stream=False, body=None):
         """Tie queued commands to the device until this loopback request exits.
 
-        Send only a fresh local reference. No cookie, bearer, session ID or
-        player-supplied authorization header reaches the private library.
+        The private library gets a fresh local reference and its own key.
+        The player's cookie, bearer and session ID stay at the gateway.
         """
         headers = {
             "Host": f"127.0.0.1:{self.port}",
@@ -531,14 +531,14 @@ def application(
         # Read again after body upload or a wait for another build. Do not
         # republish a stale grant or recreate storage after revocation.
         async with building.setdefault(player, asyncio.Lock()):
-            if not (user := accounts.user(player)) or not accounts.alive(session.id):
+            if not (user := accounts.session_user(session.id)) or user.id != player:
                 raise web.HTTPUnauthorized()
             current = tenants.get(player)
             if current and current.games == user.games:
                 return current
             if current:
                 await retire(current, user.games)
-                if not (user := accounts.user(player)) or not accounts.alive(session.id):
+                if not (user := accounts.session_user(session.id)) or user.id != player:
                     raise web.HTTPUnauthorized()
             try:
                 path = storage(player)
@@ -549,7 +549,7 @@ def application(
             )
             try:
                 await tenant.start()
-                if user != accounts.user(player) or not accounts.alive(session.id):
+                if user != accounts.session_user(session.id):
                     raise web.HTTPUnauthorized()
             except (OSError, ValueError):
                 await tenant.stop()
@@ -815,8 +815,8 @@ def application(
 
     def loss(session, tenant):
         try:
-            user = accounts.user(session.user.id)
-            if not user or not accounts.alive(session.id):
+            user = accounts.session_user(session.id)
+            if not user or user.id != tenant.user.id:
                 return 4401
             if user.games != tenant.games:
                 return 4004

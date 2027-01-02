@@ -62,6 +62,13 @@ invitations or control the host.
    do not reclaim a session automatically. Closing the app normally can
    leave an explicitly remembered device paired.
 
+The server rechecks access when commands leave the queue. A response can
+be lost after a reservation was accepted or a save was committed. On the
+next authorized visit, read the current library and pause or save revision
+before offering another action. A change in game grants can return HTTP
+409 or close a stream with 4004. Refresh the library and respect its
+current game list.
+
 ## Keep saves separate
 
 The account server supplies a verified `User.id` and `Accounts.storage(id)`.
