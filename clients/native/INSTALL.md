@@ -50,11 +50,15 @@ from your apps.
 
 It installs for your user only and needs no administrator.
 
+![The app in a Windows window](images/windows.webp)
+
 ### Mac
 
 1. Open the disk image and drag **Virtax Gaming** to **Applications**.
 2. Open it from **Applications**. macOS refuses the first time. Close that message,
    open **System Settings**, then **Privacy & Security**, and choose **Open Anyway**.
+
+![The app in a Mac window](images/macos.webp)
 
 ## First visit
 

@@ -45,20 +45,29 @@ class Windows(journey.Desktop):
     def __init__(self, shots):
         super().__init__(shots)
         self.user = ct.WinDLL("user32", use_last_error=True)
-        self.user.FindWindowW.restype = self.user.GetForegroundWindow.restype = ct.c_void_p
-        for name in ("SetForegroundWindow", "IsWindowVisible", "IsWindow"):
+        self.visitor = ct.WINFUNCTYPE(ct.c_bool, ct.c_void_p, ct.c_ssize_t)
+        self.user.EnumWindows.argtypes = self.visitor, ct.c_ssize_t
+        self.user.GetWindowThreadProcessId.argtypes = ct.c_void_p, ct.c_void_p
+        self.user.GetForegroundWindow.restype = ct.c_void_p
+        for name in ("SetForegroundWindow", "IsWindowVisible"):
             getattr(self.user, name).argtypes = (ct.c_void_p,)
         self.user.PostMessageW.argtypes = ct.c_void_p, ct.c_uint, ct.c_size_t, ct.c_ssize_t
         self.user.SendInput.argtypes = ct.c_uint, ct.c_void_p, ct.c_int
 
-    handle = None
-
     def window(self):
-        # The title names the game during play, so keep the answer. Without OpenGL the
-        # app replaces its first window.
-        if not self.handle or not self.user.IsWindow(self.handle):
-            self.handle = self.user.FindWindowW(None, NAME)
-        return self.handle
+        """The app's visible window. Its title names the game during play, and it may be replaced."""
+        found = []
+
+        @self.visitor
+        def visit(window, _):
+            owner = ct.c_uint32()
+            self.user.GetWindowThreadProcessId(window, ct.byref(owner))
+            if owner.value == self.process.pid and self.user.IsWindowVisible(window):
+                found.append(window)
+            return True
+
+        self.user.EnumWindows(visit, 0)
+        return found[0] if found else None
 
     async def start(self):
         return await asyncio.create_subprocess_exec(
@@ -66,8 +75,7 @@ class Windows(journey.Desktop):
         )
 
     async def visible(self):
-        window = self.window()
-        return window and self.user.IsWindowVisible(window)
+        return self.window() is not None
 
     async def focus(self):
         # Windows only lets the last program that got input change the focus.

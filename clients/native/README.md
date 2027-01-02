@@ -49,8 +49,9 @@ browser profile, cookie or password, and never puts the code in an address.
 Access tokens last ten minutes and stay in memory. The refresh token stays in memory
 too, unless the player turns on **Stay signed in on this computer**. Then it goes to the
 Secret Service keyring on Linux, Credential Manager on Windows or the login keychain
-on a Mac, and nowhere else. A locked or missing store means a temporary session. Each refresh token works once. The app removes the stored one before it
-sends it, so a crash in between costs a new sign-in rather than a reused token.
+on a Mac, and nowhere else. A locked or missing store means a temporary session.
+Each refresh token works once. The app removes the stored one before it sends it, so
+a crash in between costs a new sign-in rather than a reused token.
 
 ## Build the packages
 

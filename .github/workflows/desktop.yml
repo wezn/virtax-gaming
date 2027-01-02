@@ -111,15 +111,12 @@ jobs:
         if: success() || failure()
         run: |
           # The runner has no graphics card. Mesa beside Python stands in for its OpenGL driver.
-          # It gives up after about ten windows, so start each test on its own.
+          # Its default driver ends the process there.
+          export GALLIUM_DRIVER=llvmpipe
           python=$(cygpath -u "$(.venv/Scripts/python.exe -c 'import sys; print(sys.base_prefix)')")
           cp "$(dirname "$(command -v gcc)")"/{opengl32,libgallium_wgl}.dll "$python/"
-          result=0
-          for test in $(.venv/Scripts/python.exe -m pytest --collect-only -q clients/native/test_present.py | tr -d '\r' | grep ::); do
-            .venv/Scripts/python.exe -m pytest -q -ra "$test" || { echo "FAILED $test"; result=1; }
-          done
-          rm "$python"/{opengl32,libgallium_wgl}.dll
-          exit $result
+          trap 'rm "$python"/{opengl32,libgallium_wgl}.dll' EXIT
+          .venv/Scripts/python.exe -m pytest -q -ra clients/native/test_present.py
       - name: Start Linux for the test library
         if: success() || failure()
         shell: pwsh
