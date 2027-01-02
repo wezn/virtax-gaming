@@ -2,7 +2,7 @@
 
 import os
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -210,3 +210,53 @@ def test_scheduled_sound_excludes_reversed_or_ambiguous_changes(log):
     assert report["sound_gaps_ms"] == 15 and report["worst_sound_gap_ms"] == 14
     assert markers((0, 0.2), (11, 0))["sound_matches"] == 0
     assert markers((0, 0), (11, 0.2), (33, 0))["sound_matches"] == 0
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+async def test_delay_bursts_restore_the_private_link(monkeypatch, interrupted):
+    link = measure.Link(160, 10)
+    seen = []
+    page = Mock(evaluate=AsyncMock(side_effect=range(6)))
+
+    async def pause(seconds):
+        seen.append((seconds, link.delay_ms))
+        if interrupted and len(seen) == 2:
+            raise TimeoutError
+
+    monkeypatch.setattr(measure, "asyncio", SimpleNamespace(sleep=pause))
+    if interrupted:
+        with pytest.raises(TimeoutError):
+            await measure.delay_bursts(page, link)
+    else:
+        bursts = await measure.delay_bursts(page, link)
+        assert [row["extra_ms"] for row in bursts] == [160, 245, 180]
+        assert seen == [(4, 10), (0.21, 170), (4, 10), (0.295, 255), (4, 10), (0.23, 190)]
+    assert link.mbps == 160 and link.delay_ms == 10
+
+
+@pytest.mark.parametrize(
+    "extra,reason",
+    [
+        ("--delay-bursts --seconds 14", "at least 15 seconds"),
+        ("--delay-bursts --seconds 16 --dip 8", "not allowed with argument"),
+        ("--simulate-decode-ms 14 --seconds 5", "at least six seconds"),
+        ("--simulate-decode-ms 14 --clip frame.ivf", "without --clip"),
+    ],
+)
+def test_invalid_pressure_trials_stop_before_host_admission(extra, reason, tmp_path, monkeypatch, capsys):
+    args = [
+        "probe",
+        "--lock",
+        "unused",
+        "--out",
+        str(tmp_path / "frame.json"),
+        "--height",
+        "1080",
+        "--fps",
+        "120",
+    ]
+    monkeypatch.setattr("sys.argv", args + extra.split())
+    monkeypatch.setattr(host, "trial", Mock(side_effect=AssertionError("host admission")))
+    with pytest.raises(SystemExit) as error:
+        measure.cli()
+    assert error.value.code == 2 and reason in capsys.readouterr().err

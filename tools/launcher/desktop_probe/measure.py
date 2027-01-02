@@ -441,6 +441,22 @@ async def controls(page, desktop):
     return positions
 
 
+async def delay_bursts(page, link):
+    """Hold both packets and their receipts without changing link capacity."""
+    normal = link.delay_ms
+    bursts = []
+    for extra in (160, 245, 180):
+        await asyncio.sleep(4)
+        start = await page.evaluate("performance.now()")
+        link.delay_ms = normal + extra
+        try:
+            await asyncio.sleep((extra + 50) / 1000)
+        finally:
+            link.delay_ms = normal
+        bursts.append({"at": start, "extra_ms": extra, "end": await page.evaluate("performance.now()")})
+    return bursts
+
+
 async def dip(page, desktop, args):
     await asyncio.sleep(3)
     desktop.drop_at = await page.evaluate("performance.now()")
@@ -540,17 +556,25 @@ async def observe(page, media, url, desktop, args):
     async with asyncio.TaskGroup() as tasks:
         if args.dip:
             tasks.create_task(dip(page, desktop, args))
-        result = await page.evaluate("measureDesktop", {"height": height, "seconds": args.seconds})
+        bursts = tasks.create_task(delay_bursts(page, args.link)) if args.delay_bursts else None
+        result = await page.evaluate(
+            "measureDesktop",
+            {"height": height, "seconds": args.seconds, "interval": args.simulate_decode_ms},
+        )
     after = await vm_input.align(page)
+    if args.simulate_decode_ms and not result["delayed_outputs"]:
+        raise ValueError("No full-size decoded pictures received the requested simulation")
     result.update(
         requested={"height": height, "fps": args.fps, "quality": args.quality, "codec": args.codec},
         target=30 if args.cpu else desktop.streams[0]["fps"],
+        simulated_decode_ms=args.simulate_decode_ms,
         clock=[before, after],
         errors=errors,
         decoders=decoders,
         positions=positions,
         link_mbps=args.link_mbps,
         delay_ms=args.delay_ms,
+        delay_bursts=bursts.result() if bursts else [],
         dip=args.dip,
         auto_restore=args.auto_restore,
         drop_at=getattr(desktop, "drop_at", None),
@@ -707,6 +731,13 @@ def cli():
     parser.add_argument("--seconds", type=int, default=12, choices=range(3, 61), metavar="SECONDS")
     parser.add_argument("--codec", choices=("auto", "av1", "h264"), default="auto")
     parser.add_argument("--load", type=Path)
+    parser.add_argument(
+        "--simulate-decode-ms",
+        type=int,
+        choices=range(1, 81),
+        metavar="MS",
+        help="After three seconds, serialize delivery of full-size decoder outputs at this interval",
+    )
     parser.add_argument("--tempest", action="store_true", help="Use the storm variant of the shader")
     parser.add_argument(
         "--simulate-hz",
@@ -724,7 +755,13 @@ def cli():
         help="Emulated display height in device pixels",
     )
     parser.add_argument("--vulkan", action="store_true", help="Use Chromium's NVIDIA Vulkan canvas")
-    parser.add_argument(
+    changes = parser.add_mutually_exclusive_group()
+    changes.add_argument(
+        "--delay-bursts",
+        action="store_true",
+        help="Add 160, 245 and 180 ms of temporary one-way delay in both directions",
+    )
+    changes.add_argument(
         "--dip",
         type=int,
         choices=range(2, 41),
@@ -743,18 +780,20 @@ def cli():
     args = parser.parse_args()
     if args.fps not in RATES[args.height]:
         parser.error("Choose a rate available at this height")
+    if args.simulate_decode_ms and (args.seconds < 6 or args.clip):
+        parser.error("Allow at least six seconds without --clip to simulate slow decode")
     if args.auto_restore and not args.dip:
         parser.error("Automatic recovery observation requires --dip")
-    if args.dip:
+    if args.dip or args.delay_bursts:
         args.link_mbps = args.link_mbps or 160
-        if args.dip >= args.link_mbps:
+        if args.seconds < 15:
+            parser.error("Allow at least 15 seconds for link changes")
+        if args.dip and args.dip >= args.link_mbps:
             parser.error("Choose a dip below the initial bandwidth")
     if args.delay_ms is not None and not args.link_mbps:
         parser.error("Specify a link speed with --delay-ms")
     if args.link_mbps and args.delay_ms is None:
         args.delay_ms = 10
-    if args.dip and args.seconds < 15:
-        parser.error("Allow at least 15 seconds for a bandwidth drop")
     if args.cpu and args.codec == "h264":
         parser.error("The failure injection expects an AV1 client")
     if args.clip and (
