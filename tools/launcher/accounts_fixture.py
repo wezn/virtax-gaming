@@ -35,6 +35,19 @@ SECRET = "test-only-client-secret"
 ACCOUNTS = {"alice": "sub-alice-0001", "bob": "sub-bob-0002", "carol": "sub-carol-0003"}
 
 
+class WaitingLock(asyncio.Lock):
+    """Signal a real waiter without relying on sleep or on internal lock state."""
+
+    def __init__(self):
+        super().__init__()
+        self.waiting = asyncio.Event()
+
+    async def acquire(self):
+        if self.locked():
+            self.waiting.set()
+        return await super().acquire()
+
+
 class Machine:
     """A VM double. Streams a test card and records input, never opens a guest."""
 

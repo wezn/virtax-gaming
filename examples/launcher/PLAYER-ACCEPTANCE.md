@@ -50,6 +50,41 @@ locks, swap directories and retry an interrupted purge. They verify that
 failed setup leaves the invitation unspent, previous complete data remains
 readable and a purge cannot unlink unexpected or shared files.
 
+## Operator changes during play
+
+A second set of checks used the service on main at `01a00a8` with the
+`operator` exercise below. The command handler used the test account
+database, private catalog and disposable service registry. Two scripted
+browser clients accepted invitations from separate private files (0600) through
+the local OIDC provider. The runner removed both files. Both Slipstream
+VMs, the HTTPS service and the paired app's client code ran locally.
+The launcher and its accounts were simulated. Range appeared in the
+test catalog but did not boot in this exercise.
+
+While Bob steered, the operator replaced Alice's grant with Range.
+The same browser saw only Range, and Slipstream refused to start.
+Restoring her grant made Slipstream available again. A zero quota
+refused a new reservation. After removing the override, the runner held
+the test service's admission lock until Alice's paired app was waiting,
+then removed that app. The waiting request failed, its renewal failed
+and no VM appeared. Her trusted browser could still play.
+
+The operator then gave Alice one hour of remaining access. Advancing
+only the disposable account service clock by 3,601 seconds left Bob
+within his two-hour grant. In this one run Alice's stream closed with
+4401 after 98 ms and her VM directory disappeared after 663 ms. Her
+profile remained until the operator revoked the account, previewed
+three files and confirmed removal. Bob's account and redeemed
+invitation remained. His viewer received 72 frames after the clock
+change and acknowledged new input on the same session. All 23 shared
+builder entries kept their metadata. The times depend on the stream
+check and cleanup intervals. They are not upper bounds.
+
+The queue regression tests also exercise removal during a screen move,
+a slow reservation claim, a save and a delayed library response. A
+successful renewal retains its place. After a write with an uncertain
+outcome, check the current library before trying again.
+
 ## Local measurements
 
 These four runs used the application on main at `dcad86d`, with only
@@ -114,6 +149,7 @@ trial_run() {
 trial_run ordinary
 trial_run profiles
 trial_run devices
+trial_run operator
 trial_run audio
 trial_run failure
 ```
