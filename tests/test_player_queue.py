@@ -1,12 +1,14 @@
 """Revocation after authentication but before a queued player action."""
 
 import asyncio
+from contextlib import AsyncExitStack
 
 import pytest
 from aiohttp import ClientSession, TCPConnector, TraceConfig
 
+from clients.native import access
 from tools.launcher import accounts_fixture as fx
-from tools.launcher import device_grants, flight_save, players
+from tools.launcher import device_grants, flight_save, player_acceptance, players
 from tools.launcher.device_fixture import Native
 from tools.launcher.library import write
 
@@ -65,7 +67,10 @@ async def test_waiting_for_capacity_does_not_reserve_a_vm_for_a_lost_device(loss
             if loss == "renewed":
                 assert status == 200 and len(s.units()) == 2
             else:
-                assert status == 401 and not result
+                if loss == "expired":
+                    assert status == 409 and set(result) == {"error"}
+                else:
+                    assert status == 401 and not result
                 assert len(s.units()) == 1
                 assert (await alice.library())[1]["standby"]["range"]["phase"] == "off"
             assert await fx.frame(peer)
@@ -274,3 +279,27 @@ async def test_removed_device_cannot_read_a_library_queued_behind_another_screen
         reply = await asyncio.wait_for(read, 3)
         assert reply.status == 401 and b"slipstream" not in await reply.read()
         assert (await alice.library())[1]["favorites"] == ["slipstream"]
+
+
+async def test_desktop_does_not_repeat_a_write_if_its_bearer_expires_after_commit(monkeypatch):
+    monkeypatch.setattr(device_grants.Authorization, "INTERVAL", 0)
+    async with fx.stack(b"frame", native_pairing=True) as s, AsyncExitStack() as cleanup:
+        alice = await cleanup.enter_async_context(fx.Browser(s))
+        vm = await player_acceptance.private_signin(alice, "alice", "slipstream")
+        app = await player_acceptance.desktop_client(cleanup, alice, vm)
+        library = s.app[players.TENANTS][vm.player].library
+        edit = library.edit
+        writes = []
+
+        def expire_at_commit(change):
+            edit(change)
+            writes.append(change)
+            if len(writes) == 1:
+                s.offset += device_grants.ACCESS_SECONDS + 1
+
+        monkeypatch.setattr(library, "edit", expire_at_commit)
+        with pytest.raises(access.Refused) as err:
+            await app.favorite("slipstream", True)
+        assert not isinstance(err.value, access.SignedOut)
+        assert len(writes) == 1
+        assert (await app.library())["favorites"] == ["slipstream"]

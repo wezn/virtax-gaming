@@ -837,15 +837,26 @@ def application(
                 payload = await upstream.read()
                 # Even an ordinary read can queue behind other connections.
                 if denied := loss(session, tenant):
-                    if denied == 4401:
-                        raise web.HTTPUnauthorized()
-                    return server.error("Your library changed. Refresh and try again.", 409)
+                    if denied == 4004:
+                        return server.error("Your library changed. Refresh and try again.", 409)
+                    # The desktop renews and repeats a 401. A write can have
+                    # committed before the bearer expired. If the device
+                    # still exists, require a fresh read before another try.
+                    if (
+                        session.native
+                        and request.method == "POST"
+                        and any(row["id"] == session.id for row in accounts.devices(session.user.id))
+                    ):
+                        return server.error("Check your library before trying again.", 409)
+                    raise web.HTTPUnauthorized()
                 response = web.Response(status=upstream.status, body=payload)
                 if "Content-Type" in upstream.headers:
                     response.headers["Content-Type"] = upstream.headers["Content-Type"]
                 return response
         except ClientError:
             return server.error("Your library is restarting. Try again in a moment.", 503)
+        except sqlite3.Error:
+            raise web.HTTPServiceUnavailable() from None
 
     async def stream(request):
         session = require(request)
