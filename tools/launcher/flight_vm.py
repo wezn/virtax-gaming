@@ -262,7 +262,11 @@ class FlightVideo:
 
 
 class FlightMachine:
-    def __init__(self, *, keep=True, shared="off", save_build=None, prepared_only=False):
+    def __init__(self, *, keep=True, shared="off", save_build=None, prepared_only=False, profile=None):
+        if profile and (shared != "off" or prepared_only):
+            raise ValueError("Private profiles require a fresh, unshared flight")
+        self.profile = profile
+        self.profile_open = False
         self.stack = AsyncExitStack()
         self.lease = ExitStack()
         self.prepared = None
@@ -295,12 +299,21 @@ class FlightMachine:
     async def start_worker(self, point=None):
         home = await self.stack.enter_async_context(flight_worker(flight_cache.RENDERER, point=point))
         self.engine = await self.stack.enter_async_context(slipstream.library_engine(home))
-        await self.engine.check_room(1, captures=int(self.keep and not point))
+        await self.engine.check_room(1, captures=int(self.keep and not point and not self.profile))
 
     async def open(self):
         if not all((slipstream.GAME / name).is_file() for name in ("game-1080", "flight.frag")):
             raise RuntimeError("Build examples/slipstream first")
         self.cloned = False
+        if self.profile:
+            # Keep one lease across End and replacement. Each new guest gets
+            # its own worker, base disk and offline network. No fallback.
+            if not self.profile_open:
+                self.lease.enter_context(self.profile.locked())
+                self.profile_open = True
+            await self.start_worker()
+            self.vm = await slipstream.boot(self.engine, library=True, profile=self.profile)
+            return
         if self.shared != "off":
             # Keep the generation leased across worker replacement after End.
             point = self.prepared or self.lease.enter_context(flight_shared.STORE.pinned())
@@ -354,7 +367,9 @@ class FlightMachine:
         self.clean = await self.engine.screen(self.vm)
         if not self.clean.startswith(HEADER) or slipstream.library_serial(self.clean):
             raise RuntimeError("Expected Slipstream's unplayed starting view")
-        if self.keep:
+        if self.profile:
+            await self.profile.receive(self.engine, self.vm)
+        elif self.keep:
             self.point, _ = await self.engine.capture(self.vm)
 
     async def create(self):
@@ -478,3 +493,4 @@ class FlightMachine:
             await self.stack.aclose()
         finally:
             self.lease.close()
+            self.profile_open = False

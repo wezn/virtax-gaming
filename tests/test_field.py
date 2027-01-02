@@ -3,6 +3,7 @@
 import asyncio
 import fcntl
 import json
+import shutil
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -11,8 +12,9 @@ import pytest
 from aiohttp import WSMsgType
 
 from clients.native import trial
+from tools import gamecast, slipstream
 from tools.field import __main__ as cli
-from tools.field import host, timing, transport, viewer
+from tools.field import host, stages, timing, transport, viewer
 
 
 def job(*extra):
@@ -73,12 +75,12 @@ def test_reject_bad_calibration(bad):
 
 def test_pair_at_the_changed_picture_count_repeats_and_keep_trailing_freeze():
     view, sender = trace()
-    sender["frames"][1].update(ready=139, encoded=142)
+    sender["frames"][1].update(ready=139, encoded=142, parsed=143, ordinal=2)
     report = timing.summarize(view, sender, 60)
     (edge,) = report["events"]
     assert edge["input_to_draw"] == 22
     assert edge["up"] + edge["host"] + edge["down"] + edge["packet_to_draw"] == pytest.approx(22)
-    assert (edge["guest_to_capture"], edge["encode"], edge["send_queue"]) == (7, 3, 2)
+    assert (edge["to_encoder"], edge["encode"], edge["send_queue"]) == (7, 3, 1)
     assert report["drawn"] == 3
     assert report["pacing"]["fps"] == 30
     assert report["distinct"]["fps"] == 20
@@ -102,7 +104,7 @@ def test_pair_at_the_changed_picture_count_repeats_and_keep_trailing_freeze():
         lambda v, s: v["frames"][1].update(submit=50, decoded=49),
         lambda v, s: v["frames"][1].update(present=51),
         lambda v, s: v["frames"][1].update(id=1),
-        lambda v, s: s["frames"][1].update(ready=131, encoded=143),
+        lambda v, s: s["frames"][1].update(ready=131, encoded=143, parsed=143, ordinal=2),
         lambda v, s: s["frames"][1].update(sent=160),
         lambda v, s: s["frames"][1].update(sent=float("nan")),
         lambda v, s: s["frames"].pop(1),
@@ -414,3 +416,140 @@ async def test_field_client_rejects_headless_chromium_even_with_fullscreen():
     cdp.send.return_value = {"userAgent": "Mozilla/5.0 Chrome/159.0.0.0"}
     await viewer.check_window(cdp)
     cdp.send.assert_called_with("Browser.getVersion")
+
+
+def test_stage_tracing_is_opt_in_and_needs_a_real_vm():
+    assert job()["stages"] is False
+    traced = cli.arguments(["--local-vm", "--lock", "lock", "--stages", "--out", "ignored"])
+    assert all(j["stages"] for j in cli.jobs(traced))
+    with pytest.raises(SystemExit):
+        job("--stages")
+
+
+async def test_trace_replaces_only_the_service_of_its_own_unit(monkeypatch):
+    calls = []
+
+    async def spawn(*args, **kwargs):
+        calls.append(args)
+
+    async def enable(self, **kwargs):
+        for command in self.commands:
+            await asyncio.create_subprocess_exec(*command)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(host.players.PlayerStandby, "enable", enable)
+    vm = host.DiagnosticPlayer.__new__(host.DiagnosticPlayer)
+    vm.commands = [("git", host.SERVICE), ("systemd-run", "--user", "-m", host.SERVICE, "range")]
+    await vm.enable()
+    assert calls[0] == ("git", host.SERVICE)
+    assert calls[1] == ("systemd-run", "--user", "-m", host.DIAGNOSTIC, "range")
+    assert asyncio.create_subprocess_exec is spawn
+    # If the launcher changes, fail instead of reporting an untraced game.
+    for commands in ([], [("systemd-run", "-m", "other")]):
+        vm.commands = commands
+        with pytest.raises(timing.Invalid):
+            await vm.enable()
+
+
+def counters(*lines):
+    result = stages.Counters("av1_nvenc")
+    for at, line in lines:
+        result.line(line, at)
+    return result
+
+
+def test_encoder_boundaries_stay_unknown_unless_index_size_and_order_agree():
+    c = counters((1, b"A_0_0_0"), (4, b"B_0_0_90"), (5, b"A_1_1_0"), (9, b"B_1_1_80"), (11, b"A_2_2_0"))
+    assert c.stages(0, 5) == (1, 4)
+    # A late completion notice leaves only the combined interval.
+    assert c.stages(1, 8) == (5, None)
+    assert c.stages(2, 20) is None
+    assert counters((1, b"A_0_0_0"), (1, b"B_0_0_90")).stages(0, 5) is None
+    for bad in (b"A_2_2_0", b"A_1_7_0", b"B_0_0_1", b"garbage", b"A_-1_-1_0"):
+        damaged = counters((1, b"A_0_0_0"), (2, b"B_0_0_90"), (3, bad))
+        assert damaged.damaged and damaged.stages(0, 5) is None
+
+
+@pytest.mark.parametrize(
+    "encoder,removed,valid",
+    [
+        ("av1_nvenc", 3, True),
+        ("av1_nvenc", 9, False),
+        ("av1_nvenc", -1, False),
+        ("h264_nvenc", 0, True),
+        ("h264_nvenc", 1, False),
+    ],
+)
+def test_one_wrong_packet_size_discards_the_encoder_trace(encoder, removed, valid):
+    c = stages.Counters(encoder)
+    for at, line in enumerate((b"A_0_0_0", b"B_0_0_900", b"A_1_1_0", b"B_1_1_800")):
+        c.line(line, at)
+    trace = stages.Trace(None, "range")
+    trace.rows = [(1, 1, c, 0, 900, 5, None), (1, 2, c, 1, 800 - removed, 6, None)]
+    assert [row[-1] for row in trace.snapshot()] == ([(0, 1), (2, 3)] if valid else [None, None])
+
+
+def test_attach_rejects_unrelated_encoder_records():
+    def rows(**change):
+        row = dict(generation=1, seq=1, encoder="av1_nvenc", ordinal=1, length=90, parsed=10)
+        row.update(change)
+        return [[*row.values(), (7, 2), (4, 8)]]
+
+    frame = {"generation": 1, "id": 1, "bytes": 90, "sent": 11}
+    frames = [dict(frame)]
+    assert stages.attach(frames, rows()) == {
+        "encoder": "av1_nvenc",
+        "measured": 1,
+        "split": 1,
+        "packets": 1,
+    }
+    assert frames[0] == {
+        **frame,
+        "parsed": 10,
+        "ordinal": 1,
+        "serial": 7,
+        "captured": 2,
+        "ready": 4,
+        "encoded": 8,
+    }
+    for change in (dict(seq=2), dict(encoder="other"), dict(length=89), dict(parsed=12), dict(parsed=1)):
+        with pytest.raises(timing.Invalid):
+            stages.attach([dict(frame)], rows(**change))
+    with pytest.raises(timing.Invalid):
+        stages.attach([dict(frame)], rows() * 2)
+
+
+def test_host_delay_splits_into_stages_that_add_up():
+    view, sender = trace()
+    sender["frames"][1].update(parsed=143, ordinal=2, captured=135, ready=136, encoded=142)
+    (event,) = timing.responses(view, sender, timing.Clock(view["sync"]))
+    assert event["host"] == 12
+    assert (event["guest_to_scanout"], event["scanout_to_encoder"]) == (3, 1)
+    assert (event["to_encoder"], event["encode_to_packet"], event["send_queue"]) == (4, 7, 1)
+    assert event["encode"] + event["mux_to_parser"] == event["encode_to_packet"]
+    sender["frames"][1]["ready"] = 131
+    with pytest.raises(timing.Invalid):
+        timing.responses(view, sender, timing.Clock(view["sync"]))
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs FFmpeg")
+async def test_real_encoder_counters_match_the_parsed_packets(tmp_path):
+    trace = stages.Trace(tmp_path, "range")
+    raw = """ffmpeg -nostdin -loglevel error -f rawvideo -pixel_format nv12 -video_size 64x64 -framerate 60
+        -probesize 32 -analyzeduration 0 -i pipe:0 -c:v libaom-av1 -usage realtime -cpu-used 8
+        -lag-in-frames 0 -threads 1 -f ivf -flush_packets 1 pipe:1""".split()
+    sent = []
+    submit = trace.submit(AsyncMock())
+    async with trace.process(slipstream.process)(*raw) as proc:
+        packets = trace.parser(gamecast.ivf_frames)(proc.stdout)
+        for i in range(12):
+            proc.stdin.write(bytes([40 + 9 * i]) * 6144)
+            await proc.stdin.drain()
+            packet = await asyncio.wait_for(anext(packets), 10)
+            if i:  # The first packet only warms the encoder.
+                await submit(None, i, len(packet), 60)
+                sent.append(dict(generation=1, id=i, bytes=len(packet), sent=stages.now()))
+    result = stages.attach(sent, trace.snapshot())
+    assert result["packets"] == 11 and result["measured"] >= 1
+    assert [f["ordinal"] for f in sent] == list(range(1, 12))
+    assert not list(tmp_path.iterdir())

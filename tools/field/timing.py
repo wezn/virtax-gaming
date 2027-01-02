@@ -152,16 +152,31 @@ def responses(view, host, clock):
             "up_bound": up_err,
             "down_bound": down_err,
         }
+        if "parsed" in packet:
+            parsed = packet["parsed"]
+            finite(parsed)
+            if not seen["at"] <= parsed <= packet["sent"]:
+                raise Invalid("impossible parser order")
+            row.update(encoder_index=packet["ordinal"], send_queue=packet["sent"] - parsed)
+        if "captured" in packet:
+            finite(packet["captured"])
+            if not seen["at"] <= packet["captured"] <= packet["parsed"]:
+                raise Invalid("impossible capture order")
+            row.update(guest_to_scanout=packet["captured"] - seen["at"])
         if "ready" in packet:
-            ready, encoded = packet["ready"], packet["encoded"]
-            finite(ready, encoded)
-            if not seen["at"] <= ready <= encoded <= packet["sent"]:
-                raise Invalid("invalid capture or encode order")
-            row.update(
-                guest_to_capture=ready - seen["at"],
-                encode=encoded - ready,
-                send_queue=packet["sent"] - encoded,
-            )
+            ready = packet["ready"]
+            finite(ready)
+            if not seen["at"] <= ready <= packet["parsed"]:
+                raise Invalid("invalid encoder submission")
+            row.update(to_encoder=ready - seen["at"], encode_to_packet=packet["parsed"] - ready)
+            if "captured" in packet:
+                row.update(scanout_to_encoder=ready - packet["captured"])
+            if "encoded" in packet:
+                encoded = packet["encoded"]
+                finite(encoded)
+                if not ready < encoded <= packet["parsed"]:
+                    raise Invalid("invalid encoder completion")
+                row.update(encode=encoded - ready, mux_to_parser=packet["parsed"] - encoded)
         if "submit" in frame:
             row.update(
                 submit=frame["submit"] - received,
@@ -221,7 +236,7 @@ def summarize(view, host, fps):
                 raise Invalid("invalid presentation order")
         if arrival > draw:
             raise Invalid("draw before receive")
-        serial = f.get("serial")
+        serial = packets[k].get("serial", f.get("serial"))
         if serial is not None and (type(serial) is not int or serial < 0):
             raise Invalid("invalid picture counter")
         if start <= draw < end:
@@ -235,9 +250,9 @@ def summarize(view, host, fps):
     if not samples or not events:
         raise Invalid("empty timing window")
     values = {
-        name + "_ms": distribution([r[name] for r in events])
-        for name in events[0]
-        if name not in {"id", "generation", "at"} and all(name in r for r in events)
+        name + "_ms": distribution([r[name] for r in events if name in r])
+        for name in sorted(set().union(*(set(event) for event in events)))
+        if name not in {"id", "generation", "at", "encoder_index"}
     }
     hits = view.get("hits", [])
     offsets = []
