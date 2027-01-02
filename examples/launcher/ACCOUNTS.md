@@ -135,7 +135,10 @@ cancels that switch. Virtax never signs anyone out of the provider itself.
 
 Sessions are random server-side records. The browser only holds a
 `__Host-` cookie that is `Secure`, `HttpOnly` and `SameSite=Lax`.
-The database stores only a SHA-256 digest of it. Tokens rotate daily. Every
+The database stores only a SHA-256 digest of it. A daily rotation waits
+for a successful page or API response. A failed first request, such as
+an old bookmark, keeps the existing cookie usable. Concurrent requests
+may present the previous cookie for one minute after rotation. Every
 state-changing request needs the matching `Origin` plus a per-session CSRF
 value, which the page keeps in memory only. Stream sockets need the same
 origin and send that value as their first message. No durable credential is
@@ -390,7 +393,8 @@ uv run python -m tools.launcher.device_test     # Chromium consent, simulated na
 ```
 
 `accounts_test` signs in once and launches three games across browser
-restarts. It also checks invite reuse, cross-player isolation, temporary
+restarts. It also checks a return after an old bookmark and service
+restart, invite reuse, cross-player isolation, temporary
 sessions, lost-device removal with reauthentication, revocation during play
 and an uninvited account. The VMs in these tests are simulated. They are not
 GPU trials.

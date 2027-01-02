@@ -518,7 +518,7 @@ def application(
         try:
             session = accounts.resolve(
                 token,
-                rotate=not streaming,
+                rotate=False,
                 native_origin=settings.origin if authorization else None,
                 csrf=csrf,
             )
@@ -530,8 +530,25 @@ def application(
             raise web.HTTPUnauthorized()
         request[SESSION] = session
         response = await handler(request)
-        if session and session.token and not response.prepared and COOKIE not in response.cookies:
-            set_session_cookie(response, session.token, session)
+        # A handler can fail, wait for another tab or lose its connection.
+        # Keep the current cookie valid until we have a response to carry
+        # its successor. Only a due browser session needs this second check.
+        if (
+            session
+            and session.rotation_due
+            and isinstance(response, web.Response)
+            and 200 <= response.status < 300
+            and not response.prepared
+            and COOKIE not in response.cookies
+            and request.transport is not None
+            and not request.transport.is_closing()
+        ):
+            # A parallel response, account switch or sign-out wins. If the
+            # store is busy, retry on the next request without losing a result.
+            with contextlib.suppress(AccessDenied, sqlite3.Error):
+                renewed = accounts.resolve(token, csrf=session.csrf, touch=False)
+                if renewed and renewed.token:
+                    set_session_cookie(response, renewed.token, renewed)
         return response
 
     async def headers(request, response):

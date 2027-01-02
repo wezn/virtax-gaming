@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import sqlite3
 import ssl
 
 import pytest
@@ -568,3 +569,108 @@ async def test_test_stacks_never_stop_the_hosts_player_vms(tmp_path, monkeypatch
     # The host's own server still releases players it doesn't know.
     await players.release_orphans(Accounts(tmp_path / "a.sqlite3", players=tmp_path / "p"))
     assert stopped == [("systemctl", "--user", "stop", f"{unit}.service")]
+
+
+@pytest.mark.parametrize("failure", ["bookmark", "media", "body", "storage"])
+async def test_failed_first_request_does_not_strand_a_remembered_browser(monkeypatch, failure):
+    async with stack() as s, Browser(s) as alice, Browser(s) as bob:
+        await alice.sign_in("alice", invite=s.invite(name="Alice"))
+        await bob.sign_in("bob", invite=s.invite(name="Bob"))
+        first = alice.cookie().value
+        s.offset += ROTATE_AFTER + 1
+        if failure == "bookmark":
+            response = await alice.get("/old-bookmark")
+            assert response.status == 404
+        elif failure == "media":
+            response = await alice.post("/account/start", {}, headers={"Content-Type": "text/plain"})
+            assert response.status == 415
+        elif failure == "body":
+            response = await alice.post("/account/start", {"remember": "no"})
+            assert response.status == 400
+        else:
+
+            def unavailable(*args):
+                raise OSError("test storage unavailable")
+
+            with monkeypatch.context() as patch:
+                patch.setattr(Accounts, "storage", unavailable)
+                await s.stop()
+                await s.start()
+                response = await alice.get("/api/library")
+                assert response.status == 503
+        assert players.COOKIE not in response.cookies
+        await s.stop()
+        s.offset += ROTATION_GRACE + 1
+        await s.start()
+        returned = await alice.get("/api/library")
+        assert returned.status == 200 and players.COOKIE in returned.cookies
+        assert (await (await alice.refresh()).json())["name"] == "Alice"
+        assert (await (await bob.refresh()).json())["name"] == "Bob"
+        s.offset += ROTATION_GRACE + 1
+        assert s.accounts.resolve(first) is None and (await alice.library())[0] == 200
+
+
+@pytest.mark.parametrize("action", ["read", "sign-out", "switch"])
+async def test_delayed_response_cannot_overwrite_a_newer_browser_cookie(monkeypatch, action):
+    async with stack() as s, Browser(s) as shared:
+        await shared.sign_in("alice", invite=s.invite(name="Alice"))
+        entered, release = asyncio.Event(), asyncio.Event()
+        begin = players.Provider.begin
+
+        async def delayed(*args, **kwargs):
+            if not entered.is_set():
+                entered.set()
+                await release.wait()
+            return await begin(*args, **kwargs)
+
+        monkeypatch.setattr(players.Provider, "begin", delayed)
+        s.offset += ROTATE_AFTER + 1
+        async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+            waiting = tasks.create_task(shared.post("/account/start", {"remember": True}))
+            await entered.wait()
+            if action == "read":
+                fast = await shared.get("/account/session")
+            elif action == "sign-out":
+                fast = await shared.post("/account/signout", {})
+            else:
+                switch = await shared.sign_in("bob", invite=s.invite(name="Bob"))
+            release.set()
+        assert waiting.result().status == 200
+        assert players.COOKIE not in waiting.result().cookies
+        s.offset += ROTATION_GRACE + 1
+        if action == "switch":
+            assert switch == (302, "/")
+            assert (await (await shared.refresh()).json())["name"] == "Bob"
+        elif action == "sign-out":
+            assert fast.status == 200 and not shared.cookie()
+            assert (await shared.refresh()).status == 401
+        else:
+            assert fast.status == 200 and players.COOKIE in fast.cookies
+            assert (await (await shared.refresh()).json())["name"] == "Alice"
+
+
+async def test_cookie_rotation_retries_after_a_busy_store_without_repeating_the_action(monkeypatch):
+    async with stack() as s, Browser(s) as alice:
+        await alice.sign_in("alice", invite=s.invite())
+        s.offset += ROTATE_AFTER + 1
+        original = Accounts.resolve
+        attempts = 0
+
+        def busy_once(store, *args, **options):
+            nonlocal attempts
+            if options.get("rotate", True):
+                attempts += 1
+                if attempts == 1:
+                    raise sqlite3.OperationalError("busy")
+            return original(store, *args, **options)
+
+        monkeypatch.setattr(Accounts, "resolve", busy_once)
+        asset = await alice.get("/session.js")
+        assert asset.status == 200 and players.COOKIE not in asset.cookies and not attempts
+        await asset.read()
+        saved = await alice.post("/api/shelf", {"favorite": "range", "enabled": True})
+        assert saved.status == 200 and players.COOKIE not in saved.cookies and attempts == 1
+        s.offset += ROTATION_GRACE + 1
+        current = await alice.get("/api/library")
+        assert current.status == 200 and players.COOKIE in current.cookies and attempts == 2
+        assert (await current.json())["favorites"] == ["range"]
