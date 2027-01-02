@@ -3,7 +3,8 @@
 The launcher can capture a game desktop at more than 1080p. A video setting
 alone cannot show whether the game drew that many pixels or whether consecutive
 pictures are different. The [desktop probe](../../tools/launcher/desktop_probe/measure.py)
-checks the stages separately.
+checks the stages separately. The [HDR experiment](HDR-PROBE.md)
+tests synthetic 10-bit PQ pixels independently of this SDR capture.
 
 ## Repeat the controls
 
