@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import ssl
 
 import pytest
 from yarl import URL
@@ -117,6 +118,8 @@ def test_sessions_expire_rotate_and_revoke(tmp_path):
 
 async def test_invite_sign_in_sets_a_secure_session_and_returns_without_the_invite():
     async with stack() as s, Browser(s) as alice, Browser(s) as bob:
+        # Exercise Python 3.13's strict chain checks on 3.12 as well.
+        s.client_tls.verify_flags |= ssl.VERIFY_X509_STRICT
         code = s.invite(name="Alice")
         status, location = await alice.sign_in("alice", invite=code)
         assert (status, location) == (302, "/")
