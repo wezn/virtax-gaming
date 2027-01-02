@@ -27,6 +27,9 @@ microphone, packet body or text typed by a player.
   browser sandbox enabled. Use a full Chromium build for a real display.
   The field client rejects headless Chromium even if its virtual screen
   advertises fullscreen. Keep the window focused for the timed block.
+  Both viewers fill the primary display. Input starts once the window has
+  held focus there for a second. A `focus` or `screen` status means it
+  never did, so repeat the pair.
 * The client needs a C compiler, pkg-config, SDL2 (at least 2.0.18), Opus and
   FFmpeg development libraries with libavcodec, libavutil, libswscale and
   dav1d. For the Mac use the hardware and FFmpeg build that supports the

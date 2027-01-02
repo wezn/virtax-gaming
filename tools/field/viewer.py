@@ -17,6 +17,7 @@ from clients.native.media import Player
 from clients.native.playback import Playback
 
 from .timing import Invalid
+from .transport import Failed
 
 HERE = Path(__file__).parent
 ROOT = HERE.parents[1]
@@ -47,6 +48,23 @@ async def calibration(http, access, nonce, samples, count=8):
         samples.append([before, received, sent, after])
 
 
+async def settled(check, seconds=15, steady=1):
+    """Wait out window animations and tiling. Report only what never settled."""
+    began = now()
+    since = None
+    while True:
+        problem = check()
+        if problem:
+            since = None
+            if now() - began > seconds * 1000:
+                raise Failed(problem)
+        else:
+            since = since or now()
+            if now() - since >= steady * 1000:
+                return
+        await asyncio.sleep(0.05)
+
+
 class Scores(Hits):
     def picture(self, scored, drawn):
         if not scored:
@@ -75,12 +93,23 @@ class Native:
         self.audio_packets = 0
         self.numbers = (ct.c_int * 5)()
         self.sizes = set()
+        self.ready = False
+
+    def window(self, playback):
+        """A viewer ignores keys without focus, so never press before it has it."""
+        player = playback.player
+        output = (ct.c_int * 4)()
+        if not player.lib.vx_focused(player.handle) or not playback.controls.focused:
+            return "focus"
+        if self.display(player.handle, output) or output[3]:
+            return "screen"
+        return None
 
     def frame(self, playback, picture, timing, received, drawn):
         present = now()
         player = playback.player
-        if not self.job["headless"] and hasattr(self, "start") and not player.lib.vx_focused(player.handle):
-            raise Invalid("native window lost focus")
+        if self.ready and not player.lib.vx_focused(player.handle):
+            raise Failed("focus")
         if self.info(player.handle, self.numbers) != 0:
             raise Invalid("missing decoded picture")
         serial, scored, fmt, width, height = self.numbers
@@ -139,6 +168,9 @@ class Native:
         await asyncio.wait_for(self.changed.wait(), 4)
 
     async def exercise(self, playback):
+        if not self.job["headless"]:
+            await settled(lambda: self.window(playback))
+            self.ready = True
         await asyncio.wait_for(self.dark.wait(), 10)
         await self.change(playback, True)
         await self.change(playback, False)
@@ -181,20 +213,24 @@ async def native(job, access, nonce):
             probe.onset.argtypes = ()
             probe.onset.restype = ct.c_int
             probe.info = player.lib.vx_field_info
-            display = player.lib.vx_field_display
+            display = probe.display = player.lib.vx_field_display
             for fn in (probe.info, display):
                 fn.argtypes = ct.c_void_p, ct.POINTER(ct.c_int)
                 fn.restype = ct.c_int
             playback = Playback(player, game)
-            if not headless and player.lib.vx_fullscreen(player.handle):
-                raise Invalid("fullscreen unavailable")
+            if not headless:
+                place = player.lib.vx_field_place
+                place.argtypes = (ct.c_void_p,)
+                place.restype = ct.c_int
+                if place(player.handle):
+                    raise Failed("screen")
             async with api.attach(game, command) as (socket, _):
                 await playback.run(socket, probe=probe, interactive=not headless)
             if not hasattr(probe, "hits"):
                 raise Invalid("interrupted native playback")
-            output = (ct.c_int * 3)()
-            if not headless and display(player.handle, output):
-                raise Invalid("unverified display")
+            output = (ct.c_int * 4)()
+            if not headless and (display(player.handle, output) or output[3]):
+                raise Failed("screen")
             data = {
                 name: getattr(probe, name) for name in ("frames", "edges", "sync", "start", "end", "hits")
             }
@@ -207,7 +243,7 @@ async def native(job, access, nonce):
                 "pixel_format": {1: "NV12", 2: "I420"}.get(next(iter(probe.formats)))
                 if len(probe.formats) == 1
                 else None,
-                "output": list(output)[1:],
+                "output": list(output)[1:3],
                 "hz": output[0] or None,
                 "decoder": player.backend,
                 "hardware_decode": player.backend != "cpu" and probe.hardware_frames == len(probe.frames),
@@ -305,9 +341,13 @@ async def chromium(job, access, nonce):
             await page.evaluate("() => window.fieldReady")
 
         if not job["headless"]:
+            await cdp.send(
+                "Browser.grantPermissions", {"origin": access.origin, "permissions": ["windowManagement"]}
+            )
+            await page.evaluate("() => fieldPrimary()")
             await page.locator("#full").click()
-            if not await page.evaluate("() => !!document.fullscreenElement"):
-                raise Invalid("fullscreen unavailable")
+            if problem := await page.evaluate("() => fieldSettled()"):
+                raise Failed("focus" if problem == "focus" else "screen")
 
         async def cpu():
             rows = (await cdp.send("SystemInfo.getProcessInfo"))["processInfo"]

@@ -553,3 +553,41 @@ async def test_real_encoder_counters_match_the_parsed_packets(tmp_path):
     assert result["packets"] == 11 and result["measured"] >= 1
     assert [f["ordinal"] for f in sent] == list(range(1, 12))
     assert not list(tmp_path.iterdir())
+
+
+async def test_wait_for_a_steady_window_before_pressing_a_key(monkeypatch):
+    clock = [0.0]
+
+    async def sleep(seconds):
+        clock[0] += seconds * 1000
+
+    monkeypatch.setattr(viewer, "now", lambda: clock[0])
+    monkeypatch.setattr(viewer.asyncio, "sleep", sleep)
+    # Focus arrives, is lost again during the fullscreen animation, then holds.
+    await viewer.settled(lambda: "focus" if clock[0] < 500 or 900 < clock[0] < 2000 else None)
+    assert clock[0] >= 3000
+    for problem in ("focus", "screen"):
+        with pytest.raises(transport.Failed, match=problem):
+            await viewer.settled(lambda problem=problem: problem)
+
+
+@pytest.mark.parametrize(
+    ("window", "events", "hidden", "index", "problem"),
+    [
+        (True, True, 0, 0, None),
+        (False, True, 0, 0, "focus"),
+        (True, False, 0, 0, "focus"),  # The viewer has not seen the focus event and drops keys.
+        (True, True, -1, 0, "screen"),
+        (True, True, 0, 1, "screen"),
+    ],
+)
+def test_native_window_needs_focus_on_the_primary_display(window, events, hidden, index, problem):
+    def display(_, output):
+        output[3] = index
+        return hidden
+
+    probe = viewer.Native(None, None, job(), "nonce")
+    probe.display = display
+    player = SimpleNamespace(lib=SimpleNamespace(vx_focused=lambda _: window), handle=None)
+    playback = SimpleNamespace(player=player, controls=SimpleNamespace(focused=events))
+    assert probe.window(playback) == problem

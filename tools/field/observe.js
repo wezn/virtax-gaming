@@ -125,6 +125,33 @@
   }
   document.addEventListener('visibilitychange', () => { if (active && document.hidden) videoOK = false })
 
+  // The browser opens on whichever screen was last in use. Both viewers
+  // must fill the primary one, or their refresh rates can differ.
+  let screens
+  const request = Element.prototype.requestFullscreen
+  Element.prototype.requestFullscreen = function(options) {
+    const primary = screens?.screens.find(s => s.isPrimary)
+    return request.call(this, primary ? {...options, screen:primary} : options)
+  }
+  window.fieldPrimary = async () => { screens = await window.getScreenDetails() }
+  const placement = () => !document.hasFocus() ? 'focus'
+    : !document.fullscreenElement || !screens?.currentScreen.isPrimary ? 'screen' : null
+  window.fieldSettled = async (limit = 15000, steady = 1000) => {
+    const began = now()
+    let since
+    for (;;) {
+      const problem = placement()
+      if (!problem) {
+        since ??= now()
+        if (now() - since >= steady) return null
+      } else {
+        since = undefined
+        if (now() - began > limit) return problem
+      }
+      await wait(50)
+    }
+  }
+
   function change(down) {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(Error('No visible response')), 4000)
@@ -151,7 +178,7 @@
     await sync(nonce)
   }
   window.fieldMeasure = async ([nonce, schedule]) => {
-    if (!job.headless && (!document.hasFocus() || !document.fullscreenElement)) videoOK = false
+    if (!job.headless && placement()) videoOK = false
     active = true
     let nextSync = 10000
     data.start = now()
@@ -169,7 +196,7 @@
   }
   window.fieldCollect = async nonce => {
     await sync(nonce)
-    if (!job.headless && (!document.fullscreenElement || document.hidden)) videoOK = false
+    if (!job.headless && (placement() || document.hidden)) videoOK = false
     data.output = [Math.round(screen.width * devicePixelRatio), Math.round(screen.height * devicePixelRatio)]
     data.hz = ticks.length > 30 ? 1000 * (ticks.length - 1) / (ticks.at(-1) - ticks[0]) : null
     data.formats = [...formats]

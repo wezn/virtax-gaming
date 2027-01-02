@@ -10,6 +10,8 @@ import sys
 from contextlib import suppress
 from pathlib import Path
 
+from clients.native.media import LIBRARY
+
 
 def revision(root):
     value = (
@@ -26,7 +28,7 @@ def revision(root):
 
 def build():
     root = Path(__file__).resolve().parents[2]
-    library = root / "clients/native/.build/media.so"
+    library = root / "clients/native/.build" / LIBRARY
     return {
         "app": revision(root),
         "native": hashlib.sha256(library.read_bytes()).hexdigest() if library.is_file() else None,

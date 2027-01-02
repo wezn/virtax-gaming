@@ -1,10 +1,11 @@
 # From the repository root in a separate test checkout.
 PKGS := libavcodec libavutil libswscale sdl2 opus
-LIB := clients/native/.build/media.so
 AUX := clients/native/present.c
 ifeq ($(shell uname -s),Darwin)
+  LIB := clients/native/.build/media.dylib
   SHARED := -dynamiclib
 else
+  LIB := clients/native/.build/media.so
   SHARED := -shared -Wl,-z,defs
 endif
 .PHONY: probe
