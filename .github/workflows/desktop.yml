@@ -1,0 +1,201 @@
+# Build and test the optional desktop app on every system that it has a package for.
+# Packages are kept for a few days as build artifacts. Nothing is released or signed.
+name: Desktop app
+on:
+  pull_request:
+    paths: ["clients/native/**", "tools/wheels.py", "uv.lock", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  UV: uv==0.12.12
+jobs:
+  linux:
+    name: Ubuntu 24.04, ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x86-64, os: ubuntu-24.04}
+          - {arch: ARM64, os: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - name: Install build and test tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -qq -y --no-install-recommends pkg-config libsdl2-dev libopus-dev \
+            libavcodec-dev libavutil-dev libswscale-dev ffmpeg xvfb libgl1-mesa-dri dbus gnome-keyring libsecret-1-0
+          pipx install "$UV"
+          uv sync --locked --python 3.12
+      - run: make -C clients/native lint test
+      - name: Build two versions of the package
+        run: |
+          VIRTAX_DESKTOP_VERSION=0.0.9 clients/native/packaging/build-deb.sh dist/old
+          clients/native/packaging/build-deb.sh dist/new
+      - name: Install, use, upgrade and remove it in a clean container
+        run: clients/native/packaging/verify-deb.sh dist/old/*.deb dist/new/*.deb dist/screenshots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: "linux-${{ matrix.arch }}", path: "dist/new\ndist/screenshots", retention-days: 7}
+
+  windows:
+    name: Windows, x86-64
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      VIRTAX_TEST_DESKTOP: 1
+      VIRTAX_TEST_KEYCHAIN: 1
+      PYTHONUTF8: 1
+    defaults:
+      run: {shell: "msys2 {0}"}
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: bash
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: "3.13"}
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          install: >-
+            make diffutils mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-nsis mingw-w64-ucrt-x86_64-ffmpeg mingw-w64-ucrt-x86_64-mesa patch
+      - name: Install the locked Python environment
+        shell: bash
+        run: |
+          python -m pip install -q "$UV"
+          uv sync --locked --python 3.13
+      - id: libraries
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/prefix/bin
+            .build/prefix/include
+            .build/prefix/lib
+            .build/prefix/licenses
+          key: windows-${{ hashFiles('clients/native/packaging/libraries.sh', 'clients/native/packaging/downloads.json', 'clients/native/packaging/patches/*') }}
+      - name: Build the pinned media libraries
+        if: steps.libraries.outputs.cache-hit != 'true'
+        run: PYTHON="$PWD/.venv/Scripts/python.exe" clients/native/packaging/libraries.sh .build/prefix
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.libraries.outputs.cache-hit != 'true'
+        with:
+          path: |
+            .build/prefix/bin
+            .build/prefix/include
+            .build/prefix/lib
+            .build/prefix/licenses
+          key: ${{ steps.libraries.outputs.cache-primary-key }}
+      - name: Build the player
+        run: |
+          export PKG_CONFIG_PATH="$PWD/.build/prefix/lib/pkgconfig"
+          make -C clients/native
+          mkdir -p dist/new dist/old
+          VIRTAX_DESKTOP_VERSION=0.0.9 .venv/Scripts/python.exe -m clients.native.packaging.bundle --prefix .build/prefix --out dist/old
+          .venv/Scripts/python.exe -m clients.native.packaging.bundle --prefix .build/prefix --out dist/new
+          ls -la dist/new
+      - name: Test
+        run: |
+          cp .build/prefix/bin/*.dll "$(dirname "$(command -v gcc)")"/lib{winpthread-1,gcc_s_seh-1}.dll clients/native/.build/
+          .venv/Scripts/python.exe -m pytest -q -ra clients/native --ignore clients/native/test_present.py
+      - name: Test what each presenter draws
+        if: success() || failure()
+        run: |
+          # The runner has no graphics card. Mesa beside Python stands in for its OpenGL driver.
+          # Its default driver ends the process there.
+          export GALLIUM_DRIVER=llvmpipe
+          python=$(cygpath -u "$(.venv/Scripts/python.exe -c 'import sys; print(sys.base_prefix)')")
+          cp "$(dirname "$(command -v gcc)")"/{opengl32,libgallium_wgl}.dll "$python/"
+          trap 'rm "$python"/{opengl32,libgallium_wgl}.dll' EXIT
+          .venv/Scripts/python.exe -m pytest -q -ra clients/native/test_present.py
+      - name: Start Linux for the test library
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          wsl --set-default-version 1
+          wsl --install --distribution Ubuntu-24.04 --no-launch
+          wsl -d Ubuntu-24.04 -u root -- sh -ec "apt-get update -qq; apt-get install -qq -y ffmpeg openssl pipx >/dev/null 2>&1; pipx install $env:UV; UV_PROJECT_ENVIRONMENT=/opt/venv /root/.local/bin/uv sync --locked --python 3.12"
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Install, use, upgrade and remove it
+        if: success() || failure()
+        run: |
+          .venv/Scripts/python.exe -m clients.native.packaging.verify_app \
+            dist/old/*-setup.exe dist/new/*-setup.exe --shots dist/screenshots \
+            --host "wsl -d Ubuntu-24.04 -u root -- /opt/venv/bin/python"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: windows-x86-64, path: "dist/new\ndist/screenshots", retention-days: 7}
+
+  macos:
+    name: macOS, ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: Apple silicon, os: macos-15, file: arm64}
+          - {arch: Intel, os: macos-15-intel, file: x86-64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      VIRTAX_TEST_DESKTOP: 1
+      VIRTAX_TEST_KEYCHAIN: 1
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: {python-version: "3.13"}
+      - name: Install build and test tools
+        run: |
+          # Homebrew no longer builds everything for Intel, so take ready tools from PyPI.
+          python -m pip install -q "$UV" meson ninja imageio-ffmpeg==0.8.2
+          ln -s "$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" /usr/local/bin/ffmpeg ||
+            sudo ln -sf "$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" /usr/local/bin/ffmpeg
+          command -v pkg-config || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q pkgconf
+          [ "$(uname -m)" = arm64 ] || command -v nasm || HOMEBREW_NO_AUTO_UPDATE=1 brew install -q nasm
+          uv sync --locked --python 3.13
+      - id: libraries
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/prefix/include
+            .build/prefix/lib
+            .build/prefix/licenses
+          key: macos-${{ matrix.file }}-${{ hashFiles('clients/native/packaging/libraries.sh', 'clients/native/packaging/downloads.json', 'clients/native/packaging/patches/*') }}
+      - name: Build the pinned media libraries
+        if: steps.libraries.outputs.cache-hit != 'true'
+        run: PYTHON="$PWD/.venv/bin/python" clients/native/packaging/libraries.sh .build/prefix
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.libraries.outputs.cache-hit != 'true'
+        with:
+          path: |
+            .build/prefix/include
+            .build/prefix/lib
+            .build/prefix/licenses
+          key: ${{ steps.libraries.outputs.cache-primary-key }}
+      - name: Build the player
+        run: |
+          export PKG_CONFIG_PATH="$PWD/.build/prefix/lib/pkgconfig"
+          make -C clients/native
+          VIRTAX_DESKTOP_VERSION=0.0.9 .venv/bin/python -m clients.native.packaging.bundle --prefix .build/prefix --out dist/old
+          .venv/bin/python -m clients.native.packaging.bundle --prefix .build/prefix --out dist/new
+          ls -la dist/new
+      - name: Test
+        run: |
+          cp .build/prefix/lib/*.dylib clients/native/.build/
+          .venv/bin/python -m pytest -q -ra clients/native
+      - name: Install, use, upgrade and remove it
+        if: success() || failure()
+        run: .venv/bin/python -m clients.native.packaging.verify_app dist/old/*.dmg dist/new/*.dmg --shots dist/screenshots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: {name: "macos-${{ matrix.file }}", path: "dist/new\ndist/screenshots", retention-days: 7}

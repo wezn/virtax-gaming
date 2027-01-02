@@ -420,9 +420,9 @@ async def test_mouse_resize_and_lost_device_keep_the_page(window, tmp_path, pict
     async with fixture.library(pictures) as stack, await fixture.player(stack) as user:
         async with running(stack, tmp_path) as driver:
             await sign_in(driver, stack, user)
-            driver.lib.SDL_SetWindowSize(driver.lib.SDL_GetWindowFromID(driver.identity), 900, 700)
-            await driver.until(lambda: driver.app.player.size[:2] == (900, 700))
-            await driver.until(lambda: driver.app.ui.size == (900, 700))
+            driver.lib.SDL_SetWindowSize(driver.lib.SDL_GetWindowFromID(driver.identity), 900, 600)
+            await driver.until(lambda: driver.app.player.size[:2] == (900, 600))
+            await driver.until(lambda: driver.app.ui.size == (900, 600))
             await driver.click(("play", "range"), button=3)
             await driver.on("game")
             rebuilt = driver.app.player.rebuilds
