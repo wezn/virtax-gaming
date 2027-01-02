@@ -30,7 +30,7 @@ from tools.launcher.library import (
     read,
 )
 from tools.launcher.local_files import directory, open_regular
-from tools.launcher.quality import AV1_DEEP, AVC_HIGH, RATES, STREAMS, options
+from tools.launcher.quality import AV1_DEEP, AVC_HIGH, FAST_DESKTOP, RATES, STREAMS, options
 from tools.launcher.requirements import prerequisites
 from tools.launcher.standby import Standby
 
@@ -397,7 +397,10 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
     async def info(request):
         rates = STREAMS if "slipstream" in machines else RATES
         catalog = library.describe()
-        host = host_desktop and any(not app.get("vmOnly") for app in catalog["apps"])
+        desktops = any(not app.get("vmOnly") for app in catalog["apps"])
+        if desktops:
+            catalog["fastDesktop"] = FAST_DESKTOP
+        host = host_desktop and desktops
         issues = prerequisites(host, machines)
         return web.json_response(
             {**catalog, **snapshot(), "rates": rates, "fastPlay": bool(machines), "setup": issues}
@@ -722,7 +725,11 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                 await ws.close(code=4009, message=b"Another tab is playing")
             else:
                 settings = options(
-                    request.query, active["height"], active["fps"], virtual=active.get("virtual")
+                    request.query,
+                    active["height"],
+                    active["fps"],
+                    virtual=active.get("virtual"),
+                    fast_desktop=active.get("fastDesktop") is True,
                 )
                 if active.get("virtual") and active["app"] in machines:
                     await play_vm(candidate, active, settings)

@@ -241,6 +241,11 @@ async def test_delay_bursts_restore_the_private_link(monkeypatch, interrupted):
         ("--delay-bursts --seconds 16 --dip 8", "not allowed with argument"),
         ("--simulate-decode-ms 14 --seconds 5", "at least six seconds"),
         ("--simulate-decode-ms 14 --clip frame.ivf", "without --clip"),
+        ("--reject-fast", "fast AV1 rate"),
+        ("--height 1440 --reject-fast --cpu", "fast AV1 rate"),
+        ("--height 1440 --reject-fast --codec h264", "fast AV1 rate"),
+        ("--height 1440 --reject-fast --clip frame.ivf", "fast AV1 rate"),
+        ("--height 2160", "rate available at this height"),
     ],
 )
 def test_invalid_pressure_trials_stop_before_host_admission(extra, reason, tmp_path, monkeypatch, capsys):

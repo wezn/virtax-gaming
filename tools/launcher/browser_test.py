@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright, expect
 from tools import gamecast
 from tools.launcher import server, session
 from tools.launcher.library import Library, write
-from tools.launcher.quality import AV1_DEEP, RATES
+from tools.launcher.quality import AV1_DEEP, FAST_DESKTOP, RATES, desktop_rates
 
 
 class Fixture:
@@ -39,6 +39,7 @@ class Fixture:
             "height": height,
             "fps": fps,
             "tunable": True,
+            "fastDesktop": height in FAST_DESKTOP,
             "autoMouse": True,
             "running": False,
             "message": "",
@@ -71,6 +72,8 @@ class Fixture:
         height = self.session["height"]
         options = settings.copy()
         fps = options.pop("fps")
+        if fast := options.pop("fast", None):
+            options["rates"] = desktop_rates(height, options["codec"], fast)
         tasks = [
             asyncio.create_task(receive()),
             asyncio.create_task(session.capture(ws, fps, pending, (height * 16 // 9, height), **options)),
@@ -267,8 +270,9 @@ async def check_game_lock(page, fixture):
     await expect(held).to_have_count(1)
 
     # Open and close an inventory without letting go of a held key.
-    await page.keyboard.down("KeyW")
+    # The first key packet can arrive after keyboard.down() returns.
     fixture.inputs.clear()
+    await page.keyboard.down("KeyW")
     for _ in range(3):
         await cursor(False)
         await expect(held).to_have_count(0)
@@ -279,7 +283,7 @@ async def check_game_lock(page, fixture):
         await cursor(hidden)
     await asyncio.sleep(0.3)
     await expect(held).to_have_count(1)
-    assert keys() == [], fixture.inputs
+    assert keys() == [["key", "KeyW", True]], fixture.inputs
     await page.keyboard.up("KeyW")
 
     # The same hand movement sends the same distance in both modes.
@@ -350,6 +354,7 @@ async def check_quality(browser, url, fixture):
         await page.set_viewport_size({"width": width, "height": h})
         assert await page.locator("#quality").evaluate("el => el.scrollWidth <= el.clientWidth")
     for resolution, modes in RATES.items():
+        modes = modes | FAST_DESKTOP.get(resolution, {})
         await height.select_option(str(resolution))
         assert await fps.locator("option").evaluate_all("opts => opts.map(o => Number(o.value))") == list(
             modes
@@ -722,6 +727,244 @@ async def check_vm_opening(browser, url):
         await page.close()
 
 
+async def check_frame_pacing(browser, url):
+    """Use a manual clock to expose overwrites and decoder cleanup deterministically."""
+    page = await browser.new_page()
+    try:
+        await page.goto(url)
+        events = await page.evaluate("""async () => {
+          const {paceFrames} = await import('/player.js')
+          const events = [], ticks = new Map(), timers = new Map()
+          let now = 0, id = 0
+          performance.now = () => now
+          window.requestAnimationFrame = f => { ticks.set(++id, f); return id }
+          window.cancelAnimationFrame = key => ticks.delete(key)
+          window.setTimeout = (f, delay) => { timers.set(++id, f); events.push(delay); return id }
+          window.clearTimeout = key => timers.delete(key)
+          function step(queue) {
+            const [key, run] = queue.entries().next().value
+            queue.delete(key)
+            run()
+          }
+          function test(hz) {
+            const pacer = paceFrames(120, frame => events.push('draw ' + frame.n))
+            const output = n => pacer.output({n, close:() => events.push('close ' + n)})
+            output(1)
+            for (let i=0; i<50; i++) {
+              now += 1000 / hz
+              step(ticks)
+            }
+            output(2)
+            output(3)
+            if (timers.size) {
+              step(ticks)
+              step(timers)
+              output(4)
+              step(timers)
+              output(5)
+              output(6)
+            }
+            pacer.stop()
+            events.push([ticks.size, timers.size])
+          }
+          test(120)
+          test(60)
+          return events
+        }""")
+        assert events == [
+            "draw 1",
+            "draw 2",
+            3,
+            0,
+            "draw 3",
+            3,
+            "draw 4",
+            3,
+            "draw 5",
+            3,
+            "close 6",
+            [0, 0],
+            "draw 1",
+            "draw 2",
+            "draw 3",
+            [0, 0],
+        ], events
+    finally:
+        await page.close()
+
+
+async def check_fast_audio(browser, url):
+    """Simulate a 60 ms opening hold followed by evenly delivered PCM."""
+    page = await browser.new_page()
+    try:
+        await page.goto(url)
+        result = await page.evaluate("""async () => {
+          const audio = await import('/audio.js')
+          let now = 0, rows
+          window.AudioContext = class {
+            state = 'running'
+            get currentTime() { return now }
+            createBuffer() {
+              const samples = new Float32Array(480)
+              return {duration:.01, getChannelData:() => samples}
+            }
+            createBufferSource() {
+              return {playbackRate:{value:1}, connect(){}, stop(){}, start(t) {
+                rows.push({delay:t-now, speed:this.playbackRate.value})
+              }}
+            }
+            async close() {}
+          }
+          function play(fast, hold) {
+            rows = []
+            audio.enable()
+            audio.connect(() => {}, false, fast)
+            const data = new Int16Array(961).fill(6000)
+            now = 0
+            for (let i=0; i<800; i++) {
+              now = Math.max(now, .01 + i*.01 + (i===20 ? hold : 0))
+              audio.receive(data.buffer, false)
+            }
+            audio.close()
+            return [rows.length, Math.round(rows.at(-1).delay * 1000),
+              Math.max(...rows.map(r => r.speed))]
+          }
+          return [play(true, .06), play(false, .06), play(true, 0)]
+        }""")
+        assert result == [[800, 25, 1.015], [800, 75, 1], [800, 15, 1]], result
+    finally:
+        await page.close()
+
+
+async def check_fast_desktop(browser, url, fixture):
+    """Simulate client limits deterministically. Real capture runs separately."""
+    page = await browser.new_page(viewport={"width": 1280, "height": 800})
+    page.set_default_timeout(6500)
+    errors = []
+    page.on("pageerror", lambda err: errors.append(err.name))
+    await page.add_init_script("""window.probes = []
+        // This test controls the time in the decoder. Scaling a fake 16px
+        // frame in software can take long enough to trip the canvas limit.
+        const paint = CanvasRenderingContext2D.prototype.drawImage
+        CanvasRenderingContext2D.prototype.drawImage = function(frame, ...args) {
+          if (frame instanceof VideoFrame && frame.codedWidth === 16) return
+          return paint.call(this, frame, ...args)
+        }
+        window.VideoDecoder = class {
+          static async isConfigSupported({codec, codedWidth, codedHeight}) {
+            probes.push([codec, codedWidth, codedHeight])
+            const blocked = (window.noAV1 && codec.startsWith('av01')) ||
+              (window.eightBit && codec.endsWith('.10'))
+            return {supported: !blocked}
+          }
+          constructor(cb) { this.cb = cb }
+          configure(c) { this.c = c; this.state = 'configured' }
+          close() { this.state = 'closed' }
+          decode({timestamp}) {
+            if (window.fail) { window.fail = false; this.cb.error(); return }
+            const {codedWidth, codedHeight} = this.c
+            const deliver = () => {
+              if (this.state === 'closed') return
+              this.cb.output(new VideoFrame(new Uint8Array(16 * 16 * 4), {
+                format:"RGBA", codedWidth:16, codedHeight:16,
+                timestamp, displayWidth:codedWidth, displayHeight:codedHeight
+              }))
+            }
+            if (!window.localDelay) return deliver()
+            setTimeout(deliver, window.localDelay)
+          }
+        }""")
+
+    async def pictures(ws, *args, **kwargs):
+        # This slow source alone must not lower the decoder's target.
+        for i in range(1, 200):
+            await ws.send_bytes(b"\x01" + i.to_bytes(4, "little") + b"dummy")
+            await asyncio.sleep(0.09)
+
+    select = page.locator("[name=fps]")
+    confirm = page.locator("#quality .accent")
+    mode = page.locator("#streamMode")
+    try:
+        with patch.object(session, "capture", pictures):
+            await page.goto(url)
+            await page.locator("#settings").click()
+            await select.select_option("120")
+            await page.locator("[name=height]").select_option("1440")
+            await expect(select).to_have_value("60")
+            await select.select_option("120")
+            await expect(page.locator("#rateHint")).to_contain_text("AV1")
+            await confirm.click()
+            await page.reload()
+            await page.locator("#play").click()
+            await expect(mode).to_contain_text("1440p · AV1 · 120 fps target")
+            previous = fixture.current()
+            assert previous["fps"] == 60
+            assert fixture.streams[-1] == {
+                "fps": 120,
+                "codec": AV1_DEEP,
+                "quality": "balanced",
+                "fast": "1",
+            }
+            assert await page.evaluate("probes.at(-1)") == ["av01.0.13H.10", 2560, 1440]
+            await page.wait_for_timeout(3250)
+            await expect(mode).to_contain_text("1440p · AV1 · 120 fps target")
+            # Each output now takes several frame intervals. At this
+            # source rate only one picture is in the decoder at a time.
+            await page.evaluate("window.localDelay = 45")
+            await expect(mode).to_contain_text("1440p · AV1 · 60 fps target", timeout=7000)
+            await page.evaluate("window.localDelay = 0")
+            assert fixture.streams[-1]["fps"] == 60 and "fast" not in fixture.streams[-1]
+            assert fixture.current() is previous
+            assert await page.evaluate("localStorage.getItem('virtax-fps')") is None
+            await page.locator("#metrics").click()
+            await page.locator("#restore").click()
+            await expect(mode).to_contain_text("1440p · AV1 · 120 fps target")
+            await page.evaluate("window.fail = true")
+            await expect(mode).to_contain_text("1440p · AV1 · 60 fps target")
+            assert fixture.current() is previous
+            await page.locator("#leave").click()
+            await expect(page.locator("#now")).to_be_visible()
+            previous.pop("fastDesktop")
+            await page.reload()
+            await page.locator("#resume").click()
+            await expect(page.locator("#metrics")).to_be_visible()
+            assert fixture.streams[-1]["fps"] == 60 and "fast" not in fixture.streams[-1]
+            await page.locator("#tune").click()
+            await expect(select.locator('[value="120"]')).to_have_count(0)
+            await page.locator("#quality .close").click()
+            await end_session(page, fixture)
+            await page.locator("#settings").click()
+            await page.locator("[name=height]").select_option("2160")
+            await expect(select).to_have_value("30")
+            await select.select_option("60")
+            await confirm.click()
+            await page.evaluate("window.eightBit = true")
+            await page.locator("#play").click()
+            await expect(mode).to_contain_text("2160p · AV1 · 60 fps target")
+            assert await page.evaluate("probes.slice(-2)") == [
+                ["av01.0.13H.10", 3840, 2160],
+                ["av01.0.13H.08", 3840, 2160],
+            ]
+            assert fixture.streams[-1] == {
+                "fps": 60,
+                "codec": "av1",
+                "quality": "balanced",
+                "fast": "1",
+            }
+            await end_session(page, fixture)
+            await page.evaluate("window.noAV1 = true")
+            await page.locator("#play").click()
+            await expect(mode).to_contain_text("2160p · H.264 · 30 fps target")
+            assert fixture.streams[-1] == {"fps": 30, "codec": "h264", "quality": "balanced"}
+            await page.locator("#tune").click()
+            await expect(select.locator('[value="60"]')).to_have_count(0)
+            await page.locator("#quality .close").click()
+            await end_session(page, fixture)
+            assert not errors, errors
+    finally:
+        await page.close()
+
+
 async def run(path):
     write(
         path / "library.json",
@@ -752,6 +995,9 @@ async def run(path):
                     for codec in ("av1", "h264"):
                         fixture.inputs.clear()
                         await check(browser, url, fixture, codec)
+                    await check_fast_desktop(browser, url, fixture)
+                    await check_frame_pacing(browser, url)
+                    await check_fast_audio(browser, url)
                     await check_quality(browser, url, fixture)
                     await check_sharp_picture(browser, url, fixture)
                     await check_keyboards(browser, url, fixture)

@@ -8,6 +8,7 @@ let context, send, decoder, muted = false, economy, next = 0, timestamp, failed,
 // Start with little delay. The burst after a pause refills the queue by
 // itself. Only a link which stays late needs a longer cushion.
 const SMALLEST = .015, LARGEST = .08, WINDOW = 3000
+let fast = false, early = false
 let cushion = SMALLEST, lateAt = -1, lowest = Infinity, count = 0, excess = 0, silent = true
 
 // Only an explicit Keep ready for the range may prepare playback. A
@@ -42,13 +43,21 @@ function schedule(buffer) {
     cushion = now - lateAt < .3 ? Math.min(LARGEST, cushion * 1.6) : SMALLEST
     lateAt = now
     excess = 0
+    if (fast) {
+      early = true
+      count = 0
+    }
   }
   if (next > now + .10) return
   next = Math.max(next, now + (next < now ? cushion : 0))
-  // Sound delayed by an old burst would stay behind the picture for good.
-  // Remove only what 30 seconds of packets never needed, 1.5% at a time.
+  // Large video frames can leave sound behind the picture. On fast
+  // desktops also check seconds two and three after a hold. Repeated
+  // holds restart the timer so a jittery link keeps its cushion.
+  // Remove unused delay at most 1.5% faster than real time.
+  if (early && count === 100) lowest = Infinity
   lowest = Math.min(lowest, next - now)
-  if (++count === WINDOW) {
+  if (++count === (early ? 300 : WINDOW)) {
+    early = false
     excess = Math.max(0, lowest - SMALLEST - .01)
     lowest = Infinity
     count = 0
@@ -73,6 +82,7 @@ function quiet(buffer) {
 function clear() {
   for (const source of sources) source.stop()
   sources.clear()
+  early = fast
   next = count = excess = 0
   cushion = SMALLEST
   lateAt = -1
@@ -126,13 +136,15 @@ export function select(lowBandwidth) {
   } else if (economy && (decoder || opus())) send('audio', 'opus')
   else send('audio', 'pcm')
 }
-export function connect(transmit, lowBandwidth) {
+export function connect(transmit, lowBandwidth, fastDesktop = false) {
+  fast = early = fastDesktop
   send = transmit
   failed = false
   label.textContent = '—'
   select(lowBandwidth)
 }
 export function disconnect() {
+  fast = false
   send = null
   clear()
 }

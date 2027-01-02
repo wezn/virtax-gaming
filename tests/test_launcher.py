@@ -870,3 +870,69 @@ async def test_avc_rejects_unexpected_or_oversized_chunks(payload):
     reader.feed_eof()
     with pytest.raises(ValueError, match=r"AVI|H\.264"):
         await anext(access_units(reader))
+
+
+@pytest.mark.skipif(not hasattr(socket, "AF_UNIX"), reason="Private desktop socket")
+@pytest.mark.parametrize("height,base,fast", [(1440, 60, 120), (2160, 30, 60)])
+async def test_fast_desktop_requires_a_current_capability_and_matching_authenticated_viewer(
+    library, tmp_path, monkeypatch, height, base, fast
+):
+    # Exercise the real viewer handshake, published session and private
+    # socket, without launching X, configuring input or starting an encoder.
+    size = height * 16 // 9, height
+    monkeypatch.setattr(session, "DATA", tmp_path)
+    monkeypatch.setattr(session.Desktop, "check", lambda self: size)
+    monkeypatch.setattr(server.Keyboard, "apply", AsyncMock())
+    calls = []
+
+    async def capture(ws, desktop, **settings):
+        assert desktop == size
+        calls.append(settings)
+        await ws.send_bytes(b"frame")
+
+    monkeypatch.setattr(session.desktop_video, "stream", capture)
+    with tempfile.TemporaryDirectory() as directory:
+        folder = Path(directory)
+        monkeypatch.setattr(session, "PLAY", folder)
+        monkeypatch.setattr(server, "PLAY", folder)
+        desktop = session.Desktop(SID, library.load()[1]["minecraft"], 0, base)
+        desktop.publish()
+        private = web.Application()
+        private.router.add_get("/stream", desktop.stream)
+        runner = web.AppRunner(private, access_log=None)
+        await runner.setup()
+        try:
+            await web.UnixSite(runner, desktop.socket).start()
+            sessions = server.Sessions()
+            app = server.application(7928, "test-key", library=library, sessions=sessions)
+            async with TestClient(TestServer(app)) as client:
+                catalog = await (await client.get("/api/library", headers=AUTH)).json()
+                assert str(fast) not in catalog["rates"][str(height)]
+                assert str(fast) in catalog["fastDesktop"][str(height)]
+                assert catalog["session"]["fastDesktop"] is True
+                url = f"/stream/{SID}?codec=av1-10&fps={fast}&quality=high"
+                async with client.ws_connect(url + "&fast=1", headers=ORIGIN) as ws:
+                    await ws.send_str("wrong")
+                    assert (await ws.receive()).data == 1008
+                assert not calls
+                for supported, query, expected in (
+                    (False, "&fast=1", base),
+                    (True, "", base),
+                    (True, "&fast=1", fast),
+                ):
+                    desktop.publish()
+                    if not supported:
+                        previous = sessions.current()
+                        previous.pop("fastDesktop")
+                        write(folder / "current.json", previous)
+                    async with client.ws_connect(url + query, headers=ORIGIN) as ws:
+                        await ws.send_str("test-key")
+                        assert await ws.receive_bytes() == b"frame"
+                        assert (await ws.receive()).data == 1000
+                    settings = {"codec": "av1-10", "fps": expected, "quality": "high"}
+                    if expected == fast:
+                        settings["fast"] = "1"
+                    assert calls[-1] == settings
+                assert desktop.fps == base and desktop.size == size and desktop.viewer is None
+        finally:
+            await runner.cleanup()

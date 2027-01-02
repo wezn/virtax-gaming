@@ -234,13 +234,13 @@ def nvenc(fps, pixel_format, size, codec, bitrate):
         -b:v {bitrate}M -maxrate {peak}M -bufsize {buffer}k""".split()
 
 
-def scale(size, height):
+def scale(size, height, *, threads=3):
     if height is None or height == size[1]:
         return []
     # Small VM streams lose thin sights and text with nearest-line sampling.
     # Keep the cheaper path for a large desktop's CPU recovery.
     method = "bicubic" if size[1] <= 1080 else "fast_bilinear"
-    return ["-filter_threads", "3", "-s:v", f"{height * 16 // 9}x{height}", "-sws_flags", method]
+    return ["-filter_threads", str(threads), "-s:v", f"{height * 16 // 9}x{height}", "-sws_flags", method]
 
 
 def av1(fps, pixel_format, *, size=Input.size, bitrate=None, fast=False, height=None, deep=False):
@@ -249,13 +249,27 @@ def av1(fps, pixel_format, *, size=Input.size, bitrate=None, fast=False, height=
         # The game still draws 8 bits per channel. Predicting with 10 avoids
         # rounding errors that add up to bands in skies and dark scenes.
         args += ["-highbitdepth", "1"]
+    if (
+        pixel_format == "bgr0"
+        and (size[1], fps) in ((1440, 120), (2160, 60))
+        and bitrate is not None
+        and not height
+    ):
+        # Both exceed level 5.0's luma rate. Keep high-rate AV1 within
+        # the browser's 5.1 High probe even on the most detailed tier.
+        args += ["-level", "5.1", "-tier", "1"]
+        fast = True
     if fast:
         # At 1080p90/120 a software decoder has 8-11 ms per frame.
         args += ["-tile-rows", "2", "-tile-columns", "4"]
     elif bitrate is not None or size[1] >= 1440:
         # Four independent tiles let software decoders work on each frame in parallel.
         args += ["-tile-rows", "2", "-tile-columns", "2"]
-    return [*args, *scale(size, height), "-flush_packets", "1", "-f", "ivf", "pipe:1"]
+    # Resizing a 1440p desktop 120 times per second can itself fall
+    # behind and trigger a second network reduction. Limit the extra
+    # filter workers to this fallback. Unscaled frames bypass the filter.
+    threads = 6 if pixel_format == "bgr0" and size[1] == 1440 and fps == 120 else 3
+    return [*args, *scale(size, height, threads=threads), "-flush_packets", "1", "-f", "ivf", "pipe:1"]
 
 
 class EncoderUnavailable(ConnectionError):
@@ -293,6 +307,9 @@ class FrameWindow:
     HOLD_SECONDS = 0.7
     REPLACE_SECONDS = 0.5
     FLOW_SECONDS = 0.06
+    # A single 130 kB picture on an 8 Mbps link can take 130 ms plus jitter.
+    LARGE_FLOW_SECONDS = 0.16
+    # A long break with no receipts can be a pause in both directions.
     QUIET_SECONDS = 0.105
 
     def __init__(self, clock=time.monotonic, *, desktop=False):
@@ -312,6 +329,7 @@ class FrameWindow:
         self.selection = None
         self.recovery = None
         self.switch_ready = None
+        self.large_frames = False
         self.during_drain = None
         self.first_delta = 2
         self.resumed = float("-inf")
@@ -333,6 +351,21 @@ class FrameWindow:
         while self.frames and not self.changing():
             now = self.clock()
             oldest, _ = next(iter(self.frames.values()))
+            if self.large_frames and (
+                self.replacing(now)
+                or (self.history and self.selection and self.selection[0] < fps and len(self.frames) >= 2)
+            ):
+                # While a smaller stream warms up, allow one picture on
+                # a congested link. A viewer asking for fewer frames can
+                # still decode one while receiving the next. Avoid filling
+                # its queue with more pictures at the old rate.
+                left = min(
+                    self.history[-1][0] + self.LARGE_FLOW_SECONDS - now,
+                    self.REPLACE_SECONDS - self.age(now, oldest),
+                )
+                if left <= 0 or not await self.receipt(left):
+                    raise PlaybackStalled
+                continue
             if not self.round_trips:
                 # Three frames give us two measured arrival intervals.
                 if len(self.frames) < 3 or self.inflight < 160 * 1024:
@@ -351,7 +384,10 @@ class FrameWindow:
             if remaining > 0:
                 await self.receipt(remaining)
             elif not await self.held(fps):
-                raise PlaybackStalled
+                # A second slow receipt during held() can start a replacement.
+                # Only its single-picture wait above can safely extend this hold.
+                if not self.large_frames or not self.replacing(self.clock()):
+                    raise PlaybackStalled
         self.offer(sequence, size, fps)
 
     def age(self, now, sent):
@@ -448,7 +484,8 @@ class FrameWindow:
             return False
         if not recovery.choice or not recovery.lowering or len(self.history) < 4:
             return False
-        return now - self.history[-1][0] < self.FLOW_SECONDS
+        flow = self.LARGE_FLOW_SECONDS if self.large_frames else self.FLOW_SECONDS
+        return now - self.history[-1][0] < flow
 
     def deadline(self):
         if self.replacing(self.clock()):

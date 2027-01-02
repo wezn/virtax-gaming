@@ -15,6 +15,7 @@ from tools.launcher.library import DATA, PLAY, ROOT, STATE, Library, write
 from tools.launcher.quality import (
     AV1,
     AV1_DEEP,
+    FAST_DESKTOP,
     SMALL,
     STREAMS,
     Recovery,
@@ -26,22 +27,31 @@ from tools.launcher.quality import (
 
 
 async def capture(
-    ws, fps, pending, size, *, codec, quality, av1=None, h264=None, on_tune=None, prefer_motion=False
+    ws,
+    fps,
+    pending,
+    size,
+    *,
+    codec,
+    quality,
+    av1=None,
+    h264=None,
+    on_tune=None,
+    prefer_motion=False,
+    rates=None,
 ):
     """Change encoders in place. Input, audio and the game remain connected."""
+    rates = rates or STREAMS[size[1]]
     if isinstance(pending, gamecast.FrameWindow):
         if prefer_motion:
-            pending.recovery = Recovery(size[1], fps, quality)
+            pending.recovery = Recovery(size[1], fps, quality, rates=rates)
         pending.presets = frozenset(
-            (hz, tier)
-            for hz, modes in STREAMS[size[1]].items()
-            if codec != "h264" or hz <= 60
-            for tier in modes
+            (hz, tier) for hz, modes in rates.items() if codec != "h264" or hz <= 60 for tier in modes
         )
     scaled = None
     while True:
         try:
-            return await encode(ws, fps, pending, size, codec, quality, av1, h264, scaled)
+            return await encode(ws, fps, pending, size, codec, quality, av1, h264, scaled, rates=rates)
         except gamecast.PlaybackStalled:
             delivered = await pending.goodput()
             if ws.closed:
@@ -50,7 +60,7 @@ async def capture(
                 fps, quality = pending.selection
                 pending.selection = scaled = None
                 if prefer_motion:
-                    pending.recovery = Recovery(size[1], fps, quality)
+                    pending.recovery = Recovery(size[1], fps, quality, rates=rates)
                 if on_tune:
                     on_tune(fps, quality)
                 await ws.send_bytes(bytes([11, fps]) + quality.encode("ascii"))
@@ -67,7 +77,7 @@ async def capture(
                     return
                 fps, quality, scaled = choice
             else:
-                lower = reduce_rate(size[1], fps, quality, delivered)
+                lower = reduce_rate(size[1], fps, quality, delivered, rates=rates)
                 minimum = STREAMS[size[1]][30]["economy"]
                 if not scaled and lower and minimum <= delivered * 0.9:
                     fps, quality = lower
@@ -87,24 +97,35 @@ async def capture(
                 await ws.send_bytes(bytes([11 if restored else 7, fps]) + quality.encode("ascii"))
 
 
-async def encode(ws, fps, pending, size, codec, quality, av1, h264, scaled=None):
+async def encode(ws, fps, pending, size, codec, quality, av1, h264, scaled=None, *, rates):
     """Recover from NVENC initialization failures before sending the first frame."""
     h264 = h264 or h264_video
     source = (av1 or gamecast.video) if codec in AV1 else h264
     settings = (
         {"height": scaled, "bitrate": scaled_rate(scaled, fps)}
         if scaled
-        else {"bitrate": STREAMS[size[1]][fps][quality]}
+        else {"bitrate": rates[fps][quality]}
     )
     if codec == AV1_DEEP and not av1:
         settings["deep"] = True
     for attempt in range(2):
+        if isinstance(pending, gamecast.FrameWindow):
+            pending.large_frames = not scaled and fps not in STREAMS[size[1]]
         try:
             return await source(ws, fps, pending, size, **settings)
         except gamecast.EncoderUnavailable:
             if ws.closed:
                 return
             if not attempt:
+                # Give a host that cannot open level 5.1 at this throughput
+                # one attempt at its usual rate before switching to CPU.
+                if not scaled and fps not in STREAMS[size[1]]:
+                    fps = max(STREAMS[size[1]])
+                    settings["bitrate"] = rates[fps][quality]
+                    if isinstance(pending, gamecast.FrameWindow) and pending.recovery:
+                        # Do not recover into a mode the encoder cannot open.
+                        pending.recovery = Recovery(size[1], fps, quality)
+                    await ws.send_bytes(bytes([7, fps]) + quality.encode("ascii"))
                 await asyncio.sleep(0.4)
     # The browser switches decoders before the software encoder's first keyframe.
     # A later reconnect always attempts hardware again.
@@ -147,6 +168,7 @@ class Desktop:
                 "fps": self.fps,
                 "tunable": True,
                 "liveTune": True,
+                "fastDesktop": self.size[1] in FAST_DESKTOP,
                 "autoMouse": True,
                 "message": self.message,
                 "action": self.app.action_name,
@@ -228,7 +250,7 @@ class Desktop:
         self.viewer = ws
         try:
             await ws.prepare(request)
-            settings = options(request.query, self.size[1], self.fps)
+            settings = options(request.query, self.size[1], self.fps, fast_desktop=True)
             await desktop_video.stream(ws, self.size, **settings)
         except (ConnectionError, asyncio.IncompleteReadError):
             pass
