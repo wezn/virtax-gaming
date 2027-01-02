@@ -17,6 +17,7 @@ from pathlib import Path
 
 from playwright.async_api import async_playwright, expect
 
+from tools.launcher.accounts import ROTATE_AFTER, ROTATION_GRACE
 from tools.launcher.accounts_fixture import stack
 from tools.launcher.library_fixture import SOFTWARE, av1_card
 
@@ -232,6 +233,40 @@ async def journeys(pw, s, folder):
     await kiosk.close()
 
 
+async def trusted_return(pw, folder):
+    """The first request of a new day can be an old bookmark."""
+    async with stack() as s:
+        context, page = await profile(pw, folder)
+        try:
+            await redeem(page, s, s.invite(name="Alice"), "alice")
+            await library_ready(page, s)
+        finally:
+            await context.close()
+        s.offset += ROTATE_AFTER + 1
+        context, page = await profile(pw, folder)
+        try:
+            missing = await page.goto(s.origin + "/old-bookmark")
+            assert missing.status == 404
+        finally:
+            await context.close()
+        await s.stop()
+        s.offset += ROTATION_GRACE + 1
+        await s.start()
+        context, page = await profile(pw, folder)
+        try:
+            await page.goto(s.origin + "/")
+            await library_ready(page, s)
+            s.offset += ROTATION_GRACE + 1
+            await page.reload()
+            await expect(page.locator(".account")).to_have_attribute(
+                "aria-label", "Account and devices for Alice"
+            )
+            assert len(s.provider.issued) == 1
+            note("trusted return after an old bookmark and service restart", provider_sign_ins=1)
+        finally:
+            await context.close()
+
+
 async def shared_profile(pw, folder):
     """Deliberately switch users without closing the old library and devices tabs."""
     async with stack(av1_card(), native_pairing=True) as s:
@@ -311,6 +346,7 @@ async def main():
         async with stack(av1_card()) as s, async_playwright() as pw:
             await journeys(pw, s, Path(folder))
             await shared_profile(pw, Path(folder) / "shared")
+            await trusted_return(pw, Path(folder) / "returning")
     print(json.dumps({"passed": len(RESULTS)}))
 
 

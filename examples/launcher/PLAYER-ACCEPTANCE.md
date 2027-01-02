@@ -50,6 +50,14 @@ locks, swap directories and retry an interrupted purge. They verify that
 failed setup leaves the invitation unspent, previous complete data remains
 readable and a purge cannot unlink unexpected or shared files.
 
+In a persistent Chromium profile, Alice signed in once and closed the
+browser. The test advanced the service clock by a day, reopened an old
+bookmark that returned 404 and restarted the browser and player service.
+After the previous cookie's one-minute grace period she could open the
+library. One minute later a reload still showed Alice, with no second
+provider sign-in. Scripted clients also checked that a late reply could
+not replace the new cookie after sign-out or a switch to Bob.
+
 A separate Chromium test deliberately reused one temporary browser
 profile with a simulated Range guest and provider. Bob accepted his own
 invitation while Alice had a game, a pairing form and a partially loaded

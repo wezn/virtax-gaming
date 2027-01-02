@@ -238,6 +238,7 @@ class Session:
     # A replacement token when this request rotated the session.
     token: str | None = None
     native: bool = False
+    rotation_due: bool = False
 
     def recent(self, now):
         return not self.native and 0 < self.auth_time <= now and now - self.auth_time <= REAUTHENTICATE
@@ -591,7 +592,8 @@ class Accounts:
                 raise AccessDenied("The sign-in has changed.")
             replacement = None
             current = secrets.compare_digest(row["digest"], hashed)
-            if not native and rotate and current and now - row["rotated"] >= ROTATE_AFTER:
+            due = not native and current and now - row["rotated"] >= ROTATE_AFTER
+            if rotate and due:
                 replacement = secrets.token_urlsafe(32)
                 db.execute(
                     "UPDATE sessions SET digest = ?, previous = ?, previous_until = ?, rotated = ?, seen = ?"
@@ -612,6 +614,7 @@ class Accounts:
             expires,
             replacement,
             native,
+            due and not rotate,
         )
 
     def session_user(self, session_id):
