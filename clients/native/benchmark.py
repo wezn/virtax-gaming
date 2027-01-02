@@ -13,10 +13,12 @@ import struct
 import subprocess
 import sys
 import time
-from contextlib import suppress
+from contextlib import asynccontextmanager, suppress
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
+from tools.launcher import capacity_host as host
 from tools.launcher import library_fixture, server
 from tools.launcher.quality import STREAMS
 from tools.launcher.standby import Game
@@ -73,6 +75,8 @@ def score(record, config):
         raise Invalid("Invalid clock interval")
     elapsed = sum(intervals)
     samples = {"packet_ms": packets, "interval_ms": intervals, "input_ms": record["inputs"]}
+    if "done" in rows[0]:
+        samples["packet_to_done_ms"] = [r["done"] - r["received"] for r in rows]
     if config["client"] == "native":
         for name in ("packet", "decode", "download", "upload", "draw", "present"):
             samples[name + "_call_ms"] = [r[name + "_us"] / 1000 for r in rows]
@@ -148,13 +152,52 @@ def summary(runs):
             "audio_packets": sum(r["audio_packets"] for r in group),
             "audio_scheduled": sum(r["audio_scheduled"] for r in group),
             **{k: distribution([r[k] for r in group]) for k in ("fps", "mbps")},
-            **{k: distribution([r["usage"][k] for r in group]) for k in ("cores", "pss_mib")},
+            **{
+                k: distribution([r["usage"][k] for r in group])
+                for k in ("cores", "pss_mib", "gpu_pct", "decoder_pct", "watts")
+                if all(r["usage"].get(k) is not None for r in group)
+            },
             **{key: value for key, value in pooled.items() if value},
         }
     return result
 
 
+async def watch(samples):
+    """Whole-GPU counters from outside the measured processes."""
+    while True:
+        at = time.perf_counter()
+        metrics, _ = await asyncio.to_thread(host.gpu_sample)
+        samples.append((at, metrics))
+        await asyncio.sleep(0.25)
+
+
+def average(samples, usage):
+    start = usage["at"]
+    rows = [m for at, m in samples if start <= at < start + usage["seconds"]]
+    for key in ("gpu_pct", "decoder_pct", "watts") if rows else ():
+        if all(row.get(key) is not None for row in rows):
+            usage[key] = round(sum(row[key] for row in rows) / len(rows), 2)
+
+
 async def worker(config, **private):
+    if not config.get("gpu"):
+        return await client(config, **private)
+    samples = []
+    task = asyncio.create_task(watch(samples))
+    try:
+        record = await client(config, **private)
+        if task.done():
+            task.result()
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+    if "usage" in record:
+        average(samples, record["usage"])
+    return record
+
+
+async def client(config, **private):
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
@@ -314,7 +357,15 @@ def validate(connections, config):
 
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--codec", choices=("av1", "h264"), default="av1")
+    parser.add_argument("--codec", choices=("av1-10", "av1", "h264"), default="av1")
+    parser.add_argument("--gpu", action="store_true", help="Decode and draw on an idle GB10's GPU")
+    parser.add_argument(
+        "--finish", action="store_true", help="Also time each picture's completion on the GPU"
+    )
+    parser.add_argument("--lock", type=Path, help="Existing hardware coordination file, for --gpu")
+    parser.add_argument(
+        "--wait", type=int, default=0, help="Seconds to wait for the lock before each round"
+    )
     parser.add_argument("--fps", type=int, choices=(60, 120), default=60)
     parser.add_argument("--height", type=int, choices=(720, 1080), default=720)
     parser.add_argument("--seconds", type=int, default=4)
@@ -323,18 +374,34 @@ def arguments():
     args = parser.parse_args()
     if not 1 <= args.rounds <= 10 or not 2 <= args.seconds <= 10:
         parser.error("Use 1 to 10 rounds of 2 to 10 measured seconds")
+    if args.gpu != bool(args.lock) or args.finish > args.gpu or not 0 <= args.wait <= 900:
+        parser.error("Use --gpu with --lock, a wait of 0 to 900 seconds and --finish only with both")
     return args
 
 
+@asynccontextmanager
+async def turn(args):
+    """Hold the hardware for one short round. Software replays need no lock."""
+    if not args.gpu:
+        yield lambda work: work()
+        return
+    from .trial import hardware, supervise
+
+    async with hardware(args.lock, wait=args.wait):
+        yield lambda work: supervise(None, work)
+
+
 async def run(args, output):
-    codec = "av1" if args.codec == "av1" else "h264-52"
+    codec = "h264-52" if args.codec == "h264" else args.codec
     mode = Mode(codec, args.height, args.fps, "balanced")
     config = dict(
         codec=codec,
         height=mode.height,
         fps=mode.fps,
         game="range",
-        decoder="cpu",
+        decoder="cuda" if args.gpu else "cpu",
+        gpu=args.gpu,
+        finish=args.finish,
         samples=0,
         frames=(args.seconds + 1) * mode.fps,
         replay=True,
@@ -350,26 +417,31 @@ async def run(args, output):
         "runs": [],
         "replay_sha256": hashlib.sha256(b"".join(data for _, data in events)).hexdigest(),
     }
-    report["fidelity"] = await fidelity(mode, config, events)
+    async with turn(args) as supervised:
+        report["fidelity"] = await supervised(lambda: fidelity(mode, config, events))
     for order in range(args.rounds):
-        for client in ("native", "chromium") if order % 2 == 0 else ("chromium", "native"):
-            job = {**config, "client": client}
-            row = score(await replay(job, events), job)
-            report["runs"].append(row)
-            report["summary"] = summary(report["runs"])
-            output.seek(0)
-            json.dump(report, output, allow_nan=False)
-            output.truncate()
-            output.flush()
-            print("replay", order + 1, client, row["frames"], "frames", row["fps"], "fps", flush=True)
+        async with turn(args) as supervised:
+            for client in ("native", "chromium") if order % 2 == 0 else ("chromium", "native"):
+                job = {**config, "client": client}
+                row = score(await supervised(partial(replay, job, events)), job)
+                report["runs"].append(row)
+                report["summary"] = summary(report["runs"])
+                output.seek(0)
+                json.dump(report, output, allow_nan=False)
+                output.truncate()
+                output.flush()
+                print("replay", order + 1, client, row["frames"], "frames", row["fps"], "fps", flush=True)
     print(json.dumps(report["summary"], indent=2))
 
 
 def main():
     private_process()
     args = arguments()
-    with args.out.open("x") as output:
-        asyncio.run(run(args, output))
+    try:
+        with args.out.open("x") as output:
+            asyncio.run(run(args, output))
+    except (host.Refused, Invalid) as exc:
+        raise SystemExit(str(exc)) from None
 
 
 if __name__ == "__main__":

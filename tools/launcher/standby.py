@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from aiohttp import ClientError, ClientSession, ClientTimeout, UnixConnector
 
 from serve.virtax import HOME, IMAGE
-from tools.launcher import admission, flight_save, identity
+from tools.launcher import admission, flight_save, identity, player_profile
 from tools.launcher.community import configured
 from tools.launcher.library import CONFIG, ROOT, RUNTIME, read, windows_apps
 from tools.launcher.portable import Portable
@@ -46,6 +46,7 @@ class Standby:
         # The internal player ID from tools.launcher.accounts, never a provider identity.
         self.player = player
         self.saves = None
+        self.profile = None
         self.config = config
         self.spec = game_spec(game, config)
         self.game = game
@@ -57,8 +58,9 @@ class Standby:
         state = read(self.directory / "state.json")
         if state is None:
             return {"phase": "off", "ticket": "", "session": None}
-        if state.get("player") != self.player:
-            # Never offer a machine that another identity started.
+        launcher = player_profile.NAME if self.profile else None
+        if state.get("player") != self.player or state.get("playerLauncher") != launcher:
+            # Never offer another identity's machine or silently switch profile modes.
             return {"phase": "unavailable", "ticket": "", "session": None}
         return state
 
@@ -77,7 +79,10 @@ class Standby:
             worker.update(VIRTAX_HOME=HOME, VIRTAX_IMAGE=IMAGE)
         if self.saves:
             worker[flight_save.ENV] = self.saves.build
-        if not self.spec.portable:
+        if self.profile:
+            worker.update(self.profile.environment(self.player, self.game))
+            worker["VIRTAX_SHARED_SHADERS"] = "off"
+        elif not self.spec.portable:
             shared = configured(read(self.config, {}))
             if self.player and shared == "contribute":
                 # The host's choice is not an invited player's consent.

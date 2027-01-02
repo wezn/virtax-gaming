@@ -41,6 +41,13 @@
     }
     return decode.call(this, chunk)
   }
+  // One pixel back from the canvas waits for its GPU work. Say that this is not
+  // a reason to move the canvas to the CPU, which Chromium does after several reads.
+  const context = HTMLCanvasElement.prototype.getContext
+  HTMLCanvasElement.prototype.getContext = function(type, options) {
+    if (window.finishDraws && type === '2d') options = {...options, willReadFrequently: false}
+    return context.call(this, type, options)
+  }
   const draw = CanvasRenderingContext2D.prototype.drawImage
   CanvasRenderingContext2D.prototype.drawImage = function(frame, ...args) {
     const start = now()
@@ -52,7 +59,8 @@
     packets.delete(frame.timestamp)
     stats.height = frame.displayHeight
     stats.width = frame.displayWidth
-    stats.frames.push({...row, decoded: start, draw: end})
+    const finished = window.finishDraws ? (this.getImageData(0, 0, 1, 1), {done: now()}) : {}
+    stats.frames.push({...row, decoded: start, draw: end, ...finished})
     window.hitProbe?.picture(this, end)
     if (window.checkColors && window.checkColors.includes(frame.timestamp)) {
       // Untimed pass on a test pattern or disposable built-in game.

@@ -48,6 +48,7 @@ class Meter:
         return {
             "cores": cpu / elapsed,
             "pss_mib": memory["pss_mib"],
+            "at": self.at,
             "processes": len(self.pids),
             "seconds": elapsed,
         }
@@ -82,16 +83,32 @@ class Probe:
                 if name not in ("lamp", "packet_bytes")
             },
         }
+        if self.config.get("finish"):
+            self.graphics.finish()
+        if self.config.get("gpu"):
+            row["done"] = CLOCK() / 1e6
         self.frames.append(row)
         if self.probe:
             self.probe.picture(playback.player, row["draw"])
         if self.config["colors"] and picture.sequence in self.config["colors"]:
-            mode = playback.game.mode
+            mode, player = playback.game.mode, playback.player
+            if self.config.get("gpu"):
+                # Draw the same picture again and read the window before it is presented.
+                player.draw()
+                pixels = player.read(0, 0, mode.width, mode.height)
+                player.present()
+
+            def rgb(x, y):
+                if not self.config.get("gpu"):
+                    return player.rgb(x, y)
+                at = 4 * (y * mode.width + x)
+                return pixels[at : at + 3]
+
             self.colors += [
                 value
                 for y in range(4, mode.height, 8)
                 for x in range(4, mode.width, 8)
-                for value in playback.player.rgb(x, y)
+                for value in rgb(x, y)
             ]
         if self.config["replay"]:
             if picture.sequence == self.config["fps"]:
@@ -176,9 +193,22 @@ async def native(config, access, ca):
     async with Gateway(access, ca=ca) as api:
         game = (await api.games(config["codec"], config["fps"], "balanced"))[config["game"]]
         command = await api.prepare(game)
+        gpu = bool(config.get("gpu"))
+        if gpu:
+            from .gpu_probe import Graphics, offscreen
+
+            await asyncio.to_thread(offscreen)
         with Player(
-            game.mode, headless=True, decoder=config["decoder"], audio=game.key != "slipstream"
+            game.mode,
+            headless=not gpu,
+            hidden=gpu,
+            presenter="direct" if gpu else "auto",
+            decoder=config["decoder"],
+            audio=game.key != "slipstream",
         ) as player:
+            if gpu:
+                player.lib.vx_show(player.handle)
+                probe.graphics = Graphics()
             playback = Playback(player, game)
             probe.playback = playback
             async with api.attach(game, command) as (ws, _):
@@ -221,9 +251,9 @@ async def chromium(config, bookmark):
         script += "\n" + (HERE.parents[1] / "tools/launcher/vm_bench.js").read_text()
     if config.get("hits"):
         script += "\n" + (HERE / "hit_sync.js").read_text()
-    # The web player prefers 10-bit AV1, which the desktop client cannot play.
-    # Hide the formats that would not match so both viewers get the same stream.
-    hidden = r"/^av01.*\.10$/" if config["codec"] == "av1" else "/^av01/"
+    # The web player prefers 10-bit AV1, then 8-bit. Hide the formats that
+    # would not match so both viewers get the same stream.
+    hidden = {"av1-10": "/^$/", "av1": r"/^av01.*\.10$/"}.get(config["codec"], "/^av01/")
     script += f"""
         {{
           const check = VideoDecoder.isConfigSupported.bind(VideoDecoder)
@@ -234,8 +264,9 @@ async def chromium(config, bookmark):
         localStorage.setItem("virtax-fps", "{config["fps"]}")
         localStorage.setItem("virtax-quality", "balanced")
         window.checkColors = {json.dumps(config["colors"])}
+        window.finishDraws = {json.dumps(bool(config.get("finish")))}
     """
-    async with browser_fixture.browser() as browser:
+    async with browser_fixture.browser(gpu=config.get("gpu", False)) as browser:
         page = await browser.new_page(viewport={"width": 1456, "height": 864})
         errors = []
         page.on("pageerror", lambda _: errors.append(True))

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from tools.launcher import admission, flight_save, identity
+from tools.launcher import admission, flight_save, identity, player_profile
 from tools.launcher.library import CONFIG, write
 from tools.launcher.quality import STREAMS, options
 from tools.launcher.standby import GAMES, game_spec
@@ -59,6 +59,9 @@ class VMService:
         self.spec = spec or GAMES[game]
         self.ticket = ticket
         self.machine = machine
+        self.profile = getattr(machine, "profile", None) if player and game == player_profile.GAME else None
+        if self.profile:
+            self.profile.environment(player, game)
         self.idle = idle
         self.settings = settings or options({}, self.spec.height, 60)
         self.phase = "off"
@@ -91,6 +94,7 @@ class VMService:
                 "session": self.session,
                 "expires": round(time.time() + self.idle) if phase == "ready" else None,
                 **({"player": self.player} if self.player else {}),
+                **({"playerLauncher": player_profile.NAME} if self.profile else {}),
                 **(
                     {"saveBuild": self.save_build, "park": self.park, "releaseSaved": True}
                     if self.save_build
@@ -443,6 +447,9 @@ class VMService:
                         await operate(self.machine.pause)
                     if self.stopping:
                         break
+                    if self.profile:
+                        # Commit only a validated guest that actually reached a safe pause.
+                        self.profile.commit()
                     self.preparation_ms = round((time.monotonic() - start) * 1000)
                     self.played = False
                     self.publish("ready")
@@ -505,7 +512,11 @@ async def main():
     game, mode, ticket, codec, fps, quality = sys.argv[1:]
     config = Path(os.environ.get("VIRTAX_GAME_CATALOG", CONFIG / "library.json"))
     # Refuse before any worker opens if a player VM is outside its own unit.
-    player = identity.from_environment(os.environ["RUNTIME_DIRECTORY"], game)
+    directory = Path(os.environ.pop("RUNTIME_DIRECTORY"))
+    player = identity.from_environment(directory, game)
+    # No player ID or path in the worker, file-transfer or encoder environment.
+    os.environ.pop(identity.ENV, None)
+    profile = player_profile.from_environment(player, game, os.environ)
     spec = game_spec(game, config)
     settings = options({"codec": codec, "fps": fps, "quality": quality}, spec.height, 60, virtual=True)
     shared = os.environ.get("VIRTAX_SHARED_SHADERS", "off")
@@ -513,7 +524,7 @@ async def main():
         player is None
         and os.environ.get("VIRTAX_CAPACITY_TRIAL") == "1"
         and os.environ.get("VIRTAX_GAME_TEMPORARY_OWNER")
-        and "-test-" in Path(os.environ["RUNTIME_DIRECTORY"]).name
+        and "-test-" in directory.name
     )
     if trial and (shared != "off" or spec.portable):
         raise ValueError("Capacity trials require the ordinary prepared built-in game")
@@ -523,7 +534,9 @@ async def main():
         build = os.environ.get(flight_save.ENV) if player else None
         if build and not flight_save.BUILD.fullmatch(build):
             raise ValueError("Invalid flight build")
-        machine = FlightMachine(keep=mode == "keep", shared=shared, save_build=build, prepared_only=trial)
+        machine = FlightMachine(
+            keep=mode == "keep", shared=shared, save_build=build, prepared_only=trial, profile=profile
+        )
     else:
         machine = WindowsMachine(
             program=spec.portable,
@@ -532,7 +545,7 @@ async def main():
             prepared_only=trial,
         )
     room = VMService(
-        Path(os.environ["RUNTIME_DIRECTORY"]),
+        directory,
         ticket,
         machine,
         game=game,

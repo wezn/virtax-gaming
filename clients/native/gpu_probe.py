@@ -80,14 +80,19 @@ def verify(marker, index):
         raise Invalid("Incorrect decoded test marker")
 
 
+def offscreen():
+    """Draw with NVIDIA's OpenGL and no window system. Call this before SDL starts."""
+    os.environ.update(SDL_VIDEODRIVER="offscreen", SDL_RENDER_DRIVER="opengl")
+    vendor = "/usr/share/glvnd/egl_vendor.d/10_nvidia.json"
+    if Path(vendor).is_file():
+        os.environ.setdefault("__EGL_VENDOR_LIBRARY_FILENAMES", vendor)
+    os.environ["__GL_SHADER_DISK_CACHE"] = "0"
+
+
 async def present(mode, packets, reference, args):
     window = args.path != "surface"
     if window:
-        os.environ.update(SDL_VIDEODRIVER="offscreen", SDL_RENDER_DRIVER="opengl")
-        vendor = "/usr/share/glvnd/egl_vendor.d/10_nvidia.json"
-        if await asyncio.to_thread(Path(vendor).is_file):
-            os.environ.setdefault("__EGL_VENDOR_LIBRARY_FILENAMES", vendor)
-    os.environ["__GL_SHADER_DISK_CACHE"] = "0"
+        await asyncio.to_thread(offscreen)
     stream = Stream(mode)
     with Player(
         mode,
