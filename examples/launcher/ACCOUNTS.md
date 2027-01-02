@@ -33,10 +33,11 @@ choosing a game.
 
 If the host changes a grant, an open library refreshes on the next
 successful status check. A background tab checks when it becomes visible.
-A withdrawn favorite disappears from the library until that game is shared
-again. Changes can interrupt play. Save before asking the host to change
-the list. If no shared games are available, ask the host to check the
-grant and game setup, then use **Refresh library**.
+A withdrawn favorite and saved flight disappear until that game is
+shared again. Rebuilding the library closes your viewer. Choose **Resume**
+for a game you still have. Withdrawing a game ends its VM, so save before
+asking the host to change the list. If no shared games are available,
+ask the host to check the grant and game setup, then use **Refresh library**.
 
 ## Turn it on
 

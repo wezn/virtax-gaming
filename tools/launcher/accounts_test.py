@@ -428,6 +428,17 @@ async def changed_games(pw, folder):
             await expect(cards).to_have_attribute("data-id", "range")
             await page.locator("#games .card").click()
             await expect(page.locator("canvas")).to_be_focused(timeout=8000)
+            # Rebuilding the library closes the viewer. A retained game
+            # must still resume in the original VM, without a new sign-in.
+            vm = s.standby(player, "range")
+            original = vm.state()["session"]["sid"]
+            await change(["range", "slipstream"])
+            await expect(page.locator("#player")).to_be_hidden(timeout=8000)
+            await expect(cards).to_have_count(2, timeout=8000)
+            await expect(page.locator("#now small")).to_have_text("Paused in your VM")
+            await page.locator("#resume").click()
+            await expect(page.locator("canvas")).to_be_focused(timeout=8000)
+            assert vm.state()["session"]["sid"] == original
             await change(["slipstream"])
             await expect(page.locator("#player")).to_be_hidden(timeout=8000)
             await expect(cards).to_have_attribute("data-id", "slipstream")
