@@ -45,7 +45,7 @@ class Windows(journey.Desktop):
     def __init__(self, shots):
         super().__init__(shots)
         self.user = ct.WinDLL("user32", use_last_error=True)
-        self.user.FindWindowW.restype = ct.c_void_p
+        self.user.FindWindowW.restype = self.user.GetForegroundWindow.restype = ct.c_void_p
         for name in ("SetForegroundWindow", "IsWindowVisible"):
             getattr(self.user, name).argtypes = (ct.c_void_p,)
         self.user.PostMessageW.argtypes = ct.c_void_p, ct.c_uint, ct.c_size_t, ct.c_ssize_t
@@ -69,9 +69,13 @@ class Windows(journey.Desktop):
 
     async def focus(self):
         # Windows only lets the last program that got input change the focus.
-        self.send((0x12, 0, 0), (0x12, 0, 2))
-        self.user.SetForegroundWindow(self.window())
-        await asyncio.sleep(0.5)
+        for _ in range(10):
+            self.send((0x12, 0, 0), (0x12, 0, 2))
+            self.user.SetForegroundWindow(self.window())
+            await asyncio.sleep(0.5)
+            if self.user.GetForegroundWindow() == self.window():
+                return
+        raise AssertionError("The app's window could not get the focus")
 
     async def quit(self):
         self.user.PostMessageW(self.window(), 0x0010, 0, 0)  # WM_CLOSE
@@ -129,6 +133,9 @@ class WindowsSystem:
 
     async def opened(self, address):
         await opened("msedge.exe", "tasklist", "/FI", "IMAGENAME eq msedge.exe")
+        # Its first-run page covers the screen and takes the focus back.
+        await run("taskkill", "/F", "/T", "/IM", "msedge.exe", check=False)
+        await asyncio.sleep(1)
 
     def readable(self, secrets):
         return readable([self.settings.parent, self.folder], secrets)

@@ -10,13 +10,27 @@ stays the recommended way to play.
 
 ## What you need
 
-- Ubuntu 24.04 on a 64-bit ARM computer. See [other systems](README.md#platforms).
-- The `virtax-gaming-desktop` package file from the person who runs your library.
-  There is no public download yet.
+- Ubuntu 24.04, Windows or a Mac. See [what was tested on each](README.md#platforms).
+- The package file for your system from the person who runs your library. There is
+  no public download yet.
+
+  | System | File |
+  | --- | --- |
+  | Ubuntu 24.04 on an ARM processor | `virtax-gaming-desktop_VERSION_arm64.deb` |
+  | Ubuntu 24.04 on an Intel or AMD processor | `virtax-gaming-desktop_VERSION_amd64.deb` |
+  | Windows on an Intel or AMD processor | `virtax-gaming-VERSION-windows-x64-setup.exe` |
+  | Mac with Apple silicon | `virtax-gaming-VERSION-macos-arm64.dmg` |
+  | Mac with an Intel processor | `virtax-gaming-VERSION-macos-x86_64.dmg` |
 - A library with [desktop pairing](../../examples/launcher/ACCOUNTS.md#pair-a-desktop-app) turned on.
 - Your invite link, or the library's web address if you have played there before.
 
 ## Install
+
+The packages don't have a developer signature yet, so Windows and macOS warn you
+before the first start. Only continue with a file that came straight from someone
+you trust.
+
+### Ubuntu
 
 Open a terminal in the folder with the file and run
 
@@ -28,13 +42,28 @@ This is the only step that needs a terminal. Opening the file from the file
 manager may work too, but nobody has tested that yet. Then open **Virtax Gaming**
 from your apps.
 
+### Windows
+
+1. Open the setup file. If Windows says that it protected your PC, choose **More
+   info**, then **Run anyway**.
+2. Choose **Finish**. Later, open **Virtax Gaming** from the Start menu.
+
+It installs for your user only and needs no administrator.
+
+### Mac
+
+1. Open the disk image and drag **Virtax Gaming** to **Applications**.
+2. Open it from **Applications**. macOS refuses the first time. Close that message,
+   open **System Settings**, then **Privacy & Security**, and choose **Open Anyway**.
+
 ## First visit
 
 1. Paste your invite link or type the library's address.
 
    ![Entering the library's address](images/setup.webp)
 2. Choose whether to stay signed in on this computer. This is off at first. It
-   needs a system keyring such as GNOME Keyring. Without one, you sign in on each visit.
+   uses GNOME Keyring or a similar keyring on Ubuntu, Credential Manager on Windows
+   and the keychain on a Mac. Without one, you sign in on each visit.
 
    ![Choosing how long to stay signed in](images/sign-in.webp)
 3. Choose **Sign in with your browser**, then **Open the page**. Sign in there,
@@ -84,19 +113,28 @@ rate and a fast enough connection. **Settings** shows the rate that the app chos
 | The picture is corrupted | Set **Decoder** to CPU in Settings |
 | Virtax Gaming is already open | Use the window that is open |
 
-For a support request, run `virtax-gaming-desktop --check`. It lists the video
-formats and drawing method that work here, and nothing personal.
+For a support request on Ubuntu, run `virtax-gaming-desktop --check`. On a Mac, run
+`"/Applications/Virtax Gaming.app/Contents/MacOS/Virtax Gaming" --check`. It lists
+the video formats and drawing method that work here, and nothing personal.
 
 ## Sign out, update or remove
 
 - **Switch accounts:** open **Account** in the app, choose **Sign out**, then sign
   in as someone else.
 - **Lost computer:** open **Account** in your browser and remove the device.
-- **Update:** install the newer file in the same way. You stay signed in.
-- **Uninstall:** sign out in the app first, then run
-  `sudo apt remove virtax-gaming-desktop`. Your settings stay in
-  `~/.config/virtax-gaming-desktop`. Delete that folder to remove them too.
+- **Update:** close the app and install the newer file in the same way. You stay
+  signed in on Ubuntu and Windows. A Mac asks you to sign in once more, because
+  these packages have no developer signature. Your paused games are safe. You can
+  remove the older entry for that Mac under **Account** in your browser.
+- **Uninstall:** sign out in the app first. Your settings stay until you delete
+  their folder.
+
+  | System | Remove the app | Settings folder |
+  | --- | --- | --- |
+  | Ubuntu | `sudo apt remove virtax-gaming-desktop` | `~/.config/virtax-gaming-desktop` |
+  | Windows | **Settings**, **Apps**, **Installed apps** | `%APPDATA%\Virtax Gaming` |
+  | Mac | Move it from **Applications** to the Trash | `~/Library/Application Support/Virtax Gaming` |
 
 The app stores the library's address and your choices in that folder. If you chose
-to stay signed in, your sign-in is in the system keyring. The app doesn't record
+to stay signed in, your sign-in is in the system's credential store. The app doesn't record
 games, input or sound.

@@ -77,8 +77,8 @@ async def test_pipe_to_real_entry_point_reconnect_and_move(codec):
                     await process.wait()
         absent = link.split("#")[1].encode() not in b"".join(arguments) + out + err
         assert absent
-        assert process.returncode == 1
-        assert out.count(b"Reconnecting") == 1 and CLOSED[4010].encode() in err
+        assert process.returncode == 1, err
+        assert out.count(b"Reconnecting") == 1 and CLOSED[4010].encode() in err, err
         same_vm = len(streams) == 2 and streams[0] == streams[1]
         assert same_vm
         assert acknowledgements == [struct.unpack_from("<I", packet, 1)[0]] * 2

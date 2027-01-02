@@ -145,8 +145,11 @@ def test_sdl_virtual_controller_routing_and_hot_unplug(monkeypatch):
         lib, handle = player.lib, player.handle
         num, ptr = ct.c_int, ct.c_void_p
 
+        # Elsewhere the symbols of linked libraries are visible through the player's own.
+        source = ct.CDLL(str(Path(lib._name).with_name("SDL2.dll"))) if sys.platform == "win32" else lib
+
         def sdl(name, result, *args):
-            function = getattr(lib, "SDL_" + name)
+            function = getattr(source, "SDL_" + name)
             function.argtypes, function.restype = args, result
             return function
 
