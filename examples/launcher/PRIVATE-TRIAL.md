@@ -36,7 +36,8 @@ trial_players list
 
 See the [provider support matrix](PLAYER-PROVIDERS.md) before enabling
 any launcher. The only player launcher prototype is an offline Slipstream
-simulation. It is off by default.
+simulation. It is off by default. See the [two-player acceptance report](PLAYER-ACCEPTANCE.md)
+for what was actually tried, including the cost of fresh guests.
 
 ## Invite each friend separately
 
@@ -66,6 +67,20 @@ to 365 days. Omission leaves the account active until revocation or a
 subsequent deadline. Browser, device and player deadlines all apply.
 The earliest applicable one ends access. Closing a device never extends
 the player's deadline. These deadlines require a correct host clock.
+
+## Returning on a trusted device
+
+Use a private browser profile or a separate OS login for each person.
+Anyone who can open an unlocked trusted profile may be able to resume play.
+On a shared computer, use temporary access and sign out before handing it
+over. Closing a window can leave a session active.
+
+For a trusted desktop, follow [Pair a desktop app](ACCOUNTS.md#pair-a-desktop-app)
+while signed into your own player account. Check the name and code before
+approving. Without a working OS credential store, use temporary access.
+A remembered browser and a paired desktop are two distinct grants. If
+both are lost together, remove both from another trusted browser or ask
+the operator to sign out all of your devices.
 
 ## Operate the trial
 
