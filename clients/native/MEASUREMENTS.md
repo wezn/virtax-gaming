@@ -22,8 +22,8 @@ app and its 10-bit AV1.
 
 Both viewers ran on the server. Most of the software gap is the time Chromium
 spends drawing to its canvas without a GPU, and GPU drawing closes much of it.
-Nothing here tells when a monitor showed a pixel or when a speaker made sound, and it does not
-predict performance on another client.
+Nothing here tells when a monitor showed a pixel or when a speaker made sound, and it
+does not predict performance on another client.
 
 ### Should it be maintained?
 
@@ -41,8 +41,8 @@ least half a frame, measured at the screen.
 Both viewers ran on the GB10 itself, one at a time, at 1080p and balanced quality
 over IPv4 loopback. Chromium 159 kept its sandbox and drew its canvas with
 NVIDIA's Vulkan driver. The run refuses a browser that fell back to CPU drawing.
-Its video decoder stayed on the CPU. The GPU's decoder counter read zero in every
-Chromium run, and this Linux build has no way to reach it. The app decoded with
+Its video decoder stayed on the CPU, since the GPU's decoder counter read zero in
+every Chromium run. The app decoded with
 CUDA and drew with OpenGL into an offscreen window. So this compares what each
 viewer can do here, not two equal decoders. A browser with hardware decoding on
 another computer may use far less CPU.

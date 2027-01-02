@@ -24,6 +24,7 @@ from tools.launcher.standby import GAMES
 from tools.stage import CHECKOUT, ROOT
 
 from . import browser_fixture
+from .access import Refused
 from .benchmark import Invalid, score, summary, validate, worker
 from .login import private_process
 from .trial import bounded, finish, hardware, idle, supervise
