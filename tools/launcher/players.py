@@ -10,6 +10,7 @@ with the owner.
 
 import asyncio
 import contextlib
+import html
 import json
 import os
 import secrets
@@ -32,7 +33,7 @@ COOKIE = "__Host-virtax"
 LOGIN = "__Host-virtax-login"
 CSRF = "X-Virtax-CSRF"
 ACTION = "X-Virtax-Action"  # Loopback only. Never copy an incoming value.
-PAGES = {"signin.html", "account.html", "account.js", "account.css"}
+PAGES = {"signin.html", "account.html", "account.js", "account.css", "session.js"}
 PROXIED = {"standby", "start", "stop", "shelf", "save"}
 SESSION = web.RequestKey("session", object)
 TENANTS = web.AppKey("tenants", dict)
@@ -489,24 +490,40 @@ def application(
             ):
                 raise web.HTTPForbidden()
             match = device_grants.BEARER.fullmatch(authorization[0])
-            if not match or not (session := accounts.resolve(match[1], native_origin=settings.origin)):
+            if not match:
                 raise web.HTTPUnauthorized()
+            token = match[1]
         else:
-            session = accounts.resolve(request.cookies.get(COOKIE, ""), rotate=not streaming)
+            token = request.cookies.get(COOKIE, "")
+        # Tabs share cookies. A read from an old tab must never use the
+        # library or devices of a newer sign-in. Player pages also bind
+        # their initial session lookup, in case scripts load after a switch.
+        write = request.method != "GET" and route is not start
+        bound_read = not authorization and (
+            route in (proxy, devices) or (route is whoami and CSRF in request.headers)
+        )
+        csrf = None
+        if write or bound_read or (route is start and CSRF in request.headers):
+            values = request.headers.getall(CSRF, [])
+            csrf = values[0] if len(values) == 1 else ""
+        try:
+            session = accounts.resolve(
+                token,
+                rotate=not streaming,
+                native_origin=settings.origin if authorization else None,
+                csrf=csrf,
+            )
+        except AccessDenied:
+            if request.method == "GET":
+                raise web.HTTPUnauthorized() from None
+            raise web.HTTPForbidden() from None
+        if (authorization or write) and not session:
+            raise web.HTTPUnauthorized()
         request[SESSION] = session
-        if request.method != "GET" and route is not start:
-            if not session:
-                raise web.HTTPUnauthorized()
-            if not valid_csrf(request, session):
-                raise web.HTTPForbidden()
         response = await handler(request)
         if session and session.token and not response.prepared and COOKIE not in response.cookies:
             set_session_cookie(response, session.token, session)
         return response
-
-    def valid_csrf(request, session):
-        values = request.headers.getall(CSRF, [])
-        return len(values) == 1 and secrets.compare_digest(values[0].encode(), session.csrf.encode())
 
     async def headers(request, response):
         response.headers.update(
@@ -571,24 +588,31 @@ def application(
         finally:
             await tenant.stop()
 
-    def page(name):
-        return web.FileResponse(static_file(name))
+    templates = {name: static_file(name).read_text() for name in ("index.html", "account.html")}
+
+    def private_page(name, session):
+        # No account labels or login cookies in the HTML. Supply just the
+        # page's session check, under the same no-store policy as the API.
+        tag = f'<meta name="virtax-session" content="{html.escape(session.csrf)}">'
+        return web.Response(
+            text=templates[name].replace("</head>", tag + "</head>", 1), content_type="text/html"
+        )
 
     async def index(request):
         if not request[SESSION]:
             return redirect("/signin")
-        return page("index.html")
+        return private_page("index.html", request[SESSION])
 
     async def static(request):
         name = request.match_info["file"]
         if name in {"manrope-latin-wght-normal.woff2", "space-grotesk-latin-wght-normal.woff2"}:
             return web.FileResponse(ROOT / "web/fonts" / name)
         if name in ("signin", "invite"):
-            return page("signin.html")
+            return web.FileResponse(static_file("signin.html"))
         if name == "account":
             if not request[SESSION]:
                 return redirect("/signin?account=1" if settings.native_pairing else "/signin")
-            return page("account.html")
+            return private_page("account.html", request[SESSION])
         if not (path := static_file(name)) or name.endswith(".html"):
             raise web.HTTPNotFound()
         return web.FileResponse(path)
@@ -632,11 +656,9 @@ def application(
         ):
             return server.error("Invalid request.")
         session = request[SESSION]
-        if choose and (not session or not valid_csrf(request, session)):
+        if (choose or reauth) and (not session or CSRF not in request.headers):
             raise web.HTTPUnauthorized()
         if reauth:
-            if not session or not valid_csrf(request, session):
-                raise web.HTTPUnauthorized()
             remember = session.remember
         if invite is not None:
             try:

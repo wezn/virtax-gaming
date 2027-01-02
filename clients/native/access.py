@@ -235,7 +235,9 @@ class Gateway:
                 headers["Authorization"] = f"Bearer {self.device.token}"
             else:
                 headers["Cookie"] = f"{COOKIE}={self.cookie}"
-            if write:
+            # A temporary browser session binds library and art reads to
+            # the same sign-in as writes. Paired devices use their bearer.
+            if write or (not self.device and not stream and self.secret):
                 headers["X-Virtax-CSRF"] = self.secret
         elif not stream:
             headers["Authorization"] = "Bearer " + self.secret

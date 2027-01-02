@@ -265,6 +265,12 @@ class Browser:
         return self.stack.origin + path
 
     async def get(self, path, **kwargs):
+        if (
+            self.csrf
+            and path.startswith(("/api/", "/art/", "/account/devices"))
+            and "Authorization" not in self.http.headers
+        ):
+            kwargs.setdefault("headers", {"X-Virtax-CSRF": self.csrf})
         return await self.http.get(
             self.url(path), ssl=self.stack.client_tls, allow_redirects=False, **kwargs
         )

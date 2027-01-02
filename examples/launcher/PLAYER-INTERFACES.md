@@ -70,6 +70,12 @@ device that can still renew, the server returns HTTP 409 to avoid an
 automatic repeat. A change in game grants can also return 409 or close
 a stream with 4004. Refresh the library and respect its current game list.
 
+The separate temporary browser-session client must also send
+`X-Virtax-CSRF` on library, status, game art and other API reads after
+the initial `/account/session` lookup. Update that client together with
+the server. Paired desktop apps still use a bearer on reads and require
+no change.
+
 ## Keep saves separate
 
 The account server supplies a verified `User.id` and `Accounts.storage(id)`.

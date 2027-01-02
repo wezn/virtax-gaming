@@ -550,7 +550,7 @@ class Accounts:
             )
         return token, Session(session_id, user, bool(remember), csrf, min(int(auth_time), now), expires)
 
-    def resolve(self, token, *, touch=True, rotate=True, native_origin=None):
+    def resolve(self, token, *, touch=True, rotate=True, native_origin=None, csrf=None):
         """Cookies and native tokens use disjoint lookups and lifetimes."""
         if not isinstance(token, str) or not 20 <= len(token) <= 64:
             return None
@@ -577,6 +577,10 @@ class Accounts:
             if now >= expires or now >= row["seen"] + limits["idle"]:
                 db.execute("UPDATE sessions SET revoked = ? WHERE id = ?", (now, row["id"]))
                 return None
+            # Check the page before touching the cookie's session. A stale
+            # tab must not rotate a new player's cookie and lose the reply.
+            if csrf is not None and (not csrf.isascii() or not secrets.compare_digest(csrf, row["csrf"])):
+                raise AccessDenied("The sign-in has changed.")
             replacement = None
             current = secrets.compare_digest(row["digest"], hashed)
             if not native and rotate and current and now - row["rotated"] >= ROTATE_AFTER:

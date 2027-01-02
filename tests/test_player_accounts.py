@@ -332,6 +332,69 @@ async def test_switching_accounts_in_one_browser_ends_the_previous_session():
             assert (await stale.get("/api/library")).status == 401
 
 
+async def test_an_old_tab_cannot_read_or_change_the_new_players_library_or_devices():
+    async with stack(b"card") as s, Browser(s) as shared:
+        await shared.sign_in("alice", invite=s.invite(["range"], name="Alice"))
+        previous = shared.csrf
+        await shared.sign_in("bob", invite=s.invite(["slipstream"], name="Bob"))
+        current = shared.csrf
+        assert previous != current
+        _, game, stream = await shared.launch("slipstream")
+        try:
+            assert await frame(stream)
+            shared.csrf = previous
+            for path in (
+                "/api/library",
+                "/api/status",
+                "/api/keyboards",
+                "/art/card.png",
+                "/account/devices",
+            ):
+                for headers in (
+                    {},
+                    {players.CSRF: previous},
+                    [(players.CSRF, current), (players.CSRF, current)],
+                ):
+                    reply = await shared.http.get(shared.url(path), ssl=s.client_tls, headers=headers)
+                    assert reply.status == 401, path
+                    assert "Set-Cookie" not in reply.headers
+            assert (await shared.get("/account/session", headers={players.CSRF: previous})).status == 401
+            assert (await shared.post("/account/signout", {})).status == 403
+            assert (await shared.api("shelf", {"favorite": "slipstream", "enabled": True}))[0] == 403
+            shared.csrf = current
+            info = (await shared.library())[1]
+            assert not info["favorites"] and info["session"]["sid"] == game["session"]["sid"]
+            assert (await shared.get("/account/devices")).status == 200
+            assert await frame(stream)
+        finally:
+            await stream.close()
+
+
+async def test_stale_tab_cannot_rotate_the_current_players_cookie():
+    async with stack() as s, Browser(s) as browser:
+        await browser.sign_in("alice", invite=s.invite())
+        s.offset += ROTATE_AFTER + 1
+        stale = await browser.get("/api/library", headers={players.CSRF: "stale"})
+        assert "Set-Cookie" not in stale.headers and stale.status == 401
+        assert (await browser.post("/account/signout", {}, csrf=False)).status == 403
+        s.offset += ROTATION_GRACE + 1
+        assert "Set-Cookie" in (await browser.get("/api/library")).headers
+        assert (await browser.library())[0] == 200
+
+
+async def test_only_private_pages_bootstrap_the_session_check():
+    async with stack() as s, Browser(s) as browser:
+        await browser.sign_in("alice", invite=s.invite(name="Test player"))
+        for path in ("/", "/account", "/signin", "/invite", "/session.js"):
+            reply = await browser.get(path)
+            assert reply.status == 200 and reply.headers["Cache-Control"] == "private, no-store"
+            body = await reply.text()
+            assert browser.cookie().value not in body and "Test player" not in body
+            assert (browser.csrf in body) == (path in ("/", "/account"))
+        for path in ("/index.html", "/account.html"):
+            assert (await browser.get(path)).status == 404
+
+
 async def test_paused_games_and_sessions_survive_a_player_server_restart():
     async with stack(b"card") as s, Browser(s) as alice:
         await alice.sign_in("alice", invite=s.invite(name="Alice"))

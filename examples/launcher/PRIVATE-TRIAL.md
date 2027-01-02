@@ -72,8 +72,12 @@ the player's deadline. These deadlines require a correct host clock.
 
 Use a private browser profile or a separate OS login for each person.
 Anyone who can open an unlocked trusted profile may be able to resume play.
-On a shared computer, use temporary access and sign out before handing it
-over. Closing a window can leave a session active.
+On a shared computer, use temporary access. Sign out of Virtax and the
+identity provider, then close the browser profile before handing it over.
+Closing a window can leave a session active. If Virtax cannot confirm
+sign-out, keep the browser private. Retry or remove that device from
+another trusted browser. A new sign-in in the same profile can clear
+old Virtax tabs, but opening a new page still uses the active account.
 
 For a trusted desktop, follow [Pair a desktop app](ACCOUNTS.md#pair-a-desktop-app)
 while signed into your own player account. Check the name and code before

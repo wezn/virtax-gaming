@@ -452,7 +452,7 @@ function connect(started = performance.now(), existing) {
     if (!session || panel.hidden) return
     if (event.code === 4004) return ended()
     // A player session was signed out or removed from the account page.
-    if (event.code === 4401) return location.assign('/signin?error=signedout')
+    if (event.code === 4401) return location.replace('/signin?error=signedout')
     if (session.virtual && event.code === 4010) return ended('Game moved to your other screen.')
     if (session.virtual && event.code === 4009) return ended('Another screen is playing. Choose Move here to take control.')
     if (session.tunable && !document.hidden && event.code === 1013 && event.reason === 'Playback stalled') {
