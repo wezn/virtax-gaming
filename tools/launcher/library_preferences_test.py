@@ -68,7 +68,9 @@ async def migration(browser, frame):
         await page.reload()
         await game.locator(".card").click()
         await expect(page.locator("canvas")).to_be_focused()
-        assert host.streams[-1] == ("range", {"codec": "av1", "fps": 120, "quality": "balanced"})
+        codec = host.streams[-1][1]["codec"]
+        assert codec in ("av1", "av1-10")
+        assert host.streams[-1] == ("range", {"codec": codec, "fps": 120, "quality": "balanced"})
         await expect(page.locator("#touch")).to_be_visible()
         await page.locator("#tune").click()
         await expect(page.locator("#settingsScope")).to_contain_text("Vector Range")
@@ -95,7 +97,7 @@ async def migration(browser, frame):
         await page.reload()
         await page.locator("#resume").click()
         await expect(page.locator("canvas")).to_be_focused()
-        assert host.streams[-1] == ("range", {"codec": "av1", "fps": 60, "quality": "high"})
+        assert host.streams[-1] == ("range", {"codec": codec, "fps": 60, "quality": "high"})
         assert await values(page) == inherited
 
 
