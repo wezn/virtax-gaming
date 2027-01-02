@@ -345,6 +345,49 @@ async def interrupted_access(pw, folder):
             await peer.close()
 
 
+async def delayed_signout(pw, folder):
+    """A late success body must never send an old tab into a new player's library."""
+    async with stack() as s:
+        context, page = await profile(pw, folder)
+        try:
+            await page.add_init_script("delete window.BroadcastChannel")
+            await redeem(page, s, s.invite(["range"], name="Alice"), "alice")
+            await library_ready(page, s)
+            await page.goto(s.origin + "/account")
+            await expect(page.locator("#devices li")).to_have_count(1)
+            waiting = asyncio.get_running_loop().create_future()
+            writes = []
+            page.on("request", lambda r: writes.append(r.method) if r.method == "POST" else None)
+
+            async def delayed(route):
+                response = await route.fetch()
+                assert response.ok
+                waiting.set_result((route, await response.body()))
+
+            await page.route("**/account/signout", delayed, times=1)
+            await page.locator("#signout").click()
+            route, body = await asyncio.wait_for(waiting, 5)
+            await expect(page.locator("#account")).to_be_hidden(timeout=1000)
+            await expect(page.locator("#checkAgain")).to_be_hidden()
+            await page.evaluate("document.querySelector('#everywhere').click()")
+            # The browser processed the cookie header. Delay just the body.
+            bob = await context.new_page()
+            await redeem(bob, s, s.invite(["slipstream"], name="Bob"), "bob")
+            await library_ready(bob, s)
+            await route.fulfill(status=200, content_type="application/json", body=body)
+            await expect(page.locator("#problem")).to_contain_text("signed out")
+            await expect(page.locator(".account, #devices")).to_have_count(0)
+            await bob.reload()
+            await library_ready(bob, s)
+            await expect(bob.locator(".account")).to_have_attribute(
+                "aria-label", "Account and devices for Bob"
+            )
+            assert len(writes) == 1
+            note("delayed sign-out stayed out of the next account")
+        finally:
+            await context.close()
+
+
 async def shared_profile(pw, folder):
     """Deliberately switch users without closing the old library and devices tabs."""
     async with stack(av1_card(), native_pairing=True) as s:
@@ -554,6 +597,7 @@ async def main():
             await shared_profile(pw, Path(folder) / "shared")
             await trusted_return(pw, Path(folder) / "returning")
             await interrupted_access(pw, Path(folder) / "interrupted")
+            await delayed_signout(pw, Path(folder) / "late")
             await changed_games(pw, Path(folder) / "games")
     print(json.dumps({"passed": len(RESULTS)}))
 

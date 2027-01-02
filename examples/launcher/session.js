@@ -1,7 +1,7 @@
 // An HttpOnly cookie belongs to the whole browser profile. A tab must
 // keep using its original session or leave the private page altogether.
 // Send only a wake-up signal between tabs, never an ID or a credential.
-let channel
+let channel, leaving = false
 export function notify() { channel?.postMessage('check') }
 
 // Only the public sign-in page can look for any existing browser session.
@@ -25,12 +25,13 @@ export async function openSession() {
   async function check(initial = false) {
     try {
       const me = await readSession(csrf)
+      if (leaving) return
       if (!me) return signedOut()
       document.documentElement.hidden = false
       return me
     } catch {
       // A restored page stays covered until the session can be verified.
-      if (initial || document.documentElement.hidden) location.replace('/signin?error=verify')
+      if (!leaving && (initial || document.documentElement.hidden)) location.replace('/signin?error=verify')
     }
   }
   const me = await check(true)
@@ -50,6 +51,7 @@ export async function openSession() {
 }
 
 export function signedOut(othersUnconfirmed = false) {
+  leaving = true
   document.documentElement.hidden = true
   location.replace(othersUnconfirmed ? '/signin?error=otherdevices' : '/signin?error=signedout')
 }

@@ -162,6 +162,14 @@ the provider to confirm it's them (`prompt=login`, `max_age=0`), and
 confirmations older than 10 minutes don't count. A removed or expired session
 closes its open streams within about a second.
 
+Sign-out covers your account details immediately. If the connection
+drops, the page checks the original session without repeating sign-out.
+Choose **Check again** if needed. Keep the browser private until you
+know the outcome. If you chose **Sign out everywhere** and the reply
+was lost, verify other devices separately or ask the host to sign you
+out everywhere. A completed sign-out always leaves this tab on the
+sign-in page, even if a different player signed in while it was waiting.
+
 The page checks the device list when you return. You can also choose
 **Refresh devices** without leaving the pairing form. After an interrupted
 removal the page checks the same device ID again without repeating the

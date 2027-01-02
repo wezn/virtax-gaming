@@ -183,7 +183,7 @@ function deviceList(me, signOut, confirm) {
       'Could not check your devices. Check your connection and refresh devices.'
   }
   async function refreshDevices() {
-    if (refresh.disabled || document.hidden) return
+    if (refresh.disabled || document.hidden || $('#account').hidden) return
     const current = ++generation
     refresh.disabled = true
     try {
@@ -252,17 +252,23 @@ async function accountPage() {
     status.append(' ', again)
     again.focus()
   }
+  const account = $('#account')
+  const progress = $('#checkSignout')
+  const retry = $('#checkAgain')
+  function restoreAccount() {
+    progress.hidden = true
+    account.hidden = false
+  }
   // Losing a reply can mean sign-out already succeeded. Check this
   // page's grant without signing out a newer user or repeating the write.
   async function checkSignout(everywhere) {
-    const retry = $('#checkAgain')
     retry.disabled = true
     let active
     try {
       active = await readSession(me.csrf)
     } catch {
-      $('#account').hidden = true
-      $('#checkSignout').hidden = false
+      $('#checkSignout h1').textContent = 'Check sign-out'
+      $('#retrySignout').hidden = false
       retry.onclick = () => checkSignout(everywhere)
       retry.disabled = false
       retry.focus()
@@ -272,22 +278,28 @@ async function accountPage() {
       notify()
       return signedOut(everywhere)
     }
-    $('#checkSignout').hidden = true
-    $('#account').hidden = false
+    restoreAccount()
     status.textContent = 'Could not confirm sign-out. Keep this browser private. Try again or remove this device from another trusted browser.'
     status.scrollIntoView({block:'nearest'})
   }
   async function signOut(everywhere = false) {
+    if (account.hidden) return
+    account.hidden = true
+    $('#checkSignout h1').textContent = 'Signing out…'
+    $('#retrySignout').hidden = true
+    progress.hidden = false
     const path = everywhere ? '/account/signout-everywhere' : '/account/signout'
     try {
       const reply = await post(path, {}, me.csrf)
       if (reply.ok !== true) throw new Error()
-      notify()
-      location.replace('/signin')
     } catch (error) {
-      if (error.reauth) return confirm(error)
-      await checkSignout(everywhere)
+      if (!error.reauth) return checkSignout(everywhere)
+      restoreAccount()
+      return confirm(error)
     }
+    notify()
+    // A newer cookie may already belong to another player in this profile.
+    signedOut()
   }
   $('#signout').onclick = () => signOut()
   $('#everywhere').onclick = () => signOut(true)
