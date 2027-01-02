@@ -15,7 +15,7 @@ from aiohttp import WSMsgType
 
 from clients.native import protocol
 from tools.launcher import accounts_fixture as fx
-from tools.launcher import capacity_host, device_grants, player_trial
+from tools.launcher import capacity_host, device_grants, keyring_fixture, player_desktops, player_trial
 from tools.launcher import player_acceptance as trial
 
 
@@ -45,7 +45,9 @@ def guarded(tmp_path, monkeypatch):
     assert lock.read_text() == "existing"
 
 
-@pytest.mark.parametrize("case", ["ordinary", "profiles", "devices", "operator", "audio", "failure"])
+@pytest.mark.parametrize(
+    "case", ["ordinary", "profiles", "devices", "desktops", "operator", "audio", "failure"]
+)
 def test_acceptance_locks_through_cleanup_and_reports_no_private_error(guarded, monkeypatch, capsys, case):
     lock, held = guarded
     cleaned, idle_after = [], []
@@ -64,12 +66,14 @@ def test_acceptance_locks_through_cleanup_and_reports_no_private_error(guarded, 
             held()
             cleaned.append(args)
 
-    for name in ("browsers", "devices", "operator", "audio", "failure"):
+    for name in ("browsers", "devices", "desktops", "operator", "audio", "failure"):
         monkeypatch.setattr(trial, name, run)
     assert trial.main([case, "--lock", str(lock)]) == 1
     out, err = capsys.readouterr()
     assert "secret" not in out + err and json.loads(out)["error"] == "ValueError"
-    assert cleaned == [() if case in ("devices", "operator", "audio", "failure") else (case == "profiles",)]
+    assert cleaned == [
+        () if case in ("devices", "desktops", "operator", "audio", "failure") else (case == "profiles",)
+    ]
     assert idle_after[0] is False and idle_after[-1] is True
 
 
@@ -318,3 +322,65 @@ async def test_operator_changes_one_player_without_touching_the_other(monkeypatc
             assert capsys.readouterr() == ("", "")
         finally:
             await peer.close()
+
+
+async def test_desktop_fixtures_reject_the_host_home_redirects_and_public_directories(
+    tmp_path, monkeypatch
+):
+    active = tmp_path / "active"
+    active.mkdir(mode=0o700)
+    alias = tmp_path / "alias"
+    alias.symlink_to(active)
+    public = tmp_path / "public"
+    public.mkdir()
+    public.chmod(0o755)
+    monkeypatch.setenv("HOME", str(active))
+    spawn = AsyncMock()
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    for home in [active, alias, alias / "another", public]:
+        with pytest.raises((PermissionError, ValueError)):
+            async with keyring_fixture.client(home, "unused", window=True):
+                pytest.fail("Opened a non-disposable keyring")
+    spawn.assert_not_called()
+    assert not list(active.iterdir())
+
+
+def test_window_uses_only_private_display_bus_home_and_software_rendering(tmp_path, monkeypatch):
+    for name in ("DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "GNOME_KEYRING_CONTROL", "XAUTHORITY", "HOME"):
+        monkeypatch.setenv(name, "host-setting")
+    env = keyring_fixture.environment(tmp_path, window=True)
+    assert "host-setting" not in env.values()
+    assert env["HOME"] == env["TMPDIR"] == env["XDG_RUNTIME_DIR"] == str(tmp_path)
+    assert env["XDG_DATA_HOME"] == str(tmp_path / "data")
+    assert env["XDG_CONFIG_HOME"] == str(tmp_path / ".config")
+    assert env["LIBGL_ALWAYS_SOFTWARE"] == "1" and env["SDL_AUDIODRIVER"] == "dummy"
+    assert env["CUDA_VISIBLE_DEVICES"] == ""
+
+
+async def test_window_protocol_rejects_unexpected_messages_without_echoing_them(tmp_path, capsys):
+    client = player_desktops.Desktop(None, tmp_path, "alice", False)
+    stdout = asyncio.StreamReader()
+    client.process = SimpleNamespace(stdout=stdout)
+    stdout.feed_data(b"library 0\nsecret 123\nplay secret\n")
+    stdout.feed_eof()
+    assert await client.expect("library") == 0
+    for _ in range(3):
+        with pytest.raises(RuntimeError) as error:
+            await client.expect("play")
+        assert "secret" not in str(error.value)
+    assert capsys.readouterr() == ("", "")
+
+
+def test_simulated_desktop_detects_mixed_inputs_and_missing_key_release():
+    inputs = [["key", "KeyD", True, 1]]
+    room = SimpleNamespace(machine=SimpleNamespace(inputs=inputs))
+    stack = SimpleNamespace(rooms={("bob", "slipstream"): (room, None)})
+    bob = SimpleNamespace(stack=stack, player="bob")
+    player_desktops.input_only(bob, "KeyD")
+    with pytest.raises(AssertionError):
+        player_desktops.input_only(bob, "KeyD", released=True)
+    inputs.append(["key", "KeyD", False, 2])
+    player_desktops.input_only(bob, "KeyD", released=True)
+    inputs.append(["key", "KeyA", True, 3])
+    with pytest.raises(AssertionError):
+        player_desktops.input_only(bob, "KeyD")

@@ -860,6 +860,25 @@ async def prepare(case):
     return {"builder_ms": elapsed(started)}
 
 
+async def desktops():
+    from unittest.mock import patch
+
+    from tools.launcher import device_grants, player_desktops
+
+    # Observe only the test server's short user codes, as in the offline fixture.
+    codes = []
+    generate = device_grants.Authorization.generate_user_code
+
+    def issued(endpoint):
+        codes.append(generate(endpoint))
+        return codes[-1]
+
+    async with pair(FLIGHT, simulated=True, native=True) as stack:
+        stack.codes = codes
+        with patch.object(device_grants.Authorization, "generate_user_code", issued):
+            return await player_desktops.journey(stack, headroom=headroom)
+
+
 async def exercise(case):
     async with asyncio.timeout(210):
         if case in BUILDERS:
@@ -872,13 +891,16 @@ async def exercise(case):
             return await operator()
         if case == "devices":
             return await devices()
+        if case == "desktops":
+            return await desktops()
         return await browsers(case == "profiles")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "case", choices=("ordinary", "profiles", "devices", "operator", "audio", "failure", *BUILDERS)
+        "case",
+        choices=("ordinary", "profiles", "devices", "desktops", "operator", "audio", "failure", *BUILDERS),
     )
     parser.add_argument(
         "--lock", type=Path, required=True, help="existing shared hardware coordination file"
@@ -893,7 +915,7 @@ def main(argv=None):
     logging.disable(logging.CRITICAL)
     try:
         with player_trial.hardware(args.lock, wait=args.wait) as load:
-            protected = args.case in ("profiles", "devices", "operator", "failure")
+            protected = args.case in ("profiles", "devices", "desktops", "operator", "failure")
             if protected:
                 before = builder_stamps()
             result = asyncio.run(exercise(args.case))

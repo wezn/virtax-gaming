@@ -4,10 +4,8 @@ import asyncio
 import json
 import os
 import shutil
-import signal
 import sys
 import tempfile
-from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -16,9 +14,7 @@ import pytest
 from clients.native import access
 from clients.native.desktop import app, fixture, pairing, store
 from clients.native.desktop.__main__ import only
-from tools.launcher import device_grants
-
-ROOT = Path(__file__).resolve().parents[1]
+from tools.launcher import device_grants, keyring_fixture
 
 
 async def desktop():
@@ -65,44 +61,9 @@ def check_disk(home, *secrets):
 
 
 async def launch(stack, browser, home, action):
-    home.mkdir(exist_ok=True, mode=0o700)
-    # No ambient bus, desktop, keyring, owner config or private home.
-    env = {
-        "HOME": str(home),
-        "XDG_RUNTIME_DIR": str(home),
-        "XDG_DATA_HOME": str(home / "data"),
-        "PATH": os.environ["PATH"],
-        "PYTHONPATH": str(ROOT),
-    }
     args = [stack.origin, str(stack.ca), browser.user, action, str(home)]
-    request = json.dumps(args).encode()
-    script = 'echo disposable | gnome-keyring-daemon --unlock --components=secrets >/dev/null; exec "$@"'
-    proc = await asyncio.create_subprocess_exec(
-        "dbus-run-session",
-        "--",
-        "sh",
-        "-ec",
-        script,
-        "-",
-        sys.executable,
-        __file__,
-        env=env,
-        cwd=ROOT,
-        start_new_session=True,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
-    )
-    try:
-        async with asyncio.timeout(40):
-            await proc.communicate(request)
-    finally:
-        if proc.returncode is None:
-            # The bus and client share only this child's private process group.
-            with suppress(ProcessLookupError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            await proc.wait()
-    assert proc.returncode == 0, f"Private desktop {action} failed"
+    async with keyring_fixture.client(home, __file__) as proc, asyncio.timeout(40):
+        await proc.communicate(json.dumps(args).encode())
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux Secret Service")
