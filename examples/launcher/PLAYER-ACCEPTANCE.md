@@ -50,6 +50,24 @@ locks, swap directories and retry an interrupted purge. They verify that
 failed setup leaves the invitation unspent, previous complete data remains
 readable and a purge cannot unlink unexpected or shared files.
 
+In a simulated Chromium trial, the host replaced Slipstream with Range
+while Alice had a game settings dialog open. The dialog closed and a
+late response to a favorite change could not put Slipstream back on
+screen. Restoring the grant restored the favorite. Adding a game while
+Alice played Range closed her viewer. She resumed the same Range
+session. Withdrawing Range returned her to the updated library without
+another login. An empty library and a missing build offered help and
+refresh without owner installation steps. The separate owner suite
+still exercised setup.
+
+The `profiles` exercise also changed Alice's grant after she saved and
+released her real Slipstream VM. The browser hid the flight and the save
+store refused to load it. Restoring Slipstream brought back the favorite
+and the exact saved bytes. Bob's original session responded to boost and
+release throughout. Both browsers loaded their own saves in replacement
+VMs. The launcher and identity provider were simulations. Cleanup passed
+and all 23 prepared builder entries kept their metadata.
+
 In a persistent Chromium profile, Alice signed in once and closed the
 browser. The test advanced the service clock by a day, reopened an old
 bookmark that returned 404 and restarted the browser and player service.

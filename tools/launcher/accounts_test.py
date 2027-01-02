@@ -357,12 +357,125 @@ async def shared_profile(pw, folder):
             await context.close()
 
 
+async def changed_games(pw, folder):
+    """Follow operator changes on an open page without a new sign-in."""
+    async with stack(av1_card()) as s:
+        context, page = await profile(pw, folder)
+        errors = []
+        page.on(
+            "request", lambda r: errors.append("host layouts") if r.url.endswith("/api/keyboards") else None
+        )
+        context.on("weberror", lambda error: errors.append(type(error.error).__name__))
+        try:
+            await redeem(page, s, s.invite(["slipstream"], name="Alice"), "alice")
+            await library_ready(page, s)
+            player = s.accounts.users()[0]["id"]
+            await page.locator("nav [data-tab=library]").click()
+            cards = page.locator("#games .game")
+            await expect(cards).to_have_attribute("data-id", "slipstream")
+            await expect(page.locator("#setupHelp")).to_be_hidden()
+            await page.locator("#settings").click()
+            await expect(page.locator("#layoutSetting")).to_be_hidden()
+            await expect(page.locator("#quality [name=height]")).to_be_disabled()
+            await expect(page.locator("#applyHint")).not_to_contain_text("desktop")
+            await page.locator("#quality .accent").click()
+            await page.locator("#vmTab").click()
+
+            # The favorite commits, but its old library reply arrives only
+            # after the host has withdrawn that game.
+            waiting = asyncio.get_running_loop().create_future()
+
+            async def hold_favorite(route):
+                waiting.set_result((route, await route.fetch()))
+
+            await page.route("**/api/shelf", hold_favorite, times=1)
+            favorite = await page.locator("#games .favorite").element_handle()
+            await favorite.click()
+            route, response = await asyncio.wait_for(waiting, 5)
+            assert response.ok
+            await page.locator("#games .game-settings").click()
+            await expect(page.locator("#quality")).to_be_visible()
+
+            async def change(games):
+                assert s.accounts.grant(player, games)
+                # Bring the tab back to trigger the normal status check.
+                await page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+
+            await change(["range"])
+            await expect(cards).to_have_attribute("data-id", "range", timeout=8000)
+            await expect(page.locator("#quality")).to_be_hidden()
+            await route.fulfill(response=response)
+            await page.wait_for_function("button => !button.disabled", arg=favorite, timeout=5000)
+            assert await cards.get_attribute("data-id") == "range"
+            await expect(page.locator("#games .favorite")).to_have_attribute("aria-pressed", "false")
+            await change(["range", "slipstream"])
+            await expect(cards).to_have_count(2, timeout=8000)
+            saved = page.locator("#games [data-id=slipstream] .favorite")
+            await expect(saved).to_have_attribute("aria-pressed", "true")
+
+            # An old grant can outlive a game in the host catalog.
+            await change(["retired"])
+            await expect(page.locator("#welcome")).to_be_visible(timeout=8000)
+            await expect(cards).to_have_count(0)
+            await expect(page.locator("#setupHost")).to_be_hidden()
+            await expect(page.locator("#setupVM")).to_be_hidden()
+            await expect(page.locator("#welcome")).to_contain_text("host")
+            await page.locator("#refresh").click()
+            await expect(page.locator("#toast")).to_contain_text("shared")
+            await change(["range"])
+            await expect(page.locator("#welcome")).to_be_hidden(timeout=8000)
+            await page.locator("nav [data-tab=library]").click()
+            await expect(cards).to_have_attribute("data-id", "range")
+            await page.locator("#games .card").click()
+            await expect(page.locator("canvas")).to_be_focused(timeout=8000)
+            # Rebuilding the library closes the viewer. A retained game
+            # must still resume in the original VM, without a new sign-in.
+            vm = s.standby(player, "range")
+            original = vm.state()["session"]["sid"]
+            await change(["range", "slipstream"])
+            await expect(page.locator("#player")).to_be_hidden(timeout=8000)
+            await expect(cards).to_have_count(2, timeout=8000)
+            await expect(page.locator("#now small")).to_have_text("Paused in your VM")
+            await page.locator("#resume").click()
+            await expect(page.locator("canvas")).to_be_focused(timeout=8000)
+            assert vm.state()["session"]["sid"] == original
+            await change(["slipstream"])
+            await expect(page.locator("#player")).to_be_hidden(timeout=8000)
+            await expect(cards).to_have_attribute("data-id", "slipstream")
+            await expect(page.locator("#now")).to_be_hidden()
+            note("grant changes refreshed the open library through a late favorite and live withdrawal")
+
+            # A missing host prerequisite should explain how to retry.
+            async def missing_build(route):
+                reply = await route.fetch()
+                await route.fulfill(
+                    response=reply, json={**await reply.json(), "setup": {"slipstream": "flight"}}
+                )
+
+            await page.route("**/api/library", missing_build, times=1)
+            await page.reload()
+            await library_ready(page, s)
+            card = page.locator("#games .card")
+            await expect(card).to_have_accessible_name(re.compile("View details.*Slipstream"))
+            await card.click()
+            await expect(page.locator("#setupDetail")).to_contain_text("host")
+            for element in ("hostSteps", "vmSteps", "setupSample", "setupOther"):
+                await expect(page.locator("#" + element)).to_be_hidden()
+            await page.locator("#setupCheck").click()
+            await expect(card).to_have_accessible_name(re.compile("Start VM.*Slipstream"))
+            assert not errors and len(s.provider.issued) == 1
+            note("players can retry a missing game without owner setup or keyboard requests")
+        finally:
+            await context.close()
+
+
 async def main():
     with tempfile.TemporaryDirectory() as folder:
         async with stack(av1_card()) as s, async_playwright() as pw:
             await journeys(pw, s, Path(folder))
             await shared_profile(pw, Path(folder) / "shared")
             await trusted_return(pw, Path(folder) / "returning")
+            await changed_games(pw, Path(folder) / "games")
     print(json.dumps({"passed": len(RESULTS)}))
 
 

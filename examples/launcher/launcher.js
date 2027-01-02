@@ -84,6 +84,7 @@ function showMouseHint() {
 function settingsHint(live, item, current) {
   if (item) return 'This VM has a fixed resolution. Changes apply the next time you play it in this browser.'
   if (!live) {
+    if (account) return 'Each game uses a fixed resolution. Change frame rate and quality here or on its card in VM games.'
     const host = session && !session.virtual && session.tunable ?
       'Frame rate and quality apply on Resume. Resolution changes with the next desktop.' :
       'Resolution applies to new host desktops.'
@@ -110,9 +111,9 @@ function openSettings(live, item = null) {
   const scope = item ? item.name + ' · VM' : live && session.virtual ? session.name + ' · VM' :
     live ? 'Host desktop · This browser' : 'Browser defaults'
   $('#settingsScope').replaceChildren(icon(item || (live && session.virtual) ? 'game' : 'settings'), element('span', '', scope))
-  fields.height.disabled = live || !!item
+  fields.height.disabled = live || !!item || !!account
   fields.height.value = current.height
-  $('#layoutSetting').hidden = live || !!item
+  $('#layoutSetting').hidden = live || !!item || !!account
   $('#mouseSetting').hidden = !live || (!!session?.virtual && !session.portable)
   fields.mouse.value = player.currentMouse()
   showMouseHint()
@@ -301,9 +302,11 @@ async function api(path, body, signal) {
 }
 // Only the host keyboard needs this catalog. Let the library and VMs
 // open independently, even when the host cannot supply any layouts.
-const layouts = new AbortController()
-const layoutTimeout = setTimeout(() => layouts.abort(), 4000)
-keyboard.load(api('keyboards', undefined, layouts.signal).finally(() => clearTimeout(layoutTimeout)))
+if (!account) {
+  const layouts = new AbortController()
+  const layoutTimeout = setTimeout(() => layouts.abort(), 4000)
+  keyboard.load(api('keyboards', undefined, layouts.signal).finally(() => clearTimeout(layoutTimeout)))
+}
 function confirmAction(title, detail, label, {keep = false, positive = false, check = null} = {}) {
   const dialog = $('#confirm')
   const restore = $('#player').hidden && rememberFocus('dialog')
@@ -655,15 +658,22 @@ $('#copyExample').onclick = async () => {
 }
 function setup(virtual, item, reason) {
   const dialog = $('#setup')
-  $('#setupTitle').textContent = item ? 'Set up ' + item.name : virtual ? 'Set up VM games' : 'Set up host games'
-  $('#setupDetail').textContent = fixes[reason] || (virtual ?
-    'A separate virtual machine runs each game. You can pause one game while playing another.' :
-    'Host games share one private desktop. Save your progress in the game before you end it.')
-  $('#hostSteps').hidden = virtual || !!reason
-  $('#vmSteps').hidden = !virtual || reason === 'browser' || reason === 'restart'
-  $('#setupSample').hidden = !!reason
-  if (!reason) showSample(virtual ? 'vm' : 'local')
-  $('#setupOther').hidden = !!reason
+  if (account) {
+    $('#setupTitle').textContent = item?.name || 'Game unavailable'
+    $('#setupDetail').textContent = reason === 'browser' ? fixes.browser :
+      reason === 'failed' ? 'This game could not start. Dismiss the error and try again. If it happens again, ask your host for help.' :
+      'Your host needs to finish setting up this game. Ask them to check it, then refresh your library.'
+  } else {
+    $('#setupTitle').textContent = item ? 'Set up ' + item.name : virtual ? 'Set up VM games' : 'Set up host games'
+    $('#setupDetail').textContent = fixes[reason] || (virtual ?
+      'A separate virtual machine runs each game. You can pause one game while playing another.' :
+      'Host games share one private desktop. Save your progress in the game before you end it.')
+  }
+  $('#hostSteps').hidden = !!account || virtual || !!reason
+  $('#vmSteps').hidden = !!account || !virtual || reason === 'browser' || reason === 'restart'
+  $('#setupSample').hidden = !!account || !!reason
+  if (!account && !reason) showSample(virtual ? 'vm' : 'local')
+  $('#setupOther').hidden = !!account || !!reason
   $('#setupOther').textContent = virtual ? 'Set up host games' : 'Set up VM games'
   $('#setupOther').onclick = () => setup(!virtual)
   const dismiss = reason === 'failed'
@@ -676,7 +686,7 @@ function setup(virtual, item, reason) {
       return returnFocus(item.id)
     }
     const source = $('#setupExamples [aria-pressed=true]')?.dataset.example
-    if (!reason && !virtual && source && source !== 'local') {
+    if (!account && !reason && !virtual && source && source !== 'local') {
       const opener = document.activeElement
       await load()
       if (!$('#notice').hidden || !$('#player').hidden || $('dialog[open]') ||
@@ -711,7 +721,8 @@ async function refresh(id) {
     const current = app(id)
     if (problem(current)) return setup(usesVM(current), current, problem(current))
     toast('Setup checked. Select ' + current.name + ' to play.')
-  } else toast(data.apps.length ? 'Library updated' : 'No games configured yet. Check library.json on the host.')
+  } else toast(data.apps.length ? 'Library updated' : account ?
+    'No games are shared with you right now.' : 'No games configured yet. Check library.json on the host.')
   if (document.activeElement === document.body) returnFocus(id || data.apps[0]?.id)
 }
 $('#setupHost').onclick = $('#setupHelp').onclick = () => setup(false)
@@ -975,8 +986,13 @@ function favorite(button, item) {
     const focused = fromCard || button === document.activeElement
     const index = [...$$('.game .favorite')].indexOf(button)
     button.disabled = true
-    try { update(await edit({favorite:item.id, enabled:!saved})) }
-    catch (e) { toast(e.message) }
+    const current = version
+    try {
+      const next = await edit({favorite:item.id, enabled:!saved})
+      // An older shelf reply can include a game the host just withdrew.
+      if (!account || current === version) update(next)
+      else if (!busy && $('#player').hidden) await load()
+    } catch (e) { toast(e.message) }
     finally {
       button.disabled = false
       // Reconciling a lost response can also replace every card.
@@ -1061,7 +1077,7 @@ function standbyButton(button, item) {
   button.onclick = () => toggleVM(button, item)
 }
 function playLabel(item) {
-  if (problem(item)) return 'Check setup'
+  if (problem(item)) return account ? 'View details' : 'Check setup'
   if (machine(item)?.viewer) return 'Move here'
   if (same(item) && otherScreen() && !session.virtual && !usesVM(item)) return 'Refresh'
   if (resumable(item)) return 'Resume'
@@ -1071,7 +1087,7 @@ function playLabel(item) {
 }
 function source(item) {
   const vm = machine(item)
-  if (problem(item)) return (usesVM(item) ? 'VM' : 'Host') + ' · Needs setup'
+  if (problem(item)) return account ? 'Unavailable' : (usesVM(item) ? 'VM' : 'Host') + ' · Needs setup'
   const prior = resumable(item)
   if (prior?.virtual) return vm?.viewer ? 'Playing on another screen' :
     vm?.phase === 'paused' ? 'Paused in VM' : 'Playing in VM'
@@ -1313,7 +1329,7 @@ function render() {
   $('#collection').hidden = welcome || (!games.length && (home || saved || !!query))
   $('#heading').textContent = vms ? 'VM games' : saved ? 'Favorites' : query ? 'Games' : home ? 'My games' : 'All games'
   $('#all').hidden = !home || games.length <= 4
-  const manage = view === 'library' && !query
+  const manage = !account && view === 'library' && !query
   // Show the last approved batch on the first page for this visit only.
   // The host's catalog order, favorites and play history stay untouched.
   if (manage && added.size) games.sort((a,b) => Number(added.has(b.id)) - Number(added.has(a.id)))
@@ -1353,7 +1369,7 @@ function render() {
   $('#empty').hidden = welcome || (home && !!session) || !!visible.length
   $('#empty h2').textContent = saved ? 'No favorites yet' : vms ? 'No matching VM games' : 'No matches'
   $('#empty p').textContent = saved ? 'Tap the heart on a game to save it here.' :
-    vms ? 'Try a different name, or search the full library.' : 'Try a different game or launcher.'
+    vms ? 'Try a different name, or search the full library.' : account ? 'Try a different game.' : 'Try a different game or launcher.'
 }
 function unavailable(error) {
   online(false)
@@ -1411,6 +1427,19 @@ async function poll() {
       if (focused) (session ? $('#resume') : $('nav [aria-current]'))?.focus()
     }
     const prior = data.standby
+    if (account) {
+      // A change to the player's VM list can also replace cards, artwork,
+      // rates, favorites and save controls. Fetch them as one library.
+      const before = Object.keys(prior || {})
+      const after = result.standby || {}
+      if (before.length !== Object.keys(after).length || before.some(key => !Object.hasOwn(after, key))) {
+        recovery.hidden = true
+        for (const dialog of $$('#confirm[open], #quality[open], #setup[open]')) dialog.close()
+        if ($('#player').hidden) await load()
+        else await back('Your host changed the games shared with you.')
+        return
+      }
+    }
     data.standby = result.standby
     data.desktopInUse = result.desktopInUse
     let changed = false
@@ -1541,7 +1570,7 @@ quality.onsubmit = () => {
   if (!fields.height.disabled) remember('height', fields.height.value)
   for (const key of ['fps', 'quality']) remember(prefix + key, fields.inherit.checked ? null : fields[key].value)
   if (live) player.tune(fps, tier)
-  else if (!item) keyboard.save()
+  else if (!item && !account) keyboard.save()
   if (temporary()) return toast('Changes apply in this tab until you reload.')
   if (!live) toast(item ? 'Settings saved for ' + item.name :
     session?.tunable && !session.virtual ? 'Saved for Resume' : 'Stream settings saved')
@@ -1711,6 +1740,9 @@ document.addEventListener('visibilitychange', () => {
 })
 window.addEventListener('pagehide', () => player.preconnect(credential, false))
 if (account) {
+  $('#welcomeTitle').textContent = 'No games available yet'
+  $('#welcome > p').textContent = 'Ask your host to share a game with you, then refresh your library.'
+  $('#welcome .paths').hidden = true
   // Devices, sign-out and the player's name live on a separate account page.
   const link = element('a', 'icon account', account.name.slice(0, 1).toUpperCase())
   link.href = '/account'
