@@ -103,6 +103,17 @@ the first left the second signed in. After the operator set a two-hour
 limit, desktop approval and the device list showed the local deadline.
 This exercise used simulated guests and a cookie-free test app.
 
+The same exercise delayed the desktop's first token request until after
+the automatic device check. Returning to the account page showed the
+desktop and the new deadline without a reload. Chromium dropped a
+removal before delivery, then lost the reply to a successful removal.
+The page distinguished both outcomes without sending another removal.
+An older list arriving last did not restore the entry. Alice's app
+lost its stream and could not renew. Bob kept receiving frames. Separate
+checks dropped the pairing confirmation and interrupted both a browser
+removal reply and the follow-up read. A manual refresh recovered the
+device list.
+
 ## Returning in two Linux desktop windows
 
 The `desktops` exercise runs two instances of the Linux app from source.

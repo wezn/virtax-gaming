@@ -96,14 +96,131 @@ function pairingDuration(review) {
     'Temporary access ends when the app signs out, after 2 hours without use or after 12 hours in total.'
 }
 
+function deviceList(me, signOut, confirm) {
+  function showExpiry(expires) {
+    $('#thisDevice').textContent = me.remembered ?
+      'This browser can stay signed in until ' + when(expires) + '.' :
+      'This temporary sign-in ends when you close the browser or by ' + when(expires) + '.'
+  }
+  showExpiry(me.expires)
+  const refresh = $('#refreshDevices')
+  const notice = $('#deviceStatus')
+  const buttons = new Map()
+  let generation = 0, removing = false, uncertain
+  function render({devices, expires}) {
+    if (!devices.some(d => d.current)) throw new Error()
+    showExpiry(expires ?? me.expires)
+    // Preserve keyboard focus on this sign-in even if its short ID changes.
+    const focused = [...buttons].find(([, button]) => button === document.activeElement)?.[0]
+    buttons.clear()
+    // Use a suffix of the operator's device ID. Show more digits if two
+    // active devices share a suffix. Never use the sign-in token or code.
+    let digits = 4
+    while (digits < 16 && new Set(devices.map(d => d.id.slice(-digits))).size < devices.length) digits += 2
+    $('#devices').replaceChildren(...devices.map(device => {
+      const row = document.createElement('li')
+      const label = document.createElement('span')
+      const title = document.createElement('strong')
+      title.textContent = device.name.replace(/ · [0-9a-f]{4}$/, '')
+      const tag = document.createElement('code')
+      tag.textContent = device.id.slice(-digits)
+      const name = title.textContent + ' ' + tag.textContent
+      label.append(title, ' ', tag)
+      const detail = device.remembered ? 'Remembered' : 'Temporary'
+      for (const text of [
+        detail + (device.current ? ' on this device' : ''),
+        'Last used ' + when(device.seen),
+        'Expires if idle ' + when(device.expires)
+      ]) {
+        const line = document.createElement('small')
+        line.textContent = text
+        label.append(line)
+      }
+      const remove = document.createElement('button')
+      buttons.set(device.id, remove)
+      remove.textContent = device.current ? 'Sign out' : 'Remove'
+      remove.setAttribute('aria-label', (device.current ? 'Sign out of ' : 'Remove ') + name)
+      remove.onclick = () => {
+        if (removing) return
+        if (device.current) signOut()
+        else removeDevice(device.id, name)
+      }
+      row.append(label, remove)
+      return row
+    }))
+    if (focused) (buttons.get(focused) || $('#devicesTitle')).focus({preventScroll:true})
+  }
+  async function readDevices() {
+    const reply = await fetch('/account/devices', {
+      cache:'no-store', headers:{'X-Virtax-CSRF':me.csrf}, signal:AbortSignal.timeout(10000)
+    })
+    if (reply.status === 401 || reply.status === 403) return signedOut()
+    if (!reply.ok) throw new Error()
+    return reply.json()
+  }
+  function showDevices(list) {
+    render(list)
+    if (uncertain) {
+      notice.textContent = uncertain.name + (list.devices.some(d => d.id === uncertain.id) ?
+        ' is still signed in. Check the ID and try removing it again.' : ' is no longer signed in.')
+      uncertain = null
+    } else notice.textContent = ''
+  }
+  function unavailable() {
+    notice.textContent = uncertain ?
+      'Could not confirm removal. Refresh devices to check or ask your host for help.' :
+      'Could not check your devices. Check your connection and refresh devices.'
+  }
+  async function refreshDevices() {
+    if (refresh.disabled || document.hidden) return
+    const current = ++generation
+    refresh.disabled = true
+    try {
+      const list = await readDevices()
+      if (current === generation) showDevices(list)
+    } catch {
+      if (current === generation) unavailable()
+    } finally {
+      if (current === generation) refresh.disabled = false
+    }
+  }
+  async function removeDevice(id, name) {
+    removing = refresh.disabled = true
+    for (const button of buttons.values()) button.setAttribute('aria-disabled', 'true')
+    generation++ // An older list must not restore a removed device.
+    notice.textContent = 'Removing ' + name + '…'
+    try {
+      const list = await post('/account/devices/remove', {id}, me.csrf)
+      if (list.devices.some(d => d.id === id)) throw new Error()
+      render(list)
+      uncertain = null
+      notice.textContent = 'Removed ' + name + '.'
+    } catch (error) {
+      if (error.reauth || error.status === 401 || error.status === 403) {
+        notice.textContent = ''
+        return confirm(error)
+      }
+      // The POST may have committed. Check the same ID without replaying it.
+      uncertain = {id, name}
+      try { showDevices(await readDevices()) }
+      catch { unavailable() }
+    } finally {
+      removing = refresh.disabled = false
+      for (const button of buttons.values()) button.removeAttribute('aria-disabled')
+    }
+  }
+  refresh.onclick = refreshDevices
+  window.addEventListener('focus', refreshDevices)
+  document.addEventListener('visibilitychange', refreshDevices)
+  refreshDevices()
+  return refreshDevices
+}
+
 async function accountPage() {
   const me = await openSession()
   if (!me) return
   const status = $('#status')
   $('#name').textContent = me.name
-  $('#thisDevice').textContent = me.remembered ?
-    'This browser can stay signed in until ' + when(me.expires) + '.' :
-    'This temporary sign-in ends when you close the browser or by ' + when(me.expires) + '.'
   if (new URLSearchParams(location.search).has('confirmed')) {
     history.replaceState(null, '', '/account')
     status.textContent = 'Confirmed. You can now manage devices for the next 10 minutes.'
@@ -139,56 +256,7 @@ async function accountPage() {
   }
   $('#signout').onclick = () => signOut()
   $('#everywhere').onclick = () => signOut(true)
-  function render({devices}) {
-    // Use a suffix of the operator's device ID. Show more digits if two
-    // active devices share a suffix. Never use the sign-in token or code.
-    let digits = 4
-    while (digits < 16 && new Set(devices.map(d => d.id.slice(-digits))).size < devices.length) digits += 2
-    $('#devices').replaceChildren(...devices.map(device => {
-      const row = document.createElement('li')
-      const label = document.createElement('span')
-      const title = document.createElement('strong')
-      title.textContent = device.name.replace(/ · [0-9a-f]{4}$/, '')
-      const tag = document.createElement('code')
-      tag.textContent = device.id.slice(-digits)
-      const name = title.textContent + ' ' + tag.textContent
-      label.append(title, ' ', tag)
-      const detail = device.remembered ? 'Remembered' : 'Temporary'
-      for (const text of [
-        detail + (device.current ? ' on this device' : ''),
-        'Last used ' + when(device.seen),
-        'Expires if idle ' + when(device.expires)
-      ]) {
-        const line = document.createElement('small')
-        line.textContent = text
-        label.append(line)
-      }
-      const remove = document.createElement('button')
-      remove.textContent = device.current ? 'Sign out' : 'Remove'
-      remove.setAttribute('aria-label', (device.current ? 'Sign out of ' : 'Remove ') + name)
-      remove.onclick = async () => {
-        if (device.current) return signOut()
-        try {
-          const next = await post('/account/devices/remove', {id:device.id}, me.csrf)
-          status.textContent = 'Removed ' + name + '.'
-          render(next)
-        } catch (error) { confirm(error) }
-      }
-      row.append(label, remove)
-      return row
-    }))
-  }
-  async function refreshDevices() {
-    try {
-      const reply = await fetch('/account/devices', {cache:'no-store', headers:{'X-Virtax-CSRF':me.csrf}})
-      if (reply.status === 401 || reply.status === 403) return signedOut()
-      if (!reply.ok) throw new Error()
-      render(await reply.json())
-    } catch {
-      status.textContent = 'Could not load your devices. Check your connection and reload this page.'
-    }
-  }
-  await refreshDevices()
+  const refreshDevices = deviceList(me, signOut, confirm)
   if (me.pairing) {
     const codeInput = $('#pairCode')
     let code = ''
@@ -233,11 +301,22 @@ async function accountPage() {
       if (!code) return
       const value = code
       resetPairing()
+      $('#review').disabled = codeInput.disabled = true
       try {
-        await post('/account/pair', {code:value, approve}, me.csrf)
-        status.textContent = approve ? 'Approved. Return to your desktop to finish pairing.' : 'Access denied.'
-        if (approve) setTimeout(refreshDevices, 6500)
-      } catch (error) { confirm(error) }
+        const reply = await post('/account/pair', {code:value, approve}, me.csrf)
+        if (reply.ok !== true) throw new Error()
+        status.textContent = approve ?
+          'Approved. Return to your desktop to finish pairing. Then refresh devices if it isn’t listed.' :
+          'Access denied.'
+      } catch (error) {
+        if (error.status && error.status < 500) return confirm(error)
+        status.textContent = approve ?
+          'Could not confirm pairing. Check the desktop, then refresh devices. Remove any unwanted sign-in.' :
+          'Could not confirm denial. Let the code expire. Refresh devices and remove any unwanted sign-in.'
+      } finally {
+        $('#review').disabled = codeInput.disabled = false
+      }
+      if (approve) setTimeout(refreshDevices, 6500)
     }
     $('#approve').onclick = () => decide(true)
     $('#deny').onclick = () => decide(false)

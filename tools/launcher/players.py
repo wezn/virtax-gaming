@@ -809,6 +809,7 @@ def application(
                 "devices": [
                     {**d, "current": d["id"] == session.id} for d in accounts.devices(session.user.id)
                 ],
+                "expires": session.expires,
                 "recent": session.recent(int(clock())),
             }
         )

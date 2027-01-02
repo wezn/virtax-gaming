@@ -294,6 +294,20 @@ async def test_revocation_during_play_closes_the_stream_and_releases_the_vm():
                 await asyncio.sleep(0.05)
 
 
+async def test_device_refresh_reports_current_browser_deadline_separately_from_idle_expiry():
+    async with stack() as s, Browser(s) as alice, Browser(s) as bob:
+        await alice.sign_in("alice", invite=s.invite(name="Alice"), remember=True)
+        await bob.sign_in("bob", invite=s.invite(name="Bob"), remember=True)
+        me = await (await alice.get("/account/session")).json()
+        listed = await (await alice.get("/account/devices")).json()
+        assert listed["expires"] == me["expires"] > listed["devices"][0]["expires"]
+        assert s.accounts.expire(me["player"], 7200)
+        deadline = s.accounts.resolve(alice.cookie().value).expires
+        updated = await (await alice.get("/account/devices")).json()
+        assert updated["expires"] == updated["devices"][0]["expires"] == deadline
+        assert (await (await bob.get("/account/devices")).json())["expires"] > deadline
+
+
 async def test_lost_device_removal_and_sign_out_everywhere_need_a_fresh_sign_in():
     async with stack(b"card") as s, Browser(s) as phone, Browser(s) as lost:
         await phone.sign_in("alice", invite=s.invite(name="Alice"))

@@ -35,8 +35,12 @@
       </div>
     </section>
     <section aria-labelledby="devicesTitle">
-      <h2 id="devicesTitle">Signed-in devices</h2>
+      <div class="devicesHeading">
+        <h2 id="devicesTitle" tabindex="-1">Signed-in devices</h2>
+        <button id="refreshDevices" aria-controls="devices">Refresh devices</button>
+      </div>
       <p class="hint">Check the short ID before removing a device. Removing it signs it out and pauses its game.</p>
+      <p id="deviceStatus" role="status"></p>
       <ul id="devices"></ul>
     </section>
     <section aria-labelledby="leaveTitle">

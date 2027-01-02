@@ -162,6 +162,12 @@ the provider to confirm it's them (`prompt=login`, `max_age=0`), and
 confirmations older than 10 minutes don't count. A removed or expired session
 closes its open streams within about a second.
 
+The page checks the device list when you return. You can also choose
+**Refresh devices** without leaving the pairing form. After an interrupted
+removal the page checks the same device ID again without repeating the
+removal. If that check fails too, refresh the list or ask the host to
+verify it. If the device is still there, check the ID before trying again.
+
 The server checks the device and current game grants again when a queued
 command acquires the player lock or a VM slot, and before returning
 library data. Removal while waiting stops the command. Renewing a valid
@@ -198,9 +204,12 @@ The separate owner bookmark accepts none of these credentials.
    desktop and browser have separate sign-in limits. Choose **Use
    another account** if necessary. Confirm with your provider if requested,
    then enter the code again. Choose **Pair this desktop** or **Deny access**.
-4. When the app finishes pairing, its entry appears in **Signed-in devices**.
-   Refresh the list if needed. Remove a lost device here. Closing an app can
-   leave a trusted device paired. Signing out everywhere includes paired apps.
+4. Return to the desktop to finish pairing. If the confirmation was lost,
+   check the app before trying again. The desktop appears under **Signed-in
+   devices** once it collects the grant. Choose **Refresh devices** if needed.
+   Remove a lost device here. Closing an app can leave a trusted device
+   paired. If you approved an unfamiliar code, **Sign out everywhere**.
+   This also cancels approvals that a desktop has yet to collect.
 
 Authlib handles the OAuth device authorization grant and refresh rotation.
 The app receives play access to your granted VM games and their saves. It
