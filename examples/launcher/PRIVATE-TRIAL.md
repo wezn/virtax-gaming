@@ -104,9 +104,11 @@ needs that player's current viewer lease. A full pool refuses new starts.
 Resume an existing game or ask its player to release an unused guest.
 Avoid stopping another player's service to make space.
 
-Device revocation takes effect on the next request and the server checks
-open streams about once per second. VM retirement can take longer. A
-disconnected player may lose unsaved progress when access expires.
+The server rejects new requests and rechecks queued commands on device
+removal. It checks open streams about once per second. VM retirement can
+take longer. Check the library from a trusted screen before retrying any
+interrupted action. A guest may already be paused or a flight already
+saved. A disconnected player may lose unsaved progress when access expires.
 Arrange a save before planned withdrawal. To end a trial, cancel unused
 links and revoke each enrolled player. Stopping the server alone leaves
 the database, remembered devices and potentially paused services in place.

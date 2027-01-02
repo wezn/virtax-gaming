@@ -234,7 +234,7 @@ def trusted_owner(request, owner):
     return True
 
 
-def application(port, token, owner=None, *, library=None, sessions=None, standby=()):
+def application(port, token, owner=None, *, library=None, sessions=None, standby=(), authorize=None):
     library = library or Library()
     host_desktop = sessions is None
     sessions = sessions or Sessions()
@@ -451,7 +451,12 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                     return True
                 await asyncio.sleep(0.005)
 
-    async def claim(machine, ticket, fps, command):
+    def check_access(request):
+        # A queued or multi-step command can outlast the device used to send it.
+        if authorize and not authorize(request):
+            raise ValueError("The device no longer has access.")
+
+    async def claim(request, machine, ticket, fps, command):
         if "loadFlight" in command:
             revision = command["loadFlight"]
             if (
@@ -463,8 +468,11 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
             await machine.claim(ticket, fps, load=revision)
         else:
             await machine.claim(ticket, fps)
+        # The guest is still paused. Check again before updating Recent
+        # or attaching this screen, including after a slow saved-game load.
+        check_access(request)
 
-    async def connect_vm(command, candidate):
+    async def connect_vm(request, command, candidate):
         """Consume a reservation or resume an existing VM, never start a desktop."""
         nonlocal viewer
         if (
@@ -476,6 +484,7 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
         ):
             raise ValueError("Invalid VM request")
         async with sessions.lock:
+            check_access(request)
             state = snapshot()
             if state["session"] and not state["session"].get("virtual"):
                 raise ValueError("Desktop already in use")
@@ -512,6 +521,7 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                     await previous.socket.close(code=4010, message=b"Game moved")
                 if not await wait_for_pause(active["sid"], reserved=candidate):
                     raise ValueError("Previous session ended")
+                check_access(request)
                 state = snapshot()
             elif viewer is not None:
                 return None
@@ -527,7 +537,7 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                 ):
                     if state["standby"][key].get("session") or key not in library.load()[1]:
                         raise ValueError("Game unavailable")
-                    await claim(machines[key], ticket, fps, command)
+                    await claim(request, machines[key], ticket, fps, command)
                     library.edit({"played": key})
                     state = snapshot()
                     active = state["standby"][key].get("session")
@@ -556,7 +566,10 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
         data = await request.json()
         if request.match_info["method"] == "discover" and data == {}:
             return web.json_response(await asyncio.to_thread(library.preview))
+
+        guarded = {"check_access": lambda: check_access(request)} if authorize else {}
         async with sessions.lock:
+            check_access(request)
             match request.match_info["method"], data:
                 case "standby", {"id": str(key), "enabled": bool(enabled)} if key in machines:
                     _, apps, _ = library.load()
@@ -574,6 +587,7 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                             codec=data.get("codec", "av1"),
                             quality=data.get("quality", "balanced"),
                             keep=data.get("keep", True),
+                            **guarded,
                         )
                     else:
                         ticket = data.get("ticket")
@@ -595,7 +609,7 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                         ticket = data["ticket"]
                         if not valid_ticket(key, h, ticket):
                             return error("Invalid Virtax VM launch.")
-                        await claim(machines[key], ticket, fps, data)
+                        await claim(request, machines[key], ticket, fps, data)
                     else:
                         if "loadFlight" in data or not apps[key].command or h not in RATES:
                             return error("This game or display requires a Virtax VM.")
@@ -616,11 +630,12 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                         or (viewer and viewer.sid == sid)
                     ):
                         raise ValueError("Pause the current flight before saving.")
-                    await machines["slipstream"].save(sid, park, revision, **options)
+                    await machines["slipstream"].save(sid, park, revision, **options, **guarded)
                 case ("stop" | "action") as method, {"sid": str(sid)}:
                     active = by_id(snapshot(), sid)
                     if method == "stop" and active:
                         await check_stop(active, data)
+                        check_access(request)
                     if active and active.get("virtual") and active["app"] in machines:
                         if method != "stop":
                             raise ValueError("That VM session has ended. Refresh your library.")
@@ -677,7 +692,7 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
                     await ws.close(code=4004, message=b"VM unavailable")
                     return ws
                 try:
-                    result = await connect_vm(command, candidate)
+                    result = await connect_vm(request, command, candidate)
                 except (ValueError, TimeoutError):
                     await ws.close(code=4004, message=b"VM unavailable")
                     return ws
@@ -691,6 +706,9 @@ def application(port, token, owner=None, *, library=None, sessions=None, standby
             # Claim the slot under the same lock as Stop and connect_vm.
             # Never attach between the idle check and the end of a session.
             async with sessions.lock:
+                if authorize and not authorize(request):
+                    await ws.close(code=4004, message=b"VM unavailable")
+                    return ws
                 state = snapshot()
                 active = by_id(state, sid)
                 if active and active.get("virtual") and not state["session"].get("virtual"):

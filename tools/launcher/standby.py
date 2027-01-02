@@ -202,13 +202,15 @@ class Standby:
             **({"park": paused} if paused else {}),
         }
 
-    async def save(self, sid, park, revision, *, release=False):
+    async def save(self, sid, park, revision, *, release=False, check_access=None):
         if not self.saves:
             raise ValueError("This game has no save slot.")
         if release and self.state().get("releaseSaved") is not True:
             raise ValueError("This VM can only save in place.")
         claim = {"sid": sid, "park": park, "build": self.saves.build}
         data = await self.request("export", claim)
+        if check_access:
+            check_access()
         try:
             saved = await asyncio.to_thread(self.saves.save, data, revision)
             if release:
@@ -219,6 +221,8 @@ class Standby:
                 with self.saves.pinned(saved) as current:
                     if current != data:
                         raise ValueError("The saved flight changed. Keep this VM paused.")
+                    if check_access:
+                        check_access()
                     await self.request("release-saved", {**claim, "flight": current.hex()})
         except OSError:
             raise ValueError("Couldn't verify the save. Keep this VM paused and check storage.") from None

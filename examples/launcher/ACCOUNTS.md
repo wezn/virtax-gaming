@@ -131,6 +131,13 @@ the provider to confirm it's them (`prompt=login`, `max_age=0`), and
 confirmations older than 10 minutes don't count. A removed or expired session
 closes its open streams within about a second.
 
+The server checks the device and current game grants again when a queued
+command acquires the player lock or a VM slot, and before returning
+library data. Removal while waiting stops the command. Renewing a valid
+grant keeps its place. A guest that already accepted a reservation can
+remain paused for another trusted screen. A save already committed to
+disk also survives device removal.
+
 Signing in as someone else in the same browser ends the previous session
 first, so profiles never mix.
 
@@ -138,7 +145,7 @@ first, so profiles never mix.
 
 This optional extension requires the invite-only HTTPS player server. Set
 `"native_pairing": true` in `accounts.json` and start the server when idle.
-Use the experimental [Linux desktop app](../../clients/native/INSTALL.md)
+Use the experimental [desktop app](../../clients/native/INSTALL.md)
 or a client that implements the [device flow](PLAYER-INTERFACES.md).
 The separate owner bookmark accepts none of these credentials.
 
