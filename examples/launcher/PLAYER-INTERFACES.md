@@ -72,6 +72,10 @@ on the server. The client submits only the current session, pause,
 revision and action described in the [flight save API](ACCOUNTS.md#library-contract-for-flight-saves).
 
 Only game-specific, validated records go under `players/<id>/saves/`.
+On every reopen check the contract on the same directory descriptor used
+for access. `identity.verified(storage, player, game="slipstream")` holds
+the shared player lock and requires the game in that contract. Continue
+to check the live account grant at admission and in the player service.
 Keep the save directory lock for every read, write and pinned restore.
 A private launcher profile has a separate `players/<id>/profiles/`
 directory and its own exclusive lifetime lock. Never recurse through the

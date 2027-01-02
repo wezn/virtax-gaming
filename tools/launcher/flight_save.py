@@ -10,7 +10,6 @@ import hashlib
 import os
 import re
 import secrets
-import stat
 import struct
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -18,7 +17,7 @@ from pathlib import Path
 
 from tools import slipstream
 from tools.launcher import identity
-from tools.launcher.local_files import directory, open_regular, private
+from tools.launcher.local_files import directory, private, private_bytes, publish
 
 # examples/slipstream/flight_state.h, little endian. No native struct padding.
 FLIGHT = struct.Struct("<7f3Id16s")
@@ -26,7 +25,8 @@ RECORD = struct.Struct("<Q8s64s32s")
 BUILD = re.compile("[a-f0-9]{64}")
 REVISION = re.compile("[a-f0-9]{16}")
 MAX_FILES = 16  # Eight builds with two generations each, plus one staging file.
-STAGING = ".flight-next"
+STAGING = ".flight-next"  # Legacy staging name, with no build or slot.
+FILENAME = re.compile(r"slipstream-([a-f0-9]{64})-([1-3])\.([01]|next)")
 ENV = "VIRTAX_FLIGHT_SAVE_BUILD"
 
 
@@ -121,11 +121,15 @@ class Slot:
     def key(self):
         return f"slipstream-{self.build}-{self.slot}"
 
+    @property
+    def staging(self):
+        # Even a crash on the first write must leave enough information
+        # to verify the complete record before removal.
+        return f"{self.key}.next"
+
     @contextmanager
     def _folder(self, *, write=False):
-        with directory(self.storage) as owner:
-            private(owner)
-            fcntl.flock(owner, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        with identity.verified(self.storage, self.player, game="slipstream") as owner:
             if write:
                 try:
                     os.mkdir("saves", 0o700, dir_fd=owner)
@@ -139,8 +143,12 @@ class Slot:
                     yield None
                     return
             with directory("saves", parent=owner) as folder:
-                private(folder)
+                info = private(folder)
                 fcntl.flock(folder, (fcntl.LOCK_EX if write else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+                if info.st_dev != os.fstat(owner).st_dev or not os.path.samestat(
+                    info, os.stat("saves", dir_fd=owner, follow_symlinks=False)
+                ):
+                    raise PermissionError("Unexpected save directory")
                 yield folder
 
     def _digest(self, body):
@@ -149,16 +157,9 @@ class Slot:
         return hashlib.sha256(prefix + body).digest()
 
     def _read(self, folder, index):
-        name = f"{self.key}.{index}"
-        try:
-            entry = os.stat(name, dir_fd=folder, follow_symlinks=False)
-        except FileNotFoundError:
+        raw = private_bytes(folder, f"{self.key}.{index}", RECORD.size)
+        if raw is None:
             return None
-        if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1:
-            raise PermissionError("Unsafe flight file")
-        with open_regular(folder, name) as source:
-            private(source.fileno())
-            raw = source.read(RECORD.size + 1)
         if len(raw) != RECORD.size:
             raise ValueError("Incomplete save")
         number, revision, data, checksum = RECORD.unpack(raw)
@@ -230,39 +231,62 @@ class Slot:
             # can never displace the only valid copy on a failed write.
             index = 1 - current.index if current else 0
             name = f"{self.key}.{index}"
-            count = 0
-            with os.scandir(folder) as files:
-                for entry in files:
-                    if entry.name not in (name, STAGING):
-                        count += 1
-                        if count >= MAX_FILES:
-                            raise OSError("Player save directory is full")
+            files, staged = checked_files(self.storage, self.player, folder, writing=self)
+            if name not in files and len(files) >= MAX_FILES:
+                raise OSError("Player save directory is full")
             number = current.number + 1 if current else 1
             body = struct.pack("<Q8s64s", number, secrets.token_bytes(8), data)
             raw = body + self._digest(body)
-            # One fixed staging name under the directory lock bounds abandoned
-            # writes too. Never open an existing path for writing.
-            try:
-                os.unlink(STAGING, dir_fd=folder)
-            except FileNotFoundError:
-                pass
-            fd = os.open(
-                STAGING, os.O_CREAT | os.O_WRONLY | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder
-            )
-            try:
-                with os.fdopen(fd, "wb") as file:
-                    if file.write(raw) != len(raw):
-                        raise OSError("Incomplete flight write")
-                    file.flush()
-                    os.fsync(file.fileno())
-                os.replace(STAGING, name, src_dir_fd=folder, dst_dir_fd=folder)
-                os.fsync(folder)
-                verified = self._read(folder, index)
-                if not verified or verified.data != data or verified.number != number:
-                    raise OSError("Could not verify flight")
-                return verified.revision
-            finally:
-                try:
-                    os.unlink(STAGING, dir_fd=folder)
-                except FileNotFoundError:
-                    pass
+            # Bound interrupted writes to one file even across build changes.
+            if staged and staged != self.staging:
+                os.unlink(staged, dir_fd=folder)
+            publish(folder, name, self.staging, raw)
+            verified = self._read(folder, index)
+            if not verified or verified.data != data or verified.number != number:
+                raise OSError("Could not verify flight")
+            return verified.revision
+
+
+def checked_files(storage, player, folder, *, writing=None):
+    """Check the locked directory before a new write or a confirmed purge.
+
+    A moved saves directory might contain only *other* builds. A new slot
+    must not write alongside them until their player bindings are verified.
+    """
+    files = []
+    staged = stage_slot = None
+    known = {writing} if writing else set()
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            name = entry.name
+            if name == STAGING:
+                slot = None
+            else:
+                match = FILENAME.fullmatch(name)
+                if not match:
+                    raise ValueError("Unexpected file in private saves.")
+                build, number, index = match.groups()
+                slot = Slot(storage, player, build, int(number))
+                if index != "next":
+                    # The caller already checked its own generations with
+                    # _latest, which permits repairing one damaged copy.
+                    if slot != writing and not slot._read(folder, int(index)):
+                        raise ValueError("A saved flight changed during inspection.")
+                    files.append(name)
+                    known.add(slot)
+                    if len(files) > MAX_FILES:
+                        raise OSError("Player save directory is full")
+                    continue
+            if staged is not None:
+                raise ValueError("Unexpected staging files in private saves.")
+            staged, stage_slot = name, slot
+    if staged:
+        raw = private_bytes(folder, staged, RECORD.size)
+        if raw is None:
+            raise ValueError("A staged flight changed during inspection.")
+        # Never load a staging file. A complete one must match its owner,
+        # including old unnamed writes for which we still know the build.
+        candidates = (stage_slot,) if stage_slot else known
+        if len(raw) == RECORD.size and not any(slot._digest(raw[:-32]) == raw[-32:] for slot in candidates):
+            raise ValueError("Damaged or mismatched staged flight")
+    return files, staged

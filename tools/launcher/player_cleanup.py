@@ -2,14 +2,12 @@
 
 import fcntl
 import os
-import re
 from contextlib import ExitStack
 
 from tools.launcher import flight_save, identity, player_profile
 from tools.launcher.local_files import directory, private, private_entry
 
-ROOT_FILES = {identity.FILE, identity.STAGING, "shelf.json", "shelf.tmp"}
-FLIGHT = re.compile(r"slipstream-([a-f0-9]{64})-([1-3])\.([01])")
+ROOT_FILES = {identity.FILE, identity.STAGING, identity.SHELF, identity.SHELF_STAGING}
 
 
 def revoked(db, player):
@@ -29,19 +27,6 @@ def idle(player, reservations):
         raise ValueError("That player's VM is still present. Retry after shutdown.")
 
 
-def verify_flight(storage, player, folder, name):
-    if name == flight_save.STAGING:
-        return
-    if not (match := FLIGHT.fullmatch(name)):
-        raise ValueError("Unexpected file in private saves.")
-    build, slot, index = match.groups()
-    # Check the same player-bound revision as a restore would. An apparently
-    # valid file moved from someone else's folder must stop the whole plan.
-    record = flight_save.Slot(storage, player, build, int(slot))._read(folder, int(index))
-    if not record:
-        raise ValueError("A saved flight changed during inspection.")
-
-
 def plan(stack, storage, player, folder):
     identity.contract_at(folder, player)
     files, folders = [], []
@@ -54,6 +39,10 @@ def plan(stack, storage, player, folder):
 
     for name in os.listdir(folder):
         if name in ROOT_FILES:
+            if name == identity.STAGING:
+                identity.contract_at(folder, player, staging=True)
+            if name in (identity.SHELF, identity.SHELF_STAGING):
+                identity.shelf_at(folder, player, staging=name == identity.SHELF_STAGING)
             if name != identity.FILE:
                 record(folder, name)
             continue
@@ -65,14 +54,19 @@ def plan(stack, storage, player, folder):
             raise ValueError("Refusing to cross a player storage boundary.")
         fcntl.flock(child, fcntl.LOCK_EX | fcntl.LOCK_NB)
         folders.append((name, info))
-        if name == "profiles":
-            player_profile.validate_files(child, player)
+        if name == "saves":
+            generations, staged = flight_save.checked_files(storage, player, child)
+            if staged:
+                # A legacy stage can depend on a generation's name on retry.
+                record(child, staged)
+            for entry in generations:
+                record(child, entry)
+            continue
+        player_profile.validate_files(child, player)
         for entry in os.listdir(child):
-            record(child, entry)
-            if name == "saves":
-                verify_flight(storage, player, child, entry)
-            elif entry not in (player_profile.FILE, player_profile.STAGING):
+            if entry not in (player_profile.FILE, player_profile.STAGING):
                 raise ValueError("Unsupported profile data. Inspect it privately.")
+            record(child, entry)
     return files, folders, private_entry(folder, identity.FILE)
 
 
