@@ -81,13 +81,19 @@ def test_scene_fingerprint_includes_shader_and_rasterized_hud(tmp_path):
 
 
 def test_one_pixel_contrast_is_not_whole_frame_quality():
-    src = Image.new("RGB", (560, 250))
+    src = Image.new("RGB", (1920, 1080))
     draw = ImageDraw.Draw(src)
     for x in range(496, 536, 2):
         draw.line((x, 58, x, 163), fill="white")
-    assert compare.detail(src, src) == {"line_contrast_pct": 100, "text_rmse": 0, "ramp_rmse": 0}
+    expected = {"text_rmse": 0, "ramp_rmse": 0, "terrain_rmse": 0, "particles_rmse": 0, "shadows_rmse": 0}
+    assert compare.detail(src, src) == {**expected, "line_contrast_pct": 100}
     black = Image.new("RGB", src.size)
-    assert compare.detail(src, black) == {"line_contrast_pct": 0, "text_rmse": 0, "ramp_rmse": 0}
+    assert compare.detail(src, black) == {**expected, "line_contrast_pct": 0}
+    for name, level in (("terrain", 5), ("particles", 30), ("shadows", 1)):
+        box = next(box for key, _, box in compare.regions(src.size) if key == name)
+        black.paste((level, level, level), box)
+        expected[name + "_rmse"] = level
+        assert compare.detail(src, black) == {**expected, "line_contrast_pct": 0}
 
 
 def test_storm_uses_the_existing_flight_variant_in_the_fingerprint(tmp_path, monkeypatch):
