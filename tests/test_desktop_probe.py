@@ -130,3 +130,29 @@ def test_bad_clock_or_empty_interval_cannot_report_a_success(log):
 def test_display_pixels_independent_of_stream(height, display, dpr, expected):
     args = SimpleNamespace(height=height, display_height=display, dpr=dpr)
     assert measure.viewport(args) == {"width": expected[0], "height": expected[1]}
+
+
+def test_callbacks_count_the_key_state_that_survived_until_refresh(log):
+    log["sampledAt"] = [12, 42, 62, 81]
+    report = measure.summary(log)
+    assert report["raf_inputs"] == 2 and report["raf_unsampled_inputs"] == 0
+    assert report["raf_input_ms"]["p50"] == 21
+    assert report["raf_fresh_gap_ms"]["p50"] == 34.5
+    assert report["native_distinct_fps"] == 30
+    # A press and release both happened between two refreshes.
+    log["raf"] = [80, 80]
+    log["sampledAt"] = [81, 98]
+    log["frames"][-1][4] = 720
+    report = measure.summary(log)
+    assert report["native_distinct_fps"] == 20
+    assert report["raf_native_distinct_fps"] == 0
+    assert report["raf_inputs"] == report["raf_unsampled_inputs"] == 1
+    assert report["raf_input_ms"]["p50"] == 37
+    assert report["raf_fresh_gap_ms"] is None
+
+
+@pytest.mark.parametrize("ticks", [[12], [9, 42, 62, 81], [12, 57, 50, 82]])
+def test_bad_callback_times_cannot_hide_a_missed_draw(log, ticks):
+    log["sampledAt"] = ticks
+    with pytest.raises(ValueError):
+        measure.summary(log)

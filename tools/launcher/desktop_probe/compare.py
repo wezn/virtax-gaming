@@ -224,6 +224,18 @@ def score(folder, args, size):
     }
 
 
+def regions(size):
+    """Native pixel boxes shared by the crop sheet and local error metrics."""
+    w, h = size
+    for name, title, x, y in [
+        ("hud", "Text and shadow ramp", 32, 48),
+        ("terrain", "Motion", w // 4, h // 2),
+        ("particles", "Particles", w - 540, h // 2 - 128),
+        ("shadows", "Cockpit shadows", 0, h - 230),
+    ]:
+        yield name, title, (x, y, x + 512, y + 216)
+
+
 def detail(src, decoded):
     # Compare native RGB patches after the same limited-range decode as
     # the crop sheet. Whole-frame scores can hide damage to tiny type.
@@ -237,6 +249,7 @@ def detail(src, decoded):
         return round(ImageStat.Stat(diff).rms[0], 3)
 
     return {
+        **{name + "_rmse": rms(box) for name, _, box in regions(src.size) if name != "hud"},
         "text_rmse": rms((42, 52, 486, 174)),
         "ramp_rmse": rms((32, 176, 544, 240)),
         "line_contrast_pct": round(100 * contrast(decoded) / contrast(src), 2),
@@ -282,17 +295,10 @@ def crops(folder, args, size, number, filename):
         f"{'1080p upscaled' if args.upscale else 'Native'}   /   {args.codec}   /   {args.mbps} Mbps",
         fill="white",
     )
-    for row, (title, x, y) in enumerate(
-        [
-            ("Text and shadow ramp", 32, 48),
-            ("Motion", w // 4, h // 2),
-            ("Particles", w - 540, h // 2 - 128),
-            ("Cockpit shadows", 0, h - 230),
-        ]
-    ):
+    for row, (_, title, box) in enumerate(regions(size)):
         draw.text((12, row * 256 + 38), title, fill="#6cf9dd")
         for col, frame in enumerate((src, dec)):
-            sheet.paste(frame.crop((x, y, x + 512, y + 216)), (12 + 524 * col, 60 + row * 256))
+            sheet.paste(frame.crop(box), (12 + 524 * col, 60 + row * 256))
     sheet.save(args.out / filename)
     return detail(src, dec)
 

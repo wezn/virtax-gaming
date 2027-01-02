@@ -30,6 +30,47 @@ from tools.launcher.quality import RATES, options
 from tools.viewer_link import Link, simulated_link
 
 
+def sampled_timing(log):
+    """Time the latest decoded key state visible to each animation callback.
+
+    More than one draw can land between callbacks. If a key change and its
+    release were both drawn, only the second state could have been sampled.
+    These times exclude compositor and display latency.
+    """
+    draws = {row[0]: row[5] for row in log["frames"]}
+    inputs = log["inputs"]
+    times, responses = [], []
+    index = 0
+    last = None
+    previous = previous_draw = 0
+    for draw, at in zip(log["raf"], log["sampledAt"], strict=True):
+        if at < draw or draw not in draws or at < previous or draw < previous_draw:
+            raise ValueError("Invalid animation sample")
+        previous, previous_draw = at, draw
+        if draws[draw] == last:
+            continue
+        last = draws[draw]
+        times.append(at)
+        press = None
+        while index < len(inputs):
+            sent, elapsed = inputs[index]
+            # The elapsed value was obtained by subtracting two browser times.
+            if sent + elapsed > draw + 1e-6:
+                break
+            press = sent
+            index += 1
+        if press is not None:
+            responses.append(at - press)
+    return {
+        "raf_input_ms": vm_input.distribution(responses) if responses else None,
+        "raf_inputs": len(responses),
+        "raf_unsampled_inputs": len(inputs) - len(responses),
+        "raf_fresh_gap_ms": vm_input.distribution([b - a for a, b in pairwise(times)])
+        if len(times) > 1
+        else None,
+    }
+
+
 def summary(log):
     rows = log["frames"]
     seconds = (log["end"] - log["start"]) / 1000
@@ -43,6 +84,7 @@ def summary(log):
     if len(fresh) < 2:
         raise ValueError("No movement")
     drawn = {row[0]: row[5] for row in rows}
+    sampled = set(log["raf"])
     requested = log["requested"]
     audio = log["sound"]
     sound_gaps = [max(0, b[1] - a[1] - a[3]) * 1000 for a, b in pairwise(audio)]
@@ -76,6 +118,7 @@ def summary(log):
         return round(n / seconds, 2)
 
     return {
+        **(sampled_timing(log) if "sampledAt" in log else {}),
         "render_fps": hz(sum(start <= at < end for at in renders.values())),
         "encoded_fps": hz(encoded),
         "forwarded_fps": hz(forwarded),
@@ -85,13 +128,17 @@ def summary(log):
         "draw_fps": hz(len(rows)),
         "distinct_fps": hz(len(fresh)),
         "raf_callbacks_fps": hz(log["callbacks"]),
-        "raf_samples_fps": hz(len(set(log["raf"]))),
+        "raf_samples_fps": hz(len(sampled)),
         "raf_distinct_fps": hz(len({drawn[t] for t in log["raf"]})),
         "repeats": len(rows) - len(fresh),
         "skipped_renders": ids[-1] - ids[0] + 1 - len(fresh),
         "missed_slots": max(0, round(log["target"] * seconds) - len(fresh)),
         "requested_slots_lost": max(0, round(requested["fps"] * seconds) - len(fresh)),
         "at_requested_size": sum(row[4] == requested["height"] for row in rows),
+        "native_distinct_fps": hz(len({row[5] for row in rows if row[4] == requested["height"]})),
+        "raf_native_distinct_fps": hz(
+            len({row[5] for row in rows if row[0] in sampled and row[4] == requested["height"]})
+        ),
         "scaled_draws": sum(row[4] < requested["height"] for row in rows),
         "video_mbps": round(log["videoBytes"] * 8e-6 / seconds, 2),
         "audio_mbps": round(log["audioBytes"] * 8e-6 / seconds, 3),
@@ -127,6 +174,7 @@ class Desktop(Fixture):
         self.software = False
         self.codecs = []
         self.connected = asyncio.Event()
+        self.compositor = asyncio.Lock()
 
     async def start(self, key, height, fps, on_stop):
         await super().start(key, height, fps, on_stop)
@@ -320,12 +368,14 @@ async def point(page, desktop):
     return [x, y]
 
 
-async def fullscreen(page, args):
+async def fullscreen(page, desktop):
     button = page.locator("#full")
-    if args.simulate_hz:
-        # A manually driven compositor can route pointer events using the
-        # preceding layout when the toolbar first expands to show stats.
-        await button.press("Enter")
+    if desktop.args.simulate_hz:
+        # Chromium can leave requestFullscreen pending if a manual
+        # beginFrame is in flight. Dispatch between ticks, then allow the
+        # next tick to complete the transition before inspecting layout.
+        async with desktop.compositor:
+            await button.press("Enter")
     else:
         await button.click()
     await expect(page.locator("#player:fullscreen")).to_be_visible()
@@ -337,15 +387,21 @@ def viewport(args):
     return {"width": round((height * 16 // 9) / args.dpr), "height": round(height / args.dpr)}
 
 
+async def exit_fullscreen(page, desktop):
+    async with desktop.compositor:
+        await page.evaluate("() => { document.exitFullscreen() }")
+    await expect(page.locator("#player:fullscreen")).to_have_count(0)
+
+
 async def controls(page, desktop):
     positions = [await point(page, desktop)]
-    await page.evaluate("document.exitFullscreen()")
+    await exit_fullscreen(page, desktop)
     screen = viewport(desktop.args)
     await page.set_viewport_size({"width": 1024, "height": 768})
     await expect(page.locator("canvas")).to_have_js_property("clientWidth", 1024)
     positions.append(await point(page, desktop))
     await page.set_viewport_size(screen)
-    await fullscreen(page, desktop.args)
+    await fullscreen(page, desktop)
     await expect(page.locator("canvas")).to_have_js_property("clientWidth", screen["width"])
     return positions
 
@@ -372,12 +428,13 @@ async def dip(page, desktop, args):
     await expect(page.locator("#stats")).to_contain_text(f"{args.height}p", timeout=7000)
 
 
-async def refresh(client, hz):
+async def refresh(client, hz, compositor):
     """Drive headless Chromium at an emulated refresh rate. Skip missed ticks."""
     clock = asyncio.get_running_loop().time
     tick = clock()
     while True:
-        await client.send("HeadlessExperimental.beginFrame", {"interval": 1000 / hz})
+        async with compositor:
+            await client.send("HeadlessExperimental.beginFrame", {"interval": 1000 / hz})
         tick += 1 / hz
         now = clock()
         if now > tick:
@@ -391,7 +448,11 @@ async def play(browser, url, desktop, args):
     page.set_default_timeout(9000)
     media = await page.context.new_cdp_session(page)
     async with asyncio.TaskGroup() as tasks:
-        ticks = tasks.create_task(refresh(media, args.simulate_hz)) if args.simulate_hz else None
+        ticks = (
+            tasks.create_task(refresh(media, args.simulate_hz, desktop.compositor))
+            if args.simulate_hz
+            else None
+        )
         try:
             result = await observe(page, media, url, desktop, args)
         finally:
@@ -435,9 +496,11 @@ async def observe(page, media, url, desktop, args):
         await page.locator("#metrics").click()
         await page.locator("#pinStats input").check()
         await expect(page.locator("#liveStats")).to_be_visible()
-    await fullscreen(page, desktop.args)
-    await page.wait_for_timeout(450)
+    await fullscreen(page, desktop)
     positions = await controls(page, desktop) if args.exercise else []
+    # The resize observer runs after layout and the backing store catches
+    # up on the next picture. Sample after the final fullscreen transition.
+    await page.wait_for_timeout(450)
     before = await vm_input.align(page)
     async with asyncio.TaskGroup() as tasks:
         if args.dip:
@@ -471,7 +534,7 @@ async def observe(page, media, url, desktop, args):
         if not desktop.current() or previous is not desktop.current():
             raise ValueError("Reconnect replaced desktop")
         result["positions"].append(await point(page, desktop))
-        await page.evaluate("document.exitFullscreen()")
+        await exit_fullscreen(page, desktop)
     return result
 
 
