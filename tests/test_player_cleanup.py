@@ -5,6 +5,8 @@ import fcntl
 import json
 import os
 import shutil
+import sqlite3
+from contextlib import contextmanager
 
 import pytest
 
@@ -525,3 +527,83 @@ def test_a_new_build_cannot_write_among_foreign_saves_even_with_the_right_player
     with pytest.raises(ValueError):
         purge(store, alice)
     assert before == (files(alice.storage), files(bob.storage))
+
+
+@pytest.mark.parametrize("change", ["marker", "directory", "extra", "after-commit"])
+def test_registration_rollback_spares_changed_storage_and_committed_users(pair, monkeypatch, change):
+    store, alice, bob = pair
+    ticket = store.invite(["range"], name="C")
+    transaction = store.transaction
+    before = files(alice.storage), files(bob.storage)
+    expected = {}
+
+    @contextmanager
+    def interrupted():
+        with transaction() as db:
+            yield db
+            created = next(p for p in store.players.iterdir() if p not in (alice.storage, bob.storage))
+            marker = created / identity.FILE
+            if change == "marker":
+                replacement = created / "restored"
+                shutil.copy(marker, replacement)
+                replacement.replace(marker)
+            if change == "directory":
+                created.rename(store.players / "hold")
+                shutil.copytree(bob.storage, created)
+            if change == "extra":
+                (created / "other").write_bytes(b"unrelated")
+            expected.update(files(store.players))
+            if change != "after-commit":
+                raise sqlite3.OperationalError("interrupted")
+        raise sqlite3.OperationalError("lost reply")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "transaction", interrupted)
+        with pytest.raises((sqlite3.OperationalError, ValueError)):
+            store.sign_in("issuer", "C", invite=ticket)
+    assert expected and files(store.players) == expected
+    assert before == (files(alice.storage), files(bob.storage))
+    if change == "after-commit":
+        user = store.sign_in("issuer", "C")
+        assert identity.read(store.storage(user.id)) == user.contract()
+        assert len(store.users()) == 3
+    else:
+        assert store.check_invite(ticket) and len(store.users()) == 2
+
+
+@pytest.mark.parametrize("change", ["empty", "copy", "marker", "contract"])
+def test_registration_rechecks_the_private_directory_before_committing(pair, tmp_path, monkeypatch, change):
+    store, alice, bob = pair
+    ticket = store.invite(["range"], name="C")
+    before = files(alice.storage), files(bob.storage)
+    held = tmp_path / "original"
+    locked = identity.locked
+    replacement = {}
+
+    def restored(path, player, **kwargs):
+        if not held.exists():
+            record = path / identity.FILE
+            if change == "marker":
+                record.rename(held)
+                shutil.copy(held, record)
+            elif change == "contract":
+                shutil.copy(record, held)
+                record.write_text(json.dumps({"player": player, "role": "player", "games": ["other"]}))
+            else:
+                path.rename(held)
+                if change == "copy":
+                    shutil.copytree(held, path)
+                else:
+                    path.mkdir(mode=0o700)
+            replacement.update(player=player, contents=files(path))
+        return locked(path, player, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(identity, "locked", restored)
+        with pytest.raises((OSError, ValueError)):
+            store.sign_in("issuer", "C", invite=ticket)
+    target = store.players / replacement["player"]
+    assert held.exists() and target.is_dir() and files(target) == replacement["contents"]
+    assert before == (files(alice.storage), files(bob.storage))
+    assert store.check_invite(ticket) and len(store.users()) == 2
+    assert store.sign_in("issuer", "C", invite=ticket).id != replacement["player"]

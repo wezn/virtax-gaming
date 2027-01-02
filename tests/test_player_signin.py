@@ -5,7 +5,8 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from tools.launcher.accounts_fixture import Browser, frame, stack
+from tools.launcher.accounts import Accounts, SessionEnded
+from tools.launcher.accounts_fixture import Browser, closed, frame, stack
 from tools.launcher.oidc import Provider
 
 
@@ -125,3 +126,103 @@ async def test_failed_provider_callback_preserves_invite_and_an_existing_game(en
             assert await frame(stream)
         finally:
             await stream.close()
+
+
+@pytest.mark.parametrize("action", ["invite", "switch", "return", "confirm"])
+async def test_browser_session_storage_failure_leaves_invite_and_other_sessions_usable(action):
+    async with stack(b"card") as s, Browser(s) as visitor, Browser(s) as bob:
+        await bob.sign_in("bob", invite=s.invite(["range"], name="Bob"))
+        _, game, peer = await bob.launch("range")
+        try:
+            assert await frame(peer)
+            if action == "return":
+                await visitor.sign_in("alice", invite=s.invite(["slipstream"], name="Alice"))
+                assert (await visitor.post("/account/signout", {})).status == 200
+            if action in ("switch", "confirm"):
+                await visitor.sign_in("carol", invite=s.invite(["range"], name="Carol"))
+            if action == "switch":
+                _, original, session = await visitor.launch("range")
+                assert await frame(session)
+            invite = s.invite(["slipstream"], name="Alice") if action in ("invite", "switch") else None
+            before = s.accounts.users()
+            folders = set(s.accounts.players.iterdir())
+            operation = "UPDATE OF auth_time" if action == "confirm" else "INSERT"
+            with s.accounts.connect() as db:
+                db.execute(
+                    f"CREATE TRIGGER fail_session BEFORE {operation} ON sessions BEGIN "
+                    "SELECT RAISE(ABORT, 'private storage failure'); END"
+                )
+
+            async def login():
+                if action == "confirm":
+                    return await visitor.sign_in("carol", reauth=True)
+                return await visitor.sign_in("alice", invite=invite)
+
+            assert await login() == (302, "/signin?error=storage")
+            assert not visitor.cookie("__Host-virtax-login")
+            assert s.accounts.users() == before
+            assert set(s.accounts.players.iterdir()) == folders
+            if invite:
+                assert s.accounts.check_invite(invite)
+            if action in ("switch", "confirm"):
+                assert (await (await visitor.refresh()).json())["name"] == "Carol"
+            else:
+                assert not visitor.cookie()
+            if action == "switch":
+                assert (await visitor.library())[1]["session"]["sid"] == original["session"]["sid"]
+                assert await frame(session)
+            assert await frame(peer)
+            with s.accounts.connect() as db:
+                db.execute("DROP TRIGGER fail_session")
+            assert await login() == (302, "/account?confirmed=1" if action == "confirm" else "/")
+            current = (await (await visitor.refresh()).json())["name"]
+            assert current == ("Carol" if action == "confirm" else "Alice")
+            if action == "switch":
+                assert await closed(session) == 4401
+                assert next(u for u in s.accounts.users() if u["label"] == "Carol")["devices"] == 0
+            assert (await bob.library())[1]["session"]["sid"] == game["session"]["sid"]
+            assert await frame(peer)
+        finally:
+            await peer.close()
+
+
+async def test_failed_database_commit_discards_only_the_new_registration_and_retries_after_restart():
+    async with stack() as s, Browser(s) as visitor, Browser(s) as bob:
+        await bob.sign_in("bob", invite=s.invite(["range"], name="Bob"))
+        assert (await bob.api("shelf", {"favorite": "range", "enabled": True}))[0] == 200
+        before = set(s.accounts.players.iterdir())
+        invite = s.invite(["slipstream"], name="Alice")
+        # This constraint fails at COMMIT, after the new directory and
+        # session have been created. It touches only this disposable store.
+        with s.accounts.connect() as db:
+            db.executescript(
+                "CREATE TABLE delayed (id TEXT REFERENCES sessions(id) DEFERRABLE INITIALLY DEFERRED);"
+                "CREATE TRIGGER fail_commit AFTER INSERT ON sessions BEGIN "
+                "INSERT INTO delayed VALUES ('unassigned'); END;"
+            )
+        assert await visitor.sign_in("alice", invite=invite) == (302, "/signin?error=storage")
+        assert not visitor.cookie() and s.accounts.check_invite(invite)
+        assert set(s.accounts.players.iterdir()) == before
+        with s.accounts.connect() as db:
+            db.executescript("DROP TRIGGER fail_commit; DROP TABLE delayed;")
+        await s.stop()
+        await s.start()
+        assert (await bob.library())[1]["favorites"] == ["range"]
+        assert await visitor.sign_in("alice", invite=invite) == (302, "/")
+        assert not (await visitor.library())[1]["favorites"]
+        assert len(s.accounts.users()) == len(list(s.accounts.players.iterdir())) == 2
+
+
+def test_switch_rechecks_the_original_browser_inside_the_registration_transaction(tmp_path):
+    store = Accounts(tmp_path / "test.db", players=tmp_path / "players")
+    carol = store.sign_in("issuer", "C", invite=store.invite(["range"], name="Carol"))
+    _, previous = store.start_session(carol, remember=False, auth_time=store.now())
+    ticket = store.invite(["slipstream"], name="Alice")
+    assert store.end_session(previous.id)
+    with pytest.raises(SessionEnded):
+        store.browser_sign_in(
+            "issuer", "A", invite=ticket, previous=previous, remember=True, auth_time=store.now(), agent=""
+        )
+    assert store.check_invite(ticket)
+    assert [u["id"] for u in store.users()] == [carol.id]
+    assert list(store.players.iterdir()) == [store.storage(carol.id)]

@@ -191,7 +191,7 @@ def test_failed_setup_keeps_the_invite_and_restart_retains_deadlines(operator, t
         def fail(*args, **kwargs):
             raise OSError("out of space")
 
-        patch.setattr(store, "storage", fail)
+        patch.setattr(identity, "creating", fail)
         with pytest.raises(OSError):
             store.sign_in("issuer", "A", invite=ticket)
     assert store.users() == [] and store.check_invite(ticket)

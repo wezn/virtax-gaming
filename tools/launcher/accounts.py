@@ -14,7 +14,7 @@ import secrets
 import sqlite3
 import stat
 import time
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -148,6 +148,10 @@ def check_terms(access=None, quota=None):
 
 class AccessDenied(Exception):
     """A user-facing reason that never names an account, invite or token."""
+
+
+class SessionEnded(AccessDenied):
+    """The session that started an account switch has already ended."""
 
 
 class AlreadyEnrolled(AccessDenied):
@@ -317,7 +321,7 @@ class Accounts:
         if not match:
             raise AccessDenied("This invite link is incomplete. Ask for a new one.")
         key, secret = match.groups()
-        with self.connect() if db is None else _same(db) as conn:
+        with self.connect() if db is None else nullcontext(db) as conn:
             row = conn.execute("SELECT * FROM invites WHERE id = ?", (key,)).fetchone()
         if not row or not secrets.compare_digest(row["digest"], digest(secret)):
             raise AccessDenied("This invite link is incomplete. Ask for a new one.")
@@ -412,10 +416,26 @@ class Accounts:
 
     def sign_in(self, issuer, subject, *, invite=None):
         """Map a verified provider identity to a player, redeeming an invite once."""
+        with self._signing_in(issuer, subject, invite) as (_, user):
+            return user
+
+    def browser_sign_in(self, issuer, subject, *, invite, previous, remember, auth_time, agent):
+        """Redeem, switch and issue the browser cookie in one transaction."""
+        with self._signing_in(issuer, subject, invite) as (db, user):
+            if previous is not None:
+                current = self.session_user(previous.id, db=db)
+                if not current or current.id != previous.user.id or previous.native:
+                    raise SessionEnded("The original sign-in ended.")
+                db.execute("UPDATE sessions SET revoked = ? WHERE id = ?", (self.now(), previous.id))
+            return self.start_session(user, remember=remember, auth_time=auth_time, agent=agent, db=db)
+
+    @contextmanager
+    def _signing_in(self, issuer, subject, invite):
         if not issuer or not subject or not isinstance(issuer, str) or not isinstance(subject, str):
             raise AccessDenied("The sign-in provider did not identify the account.")
-        now = self.now()
-        with self.transaction() as db:
+        # Keep the new directory pinned until after the database has closed.
+        with ExitStack() as setup, self.transaction() as db:
+            now = self.now()
             row = db.execute(
                 "SELECT u.* FROM identities JOIN player_access u ON u.id = identities.user_id"
                 " WHERE issuer = ? AND subject = ?",
@@ -428,7 +448,8 @@ class Accounts:
                 # enter the library of a previously enrolled identity.
                 if invite is not None:
                     raise AlreadyEnrolled("This account is already registered.")
-                return self._user(row)
+                yield db, self._user(row)
+                return
             if invite is None:
                 raise AccessDenied("This account hasn't been invited. Ask the host for an invite link.")
             ticket = self.check_invite(invite, db)
@@ -460,20 +481,30 @@ class Accounts:
                 (user_id, now, ticket["id"]),
             )
             row = db.execute("SELECT * FROM player_access WHERE id = ?", (user_id,)).fetchone()
-            # Provision before committing the one-use invite. A filesystem
-            # failure must leave it available to retry.
             user = self._user(row)
-            self.storage(user_id, provision=user.contract())
-        return user
+            yield db, user
+            # All session writes succeeded. Provision last, still before
+            # commit, so a failed setup leaves the invitation unspent.
+            setup.enter_context(self._new_storage(user))
 
-    def storage(self, user_id, *, provision=None):
+    @contextmanager
+    def _new_storage(self, user):
+        with identity.creating(self.players, user.contract()) as discard:
+            try:
+                yield
+            except BaseException:
+                # The database transaction has already exited. A lost reply
+                # after a successful commit must never delete a live identity.
+                with self.connect() as db:
+                    if not db.execute("SELECT 1 FROM users WHERE id = ?", (user.id,)).fetchone():
+                        discard()
+                raise
+
+    def storage(self, user_id):
         """Open only the intended private namespace. Never repair a link."""
         folder = self.players / identity.check(user_id)
-        if provision is not None:
-            identity.provision(self.players, identity.validate(provision, user_id))
-        else:
-            with identity.locked(folder, user_id) as (_, fd):
-                identity.contract_at(fd, user_id)
+        with identity.locked(folder, user_id) as (_, fd):
+            identity.contract_at(fd, user_id)
         return folder
 
     def grant(self, user_id, games):
@@ -526,13 +557,13 @@ class Accounts:
 
     # Sessions ----------------------------------------------------------------
 
-    def start_session(self, user, *, remember, auth_time, agent=""):
-        now = self.now()
+    def start_session(self, user, *, remember, auth_time, agent="", db=None):
         limits = REMEMBERED if remember else TEMPORARY
         token = secrets.token_urlsafe(32)
         session_id = secrets.token_hex(8)
         csrf = secrets.token_urlsafe(24)
-        with self.transaction() as db:
+        with self.transaction() if db is None else nullcontext(db) as db:
+            now = self.now()
             access = db.execute(
                 "SELECT * FROM player_access WHERE id = ? AND " + ACTIVE, (user.id, now)
             ).fetchone()
@@ -617,10 +648,10 @@ class Accounts:
             due and not rotate,
         )
 
-    def session_user(self, session_id):
+    def session_user(self, session_id, *, db=None):
         """Read current grants and device validity together without extending the session."""
         now = self.now()
-        with self.connect() as db:
+        with self.connect() if db is None else nullcontext(db) as db:
             row = db.execute(
                 "SELECT u.* FROM sessions s JOIN player_access u ON u.id = s.user_id"
                 " LEFT JOIN native_devices n ON n.session = s.id"
@@ -711,8 +742,3 @@ class Accounts:
                     "SELECT id, games, " + ACTIVE + " AS active FROM player_access", (now,)
                 )
             }
-
-
-@contextmanager
-def _same(db):
-    yield db

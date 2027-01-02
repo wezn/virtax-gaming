@@ -13,7 +13,7 @@ const failures = {
   enrolled: 'This account is already registered. To join as a new player, reopen the invite and choose a different account. Returning players can sign in below.',
   invite: 'This invite link is no longer valid. Ask for a new one.',
   revoked: 'This account no longer has access.',
-  storage: 'Private storage is unavailable. Ask the host to check it and try again.',
+  storage: 'Private storage is unavailable. Ask the host to check it. If you were joining, reopen the original invite to try again.',
   mismatch: 'Confirm with the same account you used to sign in.',
   signedout: 'You were signed out of this tab. Sign in again to continue.',
   verify: 'Could not check this sign-in. Check your connection before continuing.'

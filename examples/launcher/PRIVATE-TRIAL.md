@@ -145,8 +145,18 @@ Leave the player revoked until their services have exited before cleanup.
 If a friend loses an entire provider account, revoke that player and
 invite the new identity separately. Never transfer profiles or saved
 state between identities. If an invitation file cannot be written, the
-new link is cancelled. A failed storage setup during redemption leaves
-the link unspent. Check private storage and remaining time before retrying.
+new link is cancelled. If the sign-in page reports a storage error,
+check private storage and run `trial_players list`. A failed registration
+transaction leaves the link unspent and keeps any previous sign-in.
+On a shared computer, keep that browser private. If the link is still
+open, the intended player can reopen it and try again. If it shows as
+redeemed, verify who joined. A reply can be lost after registration.
+The enrolled player can sign in again without the link.
+
+If the service cannot confirm a rollback or the new directory changed,
+it leaves the directory for private inspection. A crash between filesystem
+and database writes can also leave an unregistered directory. Never
+assign it to a new player or remove it by matching a nickname.
 If a shelf or save becomes unavailable after a storage restore, stop
 writes for that player. Verify the directory and its `identity.json`
 against the account ID before restoring the original files. Never edit

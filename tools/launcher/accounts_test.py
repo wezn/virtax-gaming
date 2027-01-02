@@ -303,8 +303,24 @@ async def shared_profile(pw, folder):
             await expect(library.locator("canvas")).to_be_focused(timeout=8000)
 
             bob = await context.new_page()
-            await redeem(bob, s, s.invite(["slipstream"], name="Bob"), "bob", remember=False)
+            invite = s.invite(["slipstream"], name="Bob")
+            # A failed switch must leave Alice playing and Bob's link usable.
+            with s.accounts.connect() as db:
+                db.execute(
+                    "CREATE TRIGGER fail_setup BEFORE INSERT ON sessions BEGIN "
+                    "SELECT RAISE(ABORT, 'storage unavailable'); END"
+                )
+            await redeem(bob, s, invite, "bob", remember=False)
+            await expect(bob.locator("#problem")).to_contain_text("reopen the original invite")
+            assert bob.url == s.origin + "/signin"
+            assert s.accounts.check_invite(invite)
+            await expect(account.locator("#name")).to_have_text("Alice")
+            await expect(library.locator("canvas")).to_be_visible()
+            with s.accounts.connect() as db:
+                db.execute("DROP TRIGGER fail_setup")
+            await redeem(bob, s, invite, "bob", remember=False)
             await library_ready(bob, s)
+            note("interrupted account switch preserved the prior session and invitation")
             await expect(bob.locator(".account")).to_have_attribute(
                 "aria-label", "Account and devices for Bob"
             )
