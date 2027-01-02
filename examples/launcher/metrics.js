@@ -13,6 +13,22 @@ const pending = new Map()
 const inputs = [], gaps = []
 let send, fps, trace, probe, ping, interval, decodeTotal, decoded, previousDraw
 
+// Describe the decoded picture and intended viewport separately. The
+// backing canvas can be larger than the video on accelerated browsers.
+let sourceWidth, sourceHeight, viewportWidth, viewportHeight
+export function viewport(width, height) {
+  viewportWidth = width
+  viewportHeight = height
+  if (!sourceHeight || !width || !height) return
+  const label = $('#pictureScale')
+  const up = width > sourceWidth || height > sourceHeight
+  const match = width === sourceWidth && height === sourceHeight
+  const action = match ? 'Pixel match at ' : up ? 'Upscaled to ' : 'Downscaled to '
+  label.textContent = action + width + ' × ' + height + ' viewport pixels'
+  label.hidden = false
+  $('#pinnedScale').hidden = !up
+}
+
 function requestPing() {
   if (ping == null) {
     ping = performance.now()
@@ -101,7 +117,8 @@ document.addEventListener('pointerlockchange', () => { if (document.pointerLockE
 window.addEventListener('blur', () => finish('Test interrupted'))
 document.addEventListener('visibilitychange', () => { if (document.hidden) close() })
 
-export function start(transmit, session, height, codec, target, elapsed) {
+export function start(transmit, session, frame, codec, target, elapsed) {
+  const {displayWidth:width, displayHeight:height} = frame
   send = transmit
   const deadline = probe?.deadline
   finish()
@@ -134,6 +151,9 @@ export function start(transmit, session, height, codec, target, elapsed) {
   $('#frameTime').textContent = '—'
   $('#pinnedFps').textContent = '— fps'
   $('#pinnedSize').textContent = height + 'p'
+  sourceWidth = width
+  sourceHeight = height
+  viewport(viewportWidth, viewportHeight)
   $('#pinnedRate').textContent = '— Mbps'
   $('#pinnedPing').textContent = '— RTT'
   showStats()

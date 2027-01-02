@@ -13,9 +13,20 @@ const ctx = canvas.getContext('2d', {alpha:false, desynchronized:true})
 // into the screen's own pixels with a sharper one instead. A software renderer
 // would spend longer on that than on decoding, so it keeps the plain stretch.
 let screenHeight = 0, pictureHeight = 0
-if (hasGPU()) new ResizeObserver(([entry]) => {
-  screenHeight = Math.round(entry.contentRect.height * devicePixelRatio)
-}).observe(canvas)
+const sharp = hasGPU()
+if (window.ResizeObserver) {
+  const resize = new ResizeObserver(([entry]) => {
+    // Estimate the intended viewport, including browser zoom. Emulated
+    // screens can report the host scale in devicePixelContentBoxSize.
+    const width = Math.round(entry.contentRect.width * devicePixelRatio)
+    const height = Math.round(entry.contentRect.height * devicePixelRatio)
+    if (sharp) screenHeight = height
+    metrics.viewport(width, height)
+  })
+  // A change in display scale can leave the CSS box unchanged.
+  try { resize.observe(canvas, {box:'device-pixel-content-box'}) }
+  catch { resize.observe(canvas) }
+}
 function hasGPU() {
   const probe = document.createElement('canvas').getContext('webgl', {failIfMajorPerformanceCaveat:true})
   probe?.getExtension('WEBGL_lose_context')?.loseContext()
@@ -313,7 +324,7 @@ function connect(started = performance.now(), existing) {
         if (count < 0) {
           $('#restore').hidden = !software && !video.adjusted
           $('#restore').textContent = software ? 'Retry GPU video' : 'Restore my settings'
-          metrics.start(send, session, pictureHeight, software ? 'H.264 CPU' : isH264() ? 'H.264' : 'AV1',
+          metrics.start(send, session, frame, software ? 'H.264 CPU' : isH264() ? 'H.264' : 'AV1',
             software ? 30 : video.fps, started == null ? null : now - started)
           started = null
         }

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from tools.launcher import accounts_fixture as fx
-from tools.launcher import flight_save, vm_demo, vm_save_test
+from tools.launcher import flight_save, identity, vm_demo, vm_save_test
 from tools.launcher.library import write
 
 
@@ -16,7 +16,7 @@ def test_backup_trial_only_damages_its_disposable_second_generation(tmp_path):
     owner = "u" + "2" * 12
     players = tmp_path / "players"
     slot = flight_save.Slot(players / owner, owner, "a" * 64)
-    slot.storage.mkdir(parents=True, mode=0o700)
+    identity.provision(players, {"player": owner, "role": "player", "games": ["slipstream"]})
     data = flight_save.FLIGHT.pack(1, 5, 80, 3, 0, 0.2, 40, 1, 1, 1, 2.5, secrets.token_bytes(16))
     revision = slot.save(data, "")
     (original,) = (slot.storage / "saves").iterdir()

@@ -36,7 +36,8 @@ trial_players list
 
 See the [provider support matrix](PLAYER-PROVIDERS.md) before enabling
 any launcher. The only player launcher prototype is an offline Slipstream
-simulation. It is off by default.
+simulation. It is off by default. See the [two-player acceptance report](PLAYER-ACCEPTANCE.md)
+for what was actually tried, including the cost of fresh guests.
 
 ## Invite each friend separately
 
@@ -66,6 +67,20 @@ to 365 days. Omission leaves the account active until revocation or a
 subsequent deadline. Browser, device and player deadlines all apply.
 The earliest applicable one ends access. Closing a device never extends
 the player's deadline. These deadlines require a correct host clock.
+
+## Returning on a trusted device
+
+Use a private browser profile or a separate OS login for each person.
+Anyone who can open an unlocked trusted profile may be able to resume play.
+On a shared computer, use temporary access and sign out before handing it
+over. Closing a window can leave a session active.
+
+For a trusted desktop, follow [Pair a desktop app](ACCOUNTS.md#pair-a-desktop-app)
+while signed into your own player account. Check the name and code before
+approving. Without a working OS credential store, use temporary access.
+A remembered browser and a paired desktop are two distinct grants. If
+both are lost together, remove both from another trusted browser or ask
+the operator to sign out all of your devices.
 
 ## Operate the trial
 
@@ -104,6 +119,21 @@ invite the new identity separately. Never transfer profiles or saved
 state between identities. If an invitation file cannot be written, the
 new link is cancelled. A failed storage setup during redemption leaves
 the link unspent. Check private storage and remaining time before retrying.
+If a shelf or save becomes unavailable after a storage restore, stop
+writes for that player. Verify the directory and its `identity.json`
+against the account ID before restoring the original files. Never edit
+a player ID to make a mismatched file load. New shelves also carry an
+internal ID. A legacy shelf without one stays readable until its next
+edit adds the ID. Older servers ignore this field and may drop it on edit.
+
+Leave interrupted writes in place for the current service to check. Never
+rename a temporary file into a saved flight. A complete legacy
+`.flight-next` file needs the matching build and slot to verify ownership.
+If neither generation remains, retry saving with that build before
+revocation or keep the data for private inspection. Before downgrading,
+finish pending saves with this version. Older cleanup tools reject the
+new `.next` filename. Committed flight files keep their original format.
+
 Before rolling back to software that predates quotas and deadlines, revoke
 affected accounts and cancel open invitations. Older servers cannot enforce
 these additional limits.

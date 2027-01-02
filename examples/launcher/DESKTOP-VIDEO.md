@@ -3,7 +3,22 @@
 The launcher can capture a game desktop at more than 1080p. A video setting
 alone cannot show whether the game drew that many pixels or whether consecutive
 pictures are different. The [desktop probe](../../tools/launcher/desktop_probe/measure.py)
-checks the stages separately.
+checks the stages separately. The [HDR experiment](HDR-PROBE.md)
+tests synthetic 10-bit PQ pixels independently of this SDR capture.
+
+## Check the stream while playing
+
+Open the performance panel. The mode line shows the decoded picture
+height. The next line compares the decoded dimensions with the video
+area in the viewport, including the browser's device pixel ratio. For
+example, a 1080p frame filling a 3840 × 2160 viewport is **upscaled**,
+even if the backing canvas itself has 2160 rows. The optional pinned
+statistics keep the upscaling label visible in fullscreen.
+
+A pixel match describes that viewport alone. A game can render at a
+lower internal resolution, and browser zoom, OS scaling and the display
+can all affect the final picture. The browser cannot verify panel pixels
+or scanout. Resizing the viewer leaves the game's coordinates unchanged.
 
 ## Repeat the controls
 
@@ -155,3 +170,101 @@ Resource numbers are means, including the synthetic renderer, capture,
 launcher and headless client on the same machine. A hardware-decoding
 client and an actual network can give very different results. Use repeated
 matched runs to estimate a change of a few milliseconds.
+
+## Match originals to the captured video
+
+Use the same environment and lock as above. Leave 9 GiB of temporary
+space for 240 packed RGB pictures at 4K. The capture and encoder use
+the system FFmpeg and ffprobe. For scoring, set `VMAF_FFMPEG` to the
+absolute path of an FFmpeg build with libvmaf, the v0.6.1 NEG model,
+PSNR and float SSIM. The runs below used FFmpeg 6.1.1 for NVENC and
+9.0.1 for scoring. Scoring runs on the CPU after GPU teardown.
+
+```bash
+.venv/bin/python -m tools.launcher.desktop_probe.measure \
+    --lock "$LOCK" --wait 600 --vulkan --height 1440 --fps 60 --seconds 24 \
+    --out "$out/live.json" --clip "$out/live.ivf"
+
+score_desktop() {
+    name=$1
+    shift
+    .venv/bin/python -m tools.launcher.desktop_probe.compare \
+        --lock "$LOCK" --wait 600 --scorer "$VMAF_FFMPEG" \
+        --out "$out/$name" --height 1440 --fps 60 --mbps 32 "$@"
+}
+score_desktop captured --clip "$out/live.ivf"
+score_desktop native
+score_desktop smaller --upscale
+score_desktop storm --tempest
+```
+
+The optional clip contains up to 240 compressed pictures from the start
+of this private test, including startup before the timed interval. Keep
+the same-stem report with it. The comparison checks the clip digest,
+encoder format, scene fingerprint, serials and key state where the
+browser samples overlap. It rejects mode changes and reconnects. It
+then draws the recorded sequence again with the same shader, HUD, time
+base and key states. Repeated pictures retain their original weight.
+This comparison uses decoded video before the browser scales it. Use the
+same driver and renderer for both steps.
+
+Without `--clip`, the comparison encodes a controlled sequence of 120
+consecutive renders with the launcher encoder settings. Use `--frames`
+to change the length, `--tempest` to add rain and lightning, or
+`--codec av1` or `--codec h264` to measure 8-bit output. Pass the same
+options to both sides of a comparison. The `--upscale` control filters
+the original down to 1080p before encoding and enlarges the decoded
+picture with Lanczos. This simulates lost resolution. It does not measure
+a game rendering its UI at a different size.
+
+Each output directory contains per-frame scores in `metrics.json`,
+one-to-one crops from the lowest NEG frame in `worst.png` and the lowest
+luma PSNR frame after the opening picture in `motion.png`. The sheets
+pair text, gradients, motion, particles and cockpit shadows. The scoring
+reference uses limited-range 10-bit 4:2:0 with the stream's matrix. The
+crop metrics instead use the original RGB render and the decoded RGB
+image. Text and ramp errors are RMS differences in 8-bit luma codes.
+Line contrast is the difference between average bright and dark columns
+relative to the source on an alternating one-pixel pattern. Ringing can
+take this above 100%. A full-frame score near its ceiling can miss a
+small patch of unreadable text.
+
+### GB10 comparison on the balanced tier
+
+The live clips came from the desktop capture path with the encoder
+startup fix in `fc5b940`. Each contained 240 different serials. The
+other rows use the controlled 120-frame sequence. All used 10-bit AV1
+from 8-bit SDR renders. Mbps uses received video bytes over 24 s for
+the live runs and packet bytes at nominal fps for the controlled runs.
+Scores are useful for ranking these particular synthetic clips.
+
+| Source and output | Mbps | Mean NEG | Worst NEG | Mean Y PSNR dB | Mean SSIM | Worst-frame text error | Line contrast |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Live 1440p60 | 32.35 | 99.98 | 94.42 | 50.61 | 0.9993 | 2.50 | 100.16% |
+| Live 2160p30 | 36.38 | 99.98 | 95.10 | 52.72 | 0.9996 | 2.50 | 99.84% |
+| Native 1440p60 | 32.60 | 99.96 | 94.76 | 51.09 | 0.9994 | 2.42 | 99.65% |
+| 1080p60 upscaled to 1440p | 32.86 | 94.09 | 85.70 | 34.38 | 0.9993 | 15.54 | 0.24% |
+| Native 1440p60 in the storm | 32.23 | 99.75 | 94.00 | 50.26 | 0.9990 | 2.07 | 99.79% |
+
+The opening picture had the lowest NEG in each case. In the matched
+native and enlarged runs the worst subsequent luma PSNR was 49.69 and
+34.13 dB respectively. Both targeted 32 Mbps. Even a similar average
+SSIM here can hide the loss of the one-pixel lines.
+
+## Simulate a client and link
+
+- `--display-height 2160 --dpr 2` gives a 1920 × 1080 CSS viewport on
+  an emulated 3840 × 2160 screen, independently of the requested video.
+  Use `--exercise` to repeat the pointer check after resize and reconnect.
+- `--simulate-hz 120` requests compositor ticks from Chromium at 120 Hz.
+  Slow ticks are skipped. Compare actual callbacks (`raf_callbacks_fps`),
+  latest unique draws at those callbacks (`raf_distinct_fps`) and total
+  unique draws (`distinct_fps`). All three can differ. These are browser
+  simulations and cannot verify which pictures reached a physical panel.
+- `--link-mbps 100 --delay-ms 20` tests a rate-limited loopback connection
+  with 20 ms of delay each way. Add `--dip 12 --auto-restore --seconds 24`
+  to measure automatic recovery. Inspect `drop_at`, `recover_at` and
+  `modes` for timing in browser milliseconds. `--dip` also checks the
+  pointer while reduced. A deliberate reconnect with `--exercise` runs
+  after the timed interval, so the report can have two streams even
+  when only one socket was used during measurement.

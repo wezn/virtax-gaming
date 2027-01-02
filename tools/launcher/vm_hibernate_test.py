@@ -26,7 +26,7 @@ from serve.game import ROOT
 from serve.library import StorageFull
 from serve.virtax import HOME, IMAGE
 from tools import slipstream
-from tools.launcher import capacity_host, flight_cache, flight_delta, flight_save, vm_demo
+from tools.launcher import capacity_host, flight_cache, flight_delta, flight_save, identity, vm_demo
 from tools.launcher.flight_vm import FlightMachine
 from tools.stage import CHECKOUT, STAGE
 
@@ -347,7 +347,7 @@ async def trial(group, root, gates, fault, pages=False):
         report["played"] = dict(x=x, y=y, z=z, hits=hits, gates=count, elapsed=elapsed)
         # Independent small fallback. It is never passed to the archive importer.
         player = "u" + secrets.token_hex(6)
-        (root / player).mkdir(mode=0o700)
+        identity.provision(root, {"player": player, "role": "player", "games": ["slipstream"]})
         slot = flight_save.Slot(root / player, player, build)
         slot.save(expected.flight, "")
         revision = slot.describe()["revision"]

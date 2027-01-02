@@ -20,7 +20,7 @@ from aiohttp import web
 
 from tools.launcher import accounts_fixture as fx
 from tools.launcher import flight_save as saves
-from tools.launcher import flight_vm, standby, vm_service
+from tools.launcher import flight_vm, identity, standby, vm_service
 from tools.launcher.library import ROOT, write
 
 BUILD = "a" * 64
@@ -51,7 +51,7 @@ def race(z=121.125, **changes):
 @pytest.fixture
 def slot(tmp_path):
     for player in ALICE, BOB:
-        (tmp_path / player).mkdir(mode=0o700)
+        identity.provision(tmp_path, {"player": player, "role": "player", "games": [GAME]})
     return saves.Slot(tmp_path / ALICE, ALICE, BUILD)
 
 
@@ -144,7 +144,8 @@ def test_power_loss_and_full_disks_leave_a_verified_copy(slot, monkeypatch, faul
 
     if fault == "interrupted":
         # A killed writer can leave only this name, ignored until the next commit.
-        (root / saves.STAGING).write_bytes(changed[:23])
+        (root / slot.staging).touch(mode=0o600)
+        (root / slot.staging).write_bytes(changed[:23])
     else:
         with monkeypatch.context() as patch:
             if fault == "replace":
@@ -170,7 +171,7 @@ def test_power_loss_and_full_disks_leave_a_verified_copy(slot, monkeypatch, faul
     else:
         assert slot.load(rev) == original
         slot.save(changed, rev)
-    assert not (root / saves.STAGING).exists()
+    assert not (root / slot.staging).exists()
 
 
 def test_killed_writer_cannot_replace_the_current_save(slot):
@@ -192,7 +193,7 @@ slot.save(sys.stdin.buffer.read(), sys.argv[4])
         input=race(),
     )
     assert result.returncode == 27
-    stage = slot.storage / "saves" / saves.STAGING
+    stage = slot.storage / "saves" / slot.staging
     assert stage.stat().st_size == saves.RECORD.size and slot.load(rev) == original
     slot.save(race(), rev)
     assert not stage.exists()
@@ -210,8 +211,9 @@ def test_kernel_write_failure_preserves_both_generations(slot, fault):
     child = """
 import errno, os, resource, signal, sys
 from pathlib import Path
-from tools.launcher.flight_save import STAGING, Slot
+from tools.launcher.flight_save import Slot
 storage, player, build, rev, fault = sys.argv[1:]
+slot = Slot(Path(storage), player, build)
 if fault == "short":
     signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
     resource.setrlimit(resource.RLIMIT_FSIZE, (51, 51))
@@ -219,14 +221,14 @@ else:
     open_file = os.open
     def redirect_staging(path, flags, *args, **kw):
         fd = open_file(path, flags, *args, **kw)
-        if path == STAGING:
+        if path == slot.staging:
             assert flags & os.O_EXCL
             with open("/dev/full", "wb", buffering=0) as full:
                 os.dup2(full.fileno(), fd)
         return fd
     os.open = redirect_staging
 try:
-    Slot(Path(storage), player, build).save(sys.stdin.buffer.read(), rev)
+    slot.save(sys.stdin.buffer.read(), rev)
 except OSError as exc:
     assert exc.errno == (errno.EFBIG if fault == "short" else errno.ENOSPC)
 else:
@@ -777,3 +779,41 @@ async def test_release_is_unavailable_on_older_services(slot, monkeypatch):
     await vm.save("sid", "now", "")
     request.assert_awaited_once_with("export", {"sid": "sid", "park": "now", "build": slot.build})
     assert slot.describe()["status"] == "saved"
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("unsafe", ["link", "hardlink", "public", "fifo"])
+def test_refuse_to_replace_an_unsafe_save_staging_entry(slot, tmp_path, unsafe, legacy):
+    game = race()
+    revision = slot.save(game, "")
+    outside = tmp_path / "other"
+    outside.write_bytes(b"untouched")
+    path = slot.storage / "saves" / (saves.STAGING if legacy else slot.staging)
+    match unsafe:
+        case "link":
+            path.symlink_to(outside)
+        case "hardlink":
+            path.hardlink_to(outside)
+        case "public":
+            path.touch()
+            path.chmod(0o644)
+        case "fifo":
+            os.mkfifo(path, mode=0o600)
+    before = path.lstat()
+    with pytest.raises(PermissionError):
+        slot.save(race(), revision)
+    assert os.path.samestat(before, path.lstat())
+    assert slot.load(revision) == game and outside.read_bytes() == b"untouched"
+
+
+def test_recheck_the_game_grant_on_save_and_load(slot):
+    data = race()
+    revision = slot.save(data, "")
+    identity.write(slot.storage, {"player": slot.player, "role": "player", "games": ["range"]})
+    assert slot.describe()["status"] == "unavailable"
+    with pytest.raises(PermissionError):
+        slot.save(race(), revision)
+    with pytest.raises(PermissionError):
+        slot.load(revision)
+    identity.write(slot.storage, {"player": slot.player, "role": "player", "games": [GAME]})
+    assert slot.load(revision) == data
