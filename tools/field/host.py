@@ -146,6 +146,18 @@ class DiagnosticPlayer(players.PlayerStandby):
             raise Invalid("game service was not traced")
 
 
+class DirectTenant(players.Tenant):
+    """Let this run's only client connect without the account gateway.
+
+    The gateway ties each command to a device that can be signed out. Here
+    there is one disposable identity and one viewer, reached on loopback. The
+    server still rejects every request without this run's random token.
+    """
+
+    def authorize(self, request):
+        return True
+
+
 @asynccontextmanager
 async def tenant(game, simulated, diagnostic=False):
     """Grant one built-in game to a new local test identity. No owner library."""
@@ -169,7 +181,7 @@ async def tenant(game, simulated, diagnostic=False):
             kind = DiagnosticPlayer if diagnostic else players.PlayerStandby
             return kind(uid, key, capacity, config=config)
 
-        app = players.Tenant(user, db.storage(user.id), capacity, config=config, standby=standby)
+        app = DirectTenant(user, db.storage(user.id), capacity, config=config, standby=standby)
         (vm,) = app.machines
         if vm.game != game or vm.directory.is_symlink() or vm.directory.exists():
             app.socket.close()

@@ -52,11 +52,23 @@ int vx_field_info(Player *p, int *out) {
     return 0;
 }
 
+/* SDL lists the primary display first. Both viewers must fill that one. */
+API int vx_field_place(Player *p) {
+    if (!p->window)
+        return -1;
+    SDL_SetWindowPosition(p->window, SDL_WINDOWPOS_CENTERED_DISPLAY(0),
+                          SDL_WINDOWPOS_CENTERED_DISPLAY(0));
+    SDL_RaiseWindow(p->window);
+    return SDL_SetWindowFullscreen(p->window, SDL_WINDOW_FULLSCREEN_DESKTOP);
+}
+
 int vx_field_display(Player *p, int *out) {
     SDL_DisplayMode mode;
-    if (!p->window || SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(p->window), &mode))
+    int display = p->window ? SDL_GetWindowDisplayIndex(p->window) : -1;
+    if (display < 0 || SDL_GetCurrentDisplayMode(display, &mode))
         return -1;
     out[0] = mode.refresh_rate;
+    out[3] = display;
     if (!(SDL_GetWindowFlags(p->window) & SDL_WINDOW_FULLSCREEN))
         return -1;
     if (p->renderer)
