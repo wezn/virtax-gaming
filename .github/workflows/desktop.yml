@@ -12,6 +12,8 @@ concurrency:
   cancel-in-progress: true
 env:
   UV: uv==0.12.12
+  # Keep trying through a short network failure. The default gave up after 46 seconds.
+  UV_HTTP_RETRIES: 10
 jobs:
   linux:
     name: Ubuntu 24.04, ${{ matrix.arch }}
