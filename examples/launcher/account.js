@@ -1,7 +1,7 @@
 // Sign-in and device management for invited players. Credentials stay in
 // HttpOnly cookies. Invite codes arrive in the URL fragment, which never
 // reaches the server's logs, and are removed from the address bar at once.
-import {notify, openSession, signedOut} from './session.js'
+import {notify, openSession, readSession, signedOut} from './session.js'
 
 const $ = selector => document.querySelector(selector)
 const failures = {
@@ -16,6 +16,7 @@ const failures = {
   storage: 'Private storage is unavailable. Ask the host to check it. If you were joining, reopen the original invite to try again.',
   mismatch: 'Confirm with the same account you used to sign in.',
   signedout: 'You were signed out of this tab. Sign in again to continue.',
+  otherdevices: 'You were signed out of this tab. We could not confirm sign-out on other devices. Check them from a trusted browser or ask the host to sign you out everywhere.',
   verify: 'Could not check this sign-in. Check your connection before continuing.'
 }
 
@@ -60,13 +61,23 @@ async function signinPage() {
   if (invitationPage && !invite && !problem) {
     show($('#problem'), 'Open the whole invite link you received, or sign in if you already accepted it.')
   }
-  // A different player may now have a valid cookie in another tab.
+  const start = $('#start')
+  // Never auto-open an existing account over an invitation or an error.
   if (!invitationPage && !problem) {
-    const current = await fetch('/account/session', {cache:'no-store'})
-    if (current.ok) return location.replace(account ? '/account' : '/')
+    try {
+      if (await readSession()) return location.replace(account ? '/account' : '/')
+    } catch {
+      show($('#problem'), 'Could not check your sign-in. Check your connection and try again.')
+      start.textContent = 'Try again'
+      start.onclick = () => { start.disabled = true; signinPage() }
+      start.disabled = false
+      return
+    }
   }
-  $('#start').onclick = async () => {
-    $('#start').disabled = true
+  start.textContent = 'Sign in'
+  start.disabled = false
+  start.onclick = async () => {
+    start.disabled = true
     show($('#problem'), '')
     try {
       const {url} = await post('/account/start', {remember:$('#remember').checked, account, ...(invite ? {invite} : {})})
@@ -74,7 +85,7 @@ async function signinPage() {
       location.assign(url)
     } catch (error) {
       show($('#problem'), error.message)
-      $('#start').disabled = false
+      start.disabled = false
     }
   }
 }
@@ -172,7 +183,7 @@ function deviceList(me, signOut, confirm) {
       'Could not check your devices. Check your connection and refresh devices.'
   }
   async function refreshDevices() {
-    if (refresh.disabled || document.hidden) return
+    if (refresh.disabled || document.hidden || $('#account').hidden) return
     const current = ++generation
     refresh.disabled = true
     try {
@@ -241,18 +252,54 @@ async function accountPage() {
     status.append(' ', again)
     again.focus()
   }
+  const account = $('#account')
+  const progress = $('#checkSignout')
+  const retry = $('#checkAgain')
+  function restoreAccount() {
+    progress.hidden = true
+    account.hidden = false
+  }
+  // Losing a reply can mean sign-out already succeeded. Check this
+  // page's grant without signing out a newer user or repeating the write.
+  async function checkSignout(everywhere) {
+    retry.disabled = true
+    let active
+    try {
+      active = await readSession(me.csrf)
+    } catch {
+      $('#checkSignout h1').textContent = 'Check sign-out'
+      $('#retrySignout').hidden = false
+      retry.onclick = () => checkSignout(everywhere)
+      retry.disabled = false
+      retry.focus()
+      return
+    }
+    if (!active) {
+      notify()
+      return signedOut(everywhere)
+    }
+    restoreAccount()
+    status.textContent = 'Could not confirm sign-out. Keep this browser private. Try again or remove this device from another trusted browser.'
+    status.scrollIntoView({block:'nearest'})
+  }
   async function signOut(everywhere = false) {
+    if (account.hidden) return
+    account.hidden = true
+    $('#checkSignout h1').textContent = 'Signing out…'
+    $('#retrySignout').hidden = true
+    progress.hidden = false
     const path = everywhere ? '/account/signout-everywhere' : '/account/signout'
     try {
       const reply = await post(path, {}, me.csrf)
       if (reply.ok !== true) throw new Error()
-      notify()
-      location.replace('/signin')
     } catch (error) {
-      if (error.reauth) return confirm(error)
-      status.textContent = 'Could not confirm sign-out. Keep this browser private. Try again or remove this device from another trusted browser.'
-      status.scrollIntoView({block:'nearest'})
+      if (!error.reauth) return checkSignout(everywhere)
+      restoreAccount()
+      return confirm(error)
     }
+    notify()
+    // A newer cookie may already belong to another player in this profile.
+    signedOut()
   }
   $('#signout').onclick = () => signOut()
   $('#everywhere').onclick = () => signOut(true)

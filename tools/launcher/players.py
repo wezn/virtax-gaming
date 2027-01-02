@@ -452,6 +452,7 @@ def application(
     capacity.accounts = accounts
     tenants = {}
     building = {}
+    closing = set()
     storage = storage or accounts.storage
 
     def redirect(location):
@@ -783,19 +784,24 @@ def application(
                 else "invite"
             )
             return failed(code)
-        if previous:
-            # Close the old player's streams only after the switch committed.
-            await close_session_streams({previous.id})
         response = redirect("/account" if pending.account else "/")
         set_session_cookie(response, token, session)
         clear_cookie(response, LOGIN)
+        if previous:
+            close_session_streams({previous.id})
         return response
 
-    async def close_session_streams(session_ids, code=4401):
-        await asyncio.gather(
-            *(t.close_streams(code=code, only=session_ids) for t in list(tenants.values())),
+    def close_session_streams(session_ids):
+        # Revocation is committed. Start closing the affected viewers now,
+        # but never hold up a browser cookie behind a slow socket. A later
+        # sign-in could finish first and have its cookie cleared or replaced.
+        pending = asyncio.gather(
+            *(t.close_streams(only=session_ids) for t in list(tenants.values())),
             return_exceptions=True,
         )
+        closing.add(pending)
+        pending.add_done_callback(closing.discard)
+        return pending
 
     def require(request):
         if not (session := request[SESSION]):
@@ -817,9 +823,11 @@ def application(
     async def signout(request):
         session = require(request)
         accounts.end_session(session.id)
-        await close_session_streams({session.id})
+        pending = close_session_streams({session.id})
         response = web.json_response({"ok": True})
-        if not session.native:
+        if session.native:
+            await pending
+        else:
             clear_cookie(response, COOKIE)
         return response
 
@@ -870,7 +878,7 @@ def application(
             )
         ids = {d["id"] for d in accounts.devices(session.user.id)} | {session.id}
         accounts.end_all(session.user.id)
-        await close_session_streams(ids)
+        close_session_streams(ids)
         response = web.json_response({"ok": True})
         clear_cookie(response, COOKIE)
         return response
@@ -1036,7 +1044,7 @@ def application(
         yield
         for task in tasks:
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.gather(*tasks, *closing, return_exceptions=True)
         for tenant in list(tenants.values()):
             await tenant.stop()
         tenants.clear()

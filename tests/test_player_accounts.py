@@ -663,6 +663,49 @@ async def test_delayed_response_cannot_overwrite_a_newer_browser_cookie(monkeypa
             assert (await (await shared.refresh()).json())["name"] == "Alice"
 
 
+@pytest.mark.parametrize("action", ["signout", "signout-everywhere", "self-removal", "switch"])
+async def test_slow_stream_close_cannot_clear_or_replace_a_later_sign_in(monkeypatch, action):
+    async with stack(b"test") as s, Browser(s) as shared:
+        await shared.sign_in("alice", invite=s.invite(name="Alice"))
+        _, _, old = await shared.launch("range")
+        assert await frame(old)
+        original = players.Tenant.close_streams
+        waiting, release = asyncio.Event(), asyncio.Event()
+
+        async def delayed(*args, **kwargs):
+            if not waiting.is_set():
+                waiting.set()
+                await release.wait()
+            await original(*args, **kwargs)
+
+        monkeypatch.setattr(players.Tenant, "close_streams", delayed)
+        if action == "switch":
+            change = shared.sign_in("carol", invite=s.invite(name="Carol"))
+        elif action == "self-removal":
+            devices = (await (await shared.get("/account/devices")).json())["devices"]
+            change = shared.post("/account/devices/remove", {"id": devices[0]["id"]})
+        else:
+            change = shared.post("/account/" + action, {})
+        try:
+            async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
+                first = tasks.create_task(change)
+                await waiting.wait()
+                await shared.refresh()
+                assert await shared.sign_in("bob", invite=s.invite(name="Bob")) == (302, "/")
+                assert (await (await shared.refresh()).json())["name"] == "Bob"
+                release.set()
+            if action == "switch":
+                assert first.result() == (302, "/")
+            else:
+                assert first.result().status == 200
+            assert (await shared.refresh()).status == 200
+            assert (await (await shared.refresh()).json())["name"] == "Bob"
+            assert await closed(old) == 4401
+        finally:
+            release.set()
+            await old.close()
+
+
 async def test_cookie_rotation_retries_after_a_busy_store_without_repeating_the_action(monkeypatch):
     async with stack() as s, Browser(s) as alice:
         await alice.sign_in("alice", invite=s.invite())

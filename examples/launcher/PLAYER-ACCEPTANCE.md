@@ -88,6 +88,23 @@ from the device list ended his session and cleared the other tab.
 This checks a handoff in one browser. It cannot protect an unlocked
 profile from another person opening a new page.
 
+Chromium also dropped the trusted sign-in check, a sign-out request,
+and replies to successful local and account-wide sign-outs. A retry
+of the sign-in check opened Alice's account without contacting the
+provider again. When both sign-out and the follow-up check were
+interrupted, the page hid her account and offered a read-only retry.
+Only the account-wide sign-out ended her second device. Bob's stream
+continued on the same simulated guest.
+
+In a separate shared browser profile without tab notifications, the
+test held Alice's sign-out response body until Bob had signed in. Her
+old tab stayed out of his library and Bob could reload it. Four scripted
+tests held the old viewer's shutdown during local sign-out, sign-out
+everywhere, removal of the current device and an account switch. Each
+kept the later browser sign-in and closed the original stream with 4401.
+The server commits revocation before replying. It tracks socket shutdown
+separately so a slow viewer cannot delay the cookie change.
+
 A separate scripted test forced a database commit to fail after creation
 of the private directory. The service discarded the new directory, left
 the invitation open and retained the other player's favorites. The same

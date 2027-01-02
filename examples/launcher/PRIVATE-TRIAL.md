@@ -76,10 +76,18 @@ Use a private browser profile or a separate OS login for each person.
 Anyone who can open an unlocked trusted profile may be able to resume play.
 On a shared computer, use temporary access. Sign out of Virtax and the
 identity provider, then close the browser profile before handing it over.
-Closing a window can leave a session active. If Virtax cannot confirm
-sign-out, keep the browser private. Retry or remove that device from
-another trusted browser. A new sign-in in the same profile can clear
-old Virtax tabs, but opening a new page still uses the active account.
+Closing a window can leave a session active. A new sign-in in the same
+profile can clear old Virtax tabs, but opening a new page still uses the
+active account.
+
+If the sign-in page cannot check a trusted device, choose **Try again**
+when the connection returns. If a sign-out is interrupted, keep the
+browser private. Choose **Check again** to check the original session.
+This never sends another sign-out. If the same account is still open,
+retry sign-out or remove the device from another trusted browser.
+A signed-out tab alone does not confirm **Sign out everywhere**. If the
+other devices are in doubt, check them from a trusted browser or ask
+the operator to use the player's `sign-out` command.
 
 For a trusted desktop, follow [Pair a desktop app](ACCOUNTS.md#pair-a-desktop-app)
 while signed into your own player account. Check the name and code before

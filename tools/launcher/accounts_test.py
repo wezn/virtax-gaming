@@ -18,7 +18,7 @@ from pathlib import Path
 from playwright.async_api import async_playwright, expect
 
 from tools.launcher.accounts import ROTATE_AFTER, ROTATION_GRACE
-from tools.launcher.accounts_fixture import stack
+from tools.launcher.accounts_fixture import Browser, frame, stack
 from tools.launcher.library_fixture import SOFTWARE, av1_card
 
 RESULTS = []
@@ -267,6 +267,127 @@ async def trusted_return(pw, folder):
             await context.close()
 
 
+async def interrupted_access(pw, folder):
+    """Keep the original session boundary when a reply goes missing."""
+    async with stack(b"test", native_pairing=True) as s, Browser(s) as bob, Browser(s) as sibling:
+        await bob.sign_in("bob", invite=s.invite(["range"], name="Bob"))
+        _, state, peer = await bob.launch("range")
+        context, page = await profile(pw, folder)
+        errors = []
+        context.on("weberror", lambda error: errors.append(type(error.error).__name__))
+        try:
+            assert await frame(peer)
+            await redeem(page, s, s.invite(["range"], name="Alice"), "alice")
+            await library_ready(page, s)
+            await page.route("**/account/session", lambda route: route.abort(), times=1)
+            await page.goto(s.origin + "/signin?account=1")
+            await expect(page.locator("#problem")).to_contain_text("check your sign-in")
+            await page.get_by_role("button", name="Try again").click()
+            await expect(page.locator("#name")).to_have_text("Alice")
+            assert len(s.provider.issued) == 2
+            note("trusted browser retried a lost session check without visiting the provider")
+
+            await sibling.sign_in("alice")
+
+            async def lose_both(route):
+                await page.route("**/account/session", lambda check: check.abort(), times=1)
+                await route.abort()
+
+            # Neither the write nor its confirmation reached the service.
+            # Rechecking must not sign the active browser out by itself.
+            await page.route("**/account/signout", lose_both, times=1)
+            await page.locator("#signout").click()
+            await expect(page.locator("#checkSignout")).to_be_visible()
+            await expect(page.locator("#name")).to_be_hidden()
+            await expect(page.locator("#devices")).to_be_hidden()
+            await page.locator("#checkAgain").click()
+            await expect(page.locator("#status")).to_contain_text("Could not confirm sign-out")
+            await expect(page.locator("#name")).to_have_text("Alice")
+            assert (await context.request.get(s.origin + "/account/session")).status == 200
+
+            async def lose_confirmation(route):
+                assert (await route.fetch()).ok
+                if everywhere:
+                    await page.route("**/account/session", lambda check: check.abort(), times=1)
+                await route.abort()
+
+            for everywhere in (False, True):
+                if everywhere:
+                    await page.goto(s.origin + "/signin?account=1")
+                    await page.locator("#start").click()
+                    await provider_sign_in(page, "alice")
+                    await expect(page.locator("#name")).to_have_text("Alice")
+                other = await context.new_page()
+                await other.goto(s.origin + "/account")
+                await expect(other.locator("#devices li")).to_have_count(2)
+                await page.bring_to_front()
+                path = "signout-everywhere" if everywhere else "signout"
+                await page.route("**/account/" + path, lose_confirmation, times=1)
+                await page.locator("#everywhere" if everywhere else "#signout").click()
+                if everywhere:
+                    await expect(page.locator("#checkSignout")).to_be_visible()
+                    await expect(page.locator("#account")).to_be_hidden()
+                    await page.locator("#checkAgain").click()
+                message = "other devices" if everywhere else "signed out"
+                await expect(page.locator("#problem")).to_contain_text(message)
+                await expect(other.locator("#problem")).to_contain_text("signed out")
+                for old in (page, other):
+                    await expect(old.locator("#devices, #name")).to_have_count(0)
+                await other.close()
+                assert (await context.request.get(s.origin + "/account/session")).status == 401
+                assert (await sibling.library())[0] == (401 if everywhere else 200)
+                assert await frame(peer)
+                assert (await bob.library())[1]["session"]["sid"] == state["session"]["sid"]
+            assert not errors
+            note("lost sign-out confirmations cleared old tabs and left Bob playing")
+        finally:
+            await context.close()
+            await peer.close()
+
+
+async def delayed_signout(pw, folder):
+    """A late success body must never send an old tab into a new player's library."""
+    async with stack() as s:
+        context, page = await profile(pw, folder)
+        try:
+            await page.add_init_script("delete window.BroadcastChannel")
+            await redeem(page, s, s.invite(["range"], name="Alice"), "alice")
+            await library_ready(page, s)
+            await page.goto(s.origin + "/account")
+            await expect(page.locator("#devices li")).to_have_count(1)
+            waiting = asyncio.get_running_loop().create_future()
+            writes = []
+            page.on("request", lambda r: writes.append(r.method) if r.method == "POST" else None)
+
+            async def delayed(route):
+                response = await route.fetch()
+                assert response.ok
+                waiting.set_result((route, await response.body()))
+
+            await page.route("**/account/signout", delayed, times=1)
+            await page.locator("#signout").click()
+            route, body = await asyncio.wait_for(waiting, 5)
+            await expect(page.locator("#account")).to_be_hidden(timeout=1000)
+            await expect(page.locator("#checkAgain")).to_be_hidden()
+            await page.evaluate("document.querySelector('#everywhere').click()")
+            # The browser processed the cookie header. Delay just the body.
+            bob = await context.new_page()
+            await redeem(bob, s, s.invite(["slipstream"], name="Bob"), "bob")
+            await library_ready(bob, s)
+            await route.fulfill(status=200, content_type="application/json", body=body)
+            await expect(page.locator("#problem")).to_contain_text("signed out")
+            await expect(page.locator(".account, #devices")).to_have_count(0)
+            await bob.reload()
+            await library_ready(bob, s)
+            await expect(bob.locator(".account")).to_have_attribute(
+                "aria-label", "Account and devices for Bob"
+            )
+            assert len(writes) == 1
+            note("delayed sign-out stayed out of the next account")
+        finally:
+            await context.close()
+
+
 async def shared_profile(pw, folder):
     """Deliberately switch users without closing the old library and devices tabs."""
     async with stack(av1_card(), native_pairing=True) as s:
@@ -475,6 +596,8 @@ async def main():
             await journeys(pw, s, Path(folder))
             await shared_profile(pw, Path(folder) / "shared")
             await trusted_return(pw, Path(folder) / "returning")
+            await interrupted_access(pw, Path(folder) / "interrupted")
+            await delayed_signout(pw, Path(folder) / "late")
             await changed_games(pw, Path(folder) / "games")
     print(json.dumps({"passed": len(RESULTS)}))
 
