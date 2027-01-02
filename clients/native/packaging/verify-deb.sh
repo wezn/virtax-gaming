@@ -19,7 +19,10 @@ docker run --rm --init --name "${VIRTAX_VERIFY_NAME:-virtax-verify-$$}" -v "$roo
     apt-get update -qq
     # Tools for this test only. None of them is a dependency of the app.
     apt-get install -qq -y --no-install-recommends xvfb xdotool openbox wmctrl imagemagick dbus gnome-keyring libsecret-1-0 \
-      ca-certificates openssl desktop-file-utils appstream python3 >/dev/null 2>&1
+      ca-certificates openssl desktop-file-utils appstream python3 packagekit packagekit-tools polkitd >/dev/null 2>&1
+    mkdir -p /run/dbus
+    dbus-daemon --system --fork
+    /usr/lib/polkit-1/polkitd --no-debug >/dev/null 2>&1 &
     useradd -m player
     install -d -o player -m 700 /run/player
     printf "#!/bin/sh\nprintf %%s \"\$1\" >/tmp/opened\n" >/usr/local/bin/note-url

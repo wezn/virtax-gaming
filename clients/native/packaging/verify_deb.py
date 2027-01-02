@@ -85,11 +85,11 @@ class System:
         await run("update-ca-certificates")
 
     async def install(self, package):
-        await run(
-            *("apt-get", "install", "-y", "--no-install-recommends", package),
-            env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"},
-            limit=300,
-        )
+        """Use the system service behind graphical installers, as opening the file does."""
+        command = "pkcon", "--noninteractive", "--plain", "--allow-untrusted", "install-local", package
+        denied = await run("runuser", "-u", "player", "--", *command, check=False, limit=60)
+        assert "authentication" in denied, denied
+        await run(*command, limit=600)
         version = await run("dpkg-query", "-W", "-f", "${Version} ${Status}", NAME)
         assert version.endswith("install ok installed"), version
         return version.split()[0]
@@ -109,7 +109,7 @@ class System:
         return [p for p in files if any(s.encode() in p.read_bytes() for s in secrets)]
 
     async def remove(self):
-        await run("apt-get", "remove", "-y", NAME)
+        await run("pkcon", "--noninteractive", "--plain", "remove", NAME, limit=120)
 
     def left(self):
         """Files of the package that are still on this system."""

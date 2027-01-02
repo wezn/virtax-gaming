@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -194,8 +195,17 @@ def macos(work, out, prefix, cache):
     shutil.move(app, work / "disk")
     (work / "disk/Applications").symlink_to("/Applications")
     image = out / f"virtax-gaming-{VERSION}-macos-{machine()}.dmg"
-    image.unlink(missing_ok=True)
-    run("hdiutil", "create", "-volname", NAME, "-srcfolder", work / "disk", "-format", "UDZO", image)
+    create = "hdiutil", "create", "-volname", NAME, "-srcfolder", work / "disk", "-format", "UDZO", image
+    for attempt in range(4):
+        image.unlink(missing_ok=True)
+        try:
+            run(*create)
+            break
+        except subprocess.CalledProcessError:
+            # macOS sometimes says "Resource busy" while it still scans the new files.
+            if attempt == 3:
+                raise
+            time.sleep(5)
 
 
 def main():
