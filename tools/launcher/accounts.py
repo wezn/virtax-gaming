@@ -512,15 +512,16 @@ class Accounts:
             )
 
     def revoke_user(self, user_id):
+        """Ensure a known account is revoked, preserving the first revocation on retry."""
         now = self.now()
         with self.transaction() as db:
-            changed = db.execute(
-                "UPDATE users SET revoked = ? WHERE id = ? AND revoked IS NULL", (now, user_id)
+            known = db.execute(
+                "UPDATE users SET revoked = COALESCE(revoked, ?) WHERE id = ?", (now, user_id)
             ).rowcount
             db.execute(
                 "UPDATE sessions SET revoked = ? WHERE user_id = ? AND revoked IS NULL", (now, user_id)
             )
-        return bool(changed)
+        return bool(known)
 
     # Sessions ----------------------------------------------------------------
 

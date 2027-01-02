@@ -551,8 +551,8 @@ async def test_runtime_reservation_counts_even_if_the_service_has_not_published(
 async def test_test_stacks_never_stop_the_hosts_player_vms(tmp_path, monkeypatch):
     # A real player's VM on this host, unknown to the stack's empty account store.
     unit = players.identity.unit("u" + "a" * 12, "range")
-    (tmp_path / unit).mkdir()
-    (tmp_path / unit / "state.json").write_text("{}")
+    (tmp_path / unit).mkdir(mode=0o700)
+    write(tmp_path / unit / "state.json", {"player": "u" + "a" * 12, "phase": "ready"})
     monkeypatch.setattr(players, "RUNTIME", tmp_path)
     stopped = []
 

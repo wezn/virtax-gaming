@@ -264,7 +264,9 @@ keep their existing behaviour.
 - **Player shouldn't have access any more**: `revoke <player>`. Revoked
   players cannot sign in, even with another invitation, while their
   revoked identity is retained. The server checks for leftover VMs on
-  restart. [Permanent cleanup](PRIVATE-TRIAL.md#remove-a-test-player)
+  restart. Repeat the same revoke if a VM fails to close. See
+  [recovery](PRIVATE-TRIAL.md#recovery) for unconfirmed shutdowns.
+  [Permanent cleanup](PRIVATE-TRIAL.md#remove-a-test-player)
   also forgets that identity and allows a fresh enrollment.
 - **Host restart or server restart**: remembered sessions survive. Temporary
   sessions survive a server restart but not a browser restart. A paused VM

@@ -189,7 +189,7 @@ async def test_denied_slot_still_belongs_to_the_requesting_player():
         viewer = standby.Standby(f"virtax-player-{who}-range", player=who)
         stranger = standby.Standby(f"virtax-player-{other}-range", player=other)
         directory = root / viewer.unit
-        directory.mkdir()
+        directory.mkdir(mode=0o700)
         viewer.directory = stranger.directory = directory
         guest = Machine()
         room = vm_service.VMService(directory, TICKET, guest, player=who, limits=Limits(1, 1))

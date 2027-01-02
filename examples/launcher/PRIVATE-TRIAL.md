@@ -127,6 +127,21 @@ Changing the feature flag takes effect at the next server start.
 
 ## Recovery
 
+You can repeat `trial_players revoke "$alice"` after an interruption. The
+first revocation time stays in place. If `revoke` or `grant` exits with
+**Access updated. Could not confirm every VM shutdown**, the access
+change has already taken effect. Check `trial_players list` before
+retrying. Repeat the revoke for the same ID, or repeat the grant with the
+**current intended list** of games. Each grant replaces the whole list.
+The running server also retries withdrawn games when it sees their state.
+
+A service that is still starting or stopping may have no state file yet.
+Allow it to finish and check again. If the warning persists, check that
+player's service and private runtime directory. A missing, damaged or
+mismatched ownership record needs inspection. Never force a stop based
+on the directory name alone or delete the directory to free a place.
+Leave the player revoked until their services have exited before cleanup.
+
 If a friend loses an entire provider account, revoke that player and
 invite the new identity separately. Never transfer profiles or saved
 state between identities. If an invitation file cannot be written, the

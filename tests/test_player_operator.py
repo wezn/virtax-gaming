@@ -368,3 +368,210 @@ async def test_a_removed_browser_cannot_finish_dropping_another_device(monkeypat
             release.set()
             assert (await request).status == 401
         assert (await primary.library())[0] == 200
+
+
+def test_retry_failed_revocation_after_restart_releases_only_the_remaining_guest(operator, capsys):
+    store, _, units, stopped = operator
+    now = 1_800_000_000
+    store.clock = lambda: now
+    alice, bob = [
+        store.sign_in("issuer", who, invite=store.invite(["range", "slipstream"], name=who))
+        for who in ("Alice", "Bob")
+    ]
+    a = store.start_session(alice, remember=True, auth_time=now)[0]
+    b = store.start_session(bob, remember=True, auth_time=now)[0]
+    first, second = [identity.unit(alice.id, key) for key in alice.games]
+    peer = identity.unit(bob.id, "range")
+    units.extend([first, peer, second])
+    fail = True
+
+    async def stop(name):
+        stopped.append(name)
+        if fail and name == first:
+            raise OSError("private service failure")
+        units.remove(name)
+
+    def revoke(who):
+        # Simulate restarting the command with the server offline.
+        fresh = Accounts(store.path, players=store.players, clock=store.clock)
+        players.admin(["revoke", who], accounts=fresh, units=units.copy, stop=stop)
+
+    with pytest.raises(SystemExit) as failed:
+        revoke(alice.id)
+    assert "private service failure" not in str(failed.value)
+    assert not store.user(alice.id) and not store.resolve(a) and store.resolve(b)
+    assert stopped == [first, second] and units == [first, peer]
+    assert "Access updated" in str(failed.value) and "retry" in str(failed.value).lower()
+    assert capsys.readouterr() == ("", "")
+    original = now
+    now += 120
+    fail = False
+    revoke(alice.id)
+    assert stopped == [first, second, first] and units == [peer]
+    revoke(alice.id)
+    assert units == [peer] and store.resolve(b)
+    with store.connect() as db:
+        assert db.execute("SELECT revoked FROM users WHERE id = ?", (alice.id,)).fetchone()[0] == original
+    with pytest.raises(SystemExit, match="No active player"):
+        revoke("u0123456789ab")
+    assert stopped == [first, second, first]
+
+
+async def test_one_failed_shutdown_cannot_starve_other_withdrawals_or_override_new_grants(operator):
+    store, _, units, stopped = operator
+    people = [
+        store.sign_in("issuer", who, invite=store.invite(["range"], name=who))
+        for who in ("Alice", "Bob", "Carol", "Drew")
+    ]
+    for person in people:
+        units.append(identity.unit(person.id, "range"))
+    alice, bob, carol, _ = people
+    assert store.revoke_user(alice.id) and store.revoke_user(bob.id)
+    assert store.grant(carol.id, ["slipstream"])
+
+    async def stop(name):
+        stopped.append(name)
+        if name == units[0]:
+            assert store.grant(carol.id, ["range"])
+            raise OSError("private service failure")
+
+    retry = await players.release_orphans(store, units.copy, stop, startup=False)
+    assert retry == {units[0]} and stopped == units[:2]
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "unowned",
+        "foreign",
+        "wrong-game",
+        "bad-session",
+        "missing-id",
+        "missing-phase",
+        "damaged",
+        "oversize",
+        "link",
+        "shared",
+        "public",
+        "public-directory",
+        "directory",
+    ],
+)
+async def test_unknown_or_mismatched_guest_is_never_a_shutdown_target(
+    operator, tmp_path, monkeypatch, damage
+):
+    store, _, _, stopped = operator
+    monkeypatch.setattr(players, "RUNTIME", tmp_path)
+    owner = "u" + "a" * 12
+    other = "u" + "b" * 12
+    unit = identity.unit(owner, "range")
+    root = tmp_path / unit
+    root.mkdir(mode=0o700)
+    file = root / "state.json"
+    state = {"player": owner, "phase": "playing", "session": {"app": "range", "sid": "session"}}
+    library.write(file, state)
+    match damage:
+        case "unowned":
+            library.write(file, {})
+        case "foreign":
+            library.write(file, {**state, "player": other})
+        case "wrong-game":
+            library.write(file, {**state, "session": {"app": "slipstream", "sid": "session"}})
+        case "bad-session":
+            library.write(file, {**state, "session": "unknown"})
+        case "missing-id":
+            library.write(file, {**state, "session": {"app": "range"}})
+        case "missing-phase":
+            library.write(file, {"player": owner})
+        case "oversize":
+            library.write(file, {**state, "padding": "x" * identity.VM_STATE_LIMIT})
+        case "public-directory":
+            root.chmod(0o755)
+        case "damaged":
+            file.write_text("[" * 2000)
+        case "link":
+            file.rename(tmp_path / "elsewhere")
+            file.symlink_to(tmp_path / "elsewhere")
+        case "shared":
+            (tmp_path / "copy").hardlink_to(file)
+        case "public":
+            file.chmod(0o644)
+        case "directory":
+            root.rename(tmp_path / "elsewhere")
+            root.symlink_to(tmp_path / "elsewhere")
+
+    async def record(*args):
+        stopped.append(args)
+
+    monkeypatch.setattr(players.server, "run", record)
+    vm = players.PlayerStandby(owner, "range", None)
+    vm.directory = root
+    assert vm.state() == {"phase": "unavailable", "ticket": "", "session": None}
+    assert await players.release_orphans(store, lambda: [unit]) == {unit}
+    assert not stopped
+
+
+async def test_a_failed_startup_stop_never_extends_the_sweep_to_new_unknown_guests(
+    operator, tmp_path, monkeypatch
+):
+    store, _, units, stopped = operator
+    monkeypatch.setattr(players, "RUNTIME", tmp_path)
+    owner = "u" + "a" * 12
+    failed = identity.unit(owner, "range")
+    new = identity.unit(owner, "slipstream")
+    for name in (failed, new):
+        (tmp_path / name).mkdir(mode=0o700)
+        library.write(tmp_path / name / "state.json", {"player": owner, "phase": "ready", "session": None})
+
+    async def record(*args):
+        stopped.append(args[-1])
+        if len(stopped) == 1:
+            return 1
+        (tmp_path / failed / "state.json").unlink()
+        (tmp_path / failed).rmdir()
+        return 0
+
+    monkeypatch.setattr(players.server, "run", record)
+    units.append(failed)
+    pending = await players.release_orphans(store, units.copy)
+    assert pending == {failed}
+    units.append(new)
+    assert not await players.release_orphans(store, units.copy, startup=False, retry=pending)
+    assert stopped == [failed + ".service"] * 2
+    assert not await players.release_orphans(store, units.copy, startup=False, retry=pending)
+    assert len(stopped) == 2
+
+
+def test_unconfirmed_stop_requires_a_retry_even_after_a_success_status(
+    operator, tmp_path, monkeypatch, capsys
+):
+    store, _, _, stopped = operator
+    monkeypatch.setattr(players, "RUNTIME", tmp_path)
+    player = store.sign_in("issuer", "alice", invite=store.invite(["range"], name="Alice")).id
+    unit = identity.unit(player, "range")
+    root = tmp_path / unit
+    root.mkdir(mode=0o700)
+
+    async def record(*args):
+        stopped.append(args[-1])
+        return 0
+
+    monkeypatch.setattr(players.server, "run", record)
+
+    def revoke():
+        players.admin(["revoke", player], accounts=store)
+
+    # A reservation alone cannot identify a shutdown target.
+    with pytest.raises(SystemExit, match="Access updated"):
+        revoke()
+    assert not stopped and not store.user(player)
+    library.write(root / "state.json", {"player": player, "phase": "ready"})
+    with pytest.raises(SystemExit, match="Access updated"):
+        revoke()
+    assert stopped == [unit + ".service"]
+    assert capsys.readouterr() == ("", "")
+    (root / "state.json").unlink()
+    root.rmdir()
+    revoke()
+    assert stopped == [unit + ".service"]
+    assert "Access updated" in capsys.readouterr().out

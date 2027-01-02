@@ -134,6 +134,21 @@ change and acknowledged new input on the same session. All 23 shared
 builder entries kept their metadata. The times depend on the stream
 check and cleanup intervals. They are not upper bounds.
 
+A repeat on the shutdown recovery branch used two real Slipstream VMs.
+Alice's stream closed 4 ms after the clock jump, and her runtime
+directory disappeared after 618 ms. The operator repeated her revoke
+before previewing and deleting her three files. Bob received another
+70 frames and changed controls on his original session. Teardown passed
+and all 23 builder entries were unchanged. The repeated command simulated
+a lost reply. No real service manager failure was injected.
+
+With simulated services, a failed stop on Alice's first VM still allowed
+the second to close. The command reported the incomplete shutdown. A
+fresh command retried just the first VM, preserved the revocation time
+and left Bob signed in. A separate check restored a game during cleanup
+and verified that the next stop respected the new grant. Missing, linked,
+oversized or mismatched ownership records never triggered a service stop.
+
 The queue regression tests also exercise removal during a screen move,
 a slow reservation claim, a save and a delayed library response. A
 successful renewal retains its place. After a write with an uncertain

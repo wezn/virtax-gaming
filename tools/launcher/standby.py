@@ -55,7 +55,13 @@ class Standby:
         self.socket = self.directory / "game.sock"
 
     def state(self):
-        state = read(self.directory / "state.json")
+        if self.player:
+            try:
+                state = identity.vm_state(self.directory, self.player, self.game)
+            except (OSError, ValueError):
+                return {"phase": "unavailable", "ticket": "", "session": None}
+        else:
+            state = read(self.directory / "state.json")
         if state is None:
             return {"phase": "off", "ticket": "", "session": None}
         launcher = player_profile.NAME if self.profile else None

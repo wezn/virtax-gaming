@@ -435,6 +435,8 @@ async def operator():
         released_ms = elapsed(at)
         check(profile_record(a).launches == 1, "expired profile lost")
         await asyncio.to_thread(host.command, "revoke", a.player)
+        # Retrying after a lost operator response must leave the peer live.
+        await asyncio.to_thread(host.command, "revoke", a.player)
         preview = json.loads(host.command("purge", a.player))
         check(not preview["removed"] and preview["player"] == a.player and preview["files"] == 3, "preview")
         removed = json.loads(host.command("purge", a.player, "--confirm", a.player))
@@ -452,6 +454,7 @@ async def operator():
             "test_clock_advanced_seconds": 3601,
             "expiry_disconnect_ms": closed_ms,
             "expiry_release_ms": released_ms,
+            "revoke_retried": True,
             "purged_one": True,
             "peer_frames_after_deadline": peer.frames - before,
         }
