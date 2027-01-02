@@ -730,9 +730,42 @@ async def restored_flight(page, vm, expected):
     return restored["picture_ms"]
 
 
+async def saved_grant(stack, alice, a, bob, b, revision, expected):
+    """Withdraw and restore one saved game while the other browser keeps flying."""
+    host = TrialOperator(stack)
+    original = b.state()["session"]["sid"]
+    cards = alice.locator("#games .game")
+    boost = bob.locator("#speed.boost")
+    await expect(alice.locator("#loadFlight")).to_be_visible()
+    await expect(boost).to_have_count(0)
+    for game in (RANGE, FLIGHT):
+        await asyncio.to_thread(host.command, "grant", a.player, "--game", game)
+        await alice.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        await expect(cards).to_have_attribute("data-id", game, timeout=8000)
+        if game == RANGE:
+            await expect(alice.locator("#flightProgress")).to_be_hidden()
+            try:
+                a.saves.load(revision)
+            except PermissionError:
+                pass
+            else:
+                raise RuntimeError("withdrawn flight still readable")
+            await bob.keyboard.down("Space")
+            await expect(boost).to_have_count(1)
+        else:
+            await expect(alice.locator("#loadFlight")).to_be_visible()
+            await expect(cards.locator(".favorite")).to_have_attribute("aria-pressed", "true")
+            check(a.saves.load(revision) == expected, "changed flight after regrant")
+            await bob.keyboard.up("Space")
+            await expect(boost).to_have_count(0)
+        peer = b.state()
+        check(peer["phase"] == "playing" and peer["session"]["sid"] == original, "peer interrupted")
+
+
 async def browsers(simulated):
+    extra = (RANGE,) if simulated else ()
     async with (
-        pair(FLIGHT, simulated=simulated) as stack,
+        pair(FLIGHT, *extra, simulated=simulated) as stack,
         async_playwright() as pw,
         AsyncExitStack() as cleanup,
     ):
@@ -761,7 +794,12 @@ async def browsers(simulated):
         await asyncio.gather(alice.keyboard.down("ArrowLeft"), bob.keyboard.down("ArrowRight"))
         await asyncio.sleep(0.55)
         await asyncio.gather(alice.keyboard.up("ArrowLeft"), bob.keyboard.up("ArrowRight"))
-        (left, rev_a), (right, rev_b) = await asyncio.gather(save(alice, a), save(bob, b))
+        if simulated:
+            left, rev_a = await save(alice, a)
+            await saved_grant(stack, alice, a, bob, b, rev_a, left)
+            right, rev_b = await save(bob, b)
+        else:
+            (left, rev_a), (right, rev_b) = await asyncio.gather(save(alice, a), save(bob, b))
         check(flight_save.FLIGHT.unpack(left)[0] < 0 < flight_save.FLIGHT.unpack(right)[0], "steering")
         check(rev_a != rev_b and left[-16:] != right[-16:], "shared save")
         for vm, foreign in ((a, rev_b), (b, rev_a)):
@@ -825,6 +863,7 @@ async def browsers(simulated):
             "preloaded_restore_ms": second,
             "foreign_save_refused": True,
             "profiles_checked": simulated,
+            "saved_grant_checked": simulated,
         }
 
 
