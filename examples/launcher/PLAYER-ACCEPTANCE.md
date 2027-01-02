@@ -32,7 +32,7 @@ shared lock across idle and load checks, execution and teardown.
 | Audio and logout | With two Vector Range guests, each shot produced five non-silent PCM packets for the shooter and zero on the other connection. Signing out Alice closed her stream with 4401. Bob received at least 30 more frames in the same session. |
 | Shared starts | Even with clean graphics and shader generations available, simulated launcher guests reported fresh boots. The device case requested shader contribution in the catalog. Before and after the protected runs, all 23 builder entries retained their names, device and inode numbers, sizes and change and modification times. |
 
-The desktop VM exercise used network clients with in-memory credentials.
+The `devices` exercise used network clients with in-memory credentials.
 A separate Linux check restarted desktop client code in new Python
 processes with private D-Bus sessions and GNOME keyrings in two temporary
 homes. It used the app's credential store and networking without opening
@@ -59,6 +59,43 @@ Slipstream. Blocking his sign-out request showed a warning. Retrying
 from the device list ended his session and cleared the other tab.
 This checks a handoff in one browser. It cannot protect an unlocked
 profile from another person opening a new page.
+
+## Returning in two Linux desktop windows
+
+The `desktops` exercise runs two instances of the Linux app from source.
+Each has its own temporary home, Xvfb display, D-Bus session and GNOME
+keyring. Each player accepts a different invitation in a separate Chromium
+profile. The test handles **Open the page** within that profile, checks
+the text supplied to the app's pairing screen and compares it with the
+browser confirmation before approving. It observes only the disposable
+server's short codes. No code appears in a command, URL or report.
+
+Both apps exit. After the player service restarts, new app processes
+open the original keyrings. Each must renew into the correct library
+without another provider visit. The runner sends opposite SDL key presses,
+checks each game's input and renews both grants while playing. Alice
+removes her desktop from the browser. The runner checks that her app
+closes its connection, clears the saved grant and stays signed out on a
+third start. Bob must draw more pictures during removal and restart,
+release his key, renew on the same session and sign out. Both browser
+grants must remain.
+
+The app uses its real event loop with software AV1 decoding, virtual
+displays and dummy audio. The test drives the page directly instead of
+opening a system browser. It does not exercise a packaged install, a
+physical screen or a speaker. The offline version uses test cards and
+checks input at the simulated guests. With real guests the runner checks
+the control bits in each game's video headers. Both versions use a local
+test identity provider.
+
+On application revision `1373875` with this runner and two real
+Slipstream guests, both started fresh with the simulated launcher.
+Removing Alice's desktop returned its window to sign-in in 55 ms.
+This includes the Chromium click, closing the connection and forgetting
+the grant. Bob drew 59 more frames from just before the click through
+Alice's restart. Both users needed just one provider visit each. All 23
+prepared builder entries retained their metadata and cleanup passed.
+One loopback run gives no timing guarantee.
 
 ## Operator changes during play
 
@@ -145,6 +182,17 @@ Linux Secret Service, `libsecret`, `dbus-run-session` and
 .venv/bin/python -m tools.launcher.device_test
 ```
 
+For the desktop window checks, also install Xvfb, xauth, Mesa software
+rendering and the [native build dependencies](../../clients/native/README.md#build-on-linux).
+Use Linux with GNOME Keyring and the Secret Service dependencies above.
+Start with simulated guests and verify that the report says
+`"real_vms": false`.
+
+```sh
+make -C clients/native
+.venv/bin/python -m tools.launcher.player_desktops
+```
+
 For real guests use a [prepared host](VM-GAMES.md#prepare-a-host) with
 the local Slipstream build and, for audio, the Vector Range runtime.
 Run as the unprivileged service user. Use no personal accounts, games,
@@ -159,6 +207,7 @@ trial_run() {
 trial_run ordinary
 trial_run profiles
 trial_run devices
+trial_run desktops    # also needs the Linux desktop setup above
 trial_run operator
 trial_run audio
 trial_run failure
