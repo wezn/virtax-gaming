@@ -68,6 +68,14 @@ release throughout. Both browsers loaded their own saves in replacement
 VMs. The launcher and identity provider were simulations. Cleanup passed
 and all 23 prepared builder entries kept their metadata.
 
+Startup tests placed a file, link, directory and idle or listening
+socket at the player's proxy path. Each stayed untouched and the service
+refused to start. A child process exited without cleanup. The next start
+removed only that recorded socket and refused a replacement. Through a
+temporary proxy socket, Alice and Bob each saw only their granted game
+before and after a restart. Requests using the owner's host, another
+origin or the other player's session check were refused.
+
 In a persistent Chromium profile, Alice signed in once and closed the
 browser. The test advanced the service clock by a day, reopened an old
 bookmark that returned 404 and restarted the browser and player service.

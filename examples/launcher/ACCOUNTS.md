@@ -81,8 +81,22 @@ ask the host to check the grant and game setup, then use **Refresh library**.
    and never evict an existing game. Choose the pool size from
    [repeated measurements of the expected workload](CAPACITY.md). Any
    shared Linux account limit configured on the VM services also applies.
-3. Start the server: `python -m tools.launcher.players serve`. It runs
+3. Check the file with `python -m tools.launcher.players check`. This also
+   works while `enabled` is `false`. It validates the settings, secret file,
+   test CA and TLS files, then lists the games, VM limits and optional
+   features. It never opens a listener, contacts the provider or creates
+   the account database, and it omits addresses and secrets. It cannot tell
+   whether the provider, proxy or port will work.
+4. Start the server: `python -m tools.launcher.players serve`. It runs
    until stopped and refuses to start twice.
+
+   With `listen.socket`, startup never replaces something already at the
+   socket path. After a crash it removes only the socket it recorded in its
+   own private lock file, and only if nothing is listening there. Earlier
+   versions left the socket behind without a record, so the first start
+   after an upgrade can refuse. Stop the old player server, check that no
+   process uses `players.sock` and remove that one file. Never remove the
+   owner's `serve.sock`.
 
 To turn player accounts off, set `"enabled": false` or stop the server.
 Stop the running server for this to take effect. Existing accounts stay in
