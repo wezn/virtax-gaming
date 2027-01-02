@@ -31,6 +31,7 @@ from tools.launcher.standby import Standby
 COOKIE = "__Host-virtax"
 LOGIN = "__Host-virtax-login"
 CSRF = "X-Virtax-CSRF"
+ACTION = "X-Virtax-Action"  # Loopback only. Never copy an incoming value.
 PAGES = {"signin.html", "account.html", "account.js", "account.css"}
 PROXIED = {"standby", "start", "stop", "shelf", "save"}
 SESSION = web.RequestKey("session", object)
@@ -245,11 +246,13 @@ class Capacity:
         self.lock = asyncio.Lock()
 
     @contextlib.asynccontextmanager
-    async def admit(self, player, game=None):
+    async def admit(self, player, game=None, *, check_access=None):
         # Hold the same lock until the new service has published its state.
         # Count reservations, including paused games, across devices and
         # server restarts. No per-browser counter can track their lifetime.
         async with self.lock:
+            if check_access:
+                check_access()
             if self.settings.yield_to_owner and self.owner():
                 raise ValueError("The host is playing right now. Try again later.")
             machines = self.count()
@@ -276,8 +279,8 @@ class PlayerStandby(Standby):
         super().__init__(identity.unit(player, game), game=game, player=player, **kwargs)
         self.capacity = capacity
 
-    async def enable(self, **kwargs):
-        async with self.capacity.admit(self.player, self.game):
+    async def enable(self, *, check_access=None, **kwargs):
+        async with self.capacity.admit(self.player, self.game, check_access=check_access):
             await super().enable(**kwargs)
 
 
@@ -314,8 +317,14 @@ class Tenant:
         self.socket.bind(("127.0.0.1", 0))
         self.port = self.socket.getsockname()[1]
         self.base = f"http://127.0.0.1:{self.port}"
+        self.actions = {}
         self.app = server.application(
-            self.port, self.token, library=self.library, sessions=HostOnly(), standby=self.machines
+            self.port,
+            self.token,
+            library=self.library,
+            sessions=HostOnly(),
+            standby=self.machines,
+            authorize=self.authorize,
         )
         self.runner = None
         self.client = None
@@ -334,13 +343,44 @@ class Tenant:
         )
         return self
 
-    def headers(self, extra=()):
-        return {
+    def authorize(self, request):
+        allowed = self.actions.get(request.headers.get(ACTION))
+        return allowed is not None and allowed()
+
+    @contextlib.asynccontextmanager
+    async def forward(self, request, allowed, *, stream=False, body=None):
+        """Tie queued commands to the device until this loopback request exits.
+
+        Send only a fresh local reference. No cookie, bearer, session ID or
+        player-supplied authorization header reaches the private library.
+        """
+        headers = {
             "Host": f"127.0.0.1:{self.port}",
             "Origin": self.base,
             "Authorization": f"Bearer {self.token}",
-            **dict(extra),
         }
+        target = self.base + request.path_qs
+        key = None
+        if stream or request.method == "POST":
+            key = headers[ACTION] = secrets.token_urlsafe(24)
+            self.actions[key] = allowed
+        try:
+            if stream:
+                connection = self.client.ws_connect(
+                    target, headers=headers, max_msg_size=16 << 20, compress=0, autoping=True
+                )
+            else:
+                headers.update(
+                    {k: request.headers[k] for k in ("Content-Type", "Accept") if k in request.headers}
+                )
+                connection = self.client.request(
+                    request.method, target, data=body, headers=headers, allow_redirects=False
+                )
+            async with connection as upstream:
+                yield upstream
+        finally:
+            if key:
+                self.actions.pop(key, None)
 
     async def close_streams(self, code=4401, message=b"Signed out", only=None):
         targets = [ws for ws, sid in list(self.streams.items()) if only is None or sid in only]
@@ -362,6 +402,7 @@ class Tenant:
                     await machine.disable(state["ticket"])
 
     async def stop(self):
+        self.actions.clear()
         try:
             await self.close_streams()
             if self.client:
@@ -772,22 +813,34 @@ def application(
         clear_cookie(response, COOKIE)
         return response
 
+    def loss(session, tenant):
+        try:
+            user = accounts.user(session.user.id)
+            if not user or not accounts.alive(session.id):
+                return 4401
+            if user.games != tenant.games:
+                return 4004
+        except sqlite3.Error:
+            return 4401
+        return None
+
     async def proxy(request):
         session = require(request)
         if request.method == "POST" and request.match_info.get("method") not in PROXIED:
             return server.error("Only the host can do that.", 403)
         body = await request.read() if request.can_read_body else None
         tenant = await tenant_for(session, fresh=body is None and request.method == "GET")
-        forward = {k: request.headers[k] for k in ("Content-Type", "Accept") if k in request.headers}
         try:
-            async with tenant.client.request(
-                request.method,
-                tenant.base + request.path_qs,
-                data=body,
-                headers=tenant.headers(forward),
-                allow_redirects=False,
+            async with tenant.forward(
+                request, lambda: loss(session, tenant) is None, body=body
             ) as upstream:
                 payload = await upstream.read()
+                if request.method == "POST" or "watch" in request.query:
+                    # A long poll or command can finish after a device is removed.
+                    if denied := loss(session, tenant):
+                        if denied == 4401:
+                            raise web.HTTPUnauthorized()
+                        return server.error("Your library changed. Refresh and try again.", 409)
                 response = web.Response(status=upstream.status, body=payload)
                 if "Content-Type" in upstream.headers:
                     response.headers["Content-Type"] = upstream.headers["Content-Type"]
@@ -802,17 +855,6 @@ def application(
         await ws.prepare(request)
         tenant.streams[ws] = session.id
 
-        def loss():
-            try:
-                user = accounts.user(session.user.id)
-                if not user or not accounts.alive(session.id):
-                    return 4401
-                if user.games != tenant.games:
-                    return 4004
-            except sqlite3.Error:
-                return 4401
-            return None
-
         code = 1000
         try:
             first = await ws.receive(timeout=5)
@@ -821,15 +863,11 @@ def application(
             ):
                 await ws.close(code=1008)
                 return ws
-            if denied := loss():
+            if denied := loss(session, tenant):
                 await ws.close(code=denied)
                 return ws
-            async with tenant.client.ws_connect(
-                tenant.base + request.path_qs,
-                headers=tenant.headers(),
-                max_msg_size=16 << 20,
-                compress=0,
-                autoping=True,
+            async with tenant.forward(
+                request, lambda: not ws.closed and loss(session, tenant) is None, stream=True
             ) as upstream:
                 await upstream.send_str(tenant.token)
 
@@ -867,7 +905,7 @@ def application(
             if not ws.closed:
                 # An operator can stop the VM before the next stream check.
                 # A revoked device must not interpret that as a reconnect.
-                await ws.close(code=loss() or code)
+                await ws.close(code=loss(session, tenant) or code)
         return ws
 
     async def watch(app):
