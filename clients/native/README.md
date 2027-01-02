@@ -37,7 +37,9 @@ personal Windows PC or Mac.
 
 These remain untested everywhere: a physical display at 120 Hz, a real speaker,
 a real controller in the app, VA-API, Wayland, screen readers (the app draws its
-own pages and has no support for them) and opening the package from a file manager.
+own pages and has no support for them) and Ubuntu's App Center. The package check uses
+the system service behind graphical installers, and GNOME Software installed the package
+by hand in a container.
 The window shows eight bits per color and standard dynamic range. HDR isn't supported.
 
 ## How sign-in works

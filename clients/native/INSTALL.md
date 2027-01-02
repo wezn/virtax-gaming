@@ -32,15 +32,16 @@ you trust.
 
 ### Ubuntu
 
-Open a terminal in the folder with the file and run
+1. Double-click the file and choose **Install**. If another program opens, right-click
+   the file, choose **Open With** and pick **App Center** or **Software**.
+2. Type your password. Ubuntu may say that the file comes from outside its store.
+3. Open **Virtax Gaming** from your apps.
+
+If neither program can open the file, run this in its folder instead.
 
 ```sh
 sudo apt install ./virtax-gaming-desktop_*.deb
 ```
-
-This is the only step that needs a terminal. Opening the file from the file
-manager may work too, but nobody has tested that yet. Then open **Virtax Gaming**
-from your apps.
 
 ### Windows
 
