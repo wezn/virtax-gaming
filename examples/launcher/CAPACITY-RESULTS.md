@@ -1,10 +1,17 @@
 # GB10 player capacity results
 
-Tested on 31 December 2026 and 1 January 2027 on one 20-CPU GB10 with the
+Tested from 31 December 2026 to 2 January 2027 on one 20-CPU GB10 with the
 [fixed workload, pass criteria and safety limits](CAPACITY.md). Each player had
 a private disposable VM and a separate authenticated Chromium viewer. The
 viewers ran on the same machine, so these counts include their decoding cost.
 Serving remote viewers needs its own measurement.
+
+**On the newest build tested, Range at 1080p60 reached four players.** All eight
+runs passed, but the worst p95 was 49.6 ms against a limit of 50, and three
+earlier builds missed at four. Plan for three if you need a margin. See
+[the eight-run series](#range-at-60-hz-eight-runs-at-four-players).
+
+The original baseline, before the sharper picture:
 
 | Workload | Highest repeatable count | Worst input p95 at that count | Lowest distinct fps | Next count |
 | --- | ---: | ---: | ---: | --- |
@@ -39,8 +46,9 @@ The limits are unchanged. [What changed in the picture](MEASUREMENTS.md#picture-
 | Slipstream 120 Hz | 1 | After, 1080p | 3/3 | 119.80 | 31.9 | 20% | 18% |
 | Slipstream 120 Hz | 2 | After, 1080p | 0/5 | 116.95 | 48.0 | 44% | 37% |
 
-**Range at 60 Hz still fits three players.** See the
-[full comparison](#range-at-60-hz-with-the-sharper-picture).
+**Range at 60 Hz still fitted three players on this build.** See the
+[full comparison](#range-at-60-hz-with-the-sharper-picture). A later build
+[passed at four](#range-at-60-hz-eight-runs-at-four-players).
 
 **Two Slipstream players at 120 Hz no longer meet the 40 ms limit here.** They
 kept at least 116 distinct fps, and the slower one's p95 was 42 to 48 ms. The
@@ -231,6 +239,34 @@ for the candidate at two players and 51.6 ms for the current build at four. A ru
 set before this series kept the candidate unmerged if it had more such gaps at
 any count, and two players met that. Over both series at four players, 6 of 24
 candidate player runs and 1 of 24 current ones had a gap over 50 ms.
+
+### Range at 60 Hz, eight runs at four players
+
+Measured on 2 January 2027 with gaming `6ac25c0` and worker `6610f78`, 10-bit AV1,
+and the same candidate commit on top. Each build first passed twice at one to three
+players. The number of four-player runs and the rule below were fixed before the
+series. Order alternated, and no scored run was stopped or left out.
+
+| Four players, eight runs per build | Current | Candidate |
+| --- | ---: | ---: |
+| Runs passed | **8/8** | 8/8 |
+| Worst p95 in any run | 49.6 ms | 49.0 ms |
+| Median of each run's worst p95 | 48.5 ms | 47.2 ms |
+| Lowest distinct fps | 59.90 | 59.80 |
+| Player runs with a gap over 50 ms | 6 of 32 | 13 of 32 |
+| Median of each player's longest gap | 31.4 ms | 37.9 ms |
+| Longest gap | 77.4 ms | 93.3 ms |
+
+**Four is repeatable on this build.** The guest's Range code had not changed since
+the builds that missed at four, so the better result may be chance. Over the four
+series in this page, unmodified builds passed 13 of 16 runs at four players.
+Five players have not been run.
+
+**The candidate stays unmerged.** The rule allowed at most two more player runs
+with a gap over 50 ms than the current build, and it had seven more. Gaps cluster by
+run, so this does not prove that the candidate causes them. The current build now
+shows them too, in three of its eight runs. At four players the candidate gained only
+1.3 ms in median worst p95, and it no longer raises the count.
 
 ## Repeat the tests
 
