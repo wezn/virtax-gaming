@@ -111,13 +111,19 @@ which fits a browser that repeats color samples in 10-bit video and blends them 
 ### The whole app on a real VM
 
 `app_trial` pairs the real app with a throwaway library, starts Slipstream, plays for
-10 seconds, quits and comes back. At 1080p120 it
-negotiated 10-bit AV1 both times and kept the same machine.
+10 seconds, quits and comes back to the same VM. Each row is one run at 1080p. Left
+to choose, the app took 10-bit AV1.
 
-| Visit | First picture | Pictures per second | Interval p50 / p95 / p99 |
-| --- | ---: | ---: | --- |
-| First, with a new VM | 4.73 s | 120.01 | 8.33 / 9.88 / 10.60 |
-| Next, same VM | 0.35 s | 120.00 | 8.32 / 9.75 / 10.64 |
+| Format | Visit | First picture | Pictures per second | Interval p50 / p95 / p99 |
+| --- | --- | ---: | ---: | --- |
+| 10-bit AV1, 120 fps | First, with a new VM | 4.73 s | 120.01 | 8.33 / 9.88 / 10.60 |
+|  | Next, same VM | 0.35 s | 120.00 | 8.32 / 9.75 / 10.64 |
+| 8-bit AV1, 120 fps | First | 4.72 s | 119.98 | 8.33 / 10.02 / 10.48 |
+|  | Next | 0.34 s | 120.00 | 8.34 / 10.02 / 10.53 |
+| H.264, 60 fps | First | 4.90 s | 59.99 | 16.70 / 18.25 / 19.08 |
+|  | Next | 0.31 s | 60.00 | 16.71 / 18.53 / 19.19 |
+
+Range was not played in the app.
 
 ### Repeat these runs
 

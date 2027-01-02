@@ -104,7 +104,13 @@ async def opened(stack, folder, keyring, settings):
     # An offscreen surface can't be resized, so open it at the full size.
     with Watch(Mode("h264", 1080, 60, "balanced"), audio=True) as player:
         player.lib.vx_show(player.handle)
-        pages = []
+        pages, reasons = [], []
+
+        def explain(exc):
+            reasons.append(desktop_explain(exc)[1])  # Written for players. Names no address.
+            return desktop_explain(exc)
+
+        desktop_explain, desktop.explain = desktop.explain, explain
         app = desktop.App(player, settings, folder, store.Grants(keyring), ca=stack.ca, browse=pages.append)
         task = asyncio.create_task(app.run())
         driver = Patient(app, task, pages)
@@ -112,7 +118,10 @@ async def opened(stack, folder, keyring, settings):
             await driver.until(lambda: driver.page)
             driver.focus()
             yield driver
+        except AssertionError as exc:
+            raise Invalid(" ".join([str(exc), *reasons])) from None
         finally:
+            desktop.explain = desktop_explain
             if not task.done():
                 driver.push(0x200, 14)  # Close the window.
                 with suppress(TimeoutError):
