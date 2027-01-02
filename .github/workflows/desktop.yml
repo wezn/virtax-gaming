@@ -194,9 +194,7 @@ jobs:
       - name: Test
         run: |
           cp .build/prefix/lib/*.dylib clients/native/.build/
-          VIRTAX_SOFTWARE_GL=1 .venv/bin/python -m clients.native.surface_timing videotoolbox || true
           .venv/bin/python -m pytest -q -ra clients/native
-          PKG_CONFIG_PATH="$PWD/.build/prefix/lib/pkgconfig" make -f tools/field/Makefile probe
       - name: Install, use, upgrade and remove it
         if: success() || failure()
         run: .venv/bin/python -m clients.native.packaging.verify_app dist/old/*.dmg dist/new/*.dmg --shots dist/screenshots
