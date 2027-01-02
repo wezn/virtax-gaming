@@ -277,3 +277,56 @@ SSIM here can hide the loss of the one-pixel lines.
   pointer while reduced. A deliberate reconnect with `--exercise` runs
   after the timed interval, so the report can have two streams even
   when only one socket was used during measurement.
+
+## Check the first picture after changing streams
+
+A warmed desktop encoder can hold pictures grabbed before it was paused.
+A new packet timestamp alone cannot show how old the contents are. On
+90 and 120 fps desktops, FFmpeg assigns times at the filter to retain the
+requested bitrate. An old capture can acquire a new time there.
+
+Use the same [probe setup](#repeat-the-controls) to start a 1080p renderer
+at 150 Hz and repeatedly warm, pause and resume an AV1 encoder. Each pause
+lasts 105 to 293 ms. The test decodes the first independent picture from
+each resume and finds the render time by its visible serial. It fails if
+the scene did not move during a pause or if a first picture predates that
+pause. A picture rendered just before resume can be the newest one on
+the desktop.
+
+```bash
+for fps in 90 120 60
+do
+    .venv/bin/python -m tools.launcher.desktop_probe.resume \
+        --lock "$LOCK" --wait 600 --fps "$fps" --cycles 12
+    sleep 6
+done
+.venv/bin/python -m tools.launcher.desktop_probe.resume \
+    --lock "$LOCK" --wait 600 --fps 120 --cycles 12 --tempest
+```
+
+The high-rate input queue now holds one packet. After a gap the encoder
+passes over the first three timestamped pictures before forcing the new
+keyframe. A second gap restarts the count. At 30 and 60 fps the original
+X11 timestamps are available, so the first picture after the gap still
+starts the sequence. Ordinary play does not wait for a new keyframe.
+
+On the GB10, comparing the same probe on main (2358854) and with this
+change, the first picture had these ages relative to resume. Negative
+times mean the source rendered before resume. The packet time measures
+the wait for that first independent picture, before transport and decode.
+
+| 1080p AV1 10-bit SDR | Predated pause | Render time range (ms) | Median packet time (ms) |
+| --- | ---: | ---: | ---: |
+| 90 fps before | 10/10 | −493.4 to −110.5 | 8.2 |
+| 90 fps after | 0/12 | +9.1 to +26.5 | 22.1 |
+| 120 fps before | 10/10 | −566.5 to −110.8 | 8.4 |
+| 120 fps after | 0/12 | +4.5 to +13.5 | 15.8 |
+| 120 fps after, heavier shader | 0/12 | −1.3 to +17.5 | 21.6 |
+| 60 fps unchanged | 0/8 | −5.2 to −0.1 | 8.4 |
+
+This trades some wait at a stream change for a fresh picture. During
+40 seconds of uninterrupted 1080p120 with the accelerated browser canvas
+(`--vulkan`), the probe counted 119.98 distinct pictures/s, 29.92 Mbps
+of video and 24.1 ms p95 from synthetic key input to canvas draw.
+The corresponding control measured 120.00, 29.91 and 24.3 ms.
+The sample sizes above are observations on one FFmpeg build and host.

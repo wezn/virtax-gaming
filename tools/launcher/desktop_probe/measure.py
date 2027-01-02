@@ -538,15 +538,16 @@ async def observe(page, media, url, desktop, args):
     return result
 
 
-async def measure(folder, args):
-    desktop, samples, renders = Desktop(folder, args), [], {}
-    hz = args.render_fps or (150 if args.fps == 120 else 90)
+@asynccontextmanager
+async def scene(folder, height, hz):
+    """Render a private desktop with a monotonic timestamp for every source serial."""
+    samples, renders = [], {}
     async with AsyncExitStack() as stack:
-        display = await stack.enter_async_context(lab.display(folder, args.height))
+        display = await stack.enter_async_context(lab.display(folder, height))
         app = await stack.enter_async_context(
             lab.process(
                 folder / "scene",
-                str(args.height),
+                str(height),
                 str(hz),
                 display,
                 cwd=folder,
@@ -563,6 +564,18 @@ async def measure(folder, args):
         tasks = await stack.enter_async_context(asyncio.TaskGroup())
         watch = tasks.create_task(monitor(samples))
         stamps = tasks.create_task(render_times(app, renders))
+        try:
+            yield renderer, samples, renders
+        finally:
+            watch.cancel()
+            stamps.cancel()
+
+
+async def measure(folder, args):
+    desktop = Desktop(folder, args)
+    hz = args.render_fps or (150 if args.fps == 120 else 90)
+    async with AsyncExitStack() as stack:
+        renderer, samples, renders = await stack.enter_async_context(scene(folder, args.height, hz))
         port, url = await stack.enter_async_context(desktop.launch())
         pw = await stack.enter_async_context(async_playwright())
         flags = []
@@ -594,8 +607,6 @@ async def measure(folder, args):
             raise RuntimeError("Expected an accelerated NVIDIA canvas")
         async with vm_contention_test.compete(args.load, 5000, 6) if args.load else nullcontext() as job:
             result = await play(browser, url, desktop, args)
-        watch.cancel()
-        stamps.cancel()
         result.update(
             chromium=browser.version,
             tempest=args.tempest,
