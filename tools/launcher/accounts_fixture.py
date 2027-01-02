@@ -72,7 +72,10 @@ class Machine:
     async def stream(self, ws, *, on_tune=None, on_usage=None, on_detach=None, **settings):
         self.streams += 1
         flight = self.game == "slipstream"
-        payload = (bytes(16) if flight else b"") + self.frame
+        # Wire tests supply a fixed byte string. Browser journeys have
+        # matching pictures for both negotiated AV1 depths.
+        picture = self.frame[settings["codec"]] if isinstance(self.frame, dict) else self.frame
+        payload = (bytes(16) if flight else b"") + picture
 
         async def frames():
             stamp = 1

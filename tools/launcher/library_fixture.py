@@ -42,11 +42,17 @@ async def press(page, button):
 
 
 def av1_card():
-    return subprocess.check_output(
-        "ffmpeg -loglevel error -nostdin -f lavfi -i testsrc2=size=320x180 "
-        "-frames:v 1 -c:v libaom-av1 -threads 1 -cpu-used 8 -f obu pipe:1".split(),
-        timeout=10,
-    )
+    """Prepare both AV1 depths before timing any simulated journey."""
+    return {
+        codec: subprocess.check_output(
+            (
+                "ffmpeg -loglevel error -nostdin -f lavfi -i testsrc2=size=320x180 "
+                f"-frames:v 1 -pix_fmt {pixels} -c:v libaom-av1 -threads 1 -cpu-used 8 -f obu pipe:1"
+            ).split(),
+            timeout=10,
+        )
+        for codec, pixels in (("av1", "yuv420p"), ("av1-10", "yuv420p10le"))
+    }
 
 
 def game(key, title, **options):
@@ -215,13 +221,14 @@ class Studio:
     async def bridge(self, ws, sid, settings, *, vm_socket=None):
         vm = self.machines.get(vm_socket)
         session = vm.session if vm else self.desktop
-        assert session["sid"] == sid and settings["codec"] == "av1"
+        assert session["sid"] == sid
+        picture = self.frame[settings["codec"]]
         self.streams.append((session["app"], settings))
         if vm:
             vm.set_phase("playing")
         flight = vm_socket == "slipstream"
         # Keep the test stream alive through slow interaction and multi-screen checks.
-        payload = (bytes(16) if flight else b"") + self.frame
+        payload = (bytes(16) if flight else b"") + picture
 
         async def frames():
             timestamp = 1
