@@ -34,6 +34,7 @@ STAGING = "identity.tmp"
 SHELF = "shelf.json"
 SHELF_STAGING = "shelf.tmp"
 SHELF_LIMIT = 32768
+VM_STATE_LIMIT = 64 * 1024
 
 
 def check(player):
@@ -55,6 +56,37 @@ def owner(name):
         return None
     # Malformed names still count as a player's, so callers never mistake them for the host's.
     return name.removeprefix(PREFIX).split("-", 1)[0]
+
+
+def vm_state(root, player, game):
+    """Read the private state that binds a supervised VM to its player and game."""
+    try:
+        with directory(root) as folder:
+            private(folder)
+            raw = private_bytes(folder, "state.json", VM_STATE_LIMIT)
+    except FileNotFoundError:
+        # A service publishes after startup and removes its state during shutdown.
+        return None
+    if raw is None:
+        return None
+    try:
+        state = json.loads(raw)
+    except RecursionError:
+        raise ValueError("Invalid player VM state") from None
+    if (
+        not isinstance(state, dict)
+        or state.get("player") != check(player)
+        or not isinstance(state.get("phase"), str)
+    ):
+        raise ValueError("Player VM ownership is unconfirmed")
+    if (session := state.get("session")) is not None and (
+        not isinstance(session, dict)
+        or session.get("app") != game
+        or not isinstance(session.get("sid"), str)
+        or not session["sid"]
+    ):
+        raise ValueError("Player game is unconfirmed")
+    return state
 
 
 def from_environment(directory, game, environ=os.environ):

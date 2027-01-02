@@ -140,7 +140,7 @@ async def test_only_the_matching_supervised_service_can_receive_the_profile(pair
         assert not {identity.ENV, profile.ENV, profile.STORAGE, "RUNTIME_DIRECTORY"}.intersection(
             os.environ
         )
-        room.directory.mkdir()
+        room.directory.mkdir(mode=0o700)
         machine.directory = room.directory
         room.publish("ready")
         assert machine.state()["phase"] == "ready"

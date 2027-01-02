@@ -70,7 +70,7 @@ async def test_disposable_player_cleanup_refuses_preexisting_and_mismatched_unit
     with pytest.raises(ValueError, match="Unexpected"):
         units.standby(ALICE, "range")
     vm = units.standby(ALICE, "slipstream")
-    vm.directory.mkdir()
+    vm.directory.mkdir(mode=0o700)
     write(vm.directory / "state.json", {"player": BOB})
     run = AsyncMock()
     monkeypatch.setattr(player_trial.server, "run", run)

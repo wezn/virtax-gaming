@@ -225,10 +225,18 @@ def player_reservations():
 
 
 async def stop_unit(name):
-    state = read(RUNTIME / name / "state.json")
-    if not isinstance(state, dict) or state.get("player", identity.owner(name)) != identity.owner(name):
-        return
-    if await server.run("systemctl", "--user", "stop", f"{name}.service") and (RUNTIME / name).exists():
+    """Stop only a unit whose private state confirms the expected owner and game."""
+    player = identity.owner(name)
+    game = name.removeprefix(f"{identity.PREFIX}{player}-")
+    if identity.unit(player, game) != name:
+        raise ValueError("Invalid player unit")
+    root = RUNTIME / name
+    if identity.vm_state(root, player, game) is None:
+        if root.exists(follow_symlinks=False):
+            raise OSError("Player VM state is unavailable")
+        return  # Already released.
+    await server.run("systemctl", "--user", "stop", f"{name}.service")
+    if root.exists(follow_symlinks=False):
         raise OSError("Player service did not stop")
 
 
@@ -990,11 +998,11 @@ def application(
         async def sweep():
             # Recover paused services even when expiry or removal happened
             # while offline. Only the initial recovery includes unknown IDs.
-            startup = True
+            startup, retry = True, set()
             while True:
                 try:
                     await asyncio.gather(*(reconcile(p) for p in list(tenants)))
-                    await release_orphans(accounts, units, stop, startup=startup)
+                    retry = await release_orphans(accounts, units, stop, startup=startup, retry=retry)
                     startup = False
                 except (OSError, sqlite3.Error, ValueError):
                     # Stream checks continue independently. Retry on next sweep.
@@ -1035,14 +1043,15 @@ def application(
     return app
 
 
-async def release_orphans(accounts, units=player_vms, stop=stop_unit, *, startup=True, only=None):
-    """Stop VM units whose player was revoked or no longer exists.
+async def release_orphans(accounts, units=player_vms, stop=stop_unit, *, startup=True, only=None, retry=()):
+    """Stop withdrawn VM units, returning the names that still need a retry.
 
     units lists the player units this server owns. Only the host's real server
     may pass the default. Tests and trials with their own account store pass
     their own units, or they would stop every other player's VM on the host.
     """
     grants = accounts.grants()
+    pending = set()
     for name in units():
         player = identity.owner(name)
         if not player or not identity.PLAYER.fullmatch(player) or (only and player != only):
@@ -1050,13 +1059,19 @@ async def release_orphans(accounts, units=player_vms, stop=stop_unit, *, startup
         game = name.removeprefix(f"{identity.PREFIX}{player}-")
         if not identity.ID.fullmatch(game) or identity.unit(player, game) != name:
             continue
-        if player not in grants and not startup:
+        # A failed startup stop must not extend the initial sweep to new
+        # unknown players. Retry only the exact units that were present.
+        if player not in grants and not startup and name not in retry:
             continue
         if game not in grants.get(player, ()):
             # A previous stop may have taken long enough for a new grant.
             user = accounts.user(player)
             if not user or game not in user.games:
-                await stop(name)
+                try:
+                    await stop(name)
+                except (OSError, ValueError):
+                    pending.add(name)
+    return pending
 
 
 def listener(config, settings):
@@ -1128,7 +1143,8 @@ def admin(
     accounts=None,
     settings_path=CONFIG / "accounts.json",
     config=CONFIG / "library.json",
-    units=player_vms,
+    # Include reservations with no state so the CLI reports an unconfirmed stop.
+    units=player_reservations,
     stop=stop_unit,
     reservations=player_reservations,
 ):
@@ -1236,7 +1252,17 @@ def admin(
                     active(accounts.revoke_user(args.player))
                 else:
                     active(accounts.grant(args.player, args.game))
-                asyncio.run(release_orphans(accounts, units, stop, startup=False, only=args.player))
+                try:
+                    pending = bool(
+                        asyncio.run(release_orphans(accounts, units, stop, startup=False, only=args.player))
+                    )
+                except (OSError, sqlite3.Error, ValueError):
+                    pending = True
+                if pending:
+                    raise SystemExit(
+                        "Access updated. Could not confirm every VM shutdown. "
+                        "Check the player's services and retry the command."
+                    )
                 print("Access updated. Withdrawn games will close.")
             case "quota":
                 active(accounts.set_quota(args.player, args.max_vms))
