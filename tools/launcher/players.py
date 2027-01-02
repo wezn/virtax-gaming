@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, WSMsgType, web
 
-from tools.launcher import device_grants, flight_save, identity, player_profile, server
+from tools.launcher import device_grants, flight_save, identity, player_listener, player_profile, server
 from tools.launcher.accounts import AccessDenied, Accounts, AlreadyEnrolled, SessionEnded
 from tools.launcher.library import CONFIG, PLAY, ROOT, RUNTIME, Library, read
 from tools.launcher.oidc import Provider, ProviderError
@@ -57,7 +57,7 @@ FAILURES = {
 }
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class Settings:
     origin: str
     issuer: str
@@ -84,11 +84,19 @@ class Settings:
 
 def load_settings(path=CONFIG / "accounts.json"):
     """Return Settings, or None while player accounts are off (the default)."""
-    config = read(Path(path))
-    if not config or config.get("enabled") is not True:
+    return parse_settings(read(Path(path)))
+
+
+def parse_settings(config, *, disabled=False):
+    """Return None while accounts are off. An offline check also reads a disabled draft."""
+    if not config:
+        return None
+    if not isinstance(config, dict):
+        raise ValueError("Check accounts.json. It must contain a JSON object.")
+    if config.get("enabled") is not True and not disabled:
         return None
     origin = config.get("origin", "")
-    parts = urlsplit(origin)
+    parts = urlsplit(origin if isinstance(origin, str) else "")
     if (
         parts.scheme != "https"
         or not parts.hostname
@@ -99,7 +107,9 @@ def load_settings(path=CONFIG / "accounts.json"):
         or parts.password is not None
     ):
         raise ValueError("Set origin to the HTTPS address players open, such as https://games.example.org")
-    provider = config.get("provider") or {}
+    provider = config.get("provider")
+    if not isinstance(provider, dict):
+        provider = {}
     if not isinstance(provider.get("issuer"), str) or not isinstance(provider.get("client_id"), str):
         raise ValueError("Set provider.issuer and provider.client_id for player sign-in")
     secret = None
@@ -1105,58 +1115,71 @@ async def release_orphans(accounts, units=player_vms, stop=stop_unit, *, startup
     return pending
 
 
-def listener(config, settings):
-    listen = config.get("listen") or {}
-    if listen.get("socket") is True:
-        directory = RUNTIME / "virtax-gaming"
-        directory.mkdir(mode=0o700, exist_ok=True)
-        path = directory / "players.sock"
-        with contextlib.suppress(FileNotFoundError):
-            path.unlink()
-        return {"path": str(path)}
-    certificate, key = listen.get("certificate"), listen.get("key")
-    if not certificate or not key:
-        raise ValueError("Set listen.certificate and listen.key, or listen.socket for an HTTPS proxy")
-    from tools.launcher.oidc_test_provider import server_context
+def prepare(path, *, disabled=False):
+    """Validate everything serve needs without opening a listener or contacting a provider."""
+    try:
+        config = read(Path(path))
+    except ValueError:
+        raise ValueError("Check accounts.json. It must be valid UTF-8 JSON.") from None
+    settings = parse_settings(config, disabled=disabled)
+    if settings is None:
+        raise SystemExit("Player accounts are off. See examples/launcher/ACCOUNTS.md to turn them on.")
+    tls = player_listener.options(config)
+    provider = Provider(
+        settings.issuer,
+        settings.client_id,
+        settings.redirect_uri,
+        client_secret=settings.client_secret,
+        ca_file=settings.ca_file,
+    )
+    return config, settings, tls, provider
 
-    port = listen.get("port", 8446)
-    if type(port) is not int or not 1024 <= port <= 65535:
-        raise ValueError("Use an unprivileged listen.port")
+
+def check(path, config):
+    """Summarize a configuration without accounts, runtime files, addresses or secrets."""
+    try:
+        draft, settings, tls, _ = prepare(path, disabled=True)
+    except OSError:
+        raise ValueError(
+            "Check that accounts.json and the secret and certificate files it names are readable."
+        ) from None
+    catalog, apps = Library(config).catalog()
+    games = sorted(vm_games(catalog, apps, config=config))
     return {
-        "host": listen.get("host", "127.0.0.1"),
-        "port": port,
-        "ssl_context": server_context(certificate, key),
+        "enabled": draft.get("enabled") is True,
+        "listener": "tls" if tls else "proxy socket",
+        "games": games,
+        "max_vms": settings.max_vms,
+        "max_vms_per_player": settings.max_vms_per_player,
+        "yield_to_owner": settings.yield_to_owner,
+        "native_pairing": settings.native_pairing,
+        "player_launcher": settings.player_launcher,
+        "slipstream_saves": "slipstream" in games and catalog.get("virtax_slipstream_saves") is True,
     }
 
 
 def serve(path=CONFIG / "accounts.json"):
-    import fcntl
-
-    settings = load_settings(path)
-    if settings is None:
-        raise SystemExit("Player accounts are off. See examples/launcher/ACCOUNTS.md to turn them on.")
-    os.umask(0o077)
-    state = Path.home() / ".local/state/virtax-gaming/launcher"
-    state.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (state / "players.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise SystemExit("The player server is already running.") from exc
-        accounts = Accounts()
-        provider = Provider(
-            settings.issuer,
-            settings.client_id,
-            settings.redirect_uri,
-            client_secret=settings.client_secret,
-            ca_file=settings.ca_file,
-        )
-        web.run_app(
-            application(settings, accounts, provider),
-            access_log=None,
-            shutdown_timeout=3,
-            **listener(read(Path(path)), settings),
-        )
+    mask = os.umask(0o077)
+    try:
+        _, settings, tls, provider = prepare(path)
+        state = Path.home() / ".local/state/virtax-gaming/launcher"
+        with player_listener.bind(tls, RUNTIME, state) as address:
+            web.run_app(
+                application(settings, Accounts(), provider),
+                access_log=None,
+                print=lambda _: print("Player service ready. Press Ctrl+C to stop.", flush=True),
+                shutdown_timeout=3,
+                **address,
+            )
+    except (OSError, sqlite3.Error):
+        raise SystemExit(
+            "Could not start the player service. Check private storage and the listener. "
+            "For a proxy, verify that the runtime directory is private and the socket path is free."
+        ) from None
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+    finally:
+        os.umask(mask)
 
 
 def invite_file(path, url):
@@ -1199,6 +1222,7 @@ def admin(
         return command
 
     commands.add_parser("serve", help="run the player server (needs accounts.json)")
+    commands.add_parser("check", help="validate the configuration without starting anything")
     commands.add_parser("games", help="list the VM game IDs available to grant")
     invite = commands.add_parser("invite", help="create a single-use invite")
     invite.add_argument("--label", required=True, help="a private nickname of up to 40 characters")
@@ -1237,6 +1261,8 @@ def admin(
             raise SystemExit("No active player with that ID.")
 
     try:
+        if args.command == "check":
+            return show(check(settings_path, config))
         if args.command in ("invite", "grant", "games"):
             isolated = sorted(vm_games(*Library(config).catalog(), config=config))
             if args.command == "games":

@@ -25,7 +25,10 @@ password. Run these commands locally as the server's Linux user.
    The host's VM service limits also apply. Enable `native_pairing` only
    for a client that follows the [device contract](PLAYER-INTERFACES.md).
    Apply configuration changes by restarting the player server when idle.
-4. Run `python -m tools.launcher.players serve` in a dedicated terminal.
+4. Run `python -m tools.launcher.players check` while accounts are still
+   disabled. Compare the games, limits and optional features with your plan.
+   This check is offline and changes nothing. Then set `enabled` to true.
+5. Run `python -m tools.launcher.players serve` in a dedicated terminal.
    In a second terminal define a local helper for the commands below.
 
 ```sh
