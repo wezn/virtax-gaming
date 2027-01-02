@@ -198,6 +198,37 @@ async def journeys(pw, s, folder):
     await provider_sign_in(kiosk_page, "carol")
     await expect(kiosk_page.locator("#problem")).to_contain_text("been invited")
     note("uninvited account refused")
+
+    # A provider can know the previous user even after a temporary
+    # browser session has ended. Never open that player's library here.
+    invitation = s.invite(["range"], name="Carol")
+    await redeem(kiosk_page, s, invitation, "bob", remember=False)
+    await expect(kiosk_page.locator("#problem")).to_contain_text("already registered")
+    assert (await kiosk.request.get(s.origin + "/account/session")).status == 401
+    s.provider.authentication_age = 86400
+    await redeem(kiosk_page, s, invitation, "carol", remember=False)
+    await expect(kiosk_page.locator("#problem")).to_contain_text("could not be verified")
+    assert (await kiosk.request.get(s.origin + "/account/session")).status == 401
+    s.provider.authentication_age = 0
+    await redeem(kiosk_page, s, invitation, "carol", remember=False)
+    await library_ready(kiosk_page, s)
+    await expect(kiosk_page.locator(".account")).to_have_attribute(
+        "aria-label", "Account and devices for Carol"
+    )
+    note("existing account and cached provider login refused, same invite accepted by its new player")
+    errors = []
+    for fragment in ("", "#partial%"):
+        incomplete = await kiosk.new_page()
+        incomplete.on("pageerror", lambda error: errors.append(type(error).__name__))
+        await incomplete.goto(s.origin + "/invite" + fragment)
+        await expect(incomplete.locator("#problem")).to_contain_text("whole invite link")
+        await incomplete.wait_for_function("() => !!document.querySelector('#start')?.onclick")
+        assert not errors and incomplete.url == s.origin + "/invite"
+        await expect(incomplete.locator(".account")).to_have_count(0)
+        await incomplete.close()
+    await kiosk_page.reload()
+    await library_ready(kiosk_page, s)
+    note("incomplete links cleared without opening the current player's library")
     await kiosk.close()
 
 

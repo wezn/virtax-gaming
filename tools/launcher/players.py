@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, WSMsgType, web
 
 from tools.launcher import device_grants, flight_save, identity, player_profile, server
-from tools.launcher.accounts import AccessDenied, Accounts
+from tools.launcher.accounts import AccessDenied, Accounts, AlreadyEnrolled
 from tools.launcher.library import CONFIG, PLAY, ROOT, RUNTIME, Library, read
 from tools.launcher.oidc import Provider, ProviderError
 from tools.launcher.standby import Standby
@@ -46,6 +46,7 @@ FAILURES = {
     "provider": "The sign-in could not be verified. Try again.",
     "uninvited": "This account hasn't been invited. Ask the host for an invite link.",
     "used": "This invite was already used. Sign in with the account that used it.",
+    "enrolled": "This account is already registered. Reopen the invite with a different account.",
     "invite": "This invite link is no longer valid. Ask for a new one.",
     "revoked": "This account no longer has access.",
     "storage": "Private storage is unavailable. Ask the host to check it and try again.",
@@ -650,6 +651,7 @@ def application(
             type(account) is not bool
             or type(choose) is not bool
             or (choose and (reauth or invite is not None))
+            or (reauth and invite is not None)
             or type(remember) is not bool
             or type(reauth) is not bool
             or (invite is not None and not isinstance(invite, str))
@@ -669,7 +671,8 @@ def application(
             url, binding = await provider.begin(
                 remember=remember,
                 invite=invite,
-                reauth=session.id if reauth else None,
+                previous=session.id if session else None,
+                reauth=reauth,
                 account=account and settings.native_pairing,
                 choose=choose,
             )
@@ -696,29 +699,36 @@ def application(
             )
         except ProviderError as exc:
             return failed("expired" if "expired" in str(exc) else "provider")
+        # A different tab may have changed or ended this session while
+        # the provider was open or its token response was in flight.
+        previous = request[SESSION]
+        if pending.previous != (previous.id if previous else None) or (
+            previous and not accounts.alive(previous.id)
+        ):
+            return failed("expired")
         issuer, subject = claims["iss"], claims["sub"]
-        auth_time = int(claims.get("auth_time", 0))
         if pending.reauth:
-            current = request[SESSION]
-            if not current or current.id != pending.reauth:
+            if not previous:
                 return failed("expired")
             try:
                 user = accounts.sign_in(issuer, subject)
             except AccessDenied:
                 return failed("mismatch")
-            if user.id != current.user.id:
+            if user.id != previous.user.id:
                 return failed("mismatch")
             # The provider just confirmed a fresh sign-in. Count it from now.
             confirmed = int(clock())
-            token = accounts.reauthenticated(current.id, confirmed)
+            token = accounts.reauthenticated(previous.id, confirmed)
             if not token:
                 return failed("expired")
             response = redirect("/account?confirmed=1")
-            set_session_cookie(response, token, replace(current, auth_time=confirmed))
+            set_session_cookie(response, token, replace(previous, auth_time=confirmed))
             clear_cookie(response, LOGIN)
             return response
         try:
             user = accounts.sign_in(issuer, subject, invite=pending.invite)
+        except AlreadyEnrolled:
+            return failed("enrolled")
         except (OSError, sqlite3.Error, ValueError):
             return failed("storage")
         except AccessDenied as exc:
@@ -733,7 +743,6 @@ def application(
                 else "invite"
             )
             return failed(code)
-        previous = request[SESSION]
         if previous:
             # Switching accounts in one browser ends the previous session entirely.
             accounts.end_session(previous.id)
@@ -742,7 +751,7 @@ def application(
             token, session = accounts.start_session(
                 user,
                 remember=pending.remember,
-                auth_time=auth_time,
+                auth_time=claims["auth_time"],
                 agent=request.headers.get("User-Agent", ""),
             )
         except AccessDenied:

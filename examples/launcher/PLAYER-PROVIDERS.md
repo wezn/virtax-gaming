@@ -8,7 +8,7 @@ a store login from a host desktop into a guest.
 
 | Service or game | Invited player support | What persists |
 | --- | --- | --- |
-| Player sign-in | Configured HTTPS OIDC provider. The local test provider is a simulation. | The player service links issuer and subject to an internal player ID. A trusted browser or [paired app](PLAYER-INTERFACES.md) gets a separate revocable session. |
+| Player sign-in | Configured HTTPS OIDC provider supporting fresh authentication, a signed `auth_time` and account selection. Only the local simulation was tested. | The player service links issuer and subject to an internal player ID. A trusted browser or [paired app](PLAYER-INTERFACES.md) gets a separate revocable session. |
 | Slipstream and Vector Range | Built-in offline VMs when explicitly granted. No store account needed. | Each player has their own shelf. A paused game lasts until its service ends. Optional [Slipstream saves](ACCOUNTS.md#save-a-slipstream-flight) persist separately. |
 | Slipstream simulated launcher | Optional offline prototype. The guest creates a synthetic account on first boot. No entitlement, purchase, provider token, password or MFA flow. | A private synthetic marker and successful boot count. No guest disk or profile directory is exported. |
 | Host-registered [portable games](VM-GAMES.md) | Only operator-selected, permitted offline games that need no login. No provider integration or certification. Keep user data and store programs out of every included file and directory. | Disposable game state. No launcher profile support. |

@@ -36,6 +36,9 @@ choosing a game.
 1. Register a confidential or public OIDC client with your provider. Use the
    redirect URI `https://<your origin>/account/callback`. Store any client
    secret in a file readable only by you (`chmod 600`).
+   Use a provider that supports fresh authentication and account selection
+   as defined in [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#AuthRequest).
+   Keep the provider and host clocks synchronized.
 2. Create `~/.config/virtax-gaming/accounts.json`:
 
    ```json
@@ -88,12 +91,17 @@ In a private terminal this prints a link of the form
 `https://<origin>/invite#<code>` once. Use `--output` with a new private
 file for non-interactive use. Send it privately. Each invite
 
-- works once, then is spent by the first account that signs in with it
+- works once, for the first new provider identity that accepts it
 - expires after `--hours` (default 24 hours, at most 7 days)
 - grants only the listed VM games and the `player` role
 - is never a login. After it is used, the player signs in with their
   provider account. The code sits in the URL fragment, so it never reaches
   server logs, and the page removes it from the address bar.
+
+If the link is incomplete, reopen the original. If you chose an account
+that already belongs to a player, the invitation remains available. Open
+it again and select your own new identity. Returning players can sign in
+without an invitation.
 
 Run `python -m tools.launcher.players --help` for the full command list.
 
@@ -109,6 +117,15 @@ Run `python -m tools.launcher.players --help` for the full command list.
 
 On the sign-in page a player chooses **Remember this device** or a temporary
 session.
+
+An explicit sign-in asks the provider for fresh authentication with
+`max_age=0`. Invitations and **Use another account** also ask the provider
+to show an account chooser. The service checks the signed `auth_time`
+against the start of this request, in whole seconds. It rejects missing
+times, earlier logins, results more than two minutes old or times more
+than a minute in the future. A valid remembered session returns directly
+without a new provider prompt. Signing out during a pending account switch
+cancels that switch. Virtax never signs anyone out of the provider itself.
 
 | | Remembered | Temporary |
 | --- | --- | --- |

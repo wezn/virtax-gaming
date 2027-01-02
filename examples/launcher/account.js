@@ -10,6 +10,7 @@ const failures = {
   provider: 'The sign-in could not be verified. Try again.',
   uninvited: 'This account hasn\u2019t been invited. Ask the host for an invite link.',
   used: 'This invite was already used. Sign in with the account that used it.',
+  enrolled: 'This account is already registered. To join as a new player, reopen the invite and choose a different account. Returning players can sign in below.',
   invite: 'This invite link is no longer valid. Ask for a new one.',
   revoked: 'This account no longer has access.',
   storage: 'Private storage is unavailable. Ask the host to check it and try again.',
@@ -42,10 +43,13 @@ function show(element, text) {
 
 async function signinPage() {
   const account = new URLSearchParams(location.search).get("account") === "1"
+  const invitationPage = location.pathname === '/invite'
   let invite = null
-  if (location.pathname === '/invite' && location.hash.length > 1) {
-    invite = decodeURIComponent(location.hash.slice(1))
+  if (invitationPage && location.hash.length > 1) {
+    const fragment = location.hash.slice(1)
     history.replaceState(null, '', '/invite')
+    // Even a truncated escape must be cleared before showing the error.
+    try { invite = decodeURIComponent(fragment) } catch {}
   }
   const params = new URLSearchParams(location.search)
   const problem = failures[params.get('error')] || ''
@@ -53,11 +57,11 @@ async function signinPage() {
   show($('#problem'), problem)
   $('#invited').hidden = !invite
   $('#intro').hidden = !!invite
-  if (location.pathname === '/invite' && !invite && !problem) {
+  if (invitationPage && !invite && !problem) {
     show($('#problem'), 'Open the whole invite link you received, or sign in if you already accepted it.')
   }
   // A different player may now have a valid cookie in another tab.
-  if (!invite && !problem) {
+  if (!invitationPage && !problem) {
     const current = await fetch('/account/session', {cache:'no-store'})
     if (current.ok) return location.replace(account ? '/account' : '/')
   }

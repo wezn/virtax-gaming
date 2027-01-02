@@ -57,8 +57,10 @@ Share each file's contents with its intended recipient over a private
 channel and remove the file after delivery. The link is a one-use
 capability. The first **new** provider identity to redeem it becomes that
 player. The label is for the operator and does not verify who opened it.
-An already-enrolled identity returns to its own library without consuming
-a second invitation. Check the redemption privately with each friend.
+Choosing an already-enrolled identity leaves the new invitation unused
+and shows a warning. A new player should reopen the link and choose
+their own account. A returning player can sign in without an invitation.
+Check the redemption privately with each friend.
 Cancel a misplaced unredeemed link. Revoke a misredeemed player immediately.
 
 An invite defaults to 24 hours and can last one minute to seven days.
