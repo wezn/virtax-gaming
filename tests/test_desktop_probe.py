@@ -156,3 +156,16 @@ def test_bad_callback_times_cannot_hide_a_missed_draw(log, ticks):
     log["sampledAt"] = ticks
     with pytest.raises(ValueError):
         measure.summary(log)
+
+
+def test_resumed_picture_can_be_one_tick_old_but_must_not_predate_the_pause():
+    from tools.launcher.desktop_probe.resume import relative_times
+
+    markers = [(5, False), (7, False)]
+    renders = {5: 99, 6: 201, 7: 250, 8: 350, 9: 450}
+    windows = [(95, 103, 119), (265, 451, 466)]
+    assert relative_times(markers, renders, windows) == [(-4, 16, False), (-201, 15, True)]
+    with pytest.raises(ValueError, match="did not move"):
+        relative_times(markers[:1], renders, [(102, 150, 160)])
+    with pytest.raises(ValueError):
+        relative_times(markers, renders, windows[:1])

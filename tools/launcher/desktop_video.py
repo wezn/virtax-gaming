@@ -13,7 +13,7 @@ from tools.launcher.quality import AV1, AV1_DEEP, STREAMS, scaled_rate
 
 
 # A screen capture can't wait for its first frame request like a VM's. Pause the
-# whole process instead, and start a new sequence at the first picture after it.
+# whole process instead and start a new sequence after capture resumes.
 # FFmpeg also leaves such a gap while NVENC starts. The limit keeps a capture
 # that is slow for good from sending only keyframes.
 def gap_seconds(fps):
@@ -22,7 +22,14 @@ def gap_seconds(fps):
 
 def after_pause(fps):
     gap = f"gt(t-ld(0),{gap_seconds(fps):.3f})"
-    return ["-force_key_frames", f"expr:lt(n_forced,4)*{gap}+0*st(0,t)", "-forced-idr", "1"]
+    trigger = gap
+    if fps > 60:
+        # At high rates capture_args timestamps pictures in the filter.
+        # Up to three already grabbed before SIGSTOP can acquire fresh
+        # times after SIGCONT, even with a one-packet input queue. Store
+        # the next frame number in register 1. A new gap starts over.
+        trigger = f"gt(n,0)*eq(n,st(1,if({gap},n+3,ld(1))))"
+    return ["-force_key_frames", f"expr:lt(n_forced,4)*{trigger}+0*st(0,t)", "-forced-idr", "1"]
 
 
 def encoding(codec, fps, size, bitrate, *, height=None):
