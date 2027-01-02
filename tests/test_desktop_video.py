@@ -1,7 +1,10 @@
 """The next desktop encoder waits, paused, and never shows a picture from before the pause."""
 
 import asyncio
+import json
+import shutil
 import signal
+import subprocess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -24,6 +27,42 @@ def test_keyframes_are_found_without_a_decoder(codec, key, delta):
     assert independent(codec, key)
     assert not independent(codec, delta)
     assert not independent(codec, b"")
+
+
+@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs FFmpeg")
+@pytest.mark.parametrize("fps", [30, 60, 90, 120])
+@pytest.mark.parametrize("again", [False, True])
+def test_keyframes_after_capture_gaps(fps, again):
+    # Exercise the real expression with two synthetic pauses, without
+    # needing a display, a GPU or a process scheduler to hit exact ticks.
+    source = ["-f", "lavfi", "-i", f"color=black:s=64x64:r={fps}"]
+    gaps = r"setpts=PTS+gte(N\,5)*0.13/TB+gte(N\,13)*0.2/TB"
+    if again:
+        gaps += r"+gte(N\,7)*0.14/TB"
+    encode = "-frames:v 24 -c:v mpeg4 -threads 1 -bf 0 -g 999 -f nut pipe:1".split()
+    clip = subprocess.check_output(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            *source,
+            "-vf",
+            gaps,
+            "-fps_mode",
+            "vfr",
+            *desktop_video.after_pause(fps)[:2],
+            *encode,
+        ],
+        timeout=10,
+    )
+    probe = "ffprobe -v error -threads 1 -show_entries frame=key_frame -of json -i pipe:0"
+    frames = json.loads(subprocess.check_output(probe.split(), input=clip, timeout=10))["frames"]
+    assert len(frames) == 24
+    keys = [n for n, frame in enumerate(frames) if frame["key_frame"]]
+    if fps > 60:
+        assert keys == [0, 10 if again else 8, 16]
+    else:
+        assert keys == ([0, 5, 7, 13] if again else [0, 5, 13])
 
 
 def fake(monkeypatch, *packets):

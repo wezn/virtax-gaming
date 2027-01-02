@@ -120,20 +120,7 @@ def markers_from_strip(data, frames):
     return markers
 
 
-def match(stream, report, args, info):
-    first = report["streams"][0]
-    if (
-        first["fps"] != args.fps
-        or first["codec"] != args.codec
-        or info["codec_name"] != "av1"
-        or report["bitstream"]["pix_fmt"] != info["pix_fmt"]
-        or report["target_mbps"] != args.mbps
-        or report["requested"]["height"] != args.height
-        or len(report["streams"]) != 1
-        or len(report["bitstreams"]) != 1
-        or report["modes"]
-    ):
-        raise ValueError("Expected a single uninterrupted native AV1 stream")
+def read_markers(stream, frames):
     strip = subprocess.check_output(
         [
             "ffmpeg",
@@ -156,7 +143,24 @@ def match(stream, report, args, info):
         ],
         timeout=40,
     )
-    markers = markers_from_strip(strip, args.frames)
+    return markers_from_strip(strip, frames)
+
+
+def match(stream, report, args, info):
+    first = report["streams"][0]
+    if (
+        first["fps"] != args.fps
+        or first["codec"] != args.codec
+        or info["codec_name"] != "av1"
+        or report["bitstream"]["pix_fmt"] != info["pix_fmt"]
+        or report["target_mbps"] != args.mbps
+        or report["requested"]["height"] != args.height
+        or len(report["streams"]) != 1
+        or len(report["bitstreams"]) != 1
+        or report["modes"]
+    ):
+        raise ValueError("Expected a single uninterrupted native AV1 stream")
+    markers = read_markers(stream, args.frames)
     if any(str(i) not in report["renders"] for i, _ in markers):
         raise ValueError("Missing source serial")
     for row in report["frames"]:

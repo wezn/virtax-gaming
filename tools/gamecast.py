@@ -194,7 +194,8 @@ def capture_args(fps, size):
     # rate. NVENC then spreads the bitrate over a million frames a second.
     # Stating the rate makes it count pictures instead. Put the real times back,
     # so the encoder drops what piled up while it started, as it does at 60 fps.
-    rate = f"-r {fps}" if fps > 60 else ""
+    # Bound the number already grabbed when a standby encoder is paused.
+    rate = f"-r {fps} -thread_queue_size 1" if fps > 60 else ""
     times = "-vf setpts=(RTCTIME-RTCSTART)/(TB*1000000)" if fps > 60 else ""
     args = f"""ffmpeg -nostdin -loglevel error -f x11grab -draw_mouse 0
         -video_size {width}x{height} -framerate {fps} {rate} -probesize 32 -analyzeduration 0
