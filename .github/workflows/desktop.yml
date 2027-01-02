@@ -106,11 +106,20 @@ jobs:
       - name: Test
         run: |
           cp .build/prefix/bin/*.dll "$(dirname "$(command -v gcc)")"/lib{winpthread-1,gcc_s_seh-1}.dll clients/native/.build/
+          .venv/Scripts/python.exe -m pytest -q -ra clients/native --ignore clients/native/test_present.py
+      - name: Test what each presenter draws
+        if: success() || failure()
+        run: |
           # The runner has no graphics card. Mesa beside Python stands in for its OpenGL driver.
+          # It gives up after about ten windows, so start each test on its own.
           python=$(cygpath -u "$(.venv/Scripts/python.exe -c 'import sys; print(sys.base_prefix)')")
           cp "$(dirname "$(command -v gcc)")"/{opengl32,libgallium_wgl}.dll "$python/"
-          .venv/Scripts/python.exe -m pytest -q -ra clients/native
+          result=0
+          for test in $(.venv/Scripts/python.exe -m pytest --collect-only -q clients/native/test_present.py | tr -d '\r' | grep ::); do
+            .venv/Scripts/python.exe -m pytest -q -ra "$test" || { echo "FAILED $test"; result=1; }
+          done
           rm "$python"/{opengl32,libgallium_wgl}.dll
+          exit $result
       - name: Start Linux for the test library
         if: success() || failure()
         shell: pwsh

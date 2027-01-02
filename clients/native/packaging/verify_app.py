@@ -51,8 +51,12 @@ class Windows(journey.Desktop):
         self.user.PostMessageW.argtypes = ct.c_void_p, ct.c_uint, ct.c_size_t, ct.c_ssize_t
         self.user.SendInput.argtypes = ct.c_uint, ct.c_void_p, ct.c_int
 
+    handle = None
+
     def window(self):
-        return self.user.FindWindowW(None, NAME)
+        # The title names the game during play, so keep the first answer.
+        self.handle = self.handle or self.user.FindWindowW(None, NAME)
+        return self.handle
 
     async def start(self):
         return await asyncio.create_subprocess_exec(
