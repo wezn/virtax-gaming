@@ -295,9 +295,8 @@ async def test_removed_device_returns_to_sign_in_and_accounts_can_switch(window,
             await driver.until(lambda: stack.rooms and next(iter(stack.rooms.values()))[0].machine.streams)
             # Alice removes this device from her browser while it plays.
             stack.accounts.end_session(devices(stack, alice)[0]["id"])
-            await driver.on("recovery", "sign-in")
-            if driver.page == "recovery":
-                await driver.choose("retry")
+            await driver.on("sign-in")
+            assert stack.origin not in keyring.saved
             await sign_in(driver, stack, bob, stay=True)
             assert [i.label for i in driver.app.ui.view.items if i.kind == "card"] == ["Vector Range"]
             await driver.choose("account")

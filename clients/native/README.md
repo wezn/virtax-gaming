@@ -184,6 +184,8 @@ browser home. It redeems an invitation, signs out, opens a separate profile
 and signs a test player back in. The native client validates the temporary
 cookie and verifies the server against the same CA. The test removes the
 browser home on exit and leaves the system and user trust stores alone.
+With that setting, the native tests also pair the desktop app from an invite on the
+library's real pages, play a simulated game and remove the app on the Account page.
 
 ## Connect from the command line
 
