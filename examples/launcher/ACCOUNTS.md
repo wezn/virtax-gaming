@@ -142,8 +142,11 @@ origin and send that value as their first message. No durable credential is
 ever put in a URL, a log, `localStorage` or `sessionStorage`.
 
 The **Account** page (the person icon in the library) lists signed-in
-devices. Players can sign out of this device, remove a lost device or sign
-out everywhere. Removing another device or signing out everywhere first asks
+devices. Each row shows a short ID, last use and when access will end if
+the device stays idle. The ID matches the end of the device ID in the
+operator's list. It stays tied to this sign-in across restarts and renewals.
+Players can sign out of this device, remove a lost device or sign out
+everywhere. Removing another device or signing out everywhere first asks
 the provider to confirm it's them (`prompt=login`, `max_age=0`), and
 confirmations older than 10 minutes don't count. A removed or expired session
 closes its open streams within about a second.
@@ -179,7 +182,9 @@ The separate owner bookmark accepts none of these credentials.
 2. In the app, choose temporary use or a trusted device. Enter the eight
    letters shown by your own app under **Pair a desktop** in the browser.
    Codes expire in five minutes. **Never enter a code sent by someone else.**
-3. Check that the account, access period and code match. Choose **Use
+3. Check that the account, access period and code match. If the host
+   set an earlier deadline, review the local date and time shown. The
+   desktop and browser have separate sign-in limits. Choose **Use
    another account** if necessary. Confirm with your provider if requested,
    then enter the code again. Choose **Pair this desktop** or **Deny access**.
 4. When the app finishes pairing, its entry appears in **Signed-in devices**.

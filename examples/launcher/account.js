@@ -83,14 +83,27 @@ function when(seconds) {
   return new Date(seconds * 1000).toLocaleString([], {dateStyle:'medium', timeStyle:'short'})
 }
 
+function pairingDuration(review) {
+  if (review.access_until) {
+    const end = when(review.access_until)
+    const duration = review.remember ?
+      'This desktop will remember you between visits and sign out after 14 days without use.' :
+      'Temporary access ends when you sign out or after 2 hours without use.'
+    return 'Your host currently allows play until ' + end + '. ' + duration
+  }
+  return review.remember ?
+    'Trust this desktop for up to 30 days. Access ends after 14 days without use. You can remove it here at any time.' :
+    'Temporary access ends when the app signs out, after 2 hours without use or after 12 hours in total.'
+}
+
 async function accountPage() {
   const me = await openSession()
   if (!me) return
   const status = $('#status')
   $('#name').textContent = me.name
   $('#thisDevice').textContent = me.remembered ?
-    'This device is remembered until ' + when(me.expires) + ' unless you sign out.' :
-    'This is a temporary sign-in. It ends when you close the browser.'
+    'This browser can stay signed in until ' + when(me.expires) + '.' :
+    'This temporary sign-in ends when you close the browser or by ' + when(me.expires) + '.'
   if (new URLSearchParams(location.search).has('confirmed')) {
     history.replaceState(null, '', '/account')
     status.textContent = 'Confirmed. You can now manage devices for the next 10 minutes.'
@@ -127,19 +140,37 @@ async function accountPage() {
   $('#signout').onclick = () => signOut()
   $('#everywhere').onclick = () => signOut(true)
   function render({devices}) {
+    // Use a suffix of the operator's device ID. Show more digits if two
+    // active devices share a suffix. Never use the sign-in token or code.
+    let digits = 4
+    while (digits < 16 && new Set(devices.map(d => d.id.slice(-digits))).size < devices.length) digits += 2
     $('#devices').replaceChildren(...devices.map(device => {
       const row = document.createElement('li')
       const label = document.createElement('span')
-      label.textContent = device.name + (device.current ? ' (this device)' : '') +
-        ' · ' + (device.remembered ? 'remembered' : 'temporary') + ' · last used ' + when(device.seen)
+      const title = document.createElement('strong')
+      title.textContent = device.name.replace(/ · [0-9a-f]{4}$/, '')
+      const tag = document.createElement('code')
+      tag.textContent = device.id.slice(-digits)
+      const name = title.textContent + ' ' + tag.textContent
+      label.append(title, ' ', tag)
+      const detail = device.remembered ? 'Remembered' : 'Temporary'
+      for (const text of [
+        detail + (device.current ? ' on this device' : ''),
+        'Last used ' + when(device.seen),
+        'Expires if idle ' + when(device.expires)
+      ]) {
+        const line = document.createElement('small')
+        line.textContent = text
+        label.append(line)
+      }
       const remove = document.createElement('button')
       remove.textContent = device.current ? 'Sign out' : 'Remove'
-      remove.setAttribute('aria-label', (device.current ? 'Sign out of ' : 'Remove ') + device.name)
+      remove.setAttribute('aria-label', (device.current ? 'Sign out of ' : 'Remove ') + name)
       remove.onclick = async () => {
         if (device.current) return signOut()
         try {
           const next = await post('/account/devices/remove', {id:device.id}, me.csrf)
-          status.textContent = 'Removed ' + device.name + '.'
+          status.textContent = 'Removed ' + name + '.'
           render(next)
         } catch (error) { confirm(error) }
       }
@@ -184,9 +215,7 @@ async function accountPage() {
         codeInput.value = ''
         $('#compareCode').textContent = value
         $('#access').textContent = 'This desktop can play games, move a running game, update favorites and manage game saves as ' + me.name + '.'
-        $('#duration').textContent = review.remember ?
-          'Trust this desktop for up to 30 days. Only pair a device you control. Remove it here at any time.' :
-          'Temporary access ends when the app signs out, after 2 hours without use or after 12 hours in total.'
+        $('#duration').textContent = pairingDuration(review)
         $('#pairEntry').hidden = true
         $('#consent').hidden = false
         $('#deny').focus()

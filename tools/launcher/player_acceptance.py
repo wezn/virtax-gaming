@@ -186,9 +186,11 @@ async def desktop_client(cleanup, client, vm):
         check(code.page == stack.origin + "/account", "wrong verification origin")
         request = {"code": code.user_code}
         details = await client.post("/account/pair", request)
-        check(
-            details.status == 200 and await details.json() == {"remember": True, "scope": "play"}, "scope"
-        )
+        check(details.status == 200, "code review")
+        review = await details.json()
+        check(review["remember"] is True and review["scope"] == "play", "scope")
+        if "access_until" in review:
+            check(review["access_until"] > stack.clock(), "expired player")
         check((await client.post("/account/pair", {**request, "approve": True})).status == 200, "consent")
 
     async with asyncio.TaskGroup() as group:

@@ -344,17 +344,18 @@ def decide(accounts, session, origin, code, approve):
     """Consent is available only in a recently verified browser session."""
     with accounts.transaction() as db:
         now = accounts.now()
-        if (
-            not session.recent(now)
-            or not db.execute(
-                "SELECT 1 FROM sessions s JOIN player_access u ON s.user_id = u.id"
+        browser = (
+            session.recent(now)
+            and db.execute(
+                "SELECT u.expires FROM sessions s JOIN player_access u ON s.user_id = u.id"
                 " WHERE s.id = ? AND s.user_id = ? AND s.revoked IS NULL AND u.revoked IS NULL"
                 " AND (u.expires IS NULL OR u.expires > ?) AND s.absolute > ?"
                 " AND s.seen > CASE s.remember WHEN 1 THEN ? ELSE ? END"
                 " AND s.id NOT IN (SELECT session FROM native_devices)",
                 (session.id, session.user.id, now, now, now - REMEMBERED["idle"], now - TEMPORARY["idle"]),
             ).fetchone()
-        ):
+        )
+        if not browser:
             return web.json_response({"reauth": True, "error": "Confirm your sign-in first."}, status=401)
         db.execute("DELETE FROM pairing_attempts WHERE started <= ?", (now - MINUTE,))
         attempts = db.execute(
@@ -375,7 +376,13 @@ def decide(accounts, session, origin, code, approve):
         if not row:
             return web.json_response({"error": "Check the code or request a new one."}, status=400)
         if approve is None:
-            return web.json_response({"remember": bool(row["remember"]), "scope": SCOPE})
+            # The approving browser and new desktop have independent limits.
+            # Only the player's current deadline can shorten both.
+            result = {"remember": bool(row["remember"]), "scope": SCOPE}
+            limits = REMEMBERED if row["remember"] else TEMPORARY
+            if browser["expires"] is not None and browser["expires"] < now + limits["absolute"]:
+                result["access_until"] = browser["expires"]
+            return web.json_response(result)
         db.execute(
             "UPDATE pairing SET approver = ?, approved = ? WHERE code = ?",
             (session.id, approve, digest(code)),

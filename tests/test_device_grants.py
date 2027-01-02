@@ -444,3 +444,31 @@ async def test_an_incomplete_request_cannot_write_after_revocation(monkeypatch):
             assert (await write).status == 401
         await alice.sign_in("alice")
         assert not (await alice.library())[1]["favorites"]
+
+
+@pytest.mark.parametrize("remember", [True, False])
+async def test_consent_identifies_the_current_players_shorter_deadline(remember):
+    async with (
+        fx.stack(native_pairing=True) as s,
+        fx.Browser(s) as alice,
+        fx.Browser(s) as bob,
+        Native(s) as app,
+    ):
+        # The approving browser can have a shorter lifetime than the desktop.
+        await alice.sign_in("alice", invite=s.invite(), remember=False)
+        await bob.sign_in("bob", invite=s.invite())
+        player = (await (await alice.refresh()).json())["player"]
+        request = await app.request_code(remember=remember)
+        payload = {"code": request["user_code"]}
+        regular = {"remember": remember, "scope": "play"}
+        assert await (await alice.post("/account/pair", payload)).json() == regular
+        assert s.accounts.expire(player, 3600)
+        deadline = next(row["expires"] for row in s.accounts.users() if row["id"] == player)
+        assert await (await alice.post("/account/pair", payload)).json() == {
+            **regular,
+            "access_until": deadline,
+        }
+        assert await (await bob.post("/account/pair", payload)).json() == regular
+        assert s.accounts.expire(player, 60 * 86400)
+        assert await (await alice.post("/account/pair", payload)).json() == regular
+        assert (await alice.post("/account/pair", {**payload, "approve": False})).status == 200

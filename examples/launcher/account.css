@@ -14,6 +14,9 @@ button.accent{background:var(--mint);color:#06140f;border-color:transparent;font
 button:disabled{opacity:.6;cursor:progress}
 a{color:var(--mint)}
 ul{list-style:none;padding:0}
+li code{font:600 .91rem ui-monospace,monospace;letter-spacing:.04em;color:var(--mint)}
+li small{display:block;color:var(--muted);margin-top:2px}
+li button{flex:none}
 li{display:flex;gap:12px;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid #ffffff17}
 
 .pairRow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:.5em 0}
