@@ -15,12 +15,13 @@ import subprocess
 from contextlib import ExitStack, closing
 
 from tools import venus
-from tools.launcher import community, portable
+from tools.launcher import community, portable, titles
 from tools.launcher.game_volume import Games, archive_identity
 from tools.launcher.game_volume import available as volumes_available
 from tools.launcher.portable_shaders import ShaderCache, Shaders
 from tools.launcher.range_cache import HELPERS, RENDERER, Template
 from tools.launcher.range_video import RangeVideo
+from tools.launcher.titles import DRAWN_SECONDS, Images, Title
 from tools.launcher.usage import READ_USAGE
 from tools.launcher.worker import gpu_tools
 
@@ -46,6 +47,9 @@ if test "${VIRTAX_PORTABLE:-}" = 1; then
     until test -s portable; do sleep .05; done
 fi
 mkdir -p /tmp/.X11-unix
+if test -x title-app; then
+    exec ./run ./title-app >app.log 2>&1
+fi
 if test -x armwine/bin/wine; then
     exec ./app --range-player >app.log 2>&1
 fi
@@ -133,6 +137,11 @@ class WindowsMachine:
         # A game's own threads share the VM with DXVK, X and the capture. With
         # two CPUs they delay each other in busy scenes.
         self.cpus = 4 if program else 2
+        self.title = program if isinstance(program, Title) else None
+        if self.title:
+            self.memory, self.cpus = program.kind.memory, program.kind.cpus
+        # Whether a player ever saw this copy, and could have changed its saves.
+        self.entered = False
         self.archive = None
         self.volume = None
         self.data = None
@@ -157,13 +166,19 @@ class WindowsMachine:
             count = self.point.effects.bit_count()
             start += f" · {count} shared shader" + ("s" if count != 1 else "")
         if self.program:
-            start = f"{disk} · offline"
+            start = f"{disk} · {'online' if self.title and self.title.internet else 'offline'}"
             if self.hits:
                 start += f" · {self.hits} shader hit" + ("s" if self.hits != 1 else "")
             elif self.program.shader_cache:
                 start += " · No startup hits observed" if self.shaders else " · No reusable shaders"
         return {
-            "graphics": "Direct3D 11 · DXVK · Venus" if not self.program else "Wine · DXVK · Venus",
+            "graphics": (
+                self.title.kind.graphics
+                if self.title
+                else "Wine · DXVK · Venus"
+                if self.program
+                else "Direct3D 11 · DXVK · Venus"
+            ),
             "start": start,
             "memoryMiB": self.memory,
             "cpus": self.cpus,
@@ -236,7 +251,16 @@ class WindowsMachine:
         self.worker.script(self.builder, venus.START, "Wine initialization", timeout=120)
 
     def use_template(self):
-        self.worker = self.workers.enter_context(self.template.worker())
+        needs = (
+            {
+                "memory": self.memory,
+                "hostmem": self.title.kind.hostmem,
+                "internet": self.title.internet,
+            }
+            if self.title
+            else {}
+        )
+        self.worker = self.workers.enter_context(self.template.worker(**needs))
         self.disk = self.template.vx.VM
         self.cached = True
 
@@ -249,6 +273,8 @@ class WindowsMachine:
                 self.prepare_shaders()
 
     def prepare_game(self):
+        if self.title:
+            return self.prepare_title()
         # Freeze the exact host-selected files for this reservation. Clean
         # copies after End never include a previous game's saves.
         if self.template.game_volumes and volumes_available():
@@ -261,6 +287,19 @@ class WindowsMachine:
         self.archive = self.worker.home / "portable.tar"
         self.program.pack(self.archive)
         self.build_id = archive_identity(self.archive, self.program.executable.name)
+
+    def prepare_title(self):
+        if not self.template.game_volumes or not titles.available():
+            raise RuntimeError("Titles need a VMM with game volumes, e2fsprogs, bubblewrap and xwd")
+        # A first import reads the whole game. Finish before starting a worker
+        # so that the host's file cache is free again for the GPU.
+        self.workers.close()
+        self.volume = self.stack.enter_context(closing(Images(venus.LAB / "titles").prepare(self.title)))
+        if not self.template.valid():
+            raise RuntimeError("The prepared Windows runtime changed. Try again.")
+        self.use_template()
+        self.data = self.template.attach_game(self.worker, self.volume.image)
+        self.build_id = self.volume.identity
 
     def prepare_volume(self):
         games = Games(venus.LAB / "portable-games")
@@ -384,7 +423,7 @@ class WindowsMachine:
 
     def create(self):
         """Boot a clean copy. prime() verifies it before it can be paused or offered."""
-        self.found, self.offered, self.paused = 0, False, False
+        self.found, self.offered, self.paused, self.entered = 0, False, False, False
         try:
             self.start_copy()
         except Exception:
@@ -417,9 +456,39 @@ class WindowsMachine:
             raise RuntimeError("Expected a new player VM")
         self.boot_id = boot_id
         self._check_memory(vm)
+        if self.title:
+            self.wait_for_picture()
         if self.shaders:
             self.hits = int(worker.script(vm, SHADER_HITS, "startup shader hits", timeout=5) or 0)
         return transport == "vsock"
+
+    def wait_for_picture(self):
+        """Large titles load for a while. Offer one that failed to draw anyway."""
+        for _ in range(DRAWN_SECONDS // 20):
+            state = self.worker.script(
+                self.vm,
+                "cd /opt/venus\nfor i in $(seq 1 100); do\n"
+                "if test -e failed; then tail -25 app.log program.log >&2; exit 1; fi\n"
+                "if test -e drawn; then echo drawn; exit 0; fi\nsleep .2\ndone",
+                "first picture",
+                timeout=30,
+            )
+            if state.strip() == "drawn":
+                return
+        logging.warning("This title has not drawn a picture yet")
+
+    def keep_saves(self):
+        """Ask the guest for its saves once, before its disk disappears."""
+        if not self.title or not self.entered:
+            return
+        self.entered = False
+        try:
+            if self.paused:
+                self.resume()
+                self.entered = False
+            self.title.collect(self.worker, self.vm)
+        except Exception:
+            logging.exception("Could not keep this session's saves. The previous ones remain.")
 
     async def prime(self, **settings):
         try:
@@ -486,6 +555,7 @@ class WindowsMachine:
     def resume(self):
         self.worker.api(f"machines/{self.vm}/resume", {})
         self.paused = False
+        self.entered = True
 
     def running(self):
         # The guest app leaves a failure marker if the game, relay or
@@ -507,6 +577,7 @@ class WindowsMachine:
         if not vm or vm == self.disk:
             raise RuntimeError("No player disk")
         self.discovered()
+        self.keep_saves()
         self.worker.api(f"machines/{vm}/force-stop", {})
         self.worker.api(f"machines/{vm}", delete=True)
         self.worker.api(f"disks/{vm}", delete=True)
@@ -516,5 +587,6 @@ class WindowsMachine:
         # Ending a game without keeping it ready comes straight here.
         if self.vm:
             self.discovered()
+            self.keep_saves()
         # The private worker also handles partial starts and failed boots.
         self.stack.close()

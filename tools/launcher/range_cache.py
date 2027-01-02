@@ -19,6 +19,7 @@ from tools.launcher.worker import available_mib, scratch
 
 FILES = ("config.json", "volume.ext4")
 HELPERS = ("gateway.py", "keeper.py", "virtax-gpud", "virtax-worker")
+SLIRP = ("slirp4netns", "libslirp.so.0")
 RENDERER = ("renderer/server/virgl_render_server", "renderer/server/libvirglrenderer.so.1")
 
 
@@ -198,15 +199,23 @@ class Template:
         return name
 
     @contextmanager
-    def worker(self):
-        """Restore the offline disk into an empty private catalog before startup."""
+    def worker(self, *, memory=2048, hostmem=1024, internet=None):
+        """Restore the offline disk into an empty private catalog before startup.
+
+        Only a title whose host entry names a slirp directory gets internet.
+        """
         vx = self.vx
         available = available_mib()
-        if os.geteuid() == 0 or os.uname().machine != "aarch64" or available < 6144:
-            raise RuntimeError("Expected an unprivileged ARM64 user and 6 GiB available")
+        needed = memory + 4096
+        if os.geteuid() == 0 or os.uname().machine != "aarch64" or available < needed:
+            raise RuntimeError(f"Expected an unprivileged ARM64 user and {needed >> 10} GiB available")
+        if internet and any(not (internet / name).is_file() for name in SLIRP):
+            raise RuntimeError("Install the worker's outbound network helper for this title first")
         with tempfile.TemporaryDirectory(prefix="vx-range-", dir=scratch(available)) as temp:
             home = Path(temp) / "local"
             home.mkdir(mode=0o700)
+            if internet:
+                (home / "slirp").symlink_to(internet.resolve(), target_is_directory=True)
             worker = vx.Worker(vx.PROFILE, home)
             try:
                 disk = home / "disks" / vx.VM
@@ -221,7 +230,7 @@ class Template:
                 # supplies the entry point and environment. Use the new
                 # catalog as the profile so the wrapper never imports the
                 # installed image cache a second time.
-                vx.private_profile(home, home, vmm, self.host or vx.BUILD)
+                vx.private_profile(home, home, vmm, self.host or vx.BUILD, hostmem)
                 if self.host:
                     # Replace only the disposable worker's per-file links.
                     for name in HELPERS:
@@ -239,7 +248,7 @@ class Template:
                         "virgl": True,
                         "display": True,
                         "vgpu_memory_mib": 256,
-                        "internet": False,
+                        "internet": internet is not None,
                     },
                 )
                 yield worker

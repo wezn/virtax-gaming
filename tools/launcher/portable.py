@@ -44,6 +44,15 @@ class Portable:
     include: tuple
     shader_cache: bool = False
 
+    @property
+    def installed(self):
+        exe = self.executable
+        return (
+            exe.is_file()
+            and not exe.is_symlink()
+            and all((exe.parent / file).exists() for file in self.include)
+        )
+
     @classmethod
     def parse(cls, entry):
         path = entry.get("exe")

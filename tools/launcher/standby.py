@@ -9,9 +9,10 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, UnixConnector
 from serve.virtax import HOME, IMAGE
 from tools.launcher import admission, flight_save, identity, player_profile
 from tools.launcher.community import configured
-from tools.launcher.library import CONFIG, ROOT, RUNTIME, read, windows_apps
+from tools.launcher.library import CONFIG, ROOT, RUNTIME, read, vm_apps
 from tools.launcher.portable import Portable
 from tools.launcher.quality import options
+from tools.launcher.titles import Title
 from tools.stage import CHECKOUT, STAGE
 
 
@@ -19,7 +20,7 @@ from tools.stage import CHECKOUT, STAGE
 class Game:
     name: str
     height: int
-    portable: Portable | None = None
+    portable: Portable | Title | None = None
 
 
 GAMES = {"range": Game("Vector Range", 1080), "slipstream": Game("Slipstream", 1080)}
@@ -28,7 +29,7 @@ GAMES = {"range": Game("Vector Range", 1080), "slipstream": Game("Slipstream", 1
 def game_spec(key, config):
     if key in GAMES:
         return GAMES[key]
-    app = windows_apps(read(config))[key]
+    app = vm_apps(read(config))[key]
     return Game(app.name, 1080, app.portable)
 
 
@@ -49,6 +50,9 @@ class Standby:
         self.profile = None
         self.config = config
         self.spec = game_spec(game, config)
+        if player is not None and isinstance(self.spec.portable, Title):
+            # Their saves and sign-ins belong to the host's owner.
+            raise ValueError("Only the host's owner can open this title")
         self.game = game
         self.unit = unit or f"virtax-{game}"
         self.directory = RUNTIME / self.unit

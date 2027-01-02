@@ -17,6 +17,7 @@ from tools.launcher import admission, flight_save, identity, player_profile
 from tools.launcher.library import CONFIG, write
 from tools.launcher.quality import STREAMS, options
 from tools.launcher.standby import GAMES, game_spec
+from tools.launcher.titles import Title
 from tools.launcher.usage import Usage
 from tools.launcher.windows_vm import WindowsMachine
 
@@ -518,6 +519,8 @@ async def main():
     os.environ.pop(identity.ENV, None)
     profile = player_profile.from_environment(player, game, os.environ)
     spec = game_spec(game, config)
+    if player and isinstance(spec.portable, Title):
+        raise ValueError("Only the host's owner can open this title")
     settings = options({"codec": codec, "fps": fps, "quality": quality}, spec.height, 60, virtual=True)
     shared = os.environ.get("VIRTAX_SHARED_SHADERS", "off")
     trial = bool(

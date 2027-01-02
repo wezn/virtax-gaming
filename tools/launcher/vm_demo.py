@@ -33,6 +33,7 @@ def personal_game_active():
         (PLAY / "current.json").exists()
         or any((RUNTIME / f"virtax-{game}").is_dir() for game in GAMES)
         or any(RUNTIME.glob("virtax-win-*/"))
+        or any(RUNTIME.glob("virtax-vm-*/"))
         or any(RUNTIME.glob(f"{identity.PREFIX}*/"))
     )
 

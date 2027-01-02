@@ -189,6 +189,62 @@ Unused volumes beyond 96 GiB in total are removed, oldest first, before another 
 
 Set `shader_cache` to `true` only if it is safe to launch the game unattended. On a cache miss a separate offline builder briefly starts it and attempts a clean exit. A recognized DXVK shader pair of up to 32 MiB can be reused on matching game and runtime versions. Other guest files are discarded. **About this VM** reports observed startup hits. Cache hits alone do not establish a speedup.
 
+### Minecraft and Overwatch
+
+Some games need their own runtime, an account and somewhere to keep progress. Each of these titles gets a disposable GPU VM like the other games. Add a top-level `virtax_titles` array to the personal library and restart it. Every path is absolute and points to files you already installed on this host.
+
+```json
+{
+  "virtax_titles": [
+    {
+      "id": "minecraft",
+      "type": "minecraft",
+      "name": "Minecraft",
+      "instance": "26.4.1",
+      "internet_via": "/home/me/infrastructure/virtax/slirp",
+      "paths": {
+        "launcher": "/home/me/PrismLauncher",
+        "prism": "/opt/prism",
+        "java": "/home/me/PrismLauncher/java/java-runtime-epsilon",
+        "desktop": "/opt/desktop"
+      }
+    },
+    {
+      "id": "overwatch",
+      "type": "overwatch",
+      "name": "Overwatch",
+      "internet_via": "/home/me/infrastructure/virtax/slirp",
+      "paths": {
+        "game": "/opt/overwatch/Overwatch",
+        "fex": "/opt/fex/usr",
+        "fexbin": "/opt/fex/stable",
+        "rootfs": "/opt/fex/rootfs",
+        "wine": "/opt/wine-11.0-staging-amd64-wow64",
+        "dxvk": "/opt/dxvk-3.2.1/x64"
+      }
+    }
+  ]
+}
+```
+
+| | Minecraft: Java Edition | Overwatch |
+| --- | --- | --- |
+| Runs on | ARM64 Java, Vulkan | FEX, Wine, DXVK |
+| VM | 6 CPUs, 8 GiB | 8 CPUs, 16 GiB |
+| `paths` | Prism Launcher's data folder, its portable build, a Java runtime and a folder with `usr/bin/openbox` | The game's folder, FEX and its thunks, the FEX executables, an x86 root filesystem, Wine and DXVK's x64 DLLs |
+| Sign in | Once, with a Microsoft device code | In the game |
+| Kept after **End session** | Worlds, screenshots, options, servers and the sign-in | Settings and DXVK's pipeline cache |
+
+**Files.** The first launch packs these folders into one read-only disk under `.build/venus-gamecast/titles`, which takes about as much space as the game. It rebuilds the disk when a file's size or time changes, for example after a game update. Run `.venv/bin/python -m tools.launcher.titles` to do this beforehand. A Minecraft disk never includes the host's accounts, worlds or launcher settings. Mods, their configuration, resource packs and shader packs in the instance are included.
+
+**Internet.** A title is offline unless `internet_via` names the worker's [outbound network helper](https://github.com/wezn/virtax-arm64/blob/main/worker/local/README.md#optional-outbound-internet). Its VM then reaches public IPv4 addresses, but not the host or its local network.
+
+**Saves.** When a session ends, the VM closes the game and packs the files in the table. The host keeps that archive and the one before it in `~/.local/state/virtax-gaming/titles`, readable only by you. It never opens them. They can contain a game sign-in, so treat them like a password. To start again, delete the title's folder while the game is closed. Nothing is packed while a game is only paused, so a host restart loses progress since the last **End session**.
+
+Only the host's owner can open these titles. Invited players never see them. Pausing stops the whole VM, so an online match or server will disconnect you.
+
+Overwatch's disk is larger than 64 GiB and needs a VMM built from a worker checkout which accepts disks of that size. The publisher decides whether a game may run in a VM and which accounts it accepts. Check its terms before signing in.
+
 ## Prepare a host
 
 The tested development machine runs Ubuntu 24.04 ARM64 on an NVIDIA GB10 with KVM, a working GPU worker, a cached Ubuntu image, a user systemd manager and FFmpeg with NVIDIA AV1 and H.264 encoders. Use the [GPU setup](../../docs/setup.md#2-prepare-the-real-worker) and the [Windows runtime prerequisites](../../tools/windows/README.md#vector-range-inside-a-virtax-vulkan-vm). The Windows build expects local Wine, Box64, DXVK, MinGW and audio files and the Venus lab in the worker checkout. Its first run downloads vkd3d-proton for Direct3D 12 and builds Mesa's OpenGL driver from the lab's source. The Linux-only demo can skip the Windows build.
