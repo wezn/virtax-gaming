@@ -195,10 +195,11 @@ def macos(work, out, prefix, cache):
     shutil.move(app, work / "disk")
     (work / "disk/Applications").symlink_to("/Applications")
     image = out / f"virtax-gaming-{VERSION}-macos-{machine()}.dmg"
+    create = "hdiutil", "create", "-volname", NAME, "-srcfolder", work / "disk", "-format", "UDZO", image
     for attempt in range(4):
         image.unlink(missing_ok=True)
         try:
-            run("hdiutil", "create", "-volname", NAME, "-srcfolder", work / "disk", "-format", "UDZO", image)
+            run(*create)
             break
         except subprocess.CalledProcessError:
             # macOS sometimes says "Resource busy" while it still scans the new files.
