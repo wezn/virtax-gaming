@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from aiohttp import WSMsgType
+from aiohttp import ClientSession, WSMsgType
 
 from clients.native import trial
 from tools import gamecast, slipstream
@@ -158,6 +158,13 @@ async def test_one_disposable_invited_game_on_ipv4_loopback(monkeypatch):
         assert app.machines == [vm]
         await vm.enable(keep=False)
         assert vm.state()["phase"] == "ready"
+        # The run's token is enough without a gateway, and nothing else is.
+        async with ClientSession() as http:
+            for token, status in ((app.token, 200), ("wrong", 401)):
+                headers = {"Authorization": "Bearer " + token}
+                async with http.get(app.base + "/api/library", headers=headers) as reply:
+                    assert reply.status == status
+        assert app.authorize(None)
         folder = vm.directory.parent
     assert not folder.exists()
 

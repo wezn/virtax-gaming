@@ -341,10 +341,19 @@ async def chromium(job, access, nonce):
             await page.evaluate("() => window.fieldReady")
 
         if not job["headless"]:
+            # Playwright has no name for this permission. Grant it to this page's context only.
+            target = (await media.send("Target.getTargetInfo"))["targetInfo"]
             await cdp.send(
-                "Browser.grantPermissions", {"origin": access.origin, "permissions": ["windowManagement"]}
+                "Browser.grantPermissions",
+                {
+                    "origin": access.origin,
+                    "permissions": ["windowManagement"],
+                    "browserContextId": target["browserContextId"],
+                },
             )
-            await page.evaluate("() => fieldPrimary()")
+            window = (await media.send("Browser.getWindowForTarget"))["windowId"]
+            bounds = await page.evaluate("() => fieldPrimary()")
+            await cdp.send("Browser.setWindowBounds", {"windowId": window, "bounds": bounds})
             await page.locator("#full").click()
             if problem := await page.evaluate("() => fieldSettled()"):
                 raise Failed("focus" if problem == "focus" else "screen")

@@ -128,12 +128,11 @@
   // The browser opens on whichever screen was last in use. Both viewers
   // must fill the primary one, or their refresh rates can differ.
   let screens
-  const request = Element.prototype.requestFullscreen
-  Element.prototype.requestFullscreen = function(options) {
-    const primary = screens?.screens.find(s => s.isPrimary)
-    return request.call(this, primary ? {...options, screen:primary} : options)
+  window.fieldPrimary = async () => {
+    screens = await window.getScreenDetails()
+    const {availLeft, availTop} = screens.screens.find(s => s.isPrimary)
+    return {left:availLeft + 80, top:availTop + 80}
   }
-  window.fieldPrimary = async () => { screens = await window.getScreenDetails() }
   const placement = () => !document.hasFocus() ? 'focus'
     : !document.fullscreenElement || !screens?.currentScreen.isPrimary ? 'screen' : null
   window.fieldSettled = async (limit = 15000, steady = 1000) => {
