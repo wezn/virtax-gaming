@@ -314,7 +314,12 @@ class App:
                 self.toast = str(exc)
         pair = await self.sign_in()
         if pair:
-            return await self.connect(*pair)
+            try:
+                return await self.connect(*pair)
+            except SignedOut as exc:
+                # The session expired or this device was removed. Sign in again right away.
+                await asyncio.to_thread(self.grants.forget, origin)
+                self.toast = str(exc)
         return None
 
     async def sign_in(self):
