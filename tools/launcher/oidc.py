@@ -8,13 +8,14 @@ bound to a short-lived HttpOnly cookie, so a code from another browser is useles
 import secrets
 import ssl
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from authlib.integrations.base_client import BaseApp
 from authlib.integrations.base_client.async_app import AsyncOAuth2Mixin
 from authlib.integrations.base_client.async_openid import AsyncOpenIDMixin
 from authlib.integrations.base_client.errors import OAuthError
 from authlib.integrations.httpx_client import AsyncOAuth2Client
+from httpx2 import HTTPError
 from joserfc.errors import JoseError
 
 PENDING_SECONDS = 10 * 60
@@ -29,17 +30,17 @@ class _Client(AsyncOAuth2Mixin, AsyncOpenIDMixin, BaseApp):
     client_cls = AsyncOAuth2Client
 
 
-@dataclass
+@dataclass(repr=False)
 class Pending:
     binding: str
     verifier: str
     nonce: str
+    started: float
     remember: bool
     invite: str | None = None
-    # A reauthentication must return the same account for this session.
-    reauth: str | None = None
+    previous: str | None = None
+    reauth: bool = False
     account: bool = False
-    started: float = field(default_factory=time.time)
 
 
 class Provider:
@@ -72,25 +73,36 @@ class Provider:
         self.pending = {}
 
     def _expire(self):
-        now = time.time()
+        now = self.clock()
         for state in [s for s, p in self.pending.items() if now - p.started > PENDING_SECONDS]:
             del self.pending[state]
 
-    async def begin(self, *, remember, invite=None, reauth=None, account=False, choose=False):
+    async def begin(
+        self, *, remember, invite=None, previous=None, reauth=False, account=False, choose=False
+    ):
         """Return the provider URL and a binding value for the browser's login cookie."""
         self._expire()
         if len(self.pending) >= PENDING_LIMIT:
             raise ProviderError("Too many sign-ins are in progress. Try again in a few minutes.")
-        extra = (
-            {"prompt": "login", "max_age": 0} if reauth else {"prompt": "select_account"} if choose else {}
-        )
+        # Virtax sign-out cannot end a provider's own session. Ask the
+        # provider to authenticate the person present, including when
+        # choosing an account. A valid trusted cookie skips this flow.
+        prompt = "select_account" if choose or invite is not None else "login"
         try:
-            start = await self.client.create_authorization_url(self.redirect_uri, **extra)
-        except (OAuthError, OSError, ValueError, RuntimeError) as exc:
+            start = await self.client.create_authorization_url(self.redirect_uri, prompt=prompt, max_age=0)
+        except (OAuthError, HTTPError, OSError, ValueError, RuntimeError) as exc:
             raise ProviderError("The sign-in provider is unavailable. Try again later.") from exc
         binding = secrets.token_urlsafe(32)
         self.pending[start["state"]] = Pending(
-            binding, start["code_verifier"], start["nonce"], bool(remember), invite, reauth, account
+            binding,
+            start["code_verifier"],
+            start["nonce"],
+            self.clock(),
+            remember,
+            invite=invite,
+            previous=previous,
+            reauth=reauth,
+            account=account,
         )
         return start["url"], binding
 
@@ -101,7 +113,7 @@ class Provider:
             pending is None
             or not isinstance(binding, str)
             or not secrets.compare_digest(pending.binding.encode(), binding.encode())
-            or time.time() - pending.started > PENDING_SECONDS
+            or self.clock() - pending.started > PENDING_SECONDS
         ):
             raise ProviderError("This sign-in expired or started in another browser. Try again.")
         if not isinstance(code, str) or not code:
@@ -115,20 +127,24 @@ class Provider:
             if "id_token" not in token:
                 raise ProviderError("The sign-in provider did not return an ID token.")
             claims = await self.client.parse_id_token(token, pending.nonce, leeway=60)
+            metadata = await self.client.load_server_metadata()
         except ProviderError:
             raise
-        except (OAuthError, JoseError, OSError, ValueError, KeyError, RuntimeError) as exc:
+        except (OAuthError, JoseError, HTTPError, OSError, ValueError, KeyError, RuntimeError) as exc:
             raise ProviderError("The sign-in could not be verified. Try again.") from exc
-        metadata = await self.client.load_server_metadata()
         if not (
             claims.get("iss") == metadata.get("issuer") == self.issuer
             and isinstance(claims.get("sub"), str)
         ):
             raise ProviderError("The sign-in could not be verified. Try again.")
         now = int(self.clock())
-        auth_time = claims.get("auth_time", claims.get("iat"))
-        if type(auth_time) is not int or auth_time > now + 60:
+        # OIDC Core §3.1.2.1 requires a signed auth_time for max_age.
+        # A newly issued token can still describe a much earlier login.
+        auth_time = claims.get("auth_time")
+        if (
+            type(auth_time) is not int
+            or auth_time < int(pending.started)
+            or not now - 120 <= auth_time <= now + 60
+        ):
             raise ProviderError("The sign-in could not be verified. Try again.")
-        if pending.reauth and ("auth_time" not in claims or now - auth_time > 120):
-            raise ProviderError("Sign in again to confirm this change.")
         return claims, pending

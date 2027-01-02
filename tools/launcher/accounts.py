@@ -150,6 +150,10 @@ class AccessDenied(Exception):
     """A user-facing reason that never names an account, invite or token."""
 
 
+class AlreadyEnrolled(AccessDenied):
+    """A known identity was selected while accepting a new invitation."""
+
+
 def digest(secret):
     return hashlib.sha256(secret.encode()).digest()
 
@@ -419,7 +423,10 @@ class Accounts:
             if row:
                 if row["revoked"] is not None or (row["expires"] is not None and now >= row["expires"]):
                     raise AccessDenied("This account no longer has access.")
-                # Never spend an invite on an account that already exists.
+                # Opening someone else's invitation must not silently
+                # enter the library of a previously enrolled identity.
+                if invite is not None:
+                    raise AlreadyEnrolled("This account is already registered.")
                 return self._user(row)
             if invite is None:
                 raise AccessDenied("This account hasn't been invited. Ask the host for an invite link.")

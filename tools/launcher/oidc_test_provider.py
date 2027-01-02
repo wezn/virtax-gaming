@@ -102,7 +102,9 @@ class LocalProvider:
         self.requests = {}
         self.codes = {}
         self.issued = []
-        self.offline = False
+        # Simulate a cached provider login, or omit the signed time with None.
+        self.authentication_age = 0
+        self.unavailable = None
 
     def application(self):
         app = web.Application()
@@ -114,7 +116,7 @@ class LocalProvider:
         return app
 
     async def metadata(self, request):
-        if self.offline:
+        if self.unavailable == "metadata":
             raise web.HTTPServiceUnavailable()
         return web.json_response(
             {
@@ -131,6 +133,8 @@ class LocalProvider:
         )
 
     async def jwks(self, request):
+        if self.unavailable == "jwks":
+            raise web.HTTPServiceUnavailable()
         return web.json_response(KeySet([self.key]).as_dict(private=False))
 
     async def authorize(self, request):
@@ -175,6 +179,8 @@ class LocalProvider:
         raise web.HTTPFound(f"{redirect}?{urlencode({'code': code, 'state': pending['state']})}")
 
     async def token(self, request):
+        if self.unavailable == "token":
+            raise web.HTTPServiceUnavailable()
         form = await request.post()
         auth = request.headers.get("Authorization")
         if auth:
@@ -202,10 +208,11 @@ class LocalProvider:
             "aud": client_id,
             "iat": now,
             "exp": now + 300,
-            "auth_time": int(grant["at"]),
             "nonce": grant["nonce"],
             "name": grant["name"],
         }
+        if self.authentication_age is not None:
+            claims["auth_time"] = int(grant["at"]) - self.authentication_age
         self.issued.append(claims)
         id_token = jwt.encode({"alg": "RS256", "kid": self.key.kid}, claims, self.key)
         return web.json_response(
