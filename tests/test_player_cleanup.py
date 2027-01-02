@@ -5,6 +5,8 @@ import fcntl
 import json
 import os
 import shutil
+import sqlite3
+from contextlib import contextmanager
 
 import pytest
 
@@ -525,3 +527,45 @@ def test_a_new_build_cannot_write_among_foreign_saves_even_with_the_right_player
     with pytest.raises(ValueError):
         purge(store, alice)
     assert before == (files(alice.storage), files(bob.storage))
+
+
+@pytest.mark.parametrize("change", ["marker", "directory", "extra", "after-commit"])
+def test_registration_rollback_spares_changed_storage_and_committed_users(pair, monkeypatch, change):
+    store, alice, bob = pair
+    ticket = store.invite(["range"], name="C")
+    transaction = store.transaction
+    before = files(alice.storage), files(bob.storage)
+    expected = {}
+
+    @contextmanager
+    def interrupted():
+        with transaction() as db:
+            yield db
+            created = next(p for p in store.players.iterdir() if p not in (alice.storage, bob.storage))
+            marker = created / identity.FILE
+            if change == "marker":
+                replacement = created / "restored"
+                shutil.copy(marker, replacement)
+                replacement.replace(marker)
+            if change == "directory":
+                created.rename(store.players / "hold")
+                shutil.copytree(bob.storage, created)
+            if change == "extra":
+                (created / "other").write_bytes(b"unrelated")
+            expected.update(files(store.players))
+            if change != "after-commit":
+                raise sqlite3.OperationalError("interrupted")
+        raise sqlite3.OperationalError("lost reply")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "transaction", interrupted)
+        with pytest.raises((sqlite3.OperationalError, ValueError)):
+            store.sign_in("issuer", "C", invite=ticket)
+    assert expected and files(store.players) == expected
+    assert before == (files(alice.storage), files(bob.storage))
+    if change == "after-commit":
+        user = store.sign_in("issuer", "C")
+        assert identity.read(store.storage(user.id)) == user.contract()
+        assert len(store.users()) == 3
+    else:
+        assert store.check_invite(ticket) and len(store.users()) == 2

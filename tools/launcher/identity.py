@@ -24,7 +24,14 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from tools.launcher.library import ID
-from tools.launcher.local_files import directory, private, private_bytes, publish
+from tools.launcher.local_files import (
+    directory,
+    open_regular,
+    private,
+    private_bytes,
+    private_entry,
+    publish,
+)
 
 ENV = "VIRTAX_PLAYER_ID"
 PLAYER = re.compile("u[0-9a-f]{12}")
@@ -226,6 +233,13 @@ def publish_contract(folder, contract):
 
 def provision(root, contract):
     """Reserve a new namespace. Never adopt an existing directory on a collision."""
+    with creating(root, contract):
+        pass
+
+
+@contextmanager
+def creating(root, contract):
+    """Pin the new directory and its marker until the account transaction finishes."""
     player = check(contract["player"])
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with directory(root) as parent:
@@ -233,20 +247,39 @@ def provision(root, contract):
         os.mkdir(player, 0o700, dir_fd=parent)
         with directory(player, parent=parent) as folder:
             info = private(folder)
+            marker = None
+
+            def discard():
+                # Only undo this setup. Leave any new occupants, changed
+                # files or other storage users for private inspection.
+                fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                entry = os.stat(player, dir_fd=parent, follow_symlinks=False)
+                if not os.path.samestat(info, entry):
+                    raise ValueError("Player directory changed during setup")
+                contents = os.listdir(folder)
+                if contents or marker is not None:
+                    current = private_entry(folder, FILE)
+                    if (
+                        contents != [FILE]
+                        or not current
+                        or (marker and not os.path.samestat(os.fstat(marker.fileno()), current))
+                        or contract_at(folder, player) != contract
+                    ):
+                        raise ValueError("Player storage changed during setup")
+                    os.unlink(FILE, dir_fd=folder)
+                if os.path.samestat(info, os.stat(player, dir_fd=parent, follow_symlinks=False)):
+                    os.rmdir(player, dir_fd=parent)
+                    os.fsync(parent)
+
             try:
                 publish_contract(folder, contract)
                 os.fsync(parent)
+                marker = open_regular(folder, FILE)
             except BaseException:
-                # This bound descriptor refers to the new directory even on
-                # failure. Never reopen a replaced path to clean up.
-                try:
-                    os.unlink(FILE, dir_fd=folder)
-                except FileNotFoundError:
-                    pass
-                entry = os.stat(player, dir_fd=parent, follow_symlinks=False)
-                if os.path.samestat(info, entry):
-                    os.rmdir(player, dir_fd=parent)
+                discard()
                 raise
+            with marker:
+                yield discard
 
 
 def write(storage, contract):

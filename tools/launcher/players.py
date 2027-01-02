@@ -49,7 +49,10 @@ FAILURES = {
     "enrolled": "This account is already registered. Reopen the invite with a different account.",
     "invite": "This invite link is no longer valid. Ask for a new one.",
     "revoked": "This account no longer has access.",
-    "storage": "Private storage is unavailable. Ask the host to check it and try again.",
+    "storage": (
+        "Private storage is unavailable. Ask the host to check it. "
+        "If you were joining, reopen the original invite to try again."
+    ),
     "mismatch": "Confirm with the same account you used to sign in.",
 }
 
