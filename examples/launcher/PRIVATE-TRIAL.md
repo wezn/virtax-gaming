@@ -88,6 +88,12 @@ A remembered browser and a paired desktop are two distinct grants. If
 both are lost together, remove both from another trusted browser or ask
 the operator to sign out all of your devices.
 
+If an approval or removal was interrupted, check **Account** and choose
+**Refresh devices**. A desktop appears only after it finishes pairing.
+If a player approved a code in error, have them sign out everywhere or
+run `trial_players sign-out "$alice"` for that player. This also invalidates
+pending approvals from their signed-out browsers.
+
 ## Operate the trial
 
 Use the short invite ID or full player ID from `trial_players list`.
