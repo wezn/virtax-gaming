@@ -292,6 +292,22 @@ SSIM here can hide the loss of the one-pixel lines.
   pointer while reduced. A deliberate reconnect with `--exercise` runs
   after the timed interval, so the report can have two streams even
   when only one socket was used during measurement.
+- `--delay-bursts --seconds 19` pauses delivery in both directions on
+  a simulated 160 Mbps link with a baseline delay of 10 ms each way.
+  Three bursts add 160, 245 and 180 ms to the one-way delay. Each starts
+  four seconds after the last one ends and lasts 50 ms longer than the
+  extra delay. Check `delay_bursts`, `modes` and `streams` to distinguish
+  a late group of receipts from a sustained drop in available bandwidth.
+  Choose either this test or `--dip`.
+- `--simulate-decode-ms 14 --seconds 18` queues full-size decoder outputs
+  three seconds into a run. The player receives each one 14 ms after it
+  arrived or after the previous delivery, whichever is later. Use 25 ms
+  to put pressure on a 60 fps stream. The actual WebCodecs callback still
+  ends `packet_to_output_ms`. The artificial delay is included in
+  `output_to_canvas_ms`. `delayed_outputs` counts pictures queued during
+  measurement. A mode change can discard some of them. Use at least six
+  seconds without `--clip`. The simulation tests response to a backlog.
+  It does not measure the speed of a different decoder.
 
 ## Check the first picture after changing streams
 

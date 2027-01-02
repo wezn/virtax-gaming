@@ -4,7 +4,7 @@
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
   const packets = new Map(), reads = new Set(), outputs = new WeakMap()
   const result = {startup:[], received:0, decoded:0, videoBytes:0, audioBytes:0, modes:[], configs:[], frames:[], inputs:[], sound:[], sockets:0, raf:[], sampledAt:[], callbacks:0}
-  let active = false, brightness, key, measured, latest, down = false
+  let active = false, decodeInterval, brightness, key, measured, latest, down = false
   window.WebSocket = class extends WebSocket {
     constructor(...args) {
       super(...args)
@@ -31,12 +31,36 @@
   // it or close a queued picture when another encoder takes over.
   window.VideoDecoder = class extends VideoDecoder {
     constructor({output, error}) {
+      const delayed = new Map()
+      let due = 0
       super({error, output(frame) {
-        outputs.set(frame, now())
+        const at = now()
+        outputs.set(frame, at)
         if (active) result.decoded++
-        output(frame)
+        // Optional client simulation. Keep the real decoder timestamp.
+        // This additional wait appears in output_to_canvas_ms.
+        // Preserve order while the last delayed pictures drain after
+        // measurement. reset() and close() must discard the old sequence.
+        if (!decodeInterval || (!active && !delayed.size) || at < result.start + 3000 ||
+            frame.displayHeight !== measured) return output(frame)
+        if (active) result.delayed_outputs++
+        due = Math.max(due, at) + decodeInterval
+        delayed.set(frame, setTimeout(() => {
+          delayed.delete(frame)
+          output(frame)
+        }, due - at))
       }})
+      this.discardDelayed = () => {
+        for (const [frame, timer] of delayed) {
+          clearTimeout(timer)
+          frame.close()
+        }
+        delayed.clear()
+        due = 0
+      }
     }
+    reset() { this.discardDelayed(); super.reset() }
+    close() { this.discardDelayed(); super.close() }
   }
   const configure = VideoDecoder.prototype.configure
   VideoDecoder.prototype.configure = function(config) {
@@ -103,7 +127,9 @@
   function press(down) {
     document.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', {code:'Space', key:' ', bubbles:true}))
   }
-  window.measureDesktop = async ({height, seconds}) => {
+  window.measureDesktop = async ({height, seconds, interval}) => {
+    decodeInterval = interval
+    result.delayed_outputs = 0
     measured = height
     brightness = (await import('/metrics.js')).brightness
     const canvas = document.querySelector('#screen canvas'), box = canvas.getBoundingClientRect()
