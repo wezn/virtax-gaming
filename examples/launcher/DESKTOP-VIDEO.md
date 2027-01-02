@@ -87,6 +87,14 @@ this measurement.
   A reduction can occur during startup before timed measurements begin.
   Skipped renders count source pictures between captured serials. They
   include deliberate sampling of a faster source.
+- **Decoder timing.** `decoded_fps` counts WebCodecs output callbacks
+  separately from canvas draws. For a drawn frame, `packet_to_output_ms`
+  spans the browser message and decoder callback, `output_to_canvas_ms`
+  ends at the start of `drawImage`, and `canvas_ms` covers the call itself.
+  Their per-frame sum is the packet-to-draw time. Separate percentiles
+  cannot be added. A picture can cross a measurement boundary, or be
+  discarded at a stream change before drawing. Reports from earlier
+  probes lack this breakdown.
 - **Timing.** Input runs from synthetic key dispatch through the real
   launcher, XTest, game sampling, rendering, capture, encoding, loopback and
   decode to the first canvas draw with the matching key state. The browser
@@ -94,7 +102,10 @@ this measurement.
   outstanding input at the end. Gap statistics use consecutive draws or
   consecutive changed serials. The median and nearest-rank p95/p99 use the
   browser clock. Only render-to-draw and host sampling use the separately
-  aligned monotonic clock.
+  aligned monotonic clock. Check `worst_input_ms` and
+  `worst_render_to_draw_ms` alongside `worst_fresh_gap`. A queue can
+  keep producing distinct pictures long after those pictures were drawn
+  by the game. A short gap alone can hide a long wait for an input.
 - **Presentation.** The fullscreen test emulates a matching screen at DPR 1.
   CSS pixels multiplied by device pixel ratio give the intended output
   size. Canvas backing size and the latest draws sampled by animation
@@ -111,9 +122,13 @@ this measurement.
   scaling, panel quality or input-to-photon latency.
 - **Sound.** A change in the synthetic PCM level marks a host key change.
   The signed offset is the scheduled Web Audio change minus the matching
-  picture draw. A positive number means audio later. Gaps count unscheduled
-  time between adjacent audio buffers. This excludes speakers and display
-  latency.
+  picture draw. A positive number means audio later. Between successive key
+  events the probe requires a single scheduled transition in the correct
+  direction. Check `unmatched_sound_intervals` for missing or ambiguous
+  changes after a hold. The final event has no following interval.
+  `sound_gaps_ms` counts total unscheduled time between adjacent buffers
+  and `worst_sound_gap_ms` is the longest interruption. These measurements
+  exclude speakers and display latency.
 - **Cost.** Samples report mean whole-host CPU, GPU, encoder, decoder and,
   where available, power during the measurement. These include Chromium and
   any other host work. GPU busy and encoder busy are independent counters.

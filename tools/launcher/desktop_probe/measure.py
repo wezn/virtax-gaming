@@ -71,6 +71,42 @@ def sampled_timing(log):
     }
 
 
+def decoder_timing(log, seconds):
+    """Separate WebCodecs delivery from player scheduling and the canvas call."""
+    if "decoded" not in log:
+        return {}  # Reports from before the decoder callback was instrumented.
+    decode, waiting = [], []
+    for row in log["frames"]:
+        drawn, received, cost, output = row[0], row[2], row[7], row[8]
+        if output is None or not received <= output <= drawn - cost + 1e-6:
+            raise ValueError("Missing or out-of-order decoder output")
+        decode.append(output - received)
+        waiting.append(max(0, drawn - cost - output))
+    return {
+        "decoded_fps": round(log["decoded"] / seconds, 2),
+        "packet_to_output_ms": vm_input.distribution(decode),
+        "output_to_canvas_ms": vm_input.distribution(waiting),
+    }
+
+
+def sound_offsets(log):
+    """Compare only an unambiguous change of the expected synthetic amplitude."""
+    changes = [
+        (b[0] + (b[1] - b[2]) * 1000, b[-1] > 0.16)
+        for a, b in pairwise(log["sound"])
+        if (a[-1] > 0.16) != (b[-1] > 0.16)
+    ]
+    # The test starts with a press and waits for the matching picture
+    # before reversing the key. There is no following boundary for the
+    # final press or release. A burst can contain a late and a new marker.
+    offsets = []
+    for i, ((at, ms), (next_at, _)) in enumerate(pairwise(log["inputs"])):
+        matches = [(t, high) for t, high in changes if at <= t < next_at]
+        if len(matches) == 1 and matches[0][1] == (i % 2 == 0):
+            offsets.append(matches[0][0] - (at + ms))
+    return offsets
+
+
 def summary(log):
     rows = log["frames"]
     seconds = (log["end"] - log["start"]) / 1000
@@ -88,13 +124,7 @@ def summary(log):
     requested = log["requested"]
     audio = log["sound"]
     sound_gaps = [max(0, b[1] - a[1] - a[3]) * 1000 for a, b in pairwise(audio)]
-    changes = [b[0] + (b[1] - b[2]) * 1000 for a, b in pairwise(audio) if (a[-1] > 0.16) != (b[-1] > 0.16)]
-    sync = [
-        t - (at + ms)
-        for (at, ms), (next_at, _) in pairwise(log["inputs"])
-        for t in changes
-        if at <= t < next_at
-    ]
+    sync = sound_offsets(log)
 
     offset = min(log["clock"])[1]
     start, end = log["start"] + offset, log["end"] + offset
@@ -119,12 +149,14 @@ def summary(log):
 
     return {
         **(sampled_timing(log) if "sampledAt" in log else {}),
+        **decoder_timing(log, seconds),
         "render_fps": hz(sum(start <= at < end for at in renders.values())),
         "encoded_fps": hz(encoded),
         "forwarded_fps": hz(forwarded),
         "packet_fps": hz(log["received"]),
         "host_mean": costs,
         "render_to_draw_ms": vm_input.distribution(times),
+        "worst_render_to_draw_ms": round(max(times), 2),
         "draw_fps": hz(len(rows)),
         "distinct_fps": hz(len(fresh)),
         "raf_callbacks_fps": hz(log["callbacks"]),
@@ -149,8 +181,11 @@ def summary(log):
         "decode_draw_ms": vm_input.distribution([r[0] - r[2] for r in rows]),
         "canvas_ms": vm_input.distribution([r[7] for r in rows]),
         "input_ms": vm_input.distribution([ms for _, ms in log["inputs"]]) if log["inputs"] else None,
+        "worst_input_ms": round(max(ms for _, ms in log["inputs"]), 2) if log["inputs"] else None,
         "inputs": len(log["inputs"]),
         "sound_matches": len(sync),
+        "unmatched_sound_intervals": max(0, len(log["inputs"]) - 1) - len(sync),
+        "worst_sound_gap_ms": round(max(sound_gaps, default=0), 2),
         "outstanding": log["missing"],
         "sound_gaps_ms": round(sum(sound_gaps), 2),
         "sound_buffers": len(audio),

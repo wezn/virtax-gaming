@@ -169,3 +169,44 @@ def test_resumed_picture_can_be_one_tick_old_but_must_not_predate_the_pause():
         relative_times(markers[:1], renders, [(102, 150, 160)])
     with pytest.raises(ValueError):
         relative_times(markers, renders, windows[:1])
+
+
+def test_count_outputs_before_canvas_draw_and_report_the_worst_delays(log):
+    log["decoded"] = 5  # One output is still waiting at the end.
+    for row in log["frames"]:
+        row.append(row[2] + 1)
+    report = measure.summary(log)
+    assert report["decoded_fps"] == 50
+    assert report["draw_fps"] == 40
+    assert report["packet_to_output_ms"]["p50"] == 1
+    assert report["output_to_canvas_ms"]["p50"] == 0.25
+    assert report["canvas_ms"]["p50"] == 0.75
+    assert report["worst_input_ms"] == 36
+    assert report["worst_render_to_draw_ms"] == 20
+    assert report["unmatched_sound_intervals"] == 1
+    assert report["worst_sound_gap_ms"] == 0
+    del log["decoded"]
+    assert "decoded_fps" not in measure.summary(log)
+
+
+@pytest.mark.parametrize("wrong", [None, 7.9, 9.26])
+def test_decoder_callback_must_fall_between_receipt_and_canvas_start(log, wrong):
+    log["decoded"] = 4
+    log["frames"][0].append(wrong)
+    with pytest.raises(ValueError, match="decoder output"):
+        measure.summary(log)
+
+
+def test_scheduled_sound_excludes_reversed_or_ambiguous_changes(log):
+    def markers(*levels):
+        # Schedule 5 ms after receipt, with a 10 ms buffer duration.
+        log["sound"] = [[at, at / 1000 + 0.005, at / 1000, 0.01, level] for at, level in levels]
+        return measure.summary(log)
+
+    report = markers((0, 0), (11, 0.2), (35, 0.2), (45, 0))
+    assert report["sound_matches"] == 1
+    assert report["unmatched_sound_intervals"] == 0
+    assert report["scheduled_audio_minus_draw_ms"]["p50"] == 6
+    assert report["sound_gaps_ms"] == 15 and report["worst_sound_gap_ms"] == 14
+    assert markers((0, 0.2), (11, 0))["sound_matches"] == 0
+    assert markers((0, 0), (11, 0.2), (33, 0))["sound_matches"] == 0
