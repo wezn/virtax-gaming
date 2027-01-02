@@ -926,6 +926,16 @@ async def check_fast_desktop(browser, url, fixture):
             await expect(page.locator("#now")).to_be_visible()
             previous.pop("fastDesktop")
             await page.reload()
+            # An older desktop still allows ordinary tuning. The library
+            # can save the new default, but it cannot apply it on Resume.
+            await page.locator("#settings").click()
+            await expect(select).to_have_value("120")
+            await expect(page.locator("#applyHint")).to_contain_text("next host desktop")
+            await select.select_option("60")
+            await expect(page.locator("#applyHint")).to_contain_text("apply on Resume")
+            await select.select_option("120")
+            await confirm.click()
+            await expect(page.locator("#toast")).to_have_text("Saved for the next host desktop")
             await page.locator("#resume").click()
             await expect(page.locator("#metrics")).to_be_visible()
             assert fixture.streams[-1]["fps"] == 60 and "fast" not in fixture.streams[-1]

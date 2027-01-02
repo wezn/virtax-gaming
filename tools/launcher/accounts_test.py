@@ -495,11 +495,23 @@ async def changed_games(pw, folder):
             cards = page.locator("#games .game")
             await expect(cards).to_have_attribute("data-id", "slipstream")
             await expect(page.locator("#setupHelp")).to_be_hidden()
+            # A host's saved AV1 mode cannot change an invited player's
+            # fixed VM rates. Saving VM defaults must also leave it intact.
+            await page.evaluate("""() => {
+                localStorage.setItem('virtax-height', '1440')
+                localStorage.setItem('virtax-fastDesktop', '1440/120/ultra')
+            }""")
             await page.locator("#settings").click()
             await expect(page.locator("#layoutSetting")).to_be_hidden()
             await expect(page.locator("#quality [name=height]")).to_be_disabled()
+            await expect(page.locator('#quality [name=fps] option[value="120"]')).to_have_count(0)
             await expect(page.locator("#applyHint")).not_to_contain_text("desktop")
             await page.locator("#quality .accent").click()
+            assert await page.evaluate("localStorage.getItem('virtax-fastDesktop')") == "1440/120/ultra"
+            await page.evaluate("""() => {
+                localStorage.removeItem('virtax-height')
+                localStorage.removeItem('virtax-fastDesktop')
+            }""")
             await page.locator("#vmTab").click()
 
             # The favorite commits, but its old library reply arrives only
