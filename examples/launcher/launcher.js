@@ -42,36 +42,58 @@ function preferences(active, inherit = false) {
   const setting = key => active?.virtual && !inherit ? (saved(active.app + '-' + key) || saved(key)) : saved(key)
   const heightKey = saved('height')
   const height = active?.height || (heightKey !== '720' && Object.hasOwn(data.rates, heightKey) ? Number(heightKey) : 1080)
-  const rates = data.rates[height]
+  const base = data.rates[height]
+  const host = !account && (!active || (!active.virtual && active.fastDesktop === true))
+  const extra = host ? data.fastDesktop?.[height] : null
   let fps = Number(setting('fps')) || active?.fps
-  if (!rates[fps]) fps = rates[60] ? 60 : 30
+  if (!base[fps]) fps = base[60] ? 60 : 30
   let quality = Object.hasOwn(labels, setting('quality')) ? setting('quality') : 'balanced'
+  // A saved 120 fps VM or 60 fps desktop preference must never opt in
+  // to a more demanding mode when the player changes resolution.
+  const [size, hz, tier] = (saved('fastDesktop') || '').split('/')
+  if (Number(size) === height && extra?.[hz]?.[tier] && Object.hasOwn(labels, tier)) {
+    fps = Number(hz)
+    quality = tier
+  }
+  const rates = extra ? {...base, ...extra} : base
+  const baseFps = extra ? Math.max(...Object.keys(base)) : null
   // Desktops already running when the host was upgraded still use fixed capture.
   if (active && !active.tunable) { fps = active.fps; quality = 'balanced' }
-  return {height, fps, quality, rates, virtual:!!active?.virtual, portable:!!active?.portable}
+  return {height, fps, quality, rates, baseFps, virtual:!!active?.virtual, portable:!!active?.portable}
+}
+function nextDesktopOnly(height, fps) {
+  return session && !session.virtual && !data.rates[height][fps] &&
+    (session.height !== height || session.fastDesktop !== true)
 }
 function showRate() {
   const fps = Number(fields.fps.value), height = Number(fields.height.value)
-  const rate = data.rates[height][fps][fields.quality.value]
-  const tip = fps > 60 ? 'Use a high-refresh display and a compatible decoder.' :
+  const rate = editing.rates[fps][fields.quality.value]
+  if (!editing.live && !editing.item) $('#applyHint').textContent = settingsHint(false, null, {height, fps})
+  const tip = !data.rates[height][fps] ?
+    'Host desktop only. Use fast AV1 decoding and a ' + fps + ' Hz display. Playback can step down.' +
+    (editing.live ? ' Switching may briefly reconnect video.' : '') :
+    fps > 60 ? 'Use a high-refresh display and a compatible decoder.' :
     height === 2160 ? '4K prioritizes sharp text over motion.' :
     fields.quality.value === 'economy' ? 'Uses less bandwidth on a busy connection.' :
     'Higher bitrates preserve detail in motion.'
   $('#rateHint').textContent = 'Allow about ' + (Math.round(rate * 1.23) + 2) + ' Mbps. ' + tip
 }
 function showTiers(tier) {
-  const rates = data.rates[fields.height.value][fields.fps.value]
+  const rates = editing.rates[fields.fps.value]
   fields.quality.replaceChildren(...Object.entries(rates).map(([id, rate]) =>
     new Option(labels[id] + ' · ' + rate + ' Mbps', id)))
   fields.quality.value = tier
   showRate()
 }
 function showFps(fps, tier) {
-  const rates = data.rates[fields.height.value]
+  const height = fields.height.value
+  const base = data.rates[height]
+  const extra = !account && !editing.item && !editing.live ? data.fastDesktop?.[height] : null
+  editing.rates = editing.live ? player.currentVideo().rates : {...base, ...extra}
   const limit = editing.live ? player.maxFps() : 120
-  const available = Object.keys(rates).map(Number).filter(n => n <= limit)
-  fields.fps.replaceChildren(...available.map(n => new Option(n + ' fps', n)))
-  fields.fps.value = available.includes(fps) ? fps : Math.min(60, available.at(-1))
+  const available = Object.keys(editing.rates).map(Number).filter(n => n <= limit)
+  fields.fps.replaceChildren(...available.map(n => new Option(n + (base[n] ? ' fps' : ' fps · AV1'), n)))
+  fields.fps.value = available.includes(fps) ? fps : base[60] ? 60 : 30
   showTiers(tier)
 }
 function showMouseHint() {
@@ -85,6 +107,9 @@ function settingsHint(live, item, current) {
   if (item) return 'This VM has a fixed resolution. Changes apply the next time you play it in this browser.'
   if (!live) {
     if (account) return 'Each game uses a fixed resolution. Change frame rate and quality here or on its card in VM games.'
+    if (nextDesktopOnly(current.height, current.fps)) {
+      return 'This AV1 rate applies to the next host desktop. Resume keeps the current desktop at its supported rates.'
+    }
     const host = session && !session.virtual && session.tunable ?
       'Frame rate and quality apply on Resume. Resolution changes with the next desktop.' :
       'Resolution applies to new host desktops.'
@@ -121,14 +146,17 @@ function openSettings(live, item = null) {
   fields.inherit.checked = !!item && !saved(item.id + '-fps') && !saved(item.id + '-quality')
   showInheritance()
   $('#storageHint').hidden = !temporary()
-  $('#applyHint').textContent = settingsHint(live, item, current)
+  if (live || item) $('#applyHint').textContent = settingsHint(live, item, current)
   $('#quality .accent').textContent = live ? 'Apply to stream' : item ? 'Save for this game' : 'Save settings'
   showFps(current.fps, current.quality)
   if (!live) $('#quality').addEventListener('close', rememberFocus('dialog'), {once:true})
   $('#quality').showModal()
   $('#quality').scrollTop = 0
 }
-fields.height.onchange = () => showFps(Number(fields.fps.value), fields.quality.value)
+fields.height.onchange = () => {
+  const fps = Number(fields.fps.value)
+  showFps(data.rates[fields.height.value][fps] ? fps : null, fields.quality.value)
+}
 fields.fps.onchange = () => showTiers(fields.quality.value)
 fields.quality.onchange = showRate
 fields.mouse.onchange = showMouseHint
@@ -850,7 +878,7 @@ async function launch(item, selected = null, switching = false, loadFlight = nul
       data.standby = claimed.state.standby
       setSession(claimed.state.session)
     } else if (!resumeGame) update(await api('start', {
-      ...(loadFlight !== null ? {loadFlight} : {}), id:item.id, height:options.height, fps:player.currentVideo().fps, ...(virtual ? {ticket:vm.ticket} : {})
+      ...(loadFlight !== null ? {loadFlight} : {}), id:item.id, height:options.height, fps:player.startFps(), ...(virtual ? {ticket:vm.ticket} : {})
     }))
     signal.throwIfAborted()
     if (!session || !same(item)) throw new Error('The game did not stay open. Check its installation.')
@@ -1568,11 +1596,17 @@ quality.onsubmit = () => {
   const game = item?.id || (live && session?.virtual ? session.app : null)
   const prefix = game ? game + '-' : ''
   if (!fields.height.disabled) remember('height', fields.height.value)
-  for (const key of ['fps', 'quality']) remember(prefix + key, fields.inherit.checked ? null : fields[key].value)
+  const height = Number(fields.height.value)
+  const fast = !game && !data.rates[height][fps]
+  if (!game && !account) remember('fastDesktop', fast ? [height, fps, tier].join('/') : null)
+  if (!fast) {
+    for (const key of ['fps', 'quality']) remember(prefix + key, fields.inherit.checked ? null : fields[key].value)
+  }
   if (live) player.tune(fps, tier)
   else if (!item && !account) keyboard.save()
   if (temporary()) return toast('Changes apply in this tab until you reload.')
   if (!live) toast(item ? 'Settings saved for ' + item.name :
+    nextDesktopOnly(height, fps) ? 'Saved for the next host desktop' :
     session?.tunable && !session.virtual ? 'Saved for Resume' : 'Stream settings saved')
 }
 const discovery = $('#discovery')

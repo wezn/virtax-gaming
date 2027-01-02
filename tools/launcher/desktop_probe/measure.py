@@ -26,7 +26,7 @@ from tools.launcher import desktop_video, server, vm_contention_test, vm_input
 from tools.launcher.browser_test import Fixture
 from tools.launcher.desktop_probe import host as lab
 from tools.launcher.library import Library, write
-from tools.launcher.quality import RATES, options
+from tools.launcher.quality import FAST_DESKTOP, RATES, desktop_rates, options
 from tools.viewer_link import Link, simulated_link
 
 
@@ -232,7 +232,7 @@ class Desktop(Fixture):
             await asyncio.sleep(max(0, next_at - time.monotonic()))
 
     async def stream(self, request):
-        settings = options(request.query, self.args.height, self.session["fps"])
+        settings = options(request.query, self.args.height, self.session["fps"], fast_desktop=True)
         self.streams.append(settings.copy())
         self.software = False
         self.connected.set()
@@ -245,6 +245,15 @@ class Desktop(Fixture):
             failure = patch.object(
                 desktop_video.DesktopVideo, "open", AsyncMock(side_effect=gamecast.EncoderUnavailable)
             )
+        elif self.args.reject_fast:
+            original = desktop_video.DesktopVideo.open
+
+            async def limited(video, codec, fps, size, *args):
+                if fps not in RATES[size[1]]:
+                    raise gamecast.EncoderUnavailable
+                return await original(video, codec, fps, size, *args)
+
+            failure = patch.object(desktop_video.DesktopVideo, "open", limited)
         with suppress(ConnectionError, asyncio.IncompleteReadError), failure:
             await desktop_video.stream(ws, self.size, **settings)
         return ws
@@ -432,13 +441,57 @@ async def controls(page, desktop):
     positions = [await point(page, desktop)]
     await exit_fullscreen(page, desktop)
     screen = viewport(desktop.args)
-    await page.set_viewport_size({"width": 1024, "height": 768})
+    # Changing the emulated surface during beginFrame can leave Chromium
+    # waiting for the old surface forever. Serialize only the resize command.
+    # The next tick must be free to complete the resulting layout.
+    async with desktop.compositor:
+        await page.set_viewport_size({"width": 1024, "height": 768})
     await expect(page.locator("canvas")).to_have_js_property("clientWidth", 1024)
     positions.append(await point(page, desktop))
-    await page.set_viewport_size(screen)
+    async with desktop.compositor:
+        await page.set_viewport_size(screen)
     await fullscreen(page, desktop)
     await expect(page.locator("canvas")).to_have_js_property("clientWidth", screen["width"])
     return positions
+
+
+async def change_rates(page, desktop, args):
+    """Exercise a live round trip, then enter fast mode from an ordinary connection."""
+    base = max(RATES[args.height])
+    previous = desktop.current()
+    viewer = desktop.viewer
+    switches = []
+
+    async def change(fps):
+        await page.locator("#tune").click()
+        await page.locator("[name=fps]").select_option(str(fps))
+        await page.locator("#quality .accent").click()
+        await expect(page.locator("#streamMode")).to_contain_text(
+            f"{args.height}p · AV1 · {fps} fps target", timeout=8000
+        )
+        if previous is not desktop.current():
+            raise ValueError("Changing capture rate replaced the desktop")
+        switches.append([fps, len(desktop.streams)])
+
+    for fps in (base, args.fps, base):
+        await change(fps)
+        if viewer is not desktop.viewer:
+            raise ValueError("In-band rate change replaced the viewer")
+
+    # Reconnect while at the ordinary rate. Entering fast mode now
+    # requires a fresh codec probe and a new authenticated connection.
+    desktop.connected.clear()
+    await viewer.close(code=1013, message=b"Playback stalled")
+    async with asyncio.timeout(10):
+        await desktop.connected.wait()
+    await expect(page.locator("#stats")).to_contain_text("Mbps", timeout=8000)
+    if desktop.viewer is viewer or desktop.streams[-1].get("fast"):
+        raise ValueError("Expected an ordinary connection")
+    ordinary = desktop.viewer
+    await change(args.fps)
+    if desktop.viewer is ordinary or desktop.streams[-1].get("fast") != "1":
+        raise ValueError("Expected a new fast connection")
+    return switches
 
 
 async def delay_bursts(page, link):
@@ -564,10 +617,18 @@ async def observe(page, media, url, desktop, args):
     after = await vm_input.align(page)
     if args.simulate_decode_ms and not result["delayed_outputs"]:
         raise ValueError("No full-size decoded pictures received the requested simulation")
+    if args.reject_fast and (
+        desktop.streams[0].get("fast") != "1"
+        or not any(m["kind"] == 7 and m["fps"] == max(RATES[height]) for m in result["modes"])
+        or any(m["kind"] == 5 for m in result["modes"])
+    ):
+        raise ValueError("Expected hardware fallback to an ordinary AV1 rate")
+    target = 30 if args.cpu else desktop.streams[0]["fps"]
     result.update(
         requested={"height": height, "fps": args.fps, "quality": args.quality, "codec": args.codec},
-        target=30 if args.cpu else desktop.streams[0]["fps"],
+        reject_fast=args.reject_fast,
         simulated_decode_ms=args.simulate_decode_ms,
+        target=max(RATES[height]) if args.reject_fast else target,
         clock=[before, after],
         errors=errors,
         decoders=decoders,
@@ -594,6 +655,12 @@ async def observe(page, media, url, desktop, args):
             raise ValueError("Reconnect replaced desktop")
         result["positions"].append(await point(page, desktop))
         await exit_fullscreen(page, desktop)
+        if (
+            desktop.streams[-1].get("fast")
+            and not (args.cpu or args.reject_fast or args.link_mbps or args.load or args.clip)
+            and not result["modes"]
+        ):
+            result["rate_switches"] = await change_rates(page, desktop, args)
     return result
 
 
@@ -701,7 +768,8 @@ async def measure(folder, args):
             result["clip_sha256"] = hashlib.file_digest(clip, "sha256").hexdigest()
         result["clip_frames"] = len(desktop.clip)
         result["scene_id"] = lab.scene_id(folder)
-        result["target_mbps"] = RATES[args.height][stream["fps"]][stream["quality"]]
+        rates = desktop_rates(args.height, stream["codec"], stream.get("fast"))
+        result["target_mbps"] = rates[stream["fps"]][stream["quality"]]
     return result
 
 
@@ -775,11 +843,20 @@ def cli():
     parser.add_argument("--delay-ms", type=int, choices=range(201), metavar="MS", help="One-way link delay")
     parser.add_argument("--cpu", action="store_true", help="Inject NVENC failure and test real libx264")
     parser.add_argument(
+        "--reject-fast",
+        action="store_true",
+        help="Fail only the faster NVENC mode and test the normal hardware rate",
+    )
+    parser.add_argument(
         "--exercise", action="store_true", help="Check positioning, HUD, resize and reconnect"
     )
     args = parser.parse_args()
-    if args.fps not in RATES[args.height]:
+    if args.fps not in RATES[args.height] | FAST_DESKTOP.get(args.height, {}):
         parser.error("Choose a rate available at this height")
+    if args.reject_fast and (
+        args.cpu or args.clip or args.codec == "h264" or args.fps in RATES[args.height]
+    ):
+        parser.error("Choose a fast AV1 rate without --cpu or --clip to test hardware retry")
     if args.simulate_decode_ms and (args.seconds < 6 or args.clip):
         parser.error("Allow at least six seconds without --clip to simulate slow decode")
     if args.auto_restore and not args.dip:

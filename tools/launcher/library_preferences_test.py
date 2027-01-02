@@ -52,6 +52,21 @@ async def migration(browser, frame):
         await page.keyboard.press("Escape")
         assert await values(page) == previous
 
+        # An explicit fast desktop preference survives a reload, but
+        # guests still inherit the ordinary rate and quality below.
+        await page.locator("#settings").click()
+        await fps.select_option("120")
+        await tier.select_option("balanced")
+        await save.click()
+        previous["virtax-fastDesktop"] = "1440/120/balanced"
+        assert await values(page) == previous
+        await page.reload()
+        await page.locator("#settings").click()
+        await expect(height).to_have_value("1440")
+        await expect(fps).to_have_value("120")
+        await expect(tier).to_have_value("balanced")
+        await page.keyboard.press("Escape")
+
         game = page.locator(".game[data-id=range]")
         settings = game.get_by_role("button", name="Stream settings for Vector Range")
         await settings.click()

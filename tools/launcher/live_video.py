@@ -1,4 +1,4 @@
-"""Keep the current VM video moving while the next encoder initializes."""
+"""Keep the current video moving while the next encoder initializes."""
 
 import asyncio
 import itertools
@@ -36,7 +36,8 @@ async def after_opening(pending, *, first_update=None):
 class LiveVideo:
     """Own one active encoder and at most one starting or retiring encoder."""
 
-    def __init__(self, video, args, make, prime, codec):
+    def __init__(self, video, args, make, prime, codec, *, rates=None):
+        self.rates = rates
         self.video = video
         self.args = args
         self.make = make
@@ -118,7 +119,8 @@ class LiveVideo:
         return True
 
     def target(self, height, hz, quality, scaled):
-        return hz, scaled, scaled_rate(scaled, hz) if scaled else STREAMS[height][hz][quality]
+        rates = self.rates or STREAMS[height]
+        return hz, scaled, scaled_rate(scaled, hz) if scaled else rates[hz][quality]
 
     def chosen(self, pending, height):
         """Keep an encoder already starting for this drop if the queue stalls first."""
@@ -183,6 +185,7 @@ class LiveVideo:
                 quality=quality,
                 on_tune=on_tune,
                 prefer_motion=True,
+                rates=self.rates,
                 av1=partial(self.send, self.codec),
                 h264=partial(self.send, "h264"),
             )

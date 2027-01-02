@@ -9,7 +9,7 @@ from functools import partial
 
 from tools import gamecast, slipstream
 from tools.launcher import avc, live_video
-from tools.launcher.quality import AV1, AV1_DEEP, STREAMS, scaled_rate
+from tools.launcher.quality import AV1, AV1_DEEP, STREAMS, desktop_rates, scaled_rate
 
 
 # A screen capture can't wait for its first frame request like a VM's. Pause the
@@ -79,8 +79,9 @@ class DesktopVideo:
         )
         return frames(self.process.stdout)
 
-    async def prepare(self, *, size, codec, fps, quality, scaled=None):
-        bitrate = scaled_rate(scaled, fps) if scaled else STREAMS[size[1]][fps][quality]
+    async def prepare(self, *, size, codec, fps, quality, scaled=None, rates=None):
+        rates = rates or STREAMS[size[1]]
+        bitrate = scaled_rate(scaled, fps) if scaled else rates[fps][quality]
         args, frames = encoding(codec, fps, size, bitrate, height=scaled)
         try:
             self.packets = await self.open(codec, fps, size, args, frames, *after_pause(fps))
@@ -131,8 +132,9 @@ class DesktopVideo:
         await gamecast.send_frames(ws, fps, pending, packets)
 
 
-async def stream(ws, size, *, fps, codec, quality):
+async def stream(ws, size, *, fps, codec, quality, fast=None):
     """Play the host desktop and keep it moving through changes of rate and size."""
-    prime = partial(DesktopVideo.prepare, size=size)
-    live = live_video.LiveVideo(DesktopVideo(), (), DesktopVideo, prime, codec)
+    rates = desktop_rates(size[1], codec, fast)
+    prime = partial(DesktopVideo.prepare, size=size, rates=rates)
+    live = live_video.LiveVideo(DesktopVideo(), (), DesktopVideo, prime, codec, rates=rates)
     await gamecast.windows(ws, fps, size=size, capture=partial(live.capture, quality=quality, on_tune=None))

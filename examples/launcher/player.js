@@ -44,7 +44,64 @@ function show(frame) {
   }
   ctx.drawImage(frame, 0, 0, width, height)
 }
-let codec, video, target, lastStall, capped, software, tuning
+// A second draw before the next animation callback can overwrite a picture
+// the compositor never saw. On a sufficiently fast screen, retain just that
+// second frame until the callback has run or 36% of a frame period elapses.
+// Never drop a decoder output or acknowledge a picture before drawing it.
+export function paceFrames(fps, draw) {
+  let pending, timer, tick, first, ticks = 0, drawn = false, enabled = false, stopped = false
+  function paint(frame) {
+    drawn = true
+    draw(frame)
+  }
+  function flush() {
+    if (!pending) return
+    clearTimeout(timer)
+    const frame = pending
+    pending = null
+    paint(frame)
+  }
+  function refresh() {
+    tick = requestAnimationFrame(refresh)
+    const now = performance.now()
+    ticks++
+    if (now - first >= 400) {
+      enabled = 1000 * ticks >= .9 * fps * (now - first)
+      ticks = 0
+      first = now
+    }
+    drawn = false
+    // Let all callbacks for this refresh see the previous picture.
+    if (pending) {
+      clearTimeout(timer)
+      timer = setTimeout(flush, 0)
+    }
+  }
+  return {
+    output(frame) {
+      if (stopped) return frame.close()
+      if (tick == null) {
+        first = performance.now()
+        tick = requestAnimationFrame(refresh)
+      }
+      flush()
+      // A draw can itself cause a reconnect on a slow decoder.
+      if (stopped) return frame.close()
+      if (enabled && drawn && !document.hidden) {
+        pending = frame
+        timer = setTimeout(flush, 360 / fps)
+      } else paint(frame)
+    },
+    stop() {
+      stopped = true
+      if (tick != null) cancelAnimationFrame(tick)
+      clearTimeout(timer)
+      pending?.close()
+      pending = null
+    }
+  }
+}
+let codec, video, target, lastStall, capped, software, tuning, fastSocket, pacing
 let av1Failed = false, deepFailed = false, avc52Failed = false
 let mouseMode = 'auto', freeAim = false, previousPoint = null
 // The host reports when the game hides its cursor. After the player chooses
@@ -66,9 +123,13 @@ function codecMode(config, options) {
   return options.virtual && config.codec === 'avc1.640034' ? 'h264-52' : 'h264'
 }
 export const currentCodec = () => codecMode(codec, video)
-export const maxFps = () => currentCodec() === 'h264' ? 60 : 120
+export const maxFps = () => currentCodec() === 'h264' ? Math.min(60, video.baseFps || 60) : 120
+// Only a viewer may negotiate the extra fps. The desktop starts with a
+// rate understood by existing viewers and older session processes.
+const fast = (options, fps = options.fps) => !!options.baseFps && fps > options.baseFps
+export const startFps = () => fast(video) ? video.baseFps : video.fps
 function av1Name({height, fps, quality, rates}, depth = codec?.codec.endsWith('.10') ? '10' : '08') {
-  const level = height === 2160 || rates[fps][quality] > 48 ? '13' : '12'
+  const level = height === 2160 || (height === 1440 && fps > 60) || rates[fps][quality] > 48 ? '13' : '12'
   return 'av01.0.' + level + 'H.' + depth
 }
 const streamCodec = () => isH264() ? codec : {...codec, codec:av1Name(video)}
@@ -200,6 +261,8 @@ export function tip(text) {
 }
 
 function disconnect() {
+  pacing?.stop()
+  pacing = null
   metrics.stop()
   sound.disconnect()
   flight.close()
@@ -225,10 +288,24 @@ function disconnect() {
   unlock()
 }
 
-export function tune(fps, quality) {
+export async function tune(fps, quality) {
   if (!session?.tunable || !video.rates[fps]?.[quality]) return
   if (!software && !video.scaled && !video.adjusted && fps === video.fps && quality === video.quality) return
+  // A legacy connection cannot request a faster mode in-band. Probe the
+  // precise AV1 configuration before opening a new authenticated stream.
+  if (fast(video, fps) && !fastSocket) {
+    const prior = video, ws = socket
+    const choice = await chooseCodec({...video, fps, quality})
+    if (video !== prior || socket !== ws || !session || panel.hidden) return
+    if (!choice?.codec.startsWith('av01')) return tip('Fast AV1 video is unavailable in this browser.')
+    codec = choice
+    target = {fps, quality}
+    return reconnect(fps, quality)
+  }
   target = {fps, quality}
+  applyRate(fps, quality)
+}
+function applyRate(fps, quality) {
   if (session.liveTune && ready && socket?.readyState === WebSocket.OPEN) {
     $('#tune').disabled = true
     $('#restore').hidden = true
@@ -261,7 +338,8 @@ function handleStall() {
   const now = performance.now()
   if (!lastStall || now - lastStall > 15000) { lastStall = now; return }
   const lower = {ultra:'high', high:'balanced', balanced:'economy'}
-  if (video.fps > 60) video.fps = 60
+  if (fast(video)) video.fps = video.baseFps
+  else if (video.fps > 60) video.fps = 60
   else if (lower[video.quality]) video.quality = lower[video.quality]
   else if (video.fps > 30) video.fps = 30
   else return
@@ -285,7 +363,9 @@ function connect(started = performance.now(), existing) {
   if (panel.classList.contains('starting-vm')) preparingVM('Starting the stream…', 'connecting')
   else message(retry ? 'Reconnecting…' : 'Connecting…', session.name)
   const url = streamURL(session.sid)
-  if (currentCodec() !== 'av1') url.searchParams.set('codec', currentCodec())
+  fastSocket = fast(video) && session.fastDesktop === true && !session.virtual && !isH264()
+  if (fastSocket) url.searchParams.set('fast', '1')
+  if (fastSocket || currentCodec() !== 'av1') url.searchParams.set('codec', currentCodec())
   if (session.tunable) {
     url.searchParams.set('fps', video.fps)
     url.searchParams.set('quality', video.quality)
@@ -295,7 +375,8 @@ function connect(started = performance.now(), existing) {
   if (flying) flight.open(send)
   ws.binaryType = 'arraybuffer'
   let count = -1, bytes = 0, start, lastDraw, badDecoder = false
-  let marker, timedFrame, delivery
+  let marker, timedFrame, delivery, behind = 0, consecutive = 0
+  const arrivals = fastSocket ? new Map() : null
   const callbacks = {
     output(frame) {
       try {
@@ -314,8 +395,29 @@ function connect(started = performance.now(), existing) {
           canvas.focus({preventScroll:true})
           followGame()
         }
+        const before = pacing ? performance.now() : 0
         show(frame)
         const now = performance.now()
+        if (pacing) {
+          // A slow game or link also delivers fewer frames. Measure time
+          // spent here, even if the host has already limited the stream to
+          // one outstanding picture and the decoder queue looks empty.
+          const received = arrivals.get(frame.timestamp)
+          arrivals.delete(frame.timestamp)
+          const period = 1000 / video.fps
+          const late = !document.hidden && now - lastDraw > period &&
+            (now - received >= 2 * period || now - before >= period)
+          behind = late ? behind + 1 : Math.max(0, behind - 1)
+          // At 120 fps a run of six very late outputs can look like
+          // congestion on the host. Ask for fewer pictures before it
+          // starts another 120 fps encoder at a lower bitrate.
+          consecutive = late && now - lastDraw > 1.25 * period ? consecutive + 1 : 0
+          if ((behind >= video.fps / 10 || consecutive >= 6) && !$('#tune').disabled) {
+            tip('Playback fell behind. Trying ' + video.baseFps + ' fps.')
+            applyRate(video.baseFps, video.quality)
+            if (socket !== ws) return
+          }
+        }
         lastDraw = now
         if (frame.timestamp === timedFrame) {
           send('ack', frame.timestamp, delivery)
@@ -345,6 +447,11 @@ function connect(started = performance.now(), existing) {
     },
     error:decoderError
   }
+  const draw = callbacks.output
+  if (fastSocket) callbacks.output = frame => {
+    if (pacing && socket === ws) pacing.output(frame)
+    else draw(frame)
+  }
   const prepared = starting.get(ws)
   starting.delete(ws)
   const decode = decoder = prepared?.decoder.state === 'configured' ?
@@ -355,6 +462,10 @@ function connect(started = performance.now(), existing) {
     lostVideo()
   }
   function configure(config) {
+    pacing?.stop()
+    pacing = fastSocket && fast(video) && !software && !video.scaled ? paceFrames(video.fps, draw) : null
+    arrivals?.clear()
+    behind = consecutive = 0
     try {
       if (decode.state === 'configured') decode.reset()
       decode.configure(config)
@@ -362,7 +473,7 @@ function connect(started = performance.now(), existing) {
   }
   function connected() {
     if (!existing) ws.send(credential)
-    if (!flying) sound.connect(send, video.quality === 'economy')
+    if (!flying) sound.connect(send, video.quality === 'economy', fastSocket)
   }
   if (existing) connected()
   else ws.onopen = connected
@@ -381,6 +492,10 @@ function connect(started = performance.now(), existing) {
       if (flying) flight.receive(timestamp, data)
       metrics.receive(timestamp)
       try {
+        if (pacing) {
+          if (arrivals.size >= 128) arrivals.clear()
+          arrivals.set(timestamp, performance.now())
+        }
         decode.decode(new EncodedVideoChunk({
           type:timestamp === 1 ? 'key' : 'delta', timestamp, data:new Uint8Array(data, offset)
         }))
@@ -400,9 +515,11 @@ function connect(started = performance.now(), existing) {
       if (!video.rates[fps]?.[quality] || scaled > video.height) return ws.close()
       const height = scaled || video.height
       const rate = scaled ? view.getUint8(3) : video.rates[fps][quality]
-      const adjusted = view.getUint8(0) !== 11
+      // A rejected high-rate encoder may have recovered only to its
+      // lower hardware limit. Keep the viewer's manual retry available.
+      const adjusted = view.getUint8(0) !== 11 || (fastSocket && fps !== target.fps)
       video = {...video, fps, quality, scaled, adjusted}
-      if (!adjusted) {
+      if (view.getUint8(0) === 11) {
         clearTimeout(tuning)
         $('#tune').disabled = false
       }
@@ -464,6 +581,10 @@ function connect(started = performance.now(), existing) {
       // A positive capability query can still be followed by a device
       // failure. Keep the running game and step down the codec. Refreshing
       // the page retries AV1. The user's saved frame rate stays unchanged.
+      if (fastSocket && fast(video) && !software) {
+        tip('Fast AV1 decoding failed. Trying ' + video.baseFps + ' fps.')
+        return reconnect(video.baseFps, video.quality)
+      }
       if (!software && currentCodec() !== 'h264') {
         const highAvc = isH264(), deep = currentCodec() === 'av1-10'
         if (highAvc) avc52Failed = true
@@ -518,14 +639,22 @@ export async function prepare(title, options, app) {
   const [choice] = await Promise.all([chooseCodec(options), options.virtual ? null : keyboard.detect()])
   codec = choice
   video = {...options}
+  capped = ''
+  if (fast(video) && !codec?.codec.startsWith('av01')) {
+    video.fps = video.baseFps
+    codec = await chooseCodec(video)
+    capped = 'Fast AV1 decoding is unavailable. Trying ' + video.fps + ' fps.'
+  }
   mouseMode = options.virtual && !options.portable ? 'aim' : 'auto'
   setFollow(false)
   lastStall = 0
   if (!codec) {
     throw new Error('Use a browser with WebCodecs and AV1 or H.264 support to play.')
   }
-  capped = video.fps > maxFps()
-  if (capped) video.fps = 60
+  if (video.fps > maxFps()) {
+    video.fps = maxFps()
+    capped = 'This browser is using H.264 at up to ' + video.fps + ' fps.'
+  }
   target = {fps:video.fps, quality:video.quality}
 }
 
@@ -569,11 +698,19 @@ export function watch(active, token, hint, onEnded, existing) {
   credential = token
   ended = onEnded
   sync(active)
+  if (video.baseFps && active.fastDesktop !== true) {
+    if (fast(video)) {
+      target.fps = video.fps = video.baseFps
+      capped = 'This desktop supports up to ' + video.fps + ' fps.'
+    }
+    video.rates = Object.fromEntries(Object.entries(video.rates).filter(([hz]) => hz <= video.baseFps))
+    video.baseFps = null
+  }
   retry = 0
   connect(launchStart, existing)
   if (active.virtual && !active.portable && matchMedia('(pointer:coarse)').matches) hint = active.app === 'range' ?
     'Drag to aim. Tap to fire.' : 'Steer with the left stick. Hold Boost for speed.'
-  tip(capped ? 'This browser is using H.264 at up to 60 fps.' : hint)
+  tip(capped || hint)
 }
 
 // A small, tab-local preview of a built-in game on an explicit pause.

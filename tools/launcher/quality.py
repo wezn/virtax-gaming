@@ -30,6 +30,15 @@ RATES = {
     2160: {30: tiers(20, 36, 52, 64)},
 }
 
+# Additional desktop capture rates are a separate offer. Never make them
+# defaults on a fresh display or expose them to an old viewer or guest.
+# Keep the peak below 100 Mbps. NVENC on GB10 rejects the 118 and
+# 123 Mbps peaks at the decoder level we negotiate.
+FAST_DESKTOP = {
+    1440: {120: tiers(24, 48, 60, 72)},
+    2160: {60: tiers(32, 56, 68, 80)},
+}
+
 # The VirGL monitor has a fixed scanout. Keep it separate from the display
 # sizes that may be requested from a host desktop.
 STREAMS = {
@@ -50,6 +59,12 @@ AV1_DEEP = "av1-10"
 AV1 = "av1", AV1_DEEP
 
 
+def desktop_rates(height, codec, fast):
+    """Only an opted-in AV1 connection gets these live presets and recovery targets."""
+    modes = STREAMS[height]
+    return modes | FAST_DESKTOP.get(height, {}) if fast == "1" and codec in AV1 else modes
+
+
 def scaled_rate(height, fps):
     # At high refresh use the normal encoder budget for this size.
     # The smaller emergency rates are for 30 or 60 fps only.
@@ -63,7 +78,7 @@ def smaller_picture(height, delivered):
     return max(choices, default=360 if height > 360 else None)
 
 
-def options(query, height, default_fps, *, virtual=False):
+def options(query, height, default_fps, *, virtual=False, fast_desktop=False):
     """Never pass a client-supplied value to the encoder as an argument."""
     codec = query.get("codec")
     if codec not in ("h264", AV1_DEEP):
@@ -75,20 +90,27 @@ def options(query, height, default_fps, *, virtual=False):
     modes = STREAMS[height]
     if default_fps not in modes:
         default_fps = 60 if 60 in modes else 30
+    # Both the authenticated gateway and private desktop validate the
+    # selection. A legacy fps value alone never enables a faster mode.
+    if fast_desktop and not virtual:
+        modes = desktop_rates(height, query.get("codec"), query.get("fast"))
     fps = next((f for f in modes if str(f) == query.get("fps")), default_fps)
     if codec == "h264":
         fps = min(60, fps)
     quality = query.get("quality")
     if quality not in modes[fps]:
         quality = "balanced"
-    return {"codec": codec, "fps": fps, "quality": quality}
+    selected = {"codec": codec, "fps": fps, "quality": quality}
+    if fps not in STREAMS[height]:
+        selected["fast"] = "1"
+    return selected
 
 
-def reduce_rate(height, fps, quality, delivered):
+def reduce_rate(height, fps, quality, delivered, *, rates=None):
     """Keep motion smooth if a smaller bitrate fits at the current frame rate."""
     if delivered is None:
         return None
-    rates = STREAMS[height]
+    rates = rates or STREAMS[height]
     # Stay below the observed video delivery rate, allowing for bursts.
     # Audio has its own packets and is already excluded from the estimate.
     budget = min(delivered * 0.82, rates[fps][quality] * 0.85)
@@ -108,14 +130,15 @@ def reduce_rate(height, fps, quality, delivered):
 
 
 class Recovery:
-    """Restore a VM stream only after repeated evidence of spare capacity.
+    """Restore a stream only after repeated evidence of spare capacity.
 
     On a reduced stream, bracket an occasional real video frame with a
     one-byte marker. The browser times delivery on its own clock. No
     padding traffic or separate speed test competes with the game.
     """
 
-    def __init__(self, height, fps, quality):
+    def __init__(self, height, fps, quality, *, rates=None):
+        self.rates = rates or STREAMS[height]
         self.height = height
         self.target = fps, quality, None
         self.current = self.target
@@ -209,11 +232,13 @@ class Recovery:
         fps, quality, scaled = self.current
         lower = None
         if not scaled and STREAMS[self.height][30]["economy"] <= delivered * 0.9:
-            lower = reduce_rate(self.height, fps, quality, delivered)
+            lower = reduce_rate(self.height, fps, quality, delivered, rates=self.rates)
         if lower and lower[0] == fps:
             return *lower, None
         if fps > 60:
-            for height in (900, 720):
+            # A 1440p desktop can keep 120 fps at full HD. Existing
+            # 1080p streams still start their reductions at 900p.
+            for height in (1080, 900, 720):
                 if height < (scaled or self.height) and scaled_rate(height, fps) <= delivered * 0.82:
                     return fps, "economy", height
         floor = min(60, fps)
@@ -240,10 +265,17 @@ class Recovery:
         recent = [(gap - held, size) for (gap, size), held in zip(gaps, list(idle)[-8:], strict=True)]
         slow = [wait > 1.6 / self.current[0] for wait, _ in recent]
         if sum(slow) < 7:
-            # Below about 10 Mbps, eight frames take longer than the old stream
-            # is allowed to fall behind. Accept three if each was so slow that
-            # no single hold explains them, or four that took long together.
-            if min(wait for wait, _ in recent[-3:]) >= 0.03:
+            # At low rates eight frames can outlast the stall deadline.
+            # For the largest streams accept two slow frames only if the
+            # queue also grew by 70 ms. Otherwise require three or four.
+            if (
+                self.current[0] not in STREAMS[self.height]
+                and not self.current[2]
+                and min(wait for wait, _ in recent[-2:]) >= 0.045
+                and trips[-1] - sorted(trips)[2] > 0.07
+            ):
+                recent = recent[-2:]
+            elif min(wait for wait, _ in recent[-3:]) >= 0.03:
                 recent = recent[-3:]
             elif all(slow[-4:]) and sum(wait for wait, _ in recent[-4:]) >= 0.09:
                 recent = recent[-4:]
@@ -302,7 +334,7 @@ class Recovery:
             self.lowering = True
 
     def improve(self, budget):
-        rates = STREAMS[self.height]
+        rates = self.rates
         fps, quality, scaled = self.current
         goal, tier, _ = self.target
         if budget >= rates[goal][tier]:
@@ -316,7 +348,7 @@ class Recovery:
             if current * 1.25 <= rate <= min(budget, modes[tier])
         ]
         if goal > 60:
-            for height in (900, 720):
+            for height in (1080, 900, 720):
                 if height < self.height and current * 1.25 <= (rate := scaled_rate(height, goal)) <= budget:
                     choices.append((goal, rate, "economy", height))
         if choices:
