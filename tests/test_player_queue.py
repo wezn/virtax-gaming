@@ -3,6 +3,7 @@
 import asyncio
 
 import pytest
+from aiohttp import ClientSession, TCPConnector, TraceConfig
 
 from tools.launcher import accounts_fixture as fx
 from tools.launcher import device_grants, flight_save, players
@@ -242,3 +243,34 @@ async def test_lost_device_cannot_attach_or_edit_recents_after_a_slow_vm_claim(m
             assert await fx.frame(resumed)
         finally:
             await resumed.close()
+
+
+async def test_removed_device_cannot_read_a_library_queued_behind_another_screen():
+    queued = asyncio.Event()
+    trace = TraceConfig()
+
+    async def waiting(*args):
+        queued.set()
+
+    trace.on_connection_queued_start.append(waiting)
+    async with fx.stack(b"frame", native_pairing=True) as s, fx.Browser(s) as alice, Native(s) as app:
+        await alice.sign_in("alice", invite=s.invite())
+        await app.pair(alice)
+        assert (await app.library())[0] == 200
+        player = (await (await alice.refresh()).json())["player"]
+        tenant = s.app[players.TENANTS][player]
+        # Use a single connection so the trusted viewer occupies the whole pool.
+        await tenant.client.close()
+        tenant.client = ClientSession(connector=TCPConnector(limit=1), trace_configs=[trace])
+        _, _, viewer = await alice.launch("range")
+        try:
+            assert await fx.frame(viewer)
+            read = asyncio.create_task(app.get("/api/library"))
+            await asyncio.wait_for(queued.wait(), 3)
+            await remove_other(alice)
+            tenant.library.edit({"favorite": "slipstream", "enabled": True})
+        finally:
+            await viewer.close()
+        reply = await asyncio.wait_for(read, 3)
+        assert reply.status == 401 and b"slipstream" not in await reply.read()
+        assert (await alice.library())[1]["favorites"] == ["slipstream"]

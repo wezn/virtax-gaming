@@ -132,10 +132,11 @@ confirmations older than 10 minutes don't count. A removed or expired session
 closes its open streams within about a second.
 
 The server checks the device and current game grants again when a queued
-command acquires the player lock or a VM slot. Removal while waiting stops
-the command. Renewing a valid grant keeps its place. A guest that already
-accepted a reservation can remain paused for another trusted screen. A
-save already committed to disk also survives device removal.
+command acquires the player lock or a VM slot, and before returning
+library data. Removal while waiting stops the command. Renewing a valid
+grant keeps its place. A guest that already accepted a reservation can
+remain paused for another trusted screen. A save already committed to
+disk also survives device removal.
 
 Signing in as someone else in the same browser ends the previous session
 first, so profiles never mix.

@@ -835,12 +835,11 @@ def application(
                 request, lambda: loss(session, tenant) is None, body=body
             ) as upstream:
                 payload = await upstream.read()
-                if request.method == "POST" or "watch" in request.query:
-                    # A long poll or command can finish after a device is removed.
-                    if denied := loss(session, tenant):
-                        if denied == 4401:
-                            raise web.HTTPUnauthorized()
-                        return server.error("Your library changed. Refresh and try again.", 409)
+                # Even an ordinary read can queue behind other connections.
+                if denied := loss(session, tenant):
+                    if denied == 4401:
+                        raise web.HTTPUnauthorized()
+                    return server.error("Your library changed. Refresh and try again.", 409)
                 response = web.Response(status=upstream.status, body=payload)
                 if "Content-Type" in upstream.headers:
                     response.headers["Content-Type"] = upstream.headers["Content-Type"]
