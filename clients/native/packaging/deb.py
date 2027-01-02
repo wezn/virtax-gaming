@@ -28,11 +28,16 @@ LINUX = Path(__file__).parent / "linux"
 ARCHITECTURE = {"aarch64": "arm64", "x86_64": "amd64"}
 DEPENDS = (
     "python3 (>= 3.12), python3 (<< 3.13), libavcodec60 | libavcodec-extra60, libavutil58, "
-    "libswscale7, libsdl2-2.0-0 (>= 2.0.18), libopus0, libgl1, xdg-utils, fontconfig"
+    "libswscale7, libsdl2-2.0-0 (>= 2.0.18), libopus0, libgl1, xdg-utils, fontconfig, pkexec"
 )
 RECOMMENDS = "libsecret-1-0, gnome-keyring | kwalletmanager, fonts-noto-cjk"
 LAUNCHER = f"""#!/bin/sh
 exec /usr/bin/python3 -I /{PREFIX}/run.py "$@"
+"""
+# Started as root by pkexec from the app's menu entry. It takes no arguments.
+REMOVE = f"""#!/bin/sh
+export DEBIAN_FRONTEND=noninteractive
+exec /usr/bin/apt-get -q -y -o DPkg::Lock::Timeout=60 remove {NAME}
 """
 
 
@@ -76,14 +81,15 @@ def stage(tree, epoch, cache):
         py_compile.compile(
             path, dfile="/" + str(path.relative_to(tree)), doraise=True, invalidation_mode=mode
         )
-    launcher = tree / f"usr/bin/{NAME}"
-    launcher.parent.mkdir()
-    launcher.write_text(LAUNCHER)
-    launcher.chmod(0o755)
+    for path, script in ((tree / f"usr/bin/{NAME}", LAUNCHER), (prefix / "bin/remove", REMOVE)):
+        path.parent.mkdir()
+        path.write_text(script)
+        path.chmod(0o755)
     day = time.strftime("%Y-%m-%d", time.gmtime(epoch))
     for source, folder in (
         (f"{APP}.desktop", "usr/share/applications"),
         (f"{APP}.metainfo.xml", "usr/share/metainfo"),
+        (f"{APP}.policy", "usr/share/polkit-1/actions"),
     ):
         (tree / folder).mkdir(parents=True)
         text = (LINUX / source).read_text().replace("@VERSION@", VERSION).replace("@DATE@", day)

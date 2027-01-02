@@ -32,16 +32,12 @@ you trust.
 
 ### Ubuntu
 
-1. Double-click the file and choose **Install**. If another program opens, right-click
-   the file, choose **Open With** and pick **App Center** or **Software**.
-2. Type your password. Ubuntu may say that the file comes from outside its store.
+1. Double-click the file. **App Center** opens and can take a moment to read it. If
+   another program opens, right-click the file, choose **Open With** and pick
+   **App Center**.
+2. Choose **Install**. App Center warns that the package comes from a third party.
+   Choose **Install** again, then type your password.
 3. Open **Virtax Gaming** from your apps.
-
-If neither program can open the file, run this in its folder instead.
-
-```sh
-sudo apt install ./virtax-gaming-desktop_*.deb
-```
 
 ### Windows
 
@@ -136,7 +132,7 @@ the video formats and drawing method that work here, and nothing personal.
 
   | System | Remove the app | Settings folder |
   | --- | --- | --- |
-  | Ubuntu | The bin button in **Software**, or `sudo apt remove virtax-gaming-desktop` | `~/.config/virtax-gaming-desktop` |
+  | Ubuntu | In your apps, right-click **Virtax Gaming** and choose **Remove Virtax Gaming** | `~/.config/virtax-gaming-desktop` |
   | Windows | **Settings**, **Apps**, **Installed apps** | `%APPDATA%\Virtax Gaming` |
   | Mac | Move it from **Applications** to the Trash | `~/Library/Application Support/Virtax Gaming` |
 

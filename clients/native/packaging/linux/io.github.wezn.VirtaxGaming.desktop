@@ -12,3 +12,8 @@ StartupWMClass=virtax-gaming
 StartupNotify=true
 SingleMainWindow=true
 PrefersNonDefaultGPU=false
+Actions=remove;
+
+[Desktop Action remove]
+Name=Remove Virtax Gaming
+Exec=pkexec /usr/lib/virtax-gaming-desktop/bin/remove

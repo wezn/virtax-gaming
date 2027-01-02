@@ -36,10 +36,15 @@ Windows graphics decoder has run yet, and nobody has used these packages on a
 personal Windows PC or Mac.
 
 These remain untested everywhere: a physical display at 120 Hz, a real speaker,
-a real controller in the app, VA-API, Wayland, screen readers (the app draws its
-own pages and has no support for them) and Ubuntu's App Center. The package check uses
-the system service behind graphical installers, and GNOME Software installed the package
-by hand in a container.
+a real controller in the app, VA-API, Wayland and screen readers (the app draws its
+own pages and has no support for them).
+
+On Ubuntu the package check uses the system service behind graphical installers. By hand,
+with only a mouse and keyboard, App Center also installed and updated the package on
+Ubuntu's minimal 24.04 ARM64 desktop in an emulated VM, password prompt included. App Center
+can't remove a package that came from a file, so the app's menu entry has its own
+**Remove Virtax Gaming**. Ubuntu asks for an administrator's password before it runs.
+
 The window shows eight bits per color and standard dynamic range. HDR isn't supported.
 
 ## How sign-in works
