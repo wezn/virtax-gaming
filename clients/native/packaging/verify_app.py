@@ -46,7 +46,7 @@ class Windows(journey.Desktop):
         super().__init__(shots)
         self.user = ct.WinDLL("user32", use_last_error=True)
         self.user.FindWindowW.restype = self.user.GetForegroundWindow.restype = ct.c_void_p
-        for name in ("SetForegroundWindow", "IsWindowVisible"):
+        for name in ("SetForegroundWindow", "IsWindowVisible", "IsWindow"):
             getattr(self.user, name).argtypes = (ct.c_void_p,)
         self.user.PostMessageW.argtypes = ct.c_void_p, ct.c_uint, ct.c_size_t, ct.c_ssize_t
         self.user.SendInput.argtypes = ct.c_uint, ct.c_void_p, ct.c_int
@@ -54,8 +54,10 @@ class Windows(journey.Desktop):
     handle = None
 
     def window(self):
-        # The title names the game during play, so keep the first answer.
-        self.handle = self.handle or self.user.FindWindowW(None, NAME)
+        # The title names the game during play, so keep the answer. Without OpenGL the
+        # app replaces its first window.
+        if not self.handle or not self.user.IsWindow(self.handle):
+            self.handle = self.user.FindWindowW(None, NAME)
         return self.handle
 
     async def start(self):

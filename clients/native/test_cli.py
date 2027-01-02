@@ -16,6 +16,7 @@ from .fixtures import video
 from .protocol import Mode
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="The library's server needs Linux")
 @pytest.mark.parametrize("codec", ["av1", "h264"])
 async def test_pipe_to_real_entry_point_reconnect_and_move(codec):
     mode = Mode(codec, 720, 60, "balanced")
