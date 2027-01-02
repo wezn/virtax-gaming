@@ -26,12 +26,14 @@ static int field_queue(SDL_AudioDeviceID device, const void *data, Uint32 bytes)
 API int vx_field_onset(void) { return onset; }
 
 int vx_field_info(Player *p, int *out) {
-    AVFrame *frame = p->hardware == AV_PIX_FMT_NONE ? p->decoded : p->download;
-    if (!frame || !frame->data[0])
+    // On a Mac the picture can stay in the decoder's surface. Read samples, don't copy it.
+    AVFrame *frame = picture(p);
+    if (luma(p, 0, 0) < 0)
         return -1;
+    int paired = frame->format == AV_PIX_FMT_NV12 || surface_depth(p->decoded) == 8;
     out[0] = -1;
     out[1] = 0;
-    out[2] = frame->format == AV_PIX_FMT_NV12 ? 1 : frame->format == AV_PIX_FMT_YUV420P ? 2 : 0;
+    out[2] = paired ? 1 : frame->format == AV_PIX_FMT_YUV420P ? 2 : 0;
     out[3] = p->width;
     out[4] = p->height;
     if (!out[2] || p->width != 1920 || p->height != 1080)
@@ -39,16 +41,15 @@ int vx_field_info(Player *p, int *out) {
 
     /* The optional Range calibration strip includes black and white
      * references. Never interpret the unmarked sky as a frame number. */
-    const unsigned char *line = frame->data[0] + 8 * frame->linesize[0];
-    int valid = line[200] < 60 && line[216] > 190, serial = 0;
+    int valid = luma(p, 200, 8) < 60 && luma(p, 216, 8) > 190, serial = 0;
     for (int i = 0; i < 8; ++i) {
-        unsigned char level = line[72 + 16 * i];
+        int level = luma(p, 72 + 16 * i, 8);
         if (level >= 60 && level <= 190)
             valid = 0;
         serial |= (level > 190) << i;
     }
     out[0] = valid ? serial : -1;
-    out[1] = frame->data[0][75 * frame->linesize[0] + 690] > 120;
+    out[1] = luma(p, 690, 75) > 120;
     return 0;
 }
 

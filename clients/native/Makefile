@@ -9,7 +9,9 @@ OUT := .build/media.dll
 LINK := -shared -static-libgcc
 else ifeq ($(shell uname -s),Darwin)
 OUT := .build/media.dylib
-LINK := -dynamiclib -install_name @rpath/media.dylib -Wl,-rpath,@loader_path
+LINK := -dynamiclib -install_name @rpath/media.dylib -Wl,-rpath,@loader_path \
+    -framework CoreVideo -framework IOSurface -framework OpenGL
+WARN += -DGL_SILENCE_DEPRECATION
 else
 OUT := .build/media.so
 LINK := -shared -fPIC -Wl,-z,defs
@@ -17,12 +19,12 @@ endif
 
 .PHONY: all test lint screenshots clean
 all: $(OUT)
-$(OUT): media.c present.c sound.c media.h Makefile
+$(OUT): media.c present.c sound.c surface.c media.h Makefile
 	pkg-config --atleast-version=2.0.18 sdl2
 	pkg-config --print-errors --exists $(PKGS)
 	mkdir -p .build
 	$(CC) $(WARN) $(CFLAGS) $(CPPFLAGS) $(LINK) $(LDFLAGS) \
-	    $$(pkg-config --cflags $(PKGS)) media.c present.c sound.c $$(pkg-config --libs $(PKGS)) -lm -o $@
+	    $$(pkg-config --cflags $(PKGS)) media.c present.c sound.c surface.c $$(pkg-config --libs $(PKGS)) -lm -o $@
 lint:
 	$(ROOT)/.venv/bin/ruff check .
 	$(ROOT)/.venv/bin/ruff format --check .
