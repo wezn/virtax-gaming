@@ -6,11 +6,11 @@ import {saved, remember, temporary} from './preferences.js'
 
 const $ = selector => document.querySelector(selector)
 const $$ = selector => document.querySelectorAll(selector)
-const token = location.hash.slice(1)
 // Invited players sign in with an HttpOnly session cookie. This page keeps
 // only that session's CSRF value in memory and never stores a credential.
-const account = token ? null : await fetch('/account/session', {cache:'no-store'})
-  .then(response => response.ok ? response.json() : null).catch(() => null)
+const browser = $('meta[name=virtax-session]') ? await import('./session.js') : null
+const account = browser && await browser.openSession()
+const token = browser ? '' : location.hash.slice(1)
 const credential = account ? account.csrf : token
 const headers = token ? {Authorization: 'Bearer ' + token} : account ? {'X-Virtax-CSRF': account.csrf} : {}
 const images = new Map()
@@ -289,7 +289,7 @@ async function api(path, body, signal) {
     clearTimeout(timer)
     signal?.removeEventListener('abort', cancel)
   }
-  if (account && response.status === 401) location.assign('/signin?error=signedout')
+  if (account && response.status === 401) browser.signedOut()
   if (response.status === 401 || response.status === 403) {
     const error = new Error(account ? 'You were signed out on this device. Sign in again to continue.' :
       'Access expired. Open your full private link, including the part after #, or sign in with the approved account.')

@@ -50,6 +50,16 @@ locks, swap directories and retry an interrupted purge. They verify that
 failed setup leaves the invitation unspent, previous complete data remains
 readable and a purge cannot unlink unexpected or shared files.
 
+A separate Chromium test deliberately reused one temporary browser
+profile with a simulated Range guest and provider. Bob accepted his own
+invitation while Alice had a game, a pairing form and a partially loaded
+account page open. The old pages returned to sign-in, including one
+without tab notifications when it regained focus. Bob still had only
+Slipstream. Blocking his sign-out request showed a warning. Retrying
+from the device list ended his session and cleared the other tab.
+This checks a handoff in one browser. It cannot protect an unlocked
+profile from another person opening a new page.
+
 ## Operator changes during play
 
 A second set of checks used the service on main at `01a00a8` with the

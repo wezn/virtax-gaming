@@ -139,7 +139,16 @@ remain paused for another trusted screen. A save already committed to
 disk also survives device removal.
 
 Signing in as someone else in the same browser ends the previous session
-first, so profiles never mix.
+and closes its streams. The library and device pages check their original
+session even if a different player signs in before scripts finish loading.
+Old tabs return to sign-in when notified, on the next protected request or
+when brought back into focus. They do not automatically open the new
+library. Anyone who can open a **new** page in an unlocked trusted profile
+can still use its current session. Use separate browser or OS profiles.
+
+If sign-out cannot be confirmed, keep the browser private and retry or
+remove it from another trusted device. Sign-out ends Virtax access on
+that device. The identity provider may keep its own session.
 
 ## Pair a desktop app
 
@@ -314,7 +323,7 @@ was checked for what a player could reach:
 | `session.py` | The single host desktop session and its X input | Replaced with `HostOnly`, which refuses every desktop start and control. |
 | `standby.py` | Per-game VM units | Per-player units from the identity contract, with capacity and owner-yield checks before any unit starts. A VM owned by someone else is reported as unavailable. |
 | `vm_service.py` | The VM lifecycle and the stream relay | Refuses a player VM outside its own unit and records the player. Capacity-trial markers and temporary-owner following never apply to players. |
-| `launcher.js` | Reads the token from the fragment and keeps it in memory. It never stores it. | With no fragment it asks `/account/session` for a per-session CSRF value, kept in memory only. It sends that value as `X-Virtax-CSRF` and as the first stream message. A 401 or stream close 4401 returns to sign-in. No credential is written to `localStorage` or `sessionStorage`; only display preferences from `preferences.js` are. |
+| `launcher.js` | Reads the token from the fragment and keeps it in memory. It never stores it. | The private HTML includes a per-session check. The page sends it as `X-Virtax-CSRF` to `/account/session`, on API reads and writes, for art and as the first stream message. A 401 or stream close 4401 returns to sign-in. Only display preferences go to browser storage. |
 
 ### Library contract for flight saves
 

@@ -133,7 +133,9 @@ async def journeys(pw, s, folder):
     await bob_page.locator("nav [data-tab=library]").click()
     ids = await bob_page.locator(".game[data-id]").evaluate_all("cards => cards.map(c => c.dataset.id)")
     assert set(ids) == {"range"}, ids
-    favorites = (await (await bob.request.get(s.origin + "/api/library")).json())["favorites"]
+    session = await (await bob.request.get(s.origin + "/account/session")).json()
+    reply = await bob.request.get(s.origin + "/api/library", headers={"X-Virtax-CSRF": session["csrf"]})
+    favorites = (await reply.json())["favorites"]
     assert favorites == [], favorites
     note("cross-player isolation in the library", bob_games=sorted(set(ids)), bob_favorites=favorites)
 
@@ -199,10 +201,85 @@ async def journeys(pw, s, folder):
     await kiosk.close()
 
 
+async def shared_profile(pw, folder):
+    """Deliberately switch users without closing the old library and devices tabs."""
+    async with stack(av1_card(), native_pairing=True) as s:
+        context, library = await profile(pw, folder)
+        errors = []
+        context.on("weberror", lambda error: errors.append(type(error.error).__name__))
+        try:
+            await redeem(library, s, s.invite(["range"], name="Alice"), "alice", remember=False)
+            await library_ready(library, s)
+            account = await context.new_page()
+            await account.goto(s.origin + "/account")
+            await expect(account.locator("#name")).to_have_text("Alice")
+            await expect(account.locator("#devices li")).to_have_count(1)
+            await account.locator("#pairCode").fill("TEST-CODE")
+            # One tab without notifications must also recheck on return.
+            quiet = await context.new_page()
+            await quiet.add_init_script("delete window.BroadcastChannel")
+            await quiet.goto(s.origin + "/account")
+            await expect(quiet.locator("#devices li")).to_have_count(1)
+            # The HTML arrived under Alice's cookie. Even a script that
+            # starts after the switch must not bind this page to Bob.
+            loading = await context.new_page()
+            waiting = asyncio.get_running_loop().create_future()
+
+            async def hold_script(route):
+                waiting.set_result(route)
+
+            await loading.route("**/account.js", hold_script, times=1)
+            await loading.goto(s.origin + "/account", wait_until="commit")
+            script = await asyncio.wait_for(waiting, 5)
+            await library.bring_to_front()
+            await library.locator("#vmTab").click()
+            await library.locator(".game[data-id=range] .card").click()
+            await expect(library.locator("canvas")).to_be_focused(timeout=8000)
+
+            bob = await context.new_page()
+            await redeem(bob, s, s.invite(["slipstream"], name="Bob"), "bob", remember=False)
+            await library_ready(bob, s)
+            await expect(bob.locator(".account")).to_have_attribute(
+                "aria-label", "Account and devices for Bob"
+            )
+            await expect(account.locator("#problem")).to_contain_text("signed out")
+            await expect(library.locator("#problem")).to_contain_text("signed out")
+            await script.continue_()
+            await expect(loading.locator("#problem")).to_contain_text("signed out", timeout=3000)
+            await quiet.evaluate("window.dispatchEvent(new Event('focus'))")
+            await expect(quiet.locator("#problem")).to_contain_text("signed out")
+            for old in (library, account, quiet, loading):
+                await expect(old.locator("#devices, #pairCode, .account, canvas")).to_have_count(0)
+            await bob.reload()
+            await library_ready(bob, s)
+            await bob.locator("#vmTab").click()
+            await expect(bob.locator(".game[data-id=range]")).to_have_count(0)
+            await expect(bob.locator(".game[data-id=slipstream]")).to_be_visible()
+            note("old tabs cleared on account change", provider_sign_ins=len(s.provider.issued))
+
+            devices = await context.new_page()
+            await devices.goto(s.origin + "/account")
+            await expect(devices.locator("#name")).to_have_text("Bob")
+            await expect(devices.locator("#devices li")).to_have_count(1)
+            await devices.route("**/account/signout", lambda route: route.abort(), times=1)
+            await devices.locator("#signout").click()
+            await expect(devices.locator("#status")).to_contain_text("Could not confirm sign-out")
+            await expect(bob.locator(".account")).to_be_visible()
+            await devices.locator("#devices button").click()
+            await devices.wait_for_url(s.origin + "/signin")
+            await expect(bob.locator("#problem")).to_contain_text("signed out")
+            assert (await context.request.get(s.origin + "/account/session")).status == 401
+            assert not errors
+            note("interrupted sign-out reported and retried", old_tabs_cleared=True)
+        finally:
+            await context.close()
+
+
 async def main():
     with tempfile.TemporaryDirectory() as folder:
         async with stack(av1_card()) as s, async_playwright() as pw:
             await journeys(pw, s, Path(folder))
+            await shared_profile(pw, Path(folder) / "shared")
     print(json.dumps({"passed": len(RESULTS)}))
 
 
