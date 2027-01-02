@@ -136,7 +136,7 @@ the video formats and drawing method that work here, and nothing personal.
 
   | System | Remove the app | Settings folder |
   | --- | --- | --- |
-  | Ubuntu | `sudo apt remove virtax-gaming-desktop` | `~/.config/virtax-gaming-desktop` |
+  | Ubuntu | The bin button in **Software**, or `sudo apt remove virtax-gaming-desktop` | `~/.config/virtax-gaming-desktop` |
   | Windows | **Settings**, **Apps**, **Installed apps** | `%APPDATA%\Virtax Gaming` |
   | Mac | Move it from **Applications** to the Trash | `~/Library/Application Support/Virtax Gaming` |
 
