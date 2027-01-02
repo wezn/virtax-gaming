@@ -26,9 +26,10 @@ OPENED = Path("/tmp/opened")
 SESSION = 'echo test | gnome-keyring-daemon --unlock --components=secrets >/dev/null 2>&1; exec "$@"'
 
 
-def menu_command():
+def menu_commands():
+    """What the menu entry starts: the app, then the action that removes it."""
     entry = Path(f"/usr/share/applications/{APP}.desktop").read_text()
-    return re.search(r"^Exec=(\S+)$", entry, re.M).group(1)
+    return [command.split() for command in re.findall(r"^Exec=(.+)$", entry, re.M)]
 
 
 def opened():
@@ -51,7 +52,7 @@ class Desktop(journey.Desktop):
         }
         return await asyncio.create_subprocess_exec(
             *("runuser", "-u", "player", "--", "env", "-i", *(f"{k}={v}" for k, v in environment.items())),
-            *("dbus-run-session", "--", "sh", "-c", SESSION, "-", menu_command()),
+            *("dbus-run-session", "--", "sh", "-c", SESSION, "-", *menu_commands()[0]),
             cwd="/",
             stderr=asyncio.subprocess.PIPE,
         )
@@ -109,7 +110,13 @@ class System:
         return [p for p in files if any(s.encode() in p.read_bytes() for s in secrets)]
 
     async def remove(self):
-        await run("pkcon", "--noninteractive", "--plain", "remove", NAME, limit=120)
+        """Use the menu entry's own action. Without a password, a player can't remove anything."""
+        command = menu_commands()[1]
+        merged = "sh", "-c", 'exec "$@" 2>&1', "-"
+        denied = await run("runuser", "-u", "player", "--", *merged, *command, check=False, limit=60)
+        assert "authentication agent" in denied, denied
+        assert await run("dpkg-query", "-W", NAME)
+        await run(*command, limit=120)
 
     def left(self):
         """Files of the package that are still on this system."""
