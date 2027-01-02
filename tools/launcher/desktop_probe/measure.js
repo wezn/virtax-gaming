@@ -3,7 +3,7 @@
   const now = () => performance.now()
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
   const packets = new Map(), reads = new Set()
-  const result = {startup:[], received:0, videoBytes:0, audioBytes:0, modes:[], configs:[], frames:[], inputs:[], sound:[], sockets:0, raf:[], callbacks:0}
+  const result = {startup:[], received:0, videoBytes:0, audioBytes:0, modes:[], configs:[], frames:[], inputs:[], sound:[], sockets:0, raf:[], sampledAt:[], callbacks:0}
   let active = false, brightness, key, measured, latest, down = false
   window.WebSocket = class extends WebSocket {
     constructor(...args) {
@@ -83,7 +83,10 @@
   function refresh() {
     if (!active) return
     result.callbacks++
-    if (latest) result.raf.push(latest[0])
+    if (latest) {
+      result.raf.push(latest[0])
+      result.sampledAt.push(now())
+    }
     requestAnimationFrame(refresh)
   }
   function press(down) {

@@ -99,7 +99,15 @@ this measurement.
   CSS pixels multiplied by device pixel ratio give the intended output
   size. Canvas backing size and the latest draws sampled by animation
   callbacks are reported separately. A canvas draw can be superseded
-  before refresh. Headless Chromium cannot establish scanout rate, physical
+  before refresh. `native_distinct_fps` counts different source serials
+  drawn at the requested resolution. `raf_native_distinct_fps` counts
+  only those sampled by an animation callback. Compare the latter with
+  the requested rate on a client with enough refresh cycles.
+  `raf_input_ms` times key changes through the first callback to sample
+  the changed picture. A press overwritten by a release before any
+  callback counts as an unsampled input. Check `raf_unsampled_inputs`
+  alongside the percentiles and `raf_fresh_gap_ms` for gaps between new
+  samples. Headless Chromium cannot establish scanout rate, physical
   scaling, panel quality or input-to-photon latency.
 - **Sound.** A change in the synthetic PCM level marks a host key change.
   The signed offset is the scheduled Web Audio change minus the matching
@@ -226,8 +234,9 @@ crop metrics instead use the original RGB render and the decoded RGB
 image. Text and ramp errors are RMS differences in 8-bit luma codes.
 Line contrast is the difference between average bright and dark columns
 relative to the source on an alternating one-pixel pattern. Ringing can
-take this above 100%. A full-frame score near its ceiling can miss a
-small patch of unreadable text.
+take this above 100%. Both sheets include luma RMS errors for the terrain,
+particles and cockpit shadows. Compare the same frame numbers when
+ranking local detail. A high full-frame score can hide unreadable text.
 
 ### GB10 comparison on the balanced tier
 
