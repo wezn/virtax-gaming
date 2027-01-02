@@ -9,7 +9,8 @@ import secrets
 import sys
 import tempfile
 import time
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, redirect_stdout
+from io import StringIO
 from pathlib import Path
 
 from aiohttp import WSMsgType
@@ -35,7 +36,7 @@ from tools.launcher import (
     vm_service,
 )
 from tools.launcher import vm_save_test as saves
-from tools.launcher.library import RUNTIME
+from tools.launcher.library import RUNTIME, write
 from tools.launcher.local_files import directory
 
 FLIGHT = "slipstream"
@@ -63,9 +64,10 @@ async def headroom():
     capacity_host.check(sample, admit=True)
 
 
-def pair(game, *, simulated=False, native=False):
+def pair(game, *extra, simulated=False, native=False):
     return player_trial.library(
         game,
+        *extra,
         max_vms=2,
         virtax_slipstream_saves=game == FLIGHT,
         native_pairing=native,
@@ -81,8 +83,10 @@ def profile_record(vm):
         return player_profile.validate_files(folder, vm.player)
 
 
-async def private_signin(client, name, game):
-    status, _ = await client.sign_in(name, invite=client.stack.invite([game], name=name.title()))
+async def private_signin(client, name, game, *, invite=None):
+    if invite is None:
+        invite = client.stack.invite([game], name=name.title())
+    status, _ = await client.sign_in(name, invite=invite)
     check(status == 302, "provider sign-in")
     me = await (await client.refresh()).json()
     status, library = await client.library()
@@ -302,6 +306,153 @@ async def save_paused(client, vm, sid):
     progress = result["standby"][FLIGHT]["progress"]
     check(progress["status"] == "saved" and vm.saves.load(progress["revision"]) == expected, "saved flight")
     return progress["revision"], expected
+
+
+class TrialOperator:
+    """Run the operator commands against this disposable store and unit registry only."""
+
+    def __init__(self, stack):
+        self.stack = stack
+        self.settings = stack.folder / "trial-settings.json"
+        write(
+            self.settings,
+            {
+                "enabled": True,
+                "origin": stack.origin,
+                "provider": {"issuer": stack.issuer, "client_id": fx.CLIENT},
+            },
+        )
+
+    def command(self, *args):
+        stack = self.stack
+        output = StringIO()
+        # The CLI can return private player and device IDs. Keep them off the report.
+        try:
+            with redirect_stdout(output):
+                players.admin(
+                    list(args),
+                    accounts=stack.accounts,
+                    config=stack.config,
+                    settings_path=self.settings,
+                    units=stack.units,
+                    stop=stack.stop_unit,
+                    reservations=stack.capacity.count,
+                )
+        except SystemExit as exc:
+            raise RuntimeError("operator command failed") from exc
+        return output.getvalue()
+
+    async def join(self, cleanup, name):
+        client = await cleanup.enter_async_context(fx.Browser(self.stack))
+        path = self.stack.folder / f"{name}.invite"
+        self.command(
+            "invite",
+            "--label",
+            name.title(),
+            "--game",
+            FLIGHT,
+            "--hours",
+            "1",
+            "--access-hours",
+            "2",
+            "--max-vms",
+            "1",
+            "--output",
+            str(path),
+        )
+        check(path.stat().st_mode & 0o777 == 0o600, "invitation permissions")
+        address, code = path.read_text().strip().split("#")
+        path.unlink()
+        check(address == self.stack.origin + "/invite" and code, "invite output")
+        vm = await private_signin(client, name, FLIGHT, invite=code)
+        return client, vm
+
+    async def replace_grant(self, client, vm):
+        """The existing browser must pick up both changes without a new sign-in."""
+        for game in (RANGE, FLIGHT):
+            await asyncio.to_thread(self.command, "grant", vm.player, "--game", game)
+            status, state = await client.library()
+            check(status == 200 and set(state["standby"]) == {game}, "stale grant")
+            if game == RANGE:
+                request = {"id": FLIGHT, "enabled": True, **VIDEO}
+                status, _ = await client.api("standby", request)
+                check(status == 400 and not vm.directory.exists(), "withdrawn game started")
+
+    async def lost_start(self, cleanup, alice, a):
+        """Hold the admission lock until the app is queued, then remove that app."""
+        app = await desktop_client(cleanup, alice, a)
+        game = await selected(app)
+        rows = json.loads(self.command("devices", a.player))
+        (lost,) = [row["id"] for row in rows if row["name"].startswith("Virtax desktop")]
+        self.command("quota", a.player, "--max-vms", "0")
+        start = {"id": FLIGHT, "enabled": True, "keep": False, **VIDEO}
+        check((await alice.api("standby", start))[0] == 409, "zero quota admitted")
+        self.command("quota", a.player, "--inherit")
+        gate = self.stack.capacity.lock = fx.WaitingLock()
+
+        async def try_app():
+            try:
+                await app.prepare(game)
+            except access.SignedOut:
+                check(app.device.lost, "removed device renewed")
+            else:
+                raise RuntimeError("removed device started a VM")
+
+        async with asyncio.TaskGroup() as tasks:
+            async with gate:
+                tasks.create_task(try_app())
+                await asyncio.wait_for(gate.waiting.wait(), 5)
+                self.command("remove-device", a.player, lost)
+        check(not a.directory.exists() and (await alice.library())[0] == 200, "unexpected reservation")
+
+
+async def operator():
+    async with pair(FLIGHT, RANGE, simulated=True, native=True) as stack, AsyncExitStack() as cleanup:
+        host = TrialOperator(stack)
+        alice, a = await host.join(cleanup, "alice")
+        bob, b = await host.join(cleanup, "bob")
+        check(a.player != b.player and a.directory != b.directory, "shared VM")
+        await reserve(bob, b)
+        peer = await connect(cleanup, bob, b)
+        await peer.key("KeyD", True, 1, 2)
+        await host.replace_grant(alice, a)
+        await host.lost_start(cleanup, alice, a)
+        await peer.more()
+        await headroom()
+        await reserve(alice, a)
+        own = await connect(cleanup, alice, a)
+        await own.key("KeyA", True, 2, 1)
+        check(peer.controls == 2 and own.controls == 1, "input overlap")
+        host.command("expire", a.player, "--hours", "1")
+        before, at = peer.frames, time.monotonic()
+        stack.offset += 3601  # Advance only the disposable account service clock.
+        await own.lost(4401)
+        closed_ms = elapsed(at)
+        check((await alice.library())[0] == 401, "expired account")
+        await saves.released(a)
+        released_ms = elapsed(at)
+        check(profile_record(a).launches == 1, "expired profile lost")
+        await asyncio.to_thread(host.command, "revoke", a.player)
+        preview = json.loads(host.command("purge", a.player))
+        check(not preview["removed"] and preview["player"] == a.player and preview["files"] == 3, "preview")
+        removed = json.loads(host.command("purge", a.player, "--confirm", a.player))
+        check(removed["removed"] and not a.profile.storage.exists(), "confirmed removal")
+        users = json.loads(host.command("list"))
+        check([x["id"] for x in users["players"]] == [b.player], "wrong account survived")
+        check([x["user"] for x in users["invites"]] == [b.player], "wrong invitation survived")
+        await peer.key("KeyD", False, 3, 0)
+        await peer.more(30)
+        check(b.state()["session"]["sid"] == peer.sid and (await bob.library())[0] == 200, "peer lost")
+        return {
+            "grant_replaced": True,
+            "quota_refused": True,
+            "queued_app_removed": True,
+            "test_clock_advanced_seconds": 3601,
+            "expiry_disconnect_ms": closed_ms,
+            "expiry_release_ms": released_ms,
+            "purged_one": True,
+            "peer_frames_after_deadline": peer.frames - before,
+        }
 
 
 async def devices():
@@ -717,6 +868,8 @@ async def exercise(case):
             return await audio()
         if case == "failure":
             return await failure()
+        if case == "operator":
+            return await operator()
         if case == "devices":
             return await devices()
         return await browsers(case == "profiles")
@@ -724,7 +877,9 @@ async def exercise(case):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=("ordinary", "profiles", "devices", "audio", "failure", *BUILDERS))
+    parser.add_argument(
+        "case", choices=("ordinary", "profiles", "devices", "operator", "audio", "failure", *BUILDERS)
+    )
     parser.add_argument(
         "--lock", type=Path, required=True, help="existing shared hardware coordination file"
     )
@@ -738,7 +893,7 @@ def main(argv=None):
     logging.disable(logging.CRITICAL)
     try:
         with player_trial.hardware(args.lock, wait=args.wait) as load:
-            protected = args.case in ("profiles", "devices", "failure")
+            protected = args.case in ("profiles", "devices", "operator", "failure")
             if protected:
                 before = builder_stamps()
             result = asyncio.run(exercise(args.case))

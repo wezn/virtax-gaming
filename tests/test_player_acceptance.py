@@ -45,7 +45,7 @@ def guarded(tmp_path, monkeypatch):
     assert lock.read_text() == "existing"
 
 
-@pytest.mark.parametrize("case", ["ordinary", "profiles", "devices", "audio", "failure"])
+@pytest.mark.parametrize("case", ["ordinary", "profiles", "devices", "operator", "audio", "failure"])
 def test_acceptance_locks_through_cleanup_and_reports_no_private_error(guarded, monkeypatch, capsys, case):
     lock, held = guarded
     cleaned, idle_after = [], []
@@ -64,12 +64,12 @@ def test_acceptance_locks_through_cleanup_and_reports_no_private_error(guarded, 
             held()
             cleaned.append(args)
 
-    for name in ("browsers", "devices", "audio", "failure"):
+    for name in ("browsers", "devices", "operator", "audio", "failure"):
         monkeypatch.setattr(trial, name, run)
     assert trial.main([case, "--lock", str(lock)]) == 1
     out, err = capsys.readouterr()
     assert "secret" not in out + err and json.loads(out)["error"] == "ValueError"
-    assert cleaned == [() if case in ("devices", "audio", "failure") else (case == "profiles",)]
+    assert cleaned == [() if case in ("devices", "operator", "audio", "failure") else (case == "profiles",)]
     assert idle_after[0] is False and idle_after[-1] is True
 
 
@@ -297,3 +297,24 @@ async def test_in_place_save_compares_every_byte_of_the_paused_export(monkeypatc
         with pytest.raises(RuntimeError, match="save"):
             await trial.save_paused(client, vm, "game")
     client.api.assert_awaited_once_with("save", {"sid": "game", "park": "pause", "revision": ""})
+
+
+async def test_operator_changes_one_player_without_touching_the_other(monkeypatch, capsys):
+    monkeypatch.setattr(device_grants.Authorization, "INTERVAL", 0)
+    async with fx.stack(b"frame", native_pairing=True) as s, AsyncExitStack() as cleanup:
+        host = trial.TrialOperator(s)
+        alice, a = await host.join(cleanup, "alice")
+        bob, b = await host.join(cleanup, "bob")
+        _, state, peer = await bob.launch("slipstream")
+        try:
+            assert await fx.frame(peer)
+            await host.replace_grant(alice, a)
+            await host.lost_start(cleanup, alice, a)
+            assert await fx.frame(peer)
+            assert state["session"]["sid"] == (await bob.library())[1]["session"]["sid"]
+            assert len(json.loads(host.command("devices", a.player))) == 1
+            assert not a.directory.exists() and b.directory.exists()
+            assert not list(s.folder.glob("*.invite"))
+            assert capsys.readouterr() == ("", "")
+        finally:
+            await peer.close()

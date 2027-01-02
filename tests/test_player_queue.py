@@ -13,19 +13,6 @@ from tools.launcher.device_fixture import Native
 from tools.launcher.library import write
 
 
-class Gate(asyncio.Lock):
-    """Signal a real waiter without relying on sleep or on internal lock state."""
-
-    def __init__(self):
-        super().__init__()
-        self.waiting = asyncio.Event()
-
-    async def acquire(self):
-        if self.locked():
-            self.waiting.set()
-        return await super().acquire()
-
-
 async def remove_other(alice):
     rows = (await (await alice.get("/account/devices")).json())["devices"]
     (lost,) = [row["id"] for row in rows if not row["current"]]
@@ -50,7 +37,7 @@ async def test_waiting_for_capacity_does_not_reserve_a_vm_for_a_lost_device(loss
         device.http.headers[players.ACTION] = "client-supplied"
         _, state, peer = await bob.launch("range")
         assert await fx.frame(peer)
-        gate = s.capacity.lock = Gate()
+        gate = s.capacity.lock = fx.WaitingLock()
         try:
             async with gate:
                 launch = asyncio.create_task(device.api("standby", {"id": "range", "enabled": True}))
@@ -83,7 +70,7 @@ async def test_waiting_for_capacity_does_not_reserve_a_vm_for_a_lost_device(loss
 async def test_device_removal_while_waiting_for_the_player_lock_keeps_the_trusted_viewer(
     monkeypatch, command
 ):
-    gate = Gate()
+    gate = fx.WaitingLock()
     host = players.HostOnly()
     host.lock = gate
     monkeypatch.setattr(players, "HostOnly", lambda: host)
