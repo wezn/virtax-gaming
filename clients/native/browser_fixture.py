@@ -15,6 +15,27 @@ from tools.launcher.library_fixture import SOFTWARE
 from .access import Gateway, Refused
 from .login import account_session
 
+# A headless shell draws on the CPU unless asked. The desktop probe uses the same flags.
+NVIDIA = [
+    "--enable-gpu",
+    "--use-gl=angle",
+    "--use-angle=vulkan",
+    "--enable-features=Vulkan",
+    "--disable-vulkan-surface",
+]
+
+
+async def accelerated(instance):
+    """Refuse a browser that quietly fell back to drawing on the CPU."""
+    session = await instance.new_browser_cdp_session()
+    gpu = (await session.send("SystemInfo.getInfo"))["gpu"]
+    await session.detach()
+    if (
+        "NVIDIA" not in gpu["auxAttributes"].get("glRenderer", "")
+        or gpu["featureStatus"].get("2d_canvas") != "enabled"
+    ):
+        raise Refused("Chromium has no accelerated NVIDIA canvas here.")
+
 
 def install_test_ca(home, env, ca):
     certutil = shutil.which("certutil")
@@ -36,7 +57,7 @@ def install_test_ca(home, env, ca):
 
 
 @asynccontextmanager
-async def browser(*, ca=None):
+async def browser(*, ca=None, gpu=False):
     # In particular never add a test CA to a user's NSS database. Use a new
     # home as well as Playwright's disposable profile even for plain replays.
     executable = os.environ.get("VIRTAX_TEST_CHROMIUM")
@@ -51,16 +72,20 @@ async def browser(*, ca=None):
             PATH=os.defpath,
             LANG="C.UTF-8",
         )
+        if gpu:
+            env["VK_DRIVER_FILES"] = "/usr/share/vulkan/icd.d/nvidia_icd.json"
         if ca:
             await asyncio.to_thread(install_test_ca, Path(folder), env, ca)
         async with async_playwright() as pw:
             instance = await pw.chromium.launch(
                 chromium_sandbox=True,
                 executable_path=executable,
-                args=SOFTWARE,
+                args=NVIDIA if gpu else SOFTWARE,
                 env=env,
             )
             try:
+                if gpu:
+                    await accelerated(instance)
                 yield instance
             finally:
                 await instance.close()

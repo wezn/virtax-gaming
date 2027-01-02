@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from . import trial, vm_benchmark
+from .access import Refused
 
 
 @pytest.fixture
@@ -250,6 +251,18 @@ async def test_trial_order_and_partial_reports(tmp_path, monkeypatch):
     assert saved["complete"] and saved["expected_runs"] == 6
     assert saved["target_mbps"] == 18
     assert observed == ["native", "chromium", "chromium", "native", "native", "chromium"]
+
+
+def test_say_which_browser_part_is_missing(tmp_path, monkeypatch, capsys):
+    async def unprepared(*_):
+        raise Refused("Install the missing tool.")
+
+    lock = tmp_path / "lock"
+    lock.touch()
+    monkeypatch.setattr("sys.argv", ["trial", "--lock", str(lock), "--out", str(tmp_path / "new")])
+    monkeypatch.setattr(vm_benchmark, "run", unprepared)
+    assert vm_benchmark.main() == 1
+    assert capsys.readouterr().err == "Install the missing tool.\n"
 
 
 def test_never_overwrite_lock_or_existing_report(tmp_path, monkeypatch):
