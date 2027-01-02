@@ -768,10 +768,25 @@ async def lost_replies(browser, frame):
             assert host.library.describe()["favorites"] == ["chess"] and not host.streams
 
 
+async def eight_bit_card(browser, frame):
+    """Also decode the original card on browsers that prefer 10-bit output."""
+    async with studio("paused", frame) as (host, url), visit(browser, url) as page:
+        await page.evaluate("""() => {
+            const supports = VideoDecoder.isConfigSupported.bind(VideoDecoder)
+            VideoDecoder.isConfigSupported = options => options.codec.endsWith('.10')
+                ? Promise.resolve({supported:false}) : supports(options)
+        }""")
+        await page.locator("#resume").click()
+        await expect(page.locator("canvas")).to_be_focused()
+        await expect(page.locator("#connecting")).to_be_hidden()
+        assert host.streams[-1][1]["codec"] == "av1"
+
+
 async def run():
     frame = av1_card()
     async with async_playwright() as pw:
         browser = await pw.chromium.launch(args=SOFTWARE)
+        await eight_bit_card(browser, frame)
         for case, keys in [("large", 7), ("paused", 1)]:
             sample = await keyboard(browser, frame, case)
             assert sample["keys"] == keys and not sample["missedEnter"]

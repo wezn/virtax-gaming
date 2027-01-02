@@ -202,8 +202,15 @@ build. They cannot establish the cause of a slow frame or a speed trend.
 ## Repeat the checks
 
 Use a disposable checkout, the project's Python environment with Playwright
-Chromium, and FFmpeg with libaom. Set `VIRTAX_SRC` to the matching worker
-checkout. From the app root, run the following offline checks.
+Chromium, and FFmpeg with libaom supporting 8-bit and 10-bit AV1. Set
+`VIRTAX_SRC` to the matching worker checkout. The library and player
+fixtures generate both test pictures before measuring a journey, then
+send the one matching the browser's negotiated depth. The library test
+also hides 10-bit support in one browser context to exercise 8-bit
+playback on systems that normally select 10-bit. Neither test needs
+hardware video acceleration.
+
+From the app root, run the following offline checks.
 
 ```bash
 mkdir -p .build
