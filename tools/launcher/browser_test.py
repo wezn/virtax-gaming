@@ -432,6 +432,8 @@ async def check_sharp_picture(browser, url, fixture):
     shown = await canvas.evaluate("c => Math.round(c.clientHeight * devicePixelRatio)")
     assert shown > 1080
     await expect(canvas).to_have_js_property("height", shown)
+    await expect(page.locator("#pictureScale")).to_contain_text("Upscaled to")
+    await expect(page.locator("#pinnedScale")).to_have_js_property("hidden", False)
     await expect(canvas).to_have_js_property("width", round(shown * 16 / 9))
     assert await canvas.evaluate("c => c.getContext('2d').imageSmoothingQuality") == "high"
     bounds = await canvas.bounding_box()
@@ -440,9 +442,15 @@ async def check_sharp_picture(browser, url, fixture):
     await asyncio.wait_for(fixture.clicked.wait(), timeout=2)
     x, y = next(data for data in reversed(fixture.inputs) if data[0] == "point")[1:3]
     assert abs(x - 1440) <= 2 and abs(y - 270) <= 2, (x, y)
+    # At 2x display scale, a 960 pixel wide box exactly matches the video.
+    await page.set_viewport_size({"width": 960, "height": 720})
+    await expect(page.locator("#pictureScale")).to_contain_text("Pixel match at 1920 \xd7 1080")
+    await expect(page.locator("#pinnedScale")).to_have_js_property("hidden", True)
     # A window smaller than the stream leaves the reduction to the browser.
     await page.set_viewport_size({"width": 700, "height": 500})
     await expect(canvas).to_have_js_property("height", 1080)
+    await expect(page.locator("#pictureScale")).to_contain_text("Downscaled to")
+    await expect(page.locator("#pinnedScale")).to_have_js_property("hidden", True)
     await expect(stats).to_contain_text("1080p")
     await end_session(page, fixture)
     assert not errors, errors

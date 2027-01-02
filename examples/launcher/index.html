@@ -245,7 +245,7 @@
       </div>
       <p id="tip" hidden></p>
       <div id="liveStats" hidden aria-label="Live stream statistics">
-        <strong id="pinnedFps"></strong><span id="pinnedSize"></span>
+        <strong id="pinnedFps"></strong><span><span id="pinnedSize"></span><span id="pinnedScale" hidden> upscaled</span></span>
         <span id="pinnedRate"></span><span id="pinnedPing"></span>
       </div>
       <aside id="performance" aria-label="Stream performance" hidden>
@@ -254,6 +254,7 @@
           <button aria-label="Close performance panel" title="Close"><svg><use href="#i-x"/></svg></button>
         </div>
         <p id="streamMode"></p>
+        <p id="pictureScale" hidden></p>
         <div class="metrics-rate"><strong id="liveFps">—</strong><span>frames/s</span></div>
         <svg viewBox="0 0 260 40" aria-label="Frames drawn each second over the last 30 seconds" role="img" class="timeline" preserveAspectRatio="none">
           <path d="M0 4h260M0 20h260M0 36h260"/>

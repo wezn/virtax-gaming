@@ -6,6 +6,20 @@ pictures are different. The [desktop probe](../../tools/launcher/desktop_probe/m
 checks the stages separately. The [HDR experiment](HDR-PROBE.md)
 tests synthetic 10-bit PQ pixels independently of this SDR capture.
 
+## Check the stream while playing
+
+Open the performance panel. The mode line shows the decoded picture
+height. The next line compares the decoded dimensions with the video
+area in the viewport, including the browser's device pixel ratio. For
+example, a 1080p frame filling a 3840 × 2160 viewport is **upscaled**,
+even if the backing canvas itself has 2160 rows. The optional pinned
+statistics keep the upscaling label visible in fullscreen.
+
+A pixel match describes that viewport alone. A game can render at a
+lower internal resolution, and browser zoom, OS scaling and the display
+can all affect the final picture. The browser cannot verify panel pixels
+or scanout. Resizing the viewer leaves the game's coordinates unchanged.
+
 ## Repeat the controls
 
 Use an otherwise idle, single-GPU Ubuntu ARM64 GB10 host with FFmpeg NVENC,
