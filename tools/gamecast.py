@@ -13,6 +13,7 @@ import stat
 import struct
 import time
 from collections import deque
+from itertools import pairwise
 from pathlib import Path
 
 from aiohttp import web
@@ -292,9 +293,12 @@ class FrameWindow:
     HOLD_SECONDS = 0.7
     REPLACE_SECONDS = 0.5
     FLOW_SECONDS = 0.06
+    QUIET_SECONDS = 0.105
 
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, *, desktop=False):
         self.clock = clock
+        self.desktop = desktop
+        self.waiting_for_burst = False
         self.frames = {}
         self.history = deque(maxlen=48)
         self.idle = deque(maxlen=48)
@@ -374,6 +378,17 @@ class FrameWindow:
         start = self.clock()
         if len(self.history) < 8:
             return False
+        # At 30 fps two large frames on a constrained link can already
+        # take this long. Keep the earlier test for a trickle there.
+        if (
+            self.desktop
+            and fps >= 60
+            and self.recovery
+            and not self.recovery.choice
+            and not self.selection
+            and start - self.history[-1][0] >= self.QUIET_SECONDS
+        ):
+            return await self.burst(fps, start + self.HOLD_SECONDS)
         needed = sum(size for _, size in self.history) / len(self.history) * fps
         if start - self.history[-1][0] < self.FLOW_SECONDS:
             # Frames still arrive. On a slow link they come one at a time. Several
@@ -401,6 +416,28 @@ class FrameWindow:
             wait = max(0.030, 2.5 / fps) if fresh else end - self.clock()
             if wait <= 0 or not await self.receipt(wait):
                 return False
+        self.resumed = self.clock()
+        return True
+
+    async def burst(self, fps, end):
+        # A pause can hold acknowledgements already returning and then
+        # the pictures on the way out. The two groups look like two slow
+        # receipts. Wait only for pictures already sent, within the same
+        # hold deadline. Three slow intervals indicate a real trickle.
+        self.waiting_for_burst = True
+        try:
+            while self.frames:
+                left = end - self.clock()
+                if self.selection or left <= 0 or not await self.receipt(left):
+                    return False
+                if self.selection or self.recovery.choice:
+                    return False
+                recent = list(self.history)[-4:]
+                if all(b - a > 2.5 / fps for (a, _), (b, _) in pairwise(recent)):
+                    self.recovery.falling(self.history, self.round_trips, self.idle)
+                    return False
+        finally:
+            self.waiting_for_burst = False
         self.resumed = self.clock()
         return True
 
@@ -457,7 +494,7 @@ class FrameWindow:
         if self.recovery:
             self.recovery.receipt(sequence, size, micros, now - sent - self.best)
             self.recovery.observe(sequence, self.history, self.round_trips)
-            if not self.draining:
+            if not self.draining and not self.waiting_for_burst:
                 self.recovery.falling(self.history, self.round_trips, self.idle)
         if not self.frames:
             self.drained.set()
@@ -634,7 +671,7 @@ async def windows(ws, fps, *, size=None, sound=True, capture=None):
         controls.close()
         await ws.close(code=1011, message=b"Unexpected display size")
         return
-    pending = FrameWindow() if capture else set()
+    pending = FrameWindow(desktop=True) if capture else set()
     sources = [receive(ws, controls, pending), (capture or video)(ws, fps, pending, controls.size)]
     if sound:
         sources.append(audio(ws))

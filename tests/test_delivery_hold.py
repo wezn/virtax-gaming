@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from tools import gamecast
+from tools.launcher.quality import Recovery
 
 
 async def playing(size=30_000):
@@ -175,3 +176,74 @@ async def test_the_limit_can_pass_between_two_parts_of_a_burst():
         await window.submit(23, 30_000, 120)
         await late
     assert 23 in window.frames
+
+
+@pytest.mark.parametrize("fps", [60, 90, 120])
+@pytest.mark.parametrize("delivery", ["burst", "trickle", "timeout", "selection"])
+async def test_a_quiet_desktop_link_may_release_pictures_and_receipts_in_two_groups(fps, delivery):
+    now = 0
+    window = gamecast.FrameWindow(lambda: now, desktop=True)
+    window.recovery = Recovery(1080, fps, "balanced")
+    for seq in range(1, 25):
+        window.offer(seq, 100_000, fps)
+        now += 1 / fps
+        window.discard(seq)
+    for seq in range(25, 29):
+        window.offer(seq, 100_000, fps)
+        now += 1 / fps
+    now += 0.14
+    start = now
+    waits = iter([0.01, 0.18, 0.001, 0.001] if delivery == "burst" else [0.01, 0.08, 0.08])
+
+    async def wait(seconds):
+        nonlocal now
+        assert now + seconds == pytest.approx(start + window.HOLD_SECONDS)
+        # Suppressing a resolution change during a hold must not suppress PCM.
+        assert not window.starved()
+        if delivery == "timeout":
+            now += seconds
+            return False
+        if delivery == "selection":
+            window.selection = 30, "balanced"
+        now += next(waits)
+        window.discard(next(iter(window.frames)))
+        return True
+
+    window.receipt = wait
+    assert await window.held(fps) == (delivery == "burst")
+    assert not window.waiting_for_burst
+    assert bool(window.frames) == (delivery != "burst")
+    assert bool(window.recovery.choice) == (delivery == "trickle")
+    if delivery == "burst":
+        assert window.resumed == now
+    if delivery == "timeout":
+        assert now == pytest.approx(start + window.HOLD_SECONDS)
+
+
+@pytest.mark.parametrize("desktop,fps", [(False, 120), (True, 30)])
+async def test_a_guest_or_30_fps_desktop_still_checks_for_a_trickle_after_one_receipt(desktop, fps):
+    now = 0.0
+    window = gamecast.FrameWindow(lambda: now, desktop=desktop)
+    window.recovery = Recovery(1080, fps, "balanced")
+    for seq in range(1, 25):
+        window.offer(seq, 150_000, fps)
+        now += 1 / fps
+        window.discard(seq)
+    for seq in range(25, 28):
+        window.offer(seq, 150_000, fps)
+    now += 0.18
+    waits = []
+
+    async def wait(seconds):
+        nonlocal now
+        waits.append(seconds)
+        if len(waits) == 1:
+            now += 0.01
+            window.discard(25)
+            return True
+        return False
+
+    window.receipt = wait
+    assert not await window.held(fps)
+    assert waits == pytest.approx([window.HOLD_SECONDS, max(0.03, 2.5 / fps)])
+    assert list(window.frames) == [26, 27]

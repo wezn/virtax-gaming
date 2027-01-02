@@ -309,6 +309,42 @@ SSIM here can hide the loss of the one-pixel lines.
   seconds without `--clip`. The simulation tests response to a backlog.
   It does not measure the speed of a different decoder.
 
+### Two groups of delayed receipts
+
+A desktop can stop receiving draw acknowledgements while there are
+pictures going to the browser and receipts coming back. The first group
+of receipts can arrive well before the second. At 60 fps or faster, the
+host allows both groups to return within the existing 700 ms hold if
+receipts had gone quiet for at least 105 ms. It sends no new pictures
+during this wait. Three slow intervals, a mode change or the deadline
+end the wait. A 30 fps desktop retains the earlier test because two
+large frames can already take hundreds of milliseconds on a slow link.
+The VM and standalone senders keep their previous rules.
+
+In the GB10 loopback test above, Chromium drew 10-bit AV1 from the moving
+scene using an accelerated canvas. Both rows used Balanced, `--vulkan`,
+`--delay-bursts --seconds 19` and `--simulate-hz` equal to the stream rate.
+Compare the longest interval between distinct pictures with the age of
+the oldest picture drawn. Values are milliseconds.
+
+| Desktop | Max gap before → after | Max age before → after | Worst completed key before → after |
+| --- | ---: | ---: | ---: |
+| 1080p120 | 1,218 → 274 | 369 → 536 | 734 → 436 |
+| 1440p60 | 675 → 265 | 388 → 516 | 781 → 445 |
+
+Both new runs kept one connection at native resolution. Before the
+change, 1080p120 reconnected with a key change still outstanding and
+1440p60 changed modes six times. Keeping the queue allowed some older
+pictures to be drawn. Sound scheduling gaps still totalled 433 and
+504 ms respectively. These are single runs of an injected disruption.
+
+For the separate bandwidth test use `--vulkan --seconds 20 --auto-restore`
+with `--dip 12` at 1080p120 or `--dip 6` and `--dip 4` at 1440p60.
+All three trials reduced to 720p and recovered to native on the same
+connection. Reduced pictures are upscaled. The worst completed key
+took 383, 629 and 649 ms respectively. A bandwidth drop can still
+interrupt play even when the sender recovers automatically.
+
 ## Check the first picture after changing streams
 
 A warmed desktop encoder can hold pictures grabbed before it was paused.
