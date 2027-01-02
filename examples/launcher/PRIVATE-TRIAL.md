@@ -92,7 +92,12 @@ the operator to sign out all of your devices.
 
 Use the short invite ID or full player ID from `trial_players list`.
 Timestamps are Unix seconds. Use the device ID from `devices` for a lost
-device. Device IDs are local references. No command needs a session token.
+device. Match the short ID on the player's **Account** page to the end of
+the full device ID in the operator's list. The page shows at least four
+digits and adds more to distinguish similar entries. Check last use as
+well, then give `remove-device` the **full** ID. If the lost device cannot
+be identified, use `sign-out` for that player. A short ID identifies one
+sign-in and cannot authorize access. Never ask for a pairing code or token.
 
 | Command after `trial_players` | Effect |
 | --- | --- |

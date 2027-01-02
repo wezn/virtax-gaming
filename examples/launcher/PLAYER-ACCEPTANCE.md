@@ -60,6 +60,13 @@ from the device list ended his session and cleared the other tab.
 This checks a handoff in one browser. It cannot protect an unlocked
 profile from another person opening a new page.
 
+The Chromium consent exercise also enrolled two scripted browser clients
+with the same browser and OS and deliberately matching last four ID
+digits. At 360 pixels wide, the device list distinguished both. Removing
+the first left the second signed in. After the operator set a two-hour
+limit, desktop approval and the device list showed the local deadline.
+This exercise used simulated guests and a cookie-free test app.
+
 ## Returning in two Linux desktop windows
 
 The `desktops` exercise runs two instances of the Linux app from source.

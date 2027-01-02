@@ -26,6 +26,37 @@ async def review(page, ticket):
     )
 
 
+async def matching_browsers(stack, page):
+    """Pick the right device even when the browser, OS and last four digits match."""
+    agent = await page.evaluate("navigator.userAgent")
+    async with fx.Browser(stack, agent) as first, fx.Browser(stack, agent) as second:
+        for other, prefix in ((first, "11"), (second, "22")):
+            assert await other.sign_in("alice") == (302, "/")
+            # These two synthetic browser sessions have no dependent grants.
+            # Give them deliberately colliding short IDs before listing them.
+            session = stack.accounts.resolve(other.cookie().value)
+            with stack.accounts.transaction() as db:
+                db.execute(
+                    "UPDATE sessions SET id = ? WHERE id = ?",
+                    ("0" * 10 + prefix + "abcd", session.id),
+                )
+        await page.reload()
+        rows = page.locator("#devices li")
+        await expect(rows).to_have_count(3)
+        others = rows.filter(has_not_text="this device")
+        await expect(others).to_have_count(2)
+        buttons = others.get_by_role("button")
+        names = [await item.get_attribute("aria-label") for item in await buttons.all()]
+        assert len(set(names)) == 2
+        assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        await others.filter(has_text="11abcd").get_by_role("button").click()
+        await expect(rows).to_have_count(2)
+        assert (await first.library())[0] == 401 and (await second.library())[0] == 200
+        await others.get_by_role("button").click()
+        await expect(rows).to_have_count(1)
+        assert (await second.library())[0] == 401
+
+
 async def exercise(pw, folder, stack):
     async with Native(stack) as app, fx.Browser(stack) as bob:
         await bob.sign_in("bob", invite=stack.invite(["range"], name="Bob"))
@@ -40,6 +71,7 @@ async def exercise(pw, folder, stack):
             await expect(page.locator("#name")).to_have_text("Alice")
             await expect(page.locator("#pairCode")).to_have_value("")
             await page.set_viewport_size({"width": 360, "height": 740})
+            await matching_browsers(stack, page)
             await review(page, ticket)
             await expect(page.locator("#duration")).to_contain_text("30 days")
             assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
@@ -72,8 +104,17 @@ async def exercise(pw, folder, stack):
             await page.locator("#status button").click()
             await browser.provider_sign_in(page, "alice")
             await expect(page.locator("#status")).to_contain_text("Confirmed")
+            player = next(item["id"] for item in stack.accounts.users() if item["label"] == "Alice")
+            assert stack.accounts.expire(player, 7200)
+            deadline = next(item["expires"] for item in stack.accounts.users() if item["id"] == player)
+            local = await page.evaluate(
+                """value => new Date(value * 1000).toLocaleString([], {dateStyle:'medium', timeStyle:'short'})""",
+                deadline,
+            )
             await review(page, ticket)
             await expect(page.locator("#access")).to_contain_text("Alice")
+            await expect(page.locator("#duration")).to_contain_text(local)
+            assert "30 days" not in await page.locator("#duration").inner_text()
             await page.locator("#approve").click()
             await expect(page.locator("#status")).to_contain_text("Approved")
             stack.offset += ticket["interval"]
@@ -82,6 +123,9 @@ async def exercise(pw, folder, stack):
             await page.reload()
             device = page.locator("#devices li").filter(has_text="Virtax desktop")
             await expect(device).to_have_count(1)
+            await expect(page.locator("#thisDevice")).to_contain_text(local)
+            await expect(device).to_contain_text(local)
+            assert await page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             _, _, stream = await app.launch("range")
             _, _, other = await bob.launch("range")
             try:
@@ -100,6 +144,8 @@ async def exercise(pw, folder, stack):
             return {
                 "vms": "simulated",
                 "consent": True,
+                "trial_deadline": True,
+                "matching_browsers": True,
                 "account_switch": True,
                 "lost_device_ms": removed_ms,
                 "peer_playing": True,
