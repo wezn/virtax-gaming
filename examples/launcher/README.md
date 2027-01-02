@@ -109,9 +109,11 @@ keyboard layouts preserves your previous layout.
 
 Use the **library gear** to set the resolution before launching. The
 **player gear** changes frame rate and quality while the game stays open.
-Current sessions can switch video settings on the same connection.
-Preferences are saved separately for each browser and address. The player
-also remembers video preferences for each VM title. Its monitor size is fixed.
+A running desktop keeps its resolution. Most video changes take effect on
+the same connection. Entering a faster AV1 mode from an ordinary stream
+briefly reconnects the viewer to the same game. Preferences are saved
+separately for each browser and address. The player also remembers video
+preferences for each VM title. Its monitor size is fixed.
 
 | Goal | Suggested settings | Video target |
 | --- | --- | --- |
@@ -119,15 +121,28 @@ also remembers video preferences for each VM title. Its monitor size is fixed.
 | More detail on a large screen | 1440p, 60 fps, High | 52 Mbps |
 | Smoother aiming on a fast display | 1080p, 120 fps, High | 48 Mbps |
 | Sharp menus and text | 4K, 30 fps, High | 52 Mbps |
+| Fine detail on a 120 Hz display | 1440p, 120 fps · AV1, Balanced | 48 Mbps |
+| Fine detail in motion on a 4K display | 4K, 60 fps · AV1, Balanced | 56 Mbps |
 | A slower connection | 900p, 30 fps, Economy | 5 Mbps |
 
-The default is 1080p at 60 fps on Balanced (18 Mbps). Higher frame
-rates need a game that can render that fast. The 90 and 120 fps options
-use AV1 at 900p or 1080p on the host desktop. Desktop H.264 is limited to
-60 fps. The VM player also supports 90 and 120 fps on compatible H.264
-decoders. Slipstream sends those two rates at 720p. 1440p supports
-30 or 60 fps and 4K supports 30 fps. Set the game to fullscreen at the
-desktop resolution and use the player's fullscreen button for the most detail.
+The default is 1080p at 60 fps on Balanced (18 Mbps). **1440p120 and
+4K60 are optional on host desktops.** Select the resolution first, then
+the frame rate marked **AV1**. Try Balanced with at least 61 or 71 Mbps
+available respectively, a fast AV1 decoder and a display that can show
+the chosen rate. See [the device and mode results](FAST-DESKTOP.md) for
+measured limits. Both modes use SDR. A 10-bit decoder alone cannot enable HDR.
+
+Set the game to fullscreen at the desktop resolution and use the player's
+fullscreen button. A game that draws fewer pixels or runs slowly cannot
+deliver the extra detail or motion. Check **Stream performance** for the
+decoded size and any upscaling. A browser can accept a codec and still run
+too slowly. If decoding or drawing falls behind, the player can drop to
+1440p60 or 4K30. Use **Restore my settings** to retry after conditions improve.
+
+Host desktops also offer 90 and 120 fps at 900p and 1080p with AV1.
+Desktop H.264 supports up to 60 fps through 1440p and 30 fps at 4K.
+The VM player supports 90 and 120 fps on compatible H.264 decoders.
+Slipstream sends those two H.264 rates at 720p.
 
 For games on the host desktop, turn VSync off and set the game's own limit
 to about twice the stream's frame rate if it can hold that, such as 120 or
@@ -143,7 +158,8 @@ small live readout on screen. If playback falls behind, the stream can
 reduce quality and then picture size. Your saved choice stays intact.
 It also tries to restore that choice when bandwidth returns.
 
-If the GPU encoder cannot start twice, the host tries CPU H.264 at 30 fps.
+If a fast AV1 encoder cannot start, the host first retries at its ordinary
+hardware rate. After two failed starts, it tries CPU H.264 at 30 fps.
 The player displays **H.264 CPU** and you can apply the settings again to
 retry the GPU. During CPU recovery a 4K desktop streams at 1080p and the
 game keeps its original resolution. The CPU fallback requires FFmpeg with `libx264`.
