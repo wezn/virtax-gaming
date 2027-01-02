@@ -20,7 +20,7 @@ import fcntl
 import json
 import os
 import re
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from tools.launcher.library import ID
@@ -245,41 +245,47 @@ def creating(root, contract):
     with directory(root) as parent:
         private(parent)
         os.mkdir(player, 0o700, dir_fd=parent)
-        with directory(player, parent=parent) as folder:
+        with directory(player, parent=parent) as folder, ExitStack() as files:
             info = private(folder)
             marker = None
 
-            def discard():
-                # Only undo this setup. Leave any new occupants, changed
-                # files or other storage users for private inspection.
-                fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                entry = os.stat(player, dir_fd=parent, follow_symlinks=False)
-                if not os.path.samestat(info, entry):
+            def verify(current):
+                # A restore can change the directory or even replace the
+                # identity with an identical copy. Keep both inodes pinned.
+                if not os.path.samestat(info, os.fstat(current)):
                     raise ValueError("Player directory changed during setup")
-                contents = os.listdir(folder)
-                if contents or marker is not None:
-                    current = private_entry(folder, FILE)
-                    if (
-                        contents != [FILE]
-                        or not current
-                        or (marker and not os.path.samestat(os.fstat(marker.fileno()), current))
-                        or contract_at(folder, player) != contract
-                    ):
-                        raise ValueError("Player storage changed during setup")
-                    os.unlink(FILE, dir_fd=folder)
-                if os.path.samestat(info, os.stat(player, dir_fd=parent, follow_symlinks=False)):
-                    os.rmdir(player, dir_fd=parent)
-                    os.fsync(parent)
+                contents = os.listdir(current)
+                if not contents and marker is None:
+                    return  # The initial write failed before publication.
+                entry = private_entry(current, FILE)
+                if (
+                    contents != [FILE]
+                    or not entry
+                    or marker is None
+                    or not os.path.samestat(os.fstat(marker.fileno()), entry)
+                    or contract_at(current, player) != contract
+                ):
+                    raise ValueError("Player storage changed during setup")
+
+            def discard():
+                with locked(root / player, player, exclusive=True) as (base, current):
+                    verify(current)
+                    if marker is not None:
+                        os.unlink(FILE, dir_fd=current)
+                    if os.path.samestat(info, os.stat(player, dir_fd=base, follow_symlinks=False)):
+                        os.rmdir(player, dir_fd=base)
+                        os.fsync(base)
 
             try:
                 publish_contract(folder, contract)
+                marker = files.enter_context(open_regular(folder, FILE))
                 os.fsync(parent)
-                marker = open_regular(folder, FILE)
+                with locked(root / player, player) as (_, current):
+                    verify(current)
             except BaseException:
                 discard()
                 raise
-            with marker:
-                yield discard
+            yield discard
 
 
 def write(storage, contract):

@@ -569,3 +569,41 @@ def test_registration_rollback_spares_changed_storage_and_committed_users(pair, 
         assert len(store.users()) == 3
     else:
         assert store.check_invite(ticket) and len(store.users()) == 2
+
+
+@pytest.mark.parametrize("change", ["empty", "copy", "marker", "contract"])
+def test_registration_rechecks_the_private_directory_before_committing(pair, tmp_path, monkeypatch, change):
+    store, alice, bob = pair
+    ticket = store.invite(["range"], name="C")
+    before = files(alice.storage), files(bob.storage)
+    held = tmp_path / "original"
+    locked = identity.locked
+    replacement = {}
+
+    def restored(path, player, **kwargs):
+        if not held.exists():
+            record = path / identity.FILE
+            if change == "marker":
+                record.rename(held)
+                shutil.copy(held, record)
+            elif change == "contract":
+                shutil.copy(record, held)
+                record.write_text(json.dumps({"player": player, "role": "player", "games": ["other"]}))
+            else:
+                path.rename(held)
+                if change == "copy":
+                    shutil.copytree(held, path)
+                else:
+                    path.mkdir(mode=0o700)
+            replacement.update(player=player, contents=files(path))
+        return locked(path, player, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(identity, "locked", restored)
+        with pytest.raises((OSError, ValueError)):
+            store.sign_in("issuer", "C", invite=ticket)
+    target = store.players / replacement["player"]
+    assert held.exists() and target.is_dir() and files(target) == replacement["contents"]
+    assert before == (files(alice.storage), files(bob.storage))
+    assert store.check_invite(ticket) and len(store.users()) == 2
+    assert store.sign_in("issuer", "C", invite=ticket).id != replacement["player"]

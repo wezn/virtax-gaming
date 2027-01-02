@@ -63,8 +63,8 @@ profile with a simulated Range guest and provider. Alice had a game,
 a pairing form and a partially loaded account page open. When the test
 database refused to create Bob's session, the browser explained how to
 retry. Alice kept her session and Bob's invitation stayed open. Bob
-then accepted the same invitation. The old pages returned to sign-in, including one
-without tab notifications when it regained focus. Bob still had only
+then accepted the same invitation. The old pages returned to sign-in.
+A tab without notifications did so when it regained focus. Bob still had only
 Slipstream. Blocking his sign-out request showed a warning. Retrying
 from the device list ended his session and cleared the other tab.
 This checks a handoff in one browser. It cannot protect an unlocked
@@ -73,8 +73,10 @@ profile from another person opening a new page.
 A separate scripted test forced a database commit to fail after creation
 of the private directory. The service discarded the new directory, left
 the invitation open and retained the other player's favorites. The same
-invitation worked after restart. A lost reply **after** a successful
-commit preserved the registered player and directory.
+invitation worked after restart. Replacing the directory or its identity
+file during registration blocked the attempt and left the replacement
+untouched. A lost reply **after** a successful commit preserved the
+registered player and directory.
 
 The Chromium consent exercise also enrolled two scripted browser clients
 with the same browser and OS and deliberately matching last four ID

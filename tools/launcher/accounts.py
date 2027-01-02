@@ -486,7 +486,6 @@ class Accounts:
             # All session writes succeeded. Provision last, still before
             # commit, so a failed setup leaves the invitation unspent.
             setup.enter_context(self._new_storage(user))
-            self.storage(user.id)  # Check it through the ordinary reopen path.
 
     @contextmanager
     def _new_storage(self, user):
