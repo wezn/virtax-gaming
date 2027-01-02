@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, WSMsgType, web
 
 from tools.launcher import device_grants, flight_save, identity, player_profile, server
-from tools.launcher.accounts import AccessDenied, Accounts, AlreadyEnrolled
+from tools.launcher.accounts import AccessDenied, Accounts, AlreadyEnrolled, SessionEnded
 from tools.launcher.library import CONFIG, PLAY, ROOT, RUNTIME, Library, read
 from tools.launcher.oidc import Provider, ProviderError
 from tools.launcher.standby import Standby
@@ -737,13 +737,15 @@ def application(
                 return failed("expired")
             try:
                 user = accounts.sign_in(issuer, subject)
+                if user.id != previous.user.id:
+                    return failed("mismatch")
+                # The provider just confirmed a fresh sign-in. Count it from now.
+                confirmed = int(clock())
+                token = accounts.reauthenticated(previous.id, confirmed)
             except AccessDenied:
                 return failed("mismatch")
-            if user.id != previous.user.id:
-                return failed("mismatch")
-            # The provider just confirmed a fresh sign-in. Count it from now.
-            confirmed = int(clock())
-            token = accounts.reauthenticated(previous.id, confirmed)
+            except (OSError, sqlite3.Error, ValueError):
+                return failed("storage")
             if not token:
                 return failed("expired")
             response = redirect("/account?confirmed=1")
@@ -751,7 +753,17 @@ def application(
             clear_cookie(response, LOGIN)
             return response
         try:
-            user = accounts.sign_in(issuer, subject, invite=pending.invite)
+            token, session = accounts.browser_sign_in(
+                issuer,
+                subject,
+                invite=pending.invite,
+                previous=previous,
+                remember=pending.remember,
+                auth_time=claims["auth_time"],
+                agent=request.headers.get("User-Agent", ""),
+            )
+        except SessionEnded:
+            return failed("expired")
         except AlreadyEnrolled:
             return failed("enrolled")
         except (OSError, sqlite3.Error, ValueError):
@@ -769,18 +781,8 @@ def application(
             )
             return failed(code)
         if previous:
-            # Switching accounts in one browser ends the previous session entirely.
-            accounts.end_session(previous.id)
+            # Close the old player's streams only after the switch committed.
             await close_session_streams({previous.id})
-        try:
-            token, session = accounts.start_session(
-                user,
-                remember=pending.remember,
-                auth_time=claims["auth_time"],
-                agent=request.headers.get("User-Agent", ""),
-            )
-        except AccessDenied:
-            return failed("revoked")
         response = redirect("/account" if pending.account else "/")
         set_session_cookie(response, token, session)
         clear_cookie(response, LOGIN)

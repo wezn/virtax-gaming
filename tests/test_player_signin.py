@@ -125,3 +125,54 @@ async def test_failed_provider_callback_preserves_invite_and_an_existing_game(en
             assert await frame(stream)
         finally:
             await stream.close()
+
+
+@pytest.mark.parametrize("action", ["invite", "switch", "return", "confirm"])
+async def test_browser_session_storage_failure_leaves_invite_and_other_sessions_usable(action):
+    async with stack(b"card") as s, Browser(s) as visitor, Browser(s) as bob:
+        await bob.sign_in("bob", invite=s.invite(["range"], name="Bob"))
+        _, game, peer = await bob.launch("range")
+        try:
+            assert await frame(peer)
+            if action == "return":
+                await visitor.sign_in("alice", invite=s.invite(["slipstream"], name="Alice"))
+                assert (await visitor.post("/account/signout", {})).status == 200
+            if action in ("switch", "confirm"):
+                await visitor.sign_in("carol", invite=s.invite(["range"], name="Carol"))
+            invite = s.invite(["slipstream"], name="Alice") if action in ("invite", "switch") else None
+            before = s.accounts.users()
+            folders = set(s.accounts.players.iterdir())
+            operation = "UPDATE OF auth_time" if action == "confirm" else "INSERT"
+            with s.accounts.connect() as db:
+                db.execute(
+                    f"CREATE TRIGGER fail_session BEFORE {operation} ON sessions BEGIN "
+                    "SELECT RAISE(ABORT, 'private storage failure'); END"
+                )
+
+            async def login():
+                if action == "confirm":
+                    return await visitor.sign_in("carol", reauth=True)
+                return await visitor.sign_in("alice", invite=invite)
+
+            assert await login() == (302, "/signin?error=storage")
+            assert not visitor.cookie("__Host-virtax-login")
+            assert s.accounts.users() == before
+            assert set(s.accounts.players.iterdir()) == folders
+            if invite:
+                assert s.accounts.check_invite(invite)
+            if action in ("switch", "confirm"):
+                assert (await (await visitor.refresh()).json())["name"] == "Carol"
+            else:
+                assert not visitor.cookie()
+            assert await frame(peer)
+            with s.accounts.connect() as db:
+                db.execute("DROP TRIGGER fail_session")
+            assert await login() == (302, "/account?confirmed=1" if action == "confirm" else "/")
+            current = (await (await visitor.refresh()).json())["name"]
+            assert current == ("Carol" if action == "confirm" else "Alice")
+            if action == "switch":
+                assert next(u for u in s.accounts.users() if u["label"] == "Carol")["devices"] == 0
+            assert (await bob.library())[1]["session"]["sid"] == game["session"]["sid"]
+            assert await frame(peer)
+        finally:
+            await peer.close()
