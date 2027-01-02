@@ -48,9 +48,13 @@ async def calibration(http, access, nonce, samples, count=8):
         samples.append([before, received, sent, after])
 
 
-async def settled(check, seconds=15, steady=1):
-    """Wait out window animations and tiling. Report only what never settled."""
-    began = now()
+async def settled(check, raise_window, seconds=15, steady=1):
+    """Wait out window animations and tiling. Report only what never settled.
+
+    macOS can bring the process to the front before its first window accepts
+    keys, and then never gives that window focus. Ask again once a second.
+    """
+    began = asked = now()
     since = None
     while True:
         problem = check()
@@ -58,6 +62,9 @@ async def settled(check, seconds=15, steady=1):
             since = None
             if now() - began > seconds * 1000:
                 raise Failed(problem)
+            if problem == "focus" and now() - asked >= 1000:
+                raise_window()
+                asked = now()
         else:
             since = since or now()
             if now() - since >= steady * 1000:
@@ -169,7 +176,10 @@ class Native:
 
     async def exercise(self, playback):
         if not self.job["headless"]:
-            await settled(lambda: self.window(playback))
+            lib, handle = playback.player.lib, playback.player.handle
+            lib.vx_field_raise.argtypes = (ct.c_void_p,)
+            lib.vx_field_raise.restype = None
+            await settled(lambda: self.window(playback), lambda: lib.vx_field_raise(handle))
             self.ready = True
         await asyncio.wait_for(self.dark.wait(), 10)
         await self.change(playback, True)

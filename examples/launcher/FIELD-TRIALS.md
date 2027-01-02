@@ -205,6 +205,49 @@ interval. With four to ten pairs treat the interval as a rough guide.
 The second table divides the mean response into stages, for all responses
 and for the slowest twentieth. It shows where the worst delays accumulate.
 
+## First macOS client
+
+An M4 Max laptop with its lid closed, on mains power, drew on its primary
+external 1080p 60 Hz monitor on 2 January 2027. The route was an SSH tunnel
+over a wired LAN with a 100 Mbit/s adapter. App `76967fb`, worker `6610f78`,
+1080p60 8-bit AV1 at about 17.5 Mbit/s, VideoToolbox decoding in both viewers,
+Chromium 161. Each game has four pairs of 30-second sessions in alternating
+order. All 16 sessions completed with no freeze, missing picture or missed
+sound. Times are in milliseconds from the generated press to the end of the
+viewer's draw call. **They exclude the compositor and the monitor.**
+
+| Game | Native p50 / p95 | Chromium p50 / p95 | Native minus Chromium p50 | Native minus Chromium p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Range | 30.7 / 41.5 | 30.6 / 37.8 | 0.1 (-2.1 to 1.9) | 3.7 (-1.6 to 7.2) |
+| Slipstream | 29.9 / 35.0 | 24.6 / 33.8 | 5.3 (4.7 to 6.1) | 1.2 (-0.2 to 1.8) |
+
+The ranges resample whole pairs. Four pairs make them a rough guide. Neither
+p95 difference is clear of zero or reaches half a frame (8.3 ms). On this
+client and route Chromium drew the typical Slipstream response about 5 ms
+sooner. That reverses the order in the GB10 software control.
+
+| Median stage | Native | Chromium |
+| --- | ---: | ---: |
+| Host, including game, capture and encoding | 17 | 17 to 23 |
+| Picture sent to picture received | 4.0 | 4.3 |
+| Picture received to drawn | 8.0 to 8.1 | 1.8 to 2.5 |
+| of which decoding | 4.3 to 4.8 | 1.6 to 2.3 |
+| of which upload | 2.7 to 2.9 | not reported |
+
+The host remains the largest stage. In the viewer, native spends longer on
+decoding and on copying the decoded picture back to the GPU. Chromium's canvas
+call can return before the GPU has finished, so part of the 6 ms difference may
+be work its endpoint does not see. Only a screen measurement can settle that.
+At this bitrate a picture takes about 3 ms to cross a 100 Mbit/s link, which
+accounts for most of the network stage.
+
+Not covered: 120 fps, H.264, Wi-Fi, the internet, sustained play, battery use
+and physical latency. An earlier round on app `0151962` lost one native session
+to missing keyboard focus and had one pair on mismatched monitors. It is not
+pooled here. On this desktop, which runs a tiling window manager, a native
+window launched over SSH took focus in 0 of 12 starts until the kit asked a
+second time, and in 6 of 6 after that.
+
 ## GB10 software control
 
 These runs used the GB10 as both host and client on 1 January 2027: app

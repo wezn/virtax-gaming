@@ -570,12 +570,32 @@ async def test_wait_for_a_steady_window_before_pressing_a_key(monkeypatch):
 
     monkeypatch.setattr(viewer, "now", lambda: clock[0])
     monkeypatch.setattr(viewer.asyncio, "sleep", sleep)
+    raised = []
     # Focus arrives, is lost again during the fullscreen animation, then holds.
-    await viewer.settled(lambda: "focus" if clock[0] < 500 or 900 < clock[0] < 2000 else None)
+    await viewer.settled(
+        lambda: "focus" if clock[0] < 500 or 900 < clock[0] < 2000 else None,
+        lambda: raised.append(clock[0]),
+    )
     assert clock[0] >= 3000
-    for problem in ("focus", "screen"):
+    assert len(raised) == 1
+    for problem, requests in (("focus", 15), ("screen", 0)):
+        raised.clear()
         with pytest.raises(transport.Failed, match=problem):
-            await viewer.settled(lambda problem=problem: problem)
+            await viewer.settled(lambda problem=problem: problem, lambda: raised.append(1))
+        assert abs(len(raised) - requests) <= 1
+
+
+async def test_ask_again_when_the_first_request_for_focus_is_ignored(monkeypatch):
+    clock = [0.0]
+    raised = []
+
+    async def sleep(seconds):
+        clock[0] += seconds * 1000
+
+    monkeypatch.setattr(viewer, "now", lambda: clock[0])
+    monkeypatch.setattr(viewer.asyncio, "sleep", sleep)
+    await viewer.settled(lambda: None if raised else "focus", lambda: raised.append(1))
+    assert len(raised) == 1
 
 
 @pytest.mark.parametrize(
