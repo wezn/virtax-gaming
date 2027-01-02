@@ -151,11 +151,9 @@ class WindowsSystem:
         return readable([self.settings.parent, self.folder], secrets)
 
     async def remove(self):
-        await run(self.folder / "uninstall.exe", "/S", f"_?={self.folder}", limit=120)
-        # With _? the uninstaller waits, and so can't delete itself.
-        (self.folder / "uninstall.exe").unlink(missing_ok=True)
-        if self.folder.exists() and not any(self.folder.iterdir()):
-            self.folder.rmdir()
+        # It goes on from a copy of itself, as it can't delete a program that runs.
+        await run(self.folder / "uninstall.exe", "/S", limit=120)
+        await journey.until(lambda: not self.left(), "the uninstaller", seconds=120)
 
     def left(self):
         left = [p for p in (self.folder, self.shortcut) if p.exists()]
