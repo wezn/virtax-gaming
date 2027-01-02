@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import hashlib
 import os
 import secrets
 import signal
@@ -22,7 +23,7 @@ from tools.launcher.library import ROOT
 HERE = Path(__file__).parent
 
 
-def build(folder):
+def build(folder, *, tempest=False):
     subprocess.run(
         [
             "cc",
@@ -45,6 +46,9 @@ def build(folder):
     source = (
         (ROOT / "examples/slipstream/flight.frag").read_text().replace("void main()", "void flightScene()")
     )
+    if tempest:
+        version, shader = source.split("\n", 1)
+        source = version + "\n#define TEMPEST\n" + shader
     (folder / "scene.frag").write_text(source + "\n" + (HERE / "overlay.frag").read_text())
     image = Image.new("RGBA", (512, 128), (7, 16, 30, 242))
     draw = ImageDraw.Draw(image)
@@ -61,6 +65,14 @@ def build(folder):
     (folder / "hud.rgba").write_bytes(image.tobytes())
 
 
+def scene_id(folder):
+    """Reject comparisons across changes to the renderer, shader or rasterized HUD."""
+    digest = hashlib.sha256()
+    for path in (HERE / "scene.c", folder / "scene.frag", folder / "hud.rgba"):
+        digest.update(path.read_bytes())
+    return digest.hexdigest()
+
+
 def sample(previous, *, idle=False):
     try:
         vm_demo.check_idle()
@@ -74,12 +86,12 @@ def sample(previous, *, idle=False):
 
 
 @contextlib.contextmanager
-def trial(lock, *, wait=0):
+def trial(lock, *, wait=0, tempest=False):
     # The host checks, children and their private files share one turn.
     with host.exclusive(lock, wait=wait), tempfile.TemporaryDirectory(prefix="probe-") as tmp:
         folder = Path(tmp)
         previous = host.cpu()
-        build(folder)
+        build(folder, tempest=tempest)
         # Let the prior encoder's one-second counters age out before admission.
         time.sleep(1.1)
         status, _ = sample(previous, idle=True)

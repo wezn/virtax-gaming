@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import hashlib
 import json
 import math
 import os
@@ -12,7 +13,6 @@ import struct
 import subprocess
 import time
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext, suppress
-from functools import partial
 from itertools import pairwise
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -22,7 +22,7 @@ from playwright.async_api import async_playwright, expect
 
 from tools import gamecast
 from tools.launcher import capacity_host as host
-from tools.launcher import server, session, vm_contention_test, vm_input
+from tools.launcher import desktop_video, server, vm_contention_test, vm_input
 from tools.launcher.browser_test import Fixture
 from tools.launcher.desktop_probe import host as lab
 from tools.launcher.library import Library, write
@@ -84,6 +84,7 @@ def summary(log):
         "render_to_draw_ms": vm_input.distribution(times),
         "draw_fps": hz(len(rows)),
         "distinct_fps": hz(len(fresh)),
+        "raf_callbacks_fps": hz(log["callbacks"]),
         "raf_samples_fps": hz(len(set(log["raf"]))),
         "raf_distinct_fps": hz(len({drawn[t] for t in log["raf"]})),
         "repeats": len(rows) - len(fresh),
@@ -120,6 +121,7 @@ class Desktop(Fixture):
         self.down = False
         self.capture = []
         self.first = []
+        self.clip = []
         self.encoded = []
         self.traffic = []
         self.software = False
@@ -151,16 +153,17 @@ class Desktop(Fixture):
         self.streams.append(settings.copy())
         self.software = False
         self.connected.set()
-        fps = settings.pop("fps")
         ws = self.viewer = web.WebSocketResponse(max_msg_size=512, compress=False)
         await ws.prepare(request)
+        # Use the same flow control, encoder warmup and recovery as a real
+        # desktop. The failure injection leaves the software path intact.
+        failure = nullcontext()
         if self.args.cpu:
-            # Exercise the real software encoder after two injected NVENC failures.
-            settings["av1"] = AsyncMock(side_effect=gamecast.EncoderUnavailable)
-        # Closing the page can race the final audio packet, just as on a
-        # normal private desktop.
-        with suppress(ConnectionError, asyncio.IncompleteReadError):
-            await gamecast.windows(ws, fps, size=self.size, capture=partial(session.capture, **settings))
+            failure = patch.object(
+                desktop_video.DesktopVideo, "open", AsyncMock(side_effect=gamecast.EncoderUnavailable)
+            )
+        with suppress(ConnectionError, asyncio.IncompleteReadError), failure:
+            await desktop_video.stream(ws, self.size, **settings)
         return ws
 
     @asynccontextmanager
@@ -190,6 +193,12 @@ class Desktop(Fixture):
                 elif data == ["button", 0, False]:
                     desktop.clicked.set()
 
+        async def layout(keyboard, key):
+            # The fixture uses Xvfb's default US layout. Keep the gateway's
+            # state in sync without invoking the live desktop layout helper.
+            if key == "us":
+                keyboard.layout = key
+
         def record(fps, size):
             args = capture(fps, size)
             self.capture.append([args[args.index("-video_size") + 1], fps])
@@ -209,6 +218,8 @@ class Desktop(Fixture):
                             self.first.append(msg.data[5:])
                             codec = self.streams[-1]["codec"]
                             self.codecs.append("h264" if self.software else codec)
+                        if self.args.clip and len(self.first) == 1 and len(self.clip) < 240:
+                            self.clip.append(msg.data[5:])
                         self.traffic.append([time.monotonic() * 1000, seq, len(msg.data) - 5])
                     yield msg
 
@@ -224,7 +235,7 @@ class Desktop(Fixture):
         async with AsyncExitStack() as stack:
             for mod, name, value in [
                 (server, "PLAY", folder),
-                (server.Keyboard, "apply", AsyncMock()),
+                (server.Keyboard, "apply", layout),
                 (server, "forward", trace),
                 (gamecast, "audio", self.audio),
                 (gamecast, "send_frames", encoded),
@@ -309,28 +320,49 @@ async def point(page, desktop):
     return [x, y]
 
 
+async def fullscreen(page, args):
+    button = page.locator("#full")
+    if args.simulate_hz:
+        # A manually driven compositor can route pointer events using the
+        # preceding layout when the toolbar first expands to show stats.
+        await button.press("Enter")
+    else:
+        await button.click()
+    await expect(page.locator("#player:fullscreen")).to_be_visible()
+
+
+def viewport(args):
+    """Set the emulated screen in CSS pixels, independently of the stream size."""
+    height = args.display_height or args.height
+    return {"width": round((height * 16 // 9) / args.dpr), "height": round(height / args.dpr)}
+
+
 async def controls(page, desktop):
     positions = [await point(page, desktop)]
     await page.evaluate("document.exitFullscreen()")
-    w, h = desktop.size
+    screen = viewport(desktop.args)
     await page.set_viewport_size({"width": 1024, "height": 768})
     await expect(page.locator("canvas")).to_have_js_property("clientWidth", 1024)
     positions.append(await point(page, desktop))
-    await page.set_viewport_size({"width": w, "height": h})
-    await page.locator("#full").click()
-    await expect(page.locator("#player:fullscreen")).to_be_visible()
-    await expect(page.locator("canvas")).to_have_js_property("clientWidth", w)
+    await page.set_viewport_size(screen)
+    await fullscreen(page, desktop.args)
+    await expect(page.locator("canvas")).to_have_js_property("clientWidth", screen["width"])
     return positions
 
 
 async def dip(page, desktop, args):
     await asyncio.sleep(3)
+    desktop.drop_at = await page.evaluate("performance.now()")
     args.link.mbps = args.dip
-    await asyncio.sleep(4)
-    args.link.mbps = 160
     restore = page.locator("#restore")
-    await expect(restore).to_have_js_property("hidden", False, timeout=5000)
+    deadline = time.monotonic() + 4
+    await expect(restore).to_have_js_property("hidden", False, timeout=4000)
     desktop.reduced = await point(page, desktop)
+    await asyncio.sleep(max(0, deadline - time.monotonic()))
+    args.link.mbps = args.link_mbps
+    desktop.recover_at = await page.evaluate("performance.now()")
+    if args.auto_restore:
+        return
     await page.mouse.move(2, 2)
     await page.locator("#metrics").click()
     await restore.click()
@@ -340,14 +372,38 @@ async def dip(page, desktop, args):
     await expect(page.locator("#stats")).to_contain_text(f"{args.height}p", timeout=7000)
 
 
+async def refresh(client, hz):
+    """Drive headless Chromium at an emulated refresh rate. Skip missed ticks."""
+    clock = asyncio.get_running_loop().time
+    tick = clock()
+    while True:
+        await client.send("HeadlessExperimental.beginFrame", {"interval": 1000 / hz})
+        tick += 1 / hz
+        now = clock()
+        if now > tick:
+            tick += math.ceil((now - tick) * hz) / hz
+        await asyncio.sleep(tick - now)
+
+
 async def play(browser, url, desktop, args):
-    width, height = desktop.size
-    page = await browser.new_page(
-        viewport={"width": width, "height": height}, screen={"width": width, "height": height}
-    )
+    screen = viewport(args)
+    page = await browser.new_page(viewport=screen, screen=screen, device_scale_factor=args.dpr)
     page.set_default_timeout(9000)
-    errors, decoders = [], []
     media = await page.context.new_cdp_session(page)
+    async with asyncio.TaskGroup() as tasks:
+        ticks = tasks.create_task(refresh(media, args.simulate_hz)) if args.simulate_hz else None
+        try:
+            result = await observe(page, media, url, desktop, args)
+        finally:
+            if ticks:
+                ticks.cancel()
+    await page.close()
+    return result
+
+
+async def observe(page, media, url, desktop, args):
+    height = args.height
+    errors, decoders = [], []
 
     def properties(event):
         for prop in event["properties"]:
@@ -379,8 +435,7 @@ async def play(browser, url, desktop, args):
         await page.locator("#metrics").click()
         await page.locator("#pinStats input").check()
         await expect(page.locator("#liveStats")).to_be_visible()
-    await page.locator("#full").click()
-    await expect(page.locator("#player:fullscreen")).to_be_visible()
+    await fullscreen(page, desktop.args)
     await page.wait_for_timeout(450)
     positions = await controls(page, desktop) if args.exercise else []
     before = await vm_input.align(page)
@@ -396,7 +451,12 @@ async def play(browser, url, desktop, args):
         errors=errors,
         decoders=decoders,
         positions=positions,
+        link_mbps=args.link_mbps,
+        delay_ms=args.delay_ms,
         dip=args.dip,
+        auto_restore=args.auto_restore,
+        drop_at=getattr(desktop, "drop_at", None),
+        recover_at=getattr(desktop, "recover_at", None),
         reduced=getattr(desktop, "reduced", None),
     )
     if args.exercise:
@@ -412,7 +472,6 @@ async def play(browser, url, desktop, args):
             raise ValueError("Reconnect replaced desktop")
         result["positions"].append(await point(page, desktop))
         await page.evaluate("document.exitFullscreen()")
-    await page.close()
     return result
 
 
@@ -444,10 +503,12 @@ async def measure(folder, args):
         port, url = await stack.enter_async_context(desktop.launch())
         pw = await stack.enter_async_context(async_playwright())
         flags = []
-        if args.dip:
-            args.link = Link(160, 10)
+        if args.link_mbps:
+            args.link = Link(args.link_mbps, args.delay_ms)
             proxy = await stack.enter_async_context(simulated_link(port, profile=args.link))
             flags = [f"--host-resolver-rules=MAP 127.0.0.1:{port} 127.0.0.1:{proxy}"]
+        if args.simulate_hz:
+            flags += ["--enable-begin-frame-control", "--run-all-compositor-stages-before-draw"]
         environment = dict(os.environ)
         if args.vulkan:
             flags += [
@@ -474,6 +535,8 @@ async def measure(folder, args):
         stamps.cancel()
         result.update(
             chromium=browser.version,
+            tempest=args.tempest,
+            simulated_refresh_hz=args.simulate_hz,
             vulkan=args.vulkan,
             gl_renderer=renderer_name,
             browser_acceleration={
@@ -495,7 +558,31 @@ async def measure(folder, args):
     ]
     result["bitstream"] = result["bitstreams"][0]
     result["summary"] = summary(result)
+    result["render_hz"] = hz
+    if args.clip:
+        if result["bitstream"]["codec_name"] != "av1":
+            raise ValueError("Cannot save AV1 clip after codec fallback")
+        stream = desktop.streams[0]
+        save_clip(args.clip, desktop.clip, desktop.size, stream["fps"])
+        with args.clip.open("rb") as clip:
+            result["clip_sha256"] = hashlib.file_digest(clip, "sha256").hexdigest()
+        result["clip_frames"] = len(desktop.clip)
+        result["scene_id"] = lab.scene_id(folder)
+        result["target_mbps"] = RATES[args.height][stream["fps"]][stream["quality"]]
     return result
+
+
+def save_clip(path, frames, size, fps):
+    # A separately requested file contains only the first bounded synthetic
+    # AV1 sequence. Never splice a new encoder after a bandwidth change.
+    if not 1 <= len(frames) <= 240 or sum(map(len, frames)) > 127 << 20:
+        raise ValueError("Unexpected clip size")
+    with path.open("xb") as out:
+        os.fchmod(out.fileno(), 0o600)
+        out.write(struct.pack("<4sHH4sHHIIII", b"DKIF", 0, 32, b"AV01", *size, fps, 1, len(frames), 0))
+        for index, data in enumerate(frames):
+            out.write(struct.pack("<IQ", len(data), index))
+            out.write(data)
 
 
 def cli():
@@ -503,6 +590,7 @@ def cli():
     parser.add_argument("--lock", type=Path, required=True)
     parser.add_argument("--wait", type=int, choices=range(901), default=0, metavar="SECONDS")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--clip", type=Path, help="Also save up to 240 initial AV1 packets in a new IVF")
     parser.add_argument("--height", type=int, choices=(1080, 1440, 2160), required=True)
     parser.add_argument("--fps", type=int, choices=(30, 60, 120), required=True)
     parser.add_argument("--quality", choices=tuple(RATES[1080][30]), default="balanced")
@@ -510,6 +598,22 @@ def cli():
     parser.add_argument("--seconds", type=int, default=12, choices=range(3, 61), metavar="SECONDS")
     parser.add_argument("--codec", choices=("auto", "av1", "h264"), default="auto")
     parser.add_argument("--load", type=Path)
+    parser.add_argument("--tempest", action="store_true", help="Use the storm variant of the shader")
+    parser.add_argument(
+        "--simulate-hz",
+        type=int,
+        choices=(60, 90, 120, 144, 165, 240),
+        help="Request headless compositor frames at this frequency. Not a display measurement.",
+    )
+    parser.add_argument(
+        "--dpr", type=float, choices=(1, 1.25, 2), default=1, help="Emulated device pixel ratio"
+    )
+    parser.add_argument(
+        "--display-height",
+        type=int,
+        choices=(1080, 1440, 2160),
+        help="Emulated display height in device pixels",
+    )
     parser.add_argument("--vulkan", action="store_true", help="Use Chromium's NVIDIA Vulkan canvas")
     parser.add_argument(
         "--dip",
@@ -518,6 +622,11 @@ def cli():
         metavar="MBPS",
         help="Simulate a drop for four seconds and restore",
     )
+    parser.add_argument(
+        "--auto-restore", action="store_true", help="Observe automatic recovery after --dip"
+    )
+    parser.add_argument("--link-mbps", type=int, choices=range(2, 501), metavar="MBPS")
+    parser.add_argument("--delay-ms", type=int, choices=range(201), metavar="MS", help="One-way link delay")
     parser.add_argument("--cpu", action="store_true", help="Inject NVENC failure and test real libx264")
     parser.add_argument(
         "--exercise", action="store_true", help="Check positioning, HUD, resize and reconnect"
@@ -525,14 +634,32 @@ def cli():
     args = parser.parse_args()
     if args.fps not in RATES[args.height]:
         parser.error("Choose a rate available at this height")
+    if args.auto_restore and not args.dip:
+        parser.error("Automatic recovery observation requires --dip")
+    if args.dip:
+        args.link_mbps = args.link_mbps or 160
+        if args.dip >= args.link_mbps:
+            parser.error("Choose a dip below the initial bandwidth")
+    if args.delay_ms is not None and not args.link_mbps:
+        parser.error("Specify a link speed with --delay-ms")
+    if args.link_mbps and args.delay_ms is None:
+        args.delay_ms = 10
     if args.dip and args.seconds < 15:
         parser.error("Allow at least 15 seconds for a bandwidth drop")
     if args.cpu and args.codec == "h264":
         parser.error("The failure injection expects an AV1 client")
+    if args.clip and (
+        args.clip.exists()
+        or args.clip.suffix != ".ivf"
+        or args.clip.with_suffix(".json") != args.out
+        or args.cpu
+        or args.codec == "h264"
+    ):
+        parser.error("Use a new AV1 .ivf path next to its matching .json report")
     if args.out.exists():
         parser.error("Choose a fresh report path")
     try:
-        with lab.trial(args.lock, wait=args.wait) as (folder, status):
+        with lab.trial(args.lock, wait=args.wait, tempest=args.tempest) as (folder, status):
             result = asyncio.run(lab.bounded(measure(folder, args), args.seconds + 35))
     except* host.Refused as group:
         # A refusal can also come from the monitor inside the task group.

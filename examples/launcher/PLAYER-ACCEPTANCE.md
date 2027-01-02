@@ -1,0 +1,137 @@
+# Two-player private trial
+
+**Passed for the tested offline games on one local host.** Alice and Bob
+used different invitations, accounts, trusted clients and game VMs. The
+identity provider and optional launcher were simulations. Every session
+used disposable data. No friend was contacted, no store was connected
+and no public endpoint was exposed.
+
+Use the [operator guide](PRIVATE-TRIAL.md) and
+[provider support matrix](PLAYER-PROVIDERS.md) to plan a private test.
+Keep real stores on the owner side. A login to the player service grants
+no store entitlement.
+
+## What was tested
+
+The January 2027 runs used an Ubuntu ARM64 GB10, the app's pinned worker
+source `6610f7895`, a local test CA and signed OIDC responses. Chromium
+accepted the disposable certificate in the test profile. The desktop and
+provider clients used the test CA. The two-player tests allowed one VM
+per player. Starts were staggered to check host load between them. Both
+players then streamed at the same time. Every hardware run held the
+shared lock across idle and load checks, execution and teardown.
+
+| Exercise | Observations |
+| --- | --- |
+| One available VM | In the initial 1080p60 baseline (`5274d80` plus the isolated runner), both the disposable owner bookmark and invited path worked. With Alice playing, Bob saw no session and got HTTP 409 on a start. Revocation returned Alice to sign-in in 887 ms. Her VM directory was gone after 1.5 s. |
+| Two browsers | Two different single-use invitations, two persistent Chromium profiles and two provider sign-ins total. Both returned after restarting Chromium and the player service. Alice's favorite stayed off Bob's shelf. Their simultaneous Slipstream sessions had different identities, reservations and controls. |
+| Saves and profiles | Steering in opposite directions produced opposite positions and different save markers. Both exact saves loaded in replacement VMs. Each player's slot refused the other's revision. A foreign load also failed at VM claim and left the ticket usable. Each simulated launcher kept its own marker and advanced from one launch to two. Neither launcher marker occurred in either exported game state. |
+| Two paired desktops | The actual desktop pairing and gateway code renewed both grants after reconstructing each client from only its refresh token. Both foreign tickets and both cross-player transfers were refused. A stale move and an unconfirmed takeover failed. Alice's confirmed move closed her old viewer, released held keys and left Bob's steering intact. |
+| Lost device and purge | Removing Alice's app closed its stream with 4401 in 9 ms on loopback. Its next library request and refresh failed. Her browser saved and resumed the same flight. After stopping only her VM service, the runner revoked Alice and previewed deletion. Confirmation removed her four files, account and redeemed invitation. Bob received 166 frames across cleanup, renewed and changed controls. His session, profile and invitation survived, and his saved flight matched the original export byte for byte. |
+| Guest failure | The runner stopped Alice's one disposable guest via its private worker handle during play. Bob received 407 frames through recovery and acknowledged new controls on the same session. Alice's new guest was ready in 4.44 s with her original synthetic marker. |
+| Audio and logout | With two Vector Range guests, each shot produced five non-silent PCM packets for the shooter and zero on the other connection. Signing out Alice closed her stream with 4401. Bob received at least 30 more frames in the same session. |
+| Shared starts | Even with clean graphics and shader generations available, simulated launcher guests reported fresh boots. The device case requested shader contribution in the catalog. Before and after the protected runs, all 23 builder entries retained their names, device and inode numbers, sizes and change and modification times. |
+
+The desktop VM exercise used network clients with in-memory credentials.
+A separate Linux check restarted desktop client code in new Python
+processes with private D-Bus sessions and GNOME keyrings in two temporary
+homes. It used the app's credential store and networking without opening
+a graphical window. Both players returned
+after the service restart and rotated their grants. Alice's removed grant
+was forgotten on restart. Bob could still return and sign out. The check
+looked for plaintext test tokens in regular files in the disposable homes.
+It cannot certify the OS store or a locked or compromised workstation.
+
+Offline regression tests cover origin, cookies, CSRF, device consent,
+polling, expiration, replay and concurrent renewal, owner-only routes,
+disjoint catalogs, quota changes and access withdrawal during play.
+Storage tests inject setup and write failures, hold profile and save
+locks, swap directories and retry an interrupted purge. They verify that
+failed setup leaves the invitation unspent, previous complete data remains
+readable and a purge cannot unlink unexpected or shared files.
+
+## Local measurements
+
+These four runs used the application on main at `dcad86d`, with only
+the test harness supplied from the acceptance branch. Both checkouts
+used identical Slipstream binaries and shader. Chromium used software
+decoding and drawing. Values are milliseconds.
+Each pair gives Alice first and Bob second. Each row represents one
+two-player exercise with 1080p AV1 guests.
+
+| Local builders | Simulated launcher | Preload to ready | Play to first draw | Play to boost draw | Alice loads from off | Bob loads from ready |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Absent | Off | 4802 / 4829 | 33.5 / 44.5 | 53.2 / 64.2 | 4322.4 | 51.5 |
+| Absent | On | 4395 / 4330 | 29.9 / 47.6 | 49.8 / 70.9 | 4353.2 | 60.1 |
+| Prepared | Off | 2534 / 2562 | 41.0 / 53.6 | 59.9 / 75.1 | 2637.1 | 59.3 |
+| Prepared | On | 4431 / 4310 | 35.4 / 52.3 | 56.1 / 74.9 | 4370.4 | 57.0 |
+
+With the checkpoint available, the ordinary guests both restored it.
+Fresh profiled boots took about **1.8 seconds longer** on average in that
+pair. Preparing the checkpoint took 7.6 seconds and preparing the shader
+generation took 13.4 seconds, each once and outside the launch timings.
+The browser cases left shared shader use off in both modes. The separate
+desktop test covered the explicit contribution setting. The uncached
+runs are too few to infer a speed advantage for either path.
+
+These are small loopback samples. Preload runs from the start of the
+browser click action until the VM reports ready. The two load columns
+measure from clicking Load to the first restored draw. Both play columns
+start at the Play click. The browser clock measures the first canvas
+draw and the first draw carrying a boost response after a synthetic
+keypress. It excludes physical display and controller delay. Audio counts
+measure packet routing before playback. Metadata comparisons detect
+writes to the prepared entries. They do not prove cryptographic isolation,
+absence of all side channels or suitability for real provider secrets.
+
+## Reproduce
+
+Start in a disposable checkout with the matching worker in `VIRTAX_SRC`,
+the project's [development environment](../../CONTRIBUTING.md) and
+Playwright Chromium. Run the offline checks first. The browser journeys
+use simulated VMs and a local provider. The keyring test skips without
+Linux Secret Service, `libsecret`, `dbus-run-session` and
+`gnome-keyring-daemon`.
+
+```sh
+.venv/bin/python -m pytest -q tests/test_player_*.py tests/test_device_grants.py \
+  tests/test_admission.py tests/test_vm_admission.py tests/test_flight_save.py
+.venv/bin/python -m tools.launcher.accounts_test
+.venv/bin/python -m tools.launcher.device_test
+```
+
+For real guests use a [prepared host](VM-GAMES.md#prepare-a-host) with
+the local Slipstream build and, for audio, the Vector Range runtime.
+Run as the unprivileged service user. Use no personal accounts, games,
+volumes or desktop. Set `GPU_LOCK` to the operator's **existing** shared
+coordination file. Run each command separately, allowing others a turn
+between runs. The harness takes its own lock. A busy host is a skip.
+
+```sh
+trial_run() {
+  .venv/bin/python -m tools.launcher.player_acceptance "$1" --lock "$GPU_LOCK"
+}
+trial_run ordinary
+trial_run profiles
+trial_run devices
+trial_run audio
+trial_run failure
+```
+
+For the prepared comparison, run `trial_run prepare-checkpoint` and
+`trial_run prepare-shaders` separately before repeating the browser cases.
+These optional commands create one clean checkpoint and one shader
+generation under this checkout's `.build/slipstream`. They refuse an
+existing destination. Keep the build private and disposable. The
+`failure` case deliberately terminates only its own isolated guest.
+Use the [one-slot comparison](ACCOUNTS.md#on-a-prepared-gpu-host) to
+repeat the owner and full-pool checks.
+
+A successful run prints a summary with `clean` set to true. A missing
+runtime, error or skip provides no acceptance evidence. The harness
+closes the disposable player service and waits for its VM units to
+disappear. Never stop unrelated units or clear an occupied host. Remove
+only your own test build after it is idle. For a configured private
+trial, use [revocation and confirmed removal](PRIVATE-TRIAL.md#remove-a-test-player)
+and [disable the simulated launcher](PLAYER-PROVIDERS.md#try-the-simulated-launcher)
+before downgrading.

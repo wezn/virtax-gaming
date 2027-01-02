@@ -12,7 +12,10 @@ ingress, changes DNS or turns on a cloud service. If you want any of that,
 set it up yourself.
 
 See the [two-player operator guide](PRIVATE-TRIAL.md) for separate invitations,
-access deadlines, VM quotas and lost devices.
+access deadlines, VM quotas and lost devices. The
+[acceptance report](PLAYER-ACCEPTANCE.md) covers concurrent play and recovery
+on a test host. Check the [provider matrix](PLAYER-PROVIDERS.md) before
+choosing a game.
 
 ## What players get
 
@@ -343,6 +346,9 @@ restarts. It also checks invite reuse, cross-player isolation, temporary
 sessions, lost-device removal with reauthentication, revocation during play
 and an uninvited account. The VMs in these tests are simulated. They are not
 GPU trials.
+
+Use the [two-player tests](PLAYER-ACCEPTANCE.md#reproduce) for the desktop
+keyring, isolated profiles, transfers, audio and failure during play.
 
 ### On a prepared GPU host
 

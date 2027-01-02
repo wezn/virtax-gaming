@@ -26,8 +26,10 @@ def hardware(lock, *, wait=0):
         host["cpu_pct"] = 100 * (busy - active) / max(1, ticks - total)
         capacity_host.check(host, idle=True)
         vm_demo.check_idle()
-        yield host["load1"]
-        vm_demo.check_idle()
+        try:
+            yield host["load1"]
+        finally:
+            vm_demo.check_idle()
 
 
 class Units:
@@ -67,7 +69,7 @@ class Units:
 
 
 @asynccontextmanager
-async def library(*games, max_vms=1, **options):
+async def library(*games, max_vms=1, native_pairing=False, player_launcher="off", **options):
     """Use no host accounts, catalog, orphan sweep or personal VM service."""
     with cancel_on_termination(), tempfile.TemporaryDirectory() as folder:
         stack = fx.Stack(Path(folder) / "s", max_vms=max_vms, max_vms_per_player=1)
@@ -75,7 +77,12 @@ async def library(*games, max_vms=1, **options):
             stack.config,
             {"computer": "Trial host", "apps": [], **{"virtax_" + g: True for g in games}, **options},
         )
-        stack.settings = replace(stack.settings, yield_to_owner=True)
+        stack.settings = replace(
+            stack.settings,
+            yield_to_owner=True,
+            native_pairing=native_pairing,
+            player_launcher=player_launcher,
+        )
         stack.capacity = players.Capacity(stack.settings)
         units = Units(stack, games)
         stack.standby = units.standby

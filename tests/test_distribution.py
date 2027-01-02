@@ -194,7 +194,10 @@ def test_distribution_uses_the_locked_runtime_only():
     selected = wheels.select(lock, wheels.requirements(), sys_tags())
     assert {"aiohttp", "pillow", "segno", "prometheus-client", "yarl"} < set(selected)
     assert not {"pytest", "packaging", "playwright", "ruff"}.intersection(selected)
-    assert ("typing-extensions" in selected) == (sys.version_info < (3, 13))
+    # The locked HTTP stack depends on anyio outside Emscripten. That
+    # brings in typing-extensions even on Python 3.13.
+    expected = sys.version_info < (3, 13) or sys.platform != "emscripten"
+    assert ("typing-extensions" in selected) == expected
 
 
 def test_preferred_tag_markers_and_hashed_requirements(tmp_path, monkeypatch):

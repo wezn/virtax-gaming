@@ -1,6 +1,7 @@
 """Offline checks for the desktop timing and fidelity measurements."""
 
 import os
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -30,6 +31,7 @@ def log():
         "videoBytes": 125000,
         "audioBytes": 12500,
         "raf": [10, 40, 40, 80],
+        "callbacks": 5,
         "sound": [],
         "inputs": [[7, 3], [44, 36]],
         "missing": False,
@@ -47,6 +49,7 @@ def test_differentiate_renders_packets_draws_and_repeats(log):
     assert report["packet_fps"] == 50
     assert report["draw_fps"] == 40
     assert report["distinct_fps"] == 30
+    assert report["raf_callbacks_fps"] == 50
     assert report["raf_samples_fps"] == report["raf_distinct_fps"] == 30
     assert report["repeats"] == report["skipped_renders"] == 1
     assert report["missed_slots"] == 3
@@ -114,3 +117,16 @@ def test_bad_clock_or_empty_interval_cannot_report_a_success(log):
     log["end"] = log["start"]
     with pytest.raises(ValueError):
         measure.summary(log)
+
+
+@pytest.mark.parametrize(
+    "height, display, dpr, expected",
+    [
+        (1440, None, 1, (2560, 1440)),
+        (1440, 2160, 2, (1920, 1080)),
+        (2160, 1080, 1.25, (1536, 864)),
+    ],
+)
+def test_display_pixels_independent_of_stream(height, display, dpr, expected):
+    args = SimpleNamespace(height=height, display_height=display, dpr=dpr)
+    assert measure.viewport(args) == {"width": expected[0], "height": expected[1]}
