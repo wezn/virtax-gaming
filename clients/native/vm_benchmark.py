@@ -303,7 +303,7 @@ def main():
         with args.out.open("x") as output:
             asyncio.run(bounded(run(args, output)))
         return 0
-    except (host.Refused, Invalid) as exc:
+    except (host.Refused, Refused, Invalid) as exc:
         print(str(exc), file=sys.stderr)
     except (KeyboardInterrupt, asyncio.CancelledError):
         return 130

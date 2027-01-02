@@ -57,9 +57,9 @@ Keep it separate from the comparison.
 
 The second command uses the two ordinary owner clients against separate
 fresh, preloaded copies of the same built-in game. Repeat for `slipstream`
-or `range` (both 1080p), `av1` or `h264`, and 60 or 120 fps. Above 60 fps the
-server sends H.264 at 720p. For AV1 the browser is held to the 8-bit format,
-since the desktop client cannot play 10-bit. On a busy host prefer two reports
+or `range` (both 1080p), `av1-10`, `av1` or `h264`, and 60 or 120 fps. Above
+60 fps the server sends H.264 at 720p. Each viewer is held to the chosen format.
+Add `--gpu` to decode and draw on the GPU in both viewers. On a busy host prefer two reports
 with `--rounds 2`. Each keeps a balanced order, and a lock timeout costs less. One round
 runs native then Chromium. Subsequent rounds alternate order. Balanced
 quality sets the same encoder target for both. Encoded bytes vary with
@@ -91,6 +91,21 @@ never encoded. Neither these counts nor the application queue can observe
 those frames. A long gap exceeds 1.5 nominal periods. The timing run does
 not measure hardware input, physical display latency or speaker output.
 The two viewers get identical packets only in the separate replay.
+
+## The whole desktop app
+
+`app_trial` plays one disposable game through the real app instead of the bare
+player. It pairs with a temporary library through the real sign-in pages, starts
+the game, pauses, closes, opens again and resumes the same machine. It draws with
+the GPU to an offscreen window.
+
+```sh
+.venv/bin/python -m clients.native.app_trial --lock "$TRIAL_LOCK" --wait 300 \
+  --codec auto --fps 120 --seconds 10 --shots .build/native-results/app
+```
+
+It prints the time to the first picture, the picture rate and the chosen decoder
+for both visits. `--shots` keeps three pictures of the run.
 
 ## Range hit sound
 

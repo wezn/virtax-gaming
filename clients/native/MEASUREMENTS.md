@@ -1,19 +1,28 @@
 # Experimental desktop viewer measurements
 
 Use the browser as the default. The Linux client is faster here but remains an
-experiment. These results predate its 10-bit AV1 support and the desktop app.
+experiment.
 
-| Question | Finding on this machine |
+With both viewers drawing on the GPU, as the [desktop app](INSTALL.md) does, the
+gap is small. In real 1080p120 games the app answered a key press 1.3–1.6 ms
+sooner at the median and about 2 ms sooner at p95, used about a twentieth of the
+browser's CPU time and under half its memory. It had no long gap in 16 runs,
+counting those at 60 fps.
+See [GPU drawing in both viewers](#gpu-drawing-in-both-viewers).
+
+The rest of this page compares software decoding and drawing, which predates the
+app and its 10-bit AV1.
+
+| Question | Finding with software drawing |
 | --- | --- |
 | Latency | Native led in all 20 real VM pairs. Its median key press to drawn picture was 4.3–9.7 ms shorter per mode, about a quarter to just over half of a 60 fps frame. |
 | Consistency | No clear difference in live play. Neither viewer missed a picture. Long gaps were rare in both and changed sides between series. |
-| Fidelity | No visible difference expected. Both were within two levels of each other on real game pictures, and Chromium was slightly closer to the reference. Only the browser could use 10-bit AV1 then. |
+| Fidelity | No visible difference expected. Both were within two levels of each other on real game pictures, and Chromium was slightly closer to the reference. |
 | Resources | Native used about a fifth to two fifths of the CPU of a whole headless browser, and far less memory. |
 
-Both viewers ran on the server with software decoding and drawing. Most of
-the gap is the time Chromium spends drawing to its canvas without a GPU. A
-browser with GPU drawing on a real client may close it. Nothing here tells
-when a monitor showed a pixel or when a speaker made sound, and it does not
+Both viewers ran on the server. Most of the software gap is the time Chromium
+spends drawing to its canvas without a GPU, and GPU drawing closes much of it.
+Nothing here tells when a monitor showed a pixel or when a speaker made sound, and it does not
 predict performance on another client.
 
 ### Should it be maintained?
@@ -23,9 +32,106 @@ Keep it optional and experimental, and keep the browser as the default. The
 not justify it. Each change to the stream needs matching work here, as
 with the color tags, smaller pictures and 10-bit AV1. It also needs its own
 builds, drivers and sign-in support per platform. A few milliseconds measured
-before the display do not pay for that. Look again if a separate client with a
-GPU-drawn browser shows a gain of at least half a frame at p95, measured at
-the screen.
+before the display do not pay for that. Against a GPU-drawn browser the gain is
+about a quarter of a frame at p95. Look again if a separate client shows at
+least half a frame, measured at the screen.
+
+## GPU drawing in both viewers
+
+Both viewers ran on the GB10 itself, one at a time, at 1080p and balanced quality
+over IPv4 loopback. Chromium 159 kept its sandbox and drew its canvas with
+NVIDIA's Vulkan driver. The run refuses a browser that fell back to CPU drawing.
+Its video decoder stayed on the CPU. The GPU's decoder counter read zero in every
+Chromium run, and this Linux build has no way to reach it. The app decoded with
+CUDA and drew with OpenGL into an offscreen window. So this compares what each
+viewer can do here, not two equal decoders. A browser with hardware decoding on
+another computer may use far less CPU.
+
+Neither viewer waited for a display. The numbers stop when a draw returns, before
+any window system, screen or speaker.
+
+### Real VM games
+
+Slipstream on app `fc5b940` with worker `6610f78`. Each row covers four fresh VMs
+and 192 timed Space transitions in alternating order. Values are p50 / p95 / p99 in
+milliseconds.
+
+| Stream | Viewer | Response | Packet to draw | Draw interval | Long gaps | Peak queue | Cores | PSS MiB |
+| --- | --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 10-bit AV1, 120 fps | Native | 16.12 / 20.09 / 20.91 | 2.24 / 3.13 / 3.34 | 8.33 / 9.70 / 10.57 | 0 | 1 | 0.13 | 246 |
+|  | Chromium | 17.70 / 22.30 / 25.10 | 4.10 / 5.10 / 5.60 | 8.40 / 10.40 / 11.30 | 3 | 2 | 2.50 | 686 |
+| 8-bit AV1, 120 fps | Native | 16.13 / 19.49 / 20.74 | 1.95 / 2.83 / 3.07 | 8.34 / 9.70 / 10.33 | 0 | 1 | 0.10 | 242 |
+|  | Chromium | 17.40 / 21.60 / 23.20 | 3.40 / 4.10 / 5.40 | 8.30 / 10.30 / 11.40 | 3 | 4 | 2.15 | 582 |
+| 10-bit AV1, 60 fps | Native | 20.81 / 27.65 / 28.44 | 2.00 / 2.31 / 2.47 | 16.63 / 18.29 / 19.39 | 0 | 1 | 0.07 | 245 |
+|  | Chromium | 23.20 / 31.20 / 32.80 | 4.80 / 5.90 / 6.20 | 16.60 / 18.80 / 19.60 | 0 | 1 | 1.42 | 589 |
+| H.264, 60 fps | Native | 20.80 / 27.79 / 29.28 | 1.46 / 1.90 / 2.08 | 16.67 / 18.51 / 19.50 | 0 | 1 | 0.06 | 244 |
+|  | Chromium | 24.10 / 32.70 / 35.00 | 5.40 / 7.00 / 7.30 | 16.70 / 18.60 / 19.60 | 0 | 2 | 0.84 | 519 |
+
+No picture went missing in either viewer. A long gap is over 1.5 frame periods. The
+queue is the number of pictures received but not yet drawn. GPU load and power
+include the game and its encoder, so the reports keep them only as host counters.
+
+### The same packets
+
+The replay gives both viewers identical synthetic pictures for 6 seconds, four
+times each in alternating order. "Done" waits for the GPU to finish the picture,
+with `glFinish` in the app and a one-pixel read in the browser. That read costs
+time of its own, about a millisecond, so compare the draw and done columns as a
+range. The other columns come from separate runs without the wait.
+
+| Stream | Viewer | Packet to draw | Packet to done | Long gaps | Peak queue | Cores | PSS MiB |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| 10-bit AV1, 120 fps | Native | 1.98 / 2.37 / 2.62 | 2.13 / 2.53 / 2.74 | 0 | 1 | 0.14 | 281 |
+|  | Chromium | 4.50 / 5.40 / 5.80 | 5.50 / 6.60 / 10.90 | 2 | 7 | 1.50 | 690 |
+| 8-bit AV1, 120 fps | Native | 1.55 / 1.88 / 2.05 | 1.75 / 2.13 / 2.31 | 0 | 1 | 0.11 | 269 |
+|  | Chromium | 3.50 / 4.30 / 4.70 | 4.60 / 5.50 / 9.90 | 5 | 21 | 1.20 | 594 |
+| H.264, 120 fps | Native | 1.35 / 1.75 / 1.99 | 1.59 / 2.11 / 2.36 | 0 | 1 | 0.11 | 273 |
+|  | Chromium | 1.60 / 2.20 / 2.40 | 2.80 / 3.70 / 11.50 | 6 | 29 | 0.72 | 598 |
+| 10-bit AV1, 60 fps | Native | 2.01 / 2.35 / 2.63 |  | 0 | 1 | 0.08 | 280 |
+|  | Chromium | 4.60 / 5.70 / 6.20 |  | 0 | 9 | 0.94 | 697 |
+| 8-bit AV1, 60 fps | Native | 1.62 / 1.99 / 2.24 |  | 0 | 1 | 0.07 | 273 |
+|  | Chromium | 3.80 / 4.60 / 5.10 |  | 0 | 10 | 0.79 | 607 |
+| H.264, 60 fps | Native | 1.34 / 1.76 / 2.00 |  | 0 | 1 | 0.07 | 270 |
+|  | Chromium | 2.10 / 2.40 / 2.70 |  | 0 | 4 | 0.54 | 577 |
+
+No picture was missing. Chromium's larger queue peaks were rare. Its p95 stays
+below one frame.
+
+The app scheduled sound 6–8 ms after its picture at the median. Chromium's Web Audio
+queue held 14–75 ms at the median, depending on the run. Both use dummy devices.
+
+Both viewers draw within about one level of an uncompressed reference on average.
+The reference repeats each color sample, and a perfect viewer that blends them
+scores only 37.9 dB against it. So do not read the PSNR as a ranking. In 8-bit
+AV1 and H.264 the two viewers never differ by more than one level. In 10-bit AV1 they
+differ by 1.3 levels on average. There the app scores 35.3 dB and Chromium 40.5 dB,
+which fits a browser that repeats color samples in 10-bit video and blends them in
+8-bit. We did not look inside Chromium to confirm it.
+
+### The whole app on a real VM
+
+`app_trial` pairs the real app with a throwaway library, starts Slipstream, plays for
+10 seconds, quits and comes back. At 1080p120 it
+negotiated 10-bit AV1 both times and kept the same machine.
+
+| Visit | First picture | Pictures per second | Interval p50 / p95 / p99 |
+| --- | ---: | ---: | --- |
+| First, with a new VM | 4.73 s | 120.01 | 8.33 / 9.88 / 10.60 |
+| Next, same VM | 0.35 s | 120.00 | 8.32 / 9.75 / 10.64 |
+
+### Repeat these runs
+
+Set `VIRTAX_TEST_CHROMIUM` and `TRIAL_LOCK` as in the [VM trials](VM-TRIALS.md).
+
+```sh
+.venv/bin/python -m clients.native.benchmark --gpu --lock "$TRIAL_LOCK" --wait 300 \
+  --codec av1-10 --height 1080 --fps 120 --rounds 4 --out .build/native-results/gpu.json
+.venv/bin/python -m clients.native.vm_benchmark --gpu --lock "$TRIAL_LOCK" --wait 300 \
+  --codec av1-10 --fps 120 --samples 48 --rounds 4 --out .build/native-results/gpu-vm.json
+.venv/bin/python -m clients.native.app_trial --help
+```
+
+Add `--finish` to the replay to wait for the GPU after each picture.
 
 ## Real VM sessions
 
