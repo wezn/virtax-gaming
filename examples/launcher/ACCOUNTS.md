@@ -204,6 +204,10 @@ course and slot. Keep the previous game build for access to its saves.
 No host or guest profiles, login data, disk images or video are exported.
 
 If one record is damaged, the library offers the remaining verified copy.
+Before a write, the service checks the other builds in the same directory.
+A mismatched or damaged record there blocks the write. The temporary
+`.next` file names the build and slot so a complete write can be checked
+after an interruption. It never appears as a saved flight.
 If storage is full, move obsolete builds' records to private backup
 storage while the server is stopped. Keep both generations together.
 Turning off the option hides saved flights and leaves their files intact.
@@ -269,9 +273,13 @@ contract that every layer checks:
   `players/<id>/identity.json` (mode 600) holds only
   `{"player", "role", "games"}`. Provider issuers, subjects, names and
   emails stay in `accounts.sqlite3`.
-- **Library**: the player's library instance reads only their own storage.
-  It offers a VM only when that VM's `state.json` names the same player, and
-  reports anyone else's VM as unavailable.
+- **Private library and saves**. The server checks the identity in the
+  open directory on each shelf or save operation. A saved flight also
+  requires a Slipstream grant. New shelves carry the internal player ID.
+  Older shelves pick it up on the next edit. Their original owner cannot
+  be inferred from an unmarked file alone. Never move shelves between
+  accounts. A VM belongs in a library only when its `state.json` names
+  the same player.
 - **VM units**: a player's VM must use the unit
   `virtax-player-<id>-<game>`, started with `VIRTAX_PLAYER_ID=<id>` and
   never as a temporary test unit.

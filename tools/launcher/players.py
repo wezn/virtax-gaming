@@ -25,7 +25,6 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, TCPConnector, WSM
 from tools.launcher import device_grants, flight_save, identity, player_profile, server
 from tools.launcher.accounts import AccessDenied, Accounts
 from tools.launcher.library import CONFIG, PLAY, ROOT, RUNTIME, Library, read
-from tools.launcher.local_files import private_bytes, publish
 from tools.launcher.oidc import Provider, ProviderError
 from tools.launcher.standby import Standby
 
@@ -133,18 +132,17 @@ class PlayerLibrary(Library):
     """A player's view of the host catalog: granted VM games, private favorites."""
 
     def __init__(self, user, storage, config=CONFIG / "library.json", *, launcher=None):
-        super().__init__(config, Path(storage) / "shelf.json")
+        super().__init__(config, Path(storage) / identity.SHELF)
         self.user = user
         self.launcher = launcher
 
     def read_shelf(self):
-        with identity.locked(self.state.parent, self.user.id) as (_, folder):
-            raw = private_bytes(folder, self.state.name, 32768)
-        return json.loads(raw) if raw is not None else {"favorites": [], "recent": [], "shortcuts": {}}
+        with identity.verified(self.state.parent, self.user.id) as folder:
+            return identity.shelf_at(folder, self.user.id)
 
     def write_shelf(self, shelf):
-        with identity.locked(self.state.parent, self.user.id) as (_, folder):
-            publish(folder, self.state.name, "shelf.tmp", json.dumps(shelf).encode())
+        with identity.verified(self.state.parent, self.user.id) as folder:
+            identity.publish_shelf(folder, self.user.id, shelf)
 
     def load(self):
         # No host shelf, store discovery or imports in the player process.
@@ -180,7 +178,12 @@ class PlayerLibrary(Library):
     def edit(self, change):
         match change:
             case {"favorite": str(), "enabled": bool()} | {"played": str()} if len(change) <= 2:
-                return super().edit(change)
+                try:
+                    return super().edit(change)
+                except OSError:
+                    raise ValueError(
+                        "Could not update your private shelf. Ask the host to check storage."
+                    ) from None
         raise ValueError("Only the host can change the game library.")
 
 

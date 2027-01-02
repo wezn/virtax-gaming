@@ -316,3 +316,212 @@ def test_redirected_account_database_is_refused_before_chmod(tmp_path, link):
     with pytest.raises(OSError):
         Accounts(path, players=tmp_path / "players")
     assert target.read_bytes() == b"preserve" and target.stat().st_mode & 0o777 == 0o640
+
+
+@pytest.mark.parametrize("change", ["other-player", "absent", "damaged", "linked"])
+def test_reopened_storage_requires_the_original_account_before_shelf_or_save_access(pair, tmp_path, change):
+    store, alice, bob = pair
+    library = players.PlayerLibrary(store.user(alice.player), alice.storage)
+    other = players.PlayerLibrary(store.user(bob.player), bob.storage)
+    other.write_shelf({"favorites": ["slipstream"], "recent": [], "shortcuts": {}})
+    assert not library.shelf()["favorites"]
+    original = files(bob.storage)
+    revision = alice.describe()["revision"]
+    with identity.locked(alice.storage, alice.player):
+        # A tenant keeps a directory lock for its lifetime. A restore can
+        # still replace the name while that original descriptor is open.
+        alice.storage.rename(tmp_path / "previous")
+        if change == "other-player":
+            shutil.copytree(bob.storage, alice.storage)
+        else:
+            alice.storage.mkdir(mode=0o700)
+            owner = alice.storage / identity.FILE
+            if change == "damaged":
+                owner.touch(mode=0o600)
+            if change == "linked":
+                owner.symlink_to(bob.storage / identity.FILE)
+        before = files(alice.storage)
+        with pytest.raises(ValueError):
+            library.shelf()
+        with pytest.raises((ValueError, OSError)):
+            library.write_shelf({"favorites": [], "recent": [], "shortcuts": {}})
+        assert alice.describe()["status"] == "unavailable"
+        with pytest.raises(OSError):
+            alice.load(revision)
+        # A different build has no generations whose checksums would catch the swap.
+        new = flight_save.Slot(alice.storage, alice.player, "b" * 64)
+        with pytest.raises(OSError):
+            new.save(payload(3), "")
+        assert files(alice.storage) == before
+        assert files(bob.storage) == original
+
+
+def test_moved_shelf_cannot_be_read_replaced_or_purged_as_another_player(pair):
+    store, alice, bob = pair
+    a = players.PlayerLibrary(store.user(alice.player), alice.storage)
+    b = players.PlayerLibrary(store.user(bob.player), bob.storage)
+    b.write_shelf({"favorites": ["slipstream"], "recent": [], "shortcuts": {}})
+    shutil.copy(b.state, a.state)
+    before = files(alice.storage), files(bob.storage)
+    with pytest.raises(ValueError):
+        a.shelf()
+    with pytest.raises(ValueError):
+        a.write_shelf({"favorites": [], "recent": [], "shortcuts": {}})
+    store.revoke_user(alice.player)
+    with pytest.raises(ValueError):
+        purge(store, alice)
+    assert (files(alice.storage), files(bob.storage)) == before
+    assert b.shelf()["favorites"] == ["slipstream"]
+
+
+def test_existing_untagged_shelf_is_preserved_and_bound_on_the_next_edit(pair):
+    store, alice, _ = pair
+    user = store.user(alice.player)
+    a = players.PlayerLibrary(user, alice.storage)
+    legacy = {"favorites": ["slipstream"], "recent": [], "shortcuts": {}}
+    a.state.touch(mode=0o600)
+    a.state.write_text(json.dumps(legacy))
+    before = a.state.read_bytes()
+    assert a.shelf() == legacy and a.state.read_bytes() == before
+    a.write_shelf({**legacy, "recent": ["slipstream"]})
+    assert json.loads(a.state.read_bytes())["player"] == user.id
+    assert a.shelf() == {**legacy, "recent": ["slipstream"]}
+
+
+async def test_live_library_rejects_a_directory_restored_from_the_wrong_account():
+    async with fx.stack(b"frame") as s, fx.Browser(s) as alice, fx.Browser(s) as bob:
+        await alice.sign_in("alice", invite=s.invite())
+        await bob.sign_in("bob", invite=s.invite())
+        assert (await alice.library())[1]["favorites"] == []
+        assert (await bob.api("shelf", {"favorite": "slipstream", "enabled": True}))[0] == 200
+        _, state, peer = await bob.launch("range")
+        try:
+            assert await fx.frame(peer)
+            a = s.accounts.storage((await (await alice.refresh()).json())["player"])
+            b = s.accounts.storage((await (await bob.refresh()).json())["player"])
+            backup = a.rename(s.folder / "hold")
+            shutil.copytree(b, a)
+            before = files(a), files(b)
+            assert (await alice.library())[0] == 409
+            assert (await alice.api("shelf", {"favorite": "range", "enabled": True}))[0] == 409
+            assert (files(a), files(b)) == before
+            assert await fx.frame(peer)
+            info = (await bob.library())[1]
+            assert info["session"]["sid"] == state["session"]["sid"] and info["favorites"] == ["slipstream"]
+            a.rename(s.folder / "wrong-copy")
+            backup.rename(a)
+            assert (await alice.library())[1]["favorites"] == []
+            # A healthy shelf can still have an unsafe abandoned write.
+            (a / identity.SHELF_STAGING).symlink_to(b / identity.SHELF)
+            status, reply = await alice.api("shelf", {"favorite": "range", "enabled": True})
+            assert status == 409 and "private shelf" in reply["error"] and str(a) not in reply["error"]
+            assert files(b) == before[1] and await fx.frame(peer)
+        finally:
+            await peer.close()
+
+
+def test_a_complete_foreign_staging_file_blocks_replacement_and_removal(pair):
+    store, alice, bob = pair
+    a = players.PlayerLibrary(store.user(alice.player), alice.storage)
+    b = players.PlayerLibrary(store.user(bob.player), bob.storage)
+    shelf = {"favorites": [], "recent": ["slipstream"], "shortcuts": {}}
+    b.write_shelf(shelf)
+    stage = alice.storage / identity.SHELF_STAGING
+    shutil.copy(b.state, stage)
+    assert a.shelf()["recent"] == []
+    with pytest.raises(ValueError, match="Mismatched"):
+        a.write_shelf(shelf)
+    store.revoke_user(alice.player)
+    with pytest.raises(ValueError, match="Mismatched"):
+        purge(store, alice)
+    assert stage.read_bytes() == b.state.read_bytes()
+    # A partial local write remains recoverable without adopting any of it.
+    stage.write_bytes(b'{"favorites":')
+    assert purge(store, alice)["removed"]
+    assert b.shelf() == shelf
+
+
+def test_no_oversize_or_unrecognized_shelf_can_replace_or_erase_expected_data(pair):
+    store, alice, bob = pair
+    private = players.PlayerLibrary(store.user(alice.player), alice.storage)
+    shelf = {"favorites": ["slipstream"], "recent": [], "shortcuts": {}}
+    private.write_shelf(shelf)
+    with pytest.raises(ValueError, match="full"):
+        private.write_shelf({**shelf, "favorites": ["range"] * 8192})
+    assert private.shelf() == shelf
+    private.state.write_text(json.dumps({**shelf, "unrelated": "unexpected data"}))
+    before = files(alice.storage), files(bob.storage)
+    store.revoke_user(alice.player)
+    with pytest.raises(ValueError, match="Invalid"):
+        purge(store, alice)
+    assert before == (files(alice.storage), files(bob.storage))
+
+
+@pytest.mark.parametrize("kind", ["contract", "flight", "legacy-flight", "oversize", "two-stages"])
+def test_never_overwrite_or_remove_a_suspect_abandoned_write(pair, kind):
+    store, alice, bob = pair
+    folder = alice.storage / "saves"
+    source = bob.storage / "saves" / (bob.key + ".0")
+    revision = alice.describe()["revision"]
+    if kind == "contract":
+        shutil.copy(bob.storage / identity.FILE, alice.storage / identity.STAGING)
+    elif kind == "oversize":
+        stage = folder / alice.staging
+        stage.touch(mode=0o600)
+        stage.write_bytes(bytes(flight_save.RECORD.size + 1))
+    elif kind == "two-stages":
+        (folder / alice.staging).touch(mode=0o600)
+        (folder / flight_save.STAGING).touch(mode=0o600)
+    else:
+        shutil.copy(source, folder / (alice.staging if kind == "flight" else flight_save.STAGING))
+    before = files(alice.storage), files(bob.storage)
+    with pytest.raises(ValueError):
+        if kind == "contract":
+            identity.write(alice.storage, {**store.user(alice.player).contract(), "games": ["range"]})
+        else:
+            alice.save(payload(3), revision)
+    assert alice.load(revision) == payload(1)
+    store.revoke_user(alice.player)
+    with pytest.raises(ValueError):
+        player_cleanup.purge(store, alice.player, reservations=list)
+    with pytest.raises(ValueError):
+        purge(store, alice)
+    assert before == (files(alice.storage), files(bob.storage))
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_checked_staging_is_discarded_not_promoted_even_after_a_build_change(pair, legacy):
+    _, alice, _ = pair
+    folder = alice.storage / "saves"
+    stage = folder / (flight_save.STAGING if legacy else alice.staging)
+    shutil.copy(folder / (alice.key + ".0"), stage)
+    revision = alice.describe()["revision"]
+    new = flight_save.Slot(alice.storage, alice.player, "b" * 64)
+    assert new.describe()["status"] == "incompatible"
+    assert new.load(new.save(payload(3), "")) == payload(3)
+    assert not stage.exists() and alice.load(revision) == payload(1)
+
+
+def test_purge_after_a_crash_before_the_first_save_rename_checks_that_build(pair):
+    store, alice, bob = pair
+    folder = alice.storage / "saves"
+    (folder / (alice.key + ".0")).rename(folder / alice.staging)
+    assert alice.describe()["status"] == "empty"
+    before = files(bob.storage)
+    store.revoke_user(alice.player)
+    assert purge(store, alice)["removed"]
+    assert not alice.storage.exists() and before == files(bob.storage)
+
+
+def test_a_new_build_cannot_write_among_foreign_saves_even_with_the_right_player_root(pair, tmp_path):
+    store, alice, bob = pair
+    (alice.storage / "saves").rename(tmp_path / "previous")
+    shutil.copytree(bob.storage / "saves", alice.storage / "saves")
+    before = files(alice.storage), files(bob.storage)
+    new = flight_save.Slot(alice.storage, alice.player, "b" * 64)
+    with pytest.raises(ValueError):
+        new.save(payload(3), "")
+    store.revoke_user(alice.player)
+    with pytest.raises(ValueError):
+        purge(store, alice)
+    assert before == (files(alice.storage), files(bob.storage))

@@ -31,6 +31,9 @@ PLAYER = re.compile("u[0-9a-f]{12}")
 PREFIX = "virtax-player-"
 FILE = "identity.json"
 STAGING = "identity.tmp"
+SHELF = "shelf.json"
+SHELF_STAGING = "shelf.tmp"
+SHELF_LIMIT = 32768
 
 
 def check(player):
@@ -101,20 +104,91 @@ def locked(storage, player, *, exclusive=False):
         yield parent, folder
 
 
-def contract_at(folder, player):
-    raw = private_bytes(folder, FILE, 8192)
+def _record_at(folder, name, limit, staging):
+    raw = private_bytes(folder, name, limit)
     if raw is None:
+        return None
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        # Only a staging file can be a partial write. Never promote it.
+        if staging and (not raw or raw.startswith(b"{")):
+            return None
+        raise
+    except RecursionError:
+        raise ValueError("Invalid private record") from None
+    if not isinstance(data, dict):
+        raise ValueError("Invalid private record")
+    return data
+
+
+def contract_at(folder, player, *, staging=False):
+    data = _record_at(folder, STAGING if staging else FILE, 8192, staging)
+    if data is None:
         # Older registrations created an empty directory before the first visit.
-        if os.listdir(folder):
+        if not staging and os.listdir(folder):
             raise ValueError("Missing player contract")
         return None
-    return validate(json.loads(raw), player)
+    return validate(data, player)
+
+
+@contextmanager
+def verified(storage, player, *, game=None):
+    """Check the contract on the descriptor used for this operation.
+
+    A live library's shared lock keeps cleanup out, but the host can still
+    move a directory over its name. Never trust the name alone on reopen.
+    """
+    with locked(storage, player) as (_, folder):
+        try:
+            contract = contract_at(folder, player)
+        except ValueError:
+            raise PermissionError("Invalid player storage") from None
+        if not contract or (game is not None and game not in contract["games"]):
+            raise PermissionError("Missing player contract or game grant")
+        yield folder
+
+
+def _validate_shelf(data):
+    if (
+        not isinstance(data, dict)
+        or set(data) != {"favorites", "recent", "shortcuts"}
+        or data["shortcuts"] != {}
+        or any(
+            not isinstance(data[key], list)
+            or not all(isinstance(game, str) and ID.fullmatch(game) for game in data[key])
+            for key in ("favorites", "recent")
+        )
+    ):
+        raise ValueError("Invalid player shelf")
+    return data
+
+
+def shelf_at(folder, player, *, staging=False):
+    data = _record_at(folder, SHELF_STAGING if staging else SHELF, SHELF_LIMIT, staging)
+    if data is None:
+        return {"favorites": [], "recent": [], "shortcuts": {}}
+    # Legacy shelves were untagged. They acquire an ID on their next edit.
+    if data.pop("player", player) != player:
+        raise ValueError("Mismatched player shelf")
+    return _validate_shelf(data)
+
+
+def publish_shelf(folder, player, shelf):
+    # Check again even if the caller read an earlier copy before editing.
+    shelf_at(folder, player)
+    shelf_at(folder, player, staging=True)
+    raw = json.dumps({"player": player, **_validate_shelf(shelf)}).encode()
+    if len(raw) > SHELF_LIMIT:
+        raise ValueError("Player shelf is full")
+    publish(folder, SHELF, SHELF_STAGING, raw)
 
 
 def publish_contract(folder, contract):
     player = check(contract["player"])
     validate(contract, player)
     if contract_at(folder, player) != contract:
+        contract_at(folder, player, staging=True)
         publish(folder, FILE, STAGING, json.dumps(contract).encode())
 
 
