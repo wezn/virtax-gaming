@@ -2,8 +2,8 @@
 {
   const now = () => performance.now()
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
-  const packets = new Map(), reads = new Set()
-  const result = {startup:[], received:0, videoBytes:0, audioBytes:0, modes:[], configs:[], frames:[], inputs:[], sound:[], sockets:0, raf:[], sampledAt:[], callbacks:0}
+  const packets = new Map(), reads = new Set(), outputs = new WeakMap()
+  const result = {startup:[], received:0, decoded:0, videoBytes:0, audioBytes:0, modes:[], configs:[], frames:[], inputs:[], sound:[], sockets:0, raf:[], sampledAt:[], callbacks:0}
   let active = false, brightness, key, measured, latest, down = false
   window.WebSocket = class extends WebSocket {
     constructor(...args) {
@@ -25,6 +25,17 @@
         }
         packets.set(view.getUint32(1,true), [now(), data.byteLength - 5])
       })
+    }
+  }
+  // Timestamp the actual decoder output. A player can wait before drawing
+  // it or close a queued picture when another encoder takes over.
+  window.VideoDecoder = class extends VideoDecoder {
+    constructor({output, error}) {
+      super({error, output(frame) {
+        outputs.set(frame, now())
+        if (active) result.decoded++
+        output(frame)
+      }})
     }
   }
   const configure = VideoDecoder.prototype.configure
@@ -72,7 +83,7 @@
     result.format ??= {pixel:frame.format, coded:[frame.codedWidth,frame.codedHeight],
       visible:[frame.visibleRect.width,frame.visibleRect.height], display:[frame.displayWidth,frame.displayHeight],
       color:frame.colorSpace.toJSON()}
-    const row = [at, frame.timestamp, ...packet, frame.displayHeight, null, null, at - before]
+    const row = [at, frame.timestamp, ...packet, frame.displayHeight, null, null, at - before, outputs.get(frame)]
     result.frames.push(row)
     latest = row
     const job = read(frame, row)
