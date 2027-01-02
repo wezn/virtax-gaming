@@ -243,6 +243,28 @@ or the encoder preset cannot remove it. Going from 60 to 120 fps
 shortened it by 8 to 15 ms. At 120 fps Chromium's own decode and draw is
 the next largest part.
 
+### Fewer captures ahead does not help
+
+The server asks Range for two captures ahead of the encoder. A test-only
+build asked for one, to see whether waiting captures made responses late. The
+rule, set first, was a p95 gain of half a frame with no loss of pacing. It
+failed in all four conditions. Each has eight pairs, 736 inputs per setting,
+app `f7f2df3` and the same host limits as above.
+
+| Viewer | fps | Two ahead p95 | One ahead p95 | Gain from one (95% interval) |
+| --- | ---: | ---: | ---: | ---: |
+| Native | 60 | 33.3 | 33.9 | -0.6 (-2.2 to 1.1) |
+| Native | 120 | 18.4 | 18.5 | -0.1 (-0.6 to 0.6) |
+| Chromium | 60 | 34.7 | 34.5 | 0.2 (-0.4 to 0.7) |
+| Chromium | 120 | 28.2 | 30.1 | -1.9 (-3.6 to -0.3) |
+
+Times are in milliseconds. Distinct frames stayed at 59.9 or more and 119.9 or
+more per second. One ahead had three freezes at 60 fps and two ahead had none, too few
+to compare. The busy host refused four turns, which were repeated. Receipts
+were not the cause either: at most 0.35% of pictures waited over 2 ms between
+the encoder and the send. Keep two captures. The code is on branch
+`wezn/field-credits-8b9a`, not in the product or the kit.
+
 ## Reading the records
 
 The output is private, append-only JSON Lines. It starts with inventory and
