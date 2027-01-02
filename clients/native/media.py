@@ -19,7 +19,14 @@ class Timing(ct.Structure):
         for name in ("packet_us", "decode_us", "download_us", "upload_us", "draw_us", "present_us")
     ] + [
         (name, ct.c_int)
-        for name in ("packet_bytes", "downloaded_bytes", "uploaded_bytes", "converted_bytes", "lamp")
+        for name in (
+            "packet_bytes",
+            "downloaded_bytes",
+            "uploaded_bytes",
+            "converted_bytes",
+            "lamp",
+            "hardware",
+        )
     ]
 
 
@@ -64,6 +71,7 @@ def library():
         ("buttons", num, ptr),
         ("size", None, ptr, ct.POINTER(num)),
         ("refresh", num, ptr),
+        ("surface", num, ptr),
         ("typing", None, ptr, num),
         ("text", data, ptr),
         ("clipboard", data, ptr),

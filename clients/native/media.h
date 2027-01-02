@@ -49,7 +49,7 @@ typedef struct {
 
 typedef struct {
     int64_t packet_us, decode_us, download_us, upload_us, draw_us, present_us;
-    int packet_bytes, downloaded_bytes, uploaded_bytes, converted_bytes, lamp;
+    int packet_bytes, downloaded_bytes, uploaded_bytes, converted_bytes, lamp, hardware;
 } Timing;
 
 /* A picture in CPU memory. Depth 10 samples are aligned to bit 0 or bit 6. */
@@ -60,6 +60,11 @@ static inline int is_paired(const AVFrame *f) {
     return f->format == AV_PIX_FMT_NV12 || f->format == AV_PIX_FMT_P010LE;
 }
 
+/* macOS only. A decoded surface that OpenGL reads in place. Elsewhere there is never one. */
+int surface_depth(const AVFrame *f); // 8, 10, or zero when it has to be copied.
+int surface_bind(const AVFrame *f, int plane);
+int surface_sample(const AVFrame *f, int x, int y);
+
 AVFrame *picture(Player *p);
 SDL_Rect fit(int w, int h, int width, int height);
 void sound_close(Player *p);
@@ -68,6 +73,7 @@ API int vx_sound(Player *p, const char *device);
 Gl *gl_open(Player *p, int *software);
 void gl_close(Player *p);
 void gl_forget(Player *p);
+int gl_shares(Player *p, const AVFrame *frame);
 int gl_draw(Player *p, const AVFrame *frame, Timing *t);
 int gl_panel(Player *p, int x, int y, int w, int h);
 int gl_read(Player *p, int x, int y, int w, int h, uint8_t *rgba);

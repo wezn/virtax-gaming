@@ -281,7 +281,22 @@ static int opening(Player *p, int width, int height) {
     return p->surface ? 0 : -1;
 }
 
-AVFrame *picture(Player *p) { return p->hardware == AV_PIX_FMT_NONE ? p->decoded : p->download; }
+AVFrame *picture(Player *p) { return p->decoded->hw_frames_ctx ? p->download : p->decoded; }
+
+/* Copy a decoded surface to CPU memory, once. */
+static int download(Player *p, Timing *t) {
+    if (!p->decoded->hw_frames_ctx || p->download->data[0])
+        return 0;
+    int64_t start = av_gettime_relative();
+    if (av_hwframe_transfer_data(p->download, p->decoded, 0) < 0 ||
+        av_frame_copy_props(p->download, p->decoded) < 0)
+        return -1;
+    if (t) {
+        t->download_us = av_gettime_relative() - start;
+        t->downloaded_bytes = p->width * p->height * 3 / (is_deep(p->download) ? 1 : 2);
+    }
+    return 0;
+}
 
 /* SDL's renderers take 8-bit samples only. Spread the lost two bits over each
  * 2x2 block, so the average level of a smooth area stays exact. */
@@ -316,6 +331,17 @@ static AVFrame *shallow(Player *p) {
     return f;
 }
 
+/* One luma sample of the decoded picture as 8 bits, wherever it is. */
+static int luma(Player *p, int x, int y) {
+    if (gl_shares(p, p->decoded))
+        return surface_sample(p->decoded, x, y);
+    const AVFrame *f = picture(p);
+    if (!f->data[0])
+        return -1;
+    const uint8_t *row = f->data[0] + (ptrdiff_t)y * f->linesize[0];
+    return !is_deep(f) ? row[x] : ((const uint16_t *)row)[x] >> (is_paired(f) ? 8 : 2);
+}
+
 /* The server uses a single low-delay access unit per message with no B frames.
  * Don't acknowledge a buffered or undecodable picture, or one that changes size mid-stream. */
 API int vx_decode(Player *p, const uint8_t *data, int length, int offset, Timing *t) {
@@ -345,25 +371,23 @@ API int vx_decode(Player *p, const uint8_t *data, int length, int offset, Timing
         return -1;
     if (src->width != p->width || src->height != p->height || src->decode_error_flags)
         return -1;
-    if (p->hardware != AV_PIX_FMT_NONE) {
-        av_frame_unref(p->download);
-        if (src->format != p->hardware || av_hwframe_transfer_data(p->download, src, 0) < 0 ||
-            av_frame_copy_props(p->download, src) < 0)
-            return -1;
-        t->download_us = av_gettime_relative() - decoded;
-        t->downloaded_bytes = p->width * p->height * 3 / (is_deep(p->download) ? 1 : 2);
-    }
-    AVFrame *frame = picture(p);
-    if (frame->format != AV_PIX_FMT_YUV420P && frame->format != AV_PIX_FMT_NV12 && !is_deep(frame))
+    av_frame_unref(p->download);
+    if (p->hardware != AV_PIX_FMT_NONE && src->format != p->hardware)
+        return -1;
+    int shared = gl_shares(p, src);
+    if (!shared && download(p, t))
+        return -1;
+    AVFrame *frame = shared ? src : picture(p);
+    if (!shared && frame->format != AV_PIX_FMT_YUV420P && frame->format != AV_PIX_FMT_NV12 &&
+        !is_deep(frame))
         return -1;
     // The server negotiates SDR only. Show nothing rather than wrong colors.
     if (frame->color_trc == AVCOL_TRC_SMPTE2084 || frame->color_trc == AVCOL_TRC_ARIB_STD_B67 ||
         frame->colorspace == AVCOL_SPC_BT2020_NCL || frame->colorspace == AVCOL_SPC_BT2020_CL)
         return -1;
-    int x = (p->width / 3) & ~1, y = (p->height * 75 / 1080) & ~1;
-    const uint8_t *row = frame->data[0] + (ptrdiff_t)y * frame->linesize[0];
-    t->lamp = !is_deep(frame) ? row[x] : ((const uint16_t *)row)[x] >> (is_paired(frame) ? 8 : 2);
-    return 0;
+    t->hardware = p->hardware != AV_PIX_FMT_NONE;
+    t->lamp = luma(p, (p->width / 3) & ~1, (p->height * 75 / 1080) & ~1);
+    return t->lamp < 0 ? -1 : 0;
 }
 
 static int surface_draw(Player *p, AVFrame *src) {
@@ -437,11 +461,19 @@ static int renderer_draw(Player *p, const AVFrame *src, Timing *t) {
 /* Without a timing record, draw the last picture again after a resize or a
  * change to the panel. */
 API int vx_draw(Player *p, Timing *t) {
+    if (p->lost)
+        return p->lost = 0, -1;
+    if (gl_shares(p, p->decoded)) {
+        int result = gl_draw(p, p->decoded, t);
+        if (result <= 0)
+            return result;
+        // This driver can't read the surface. Copy this and every later picture.
+    }
+    if (download(p, t))
+        return -1;
     AVFrame *src = picture(p);
     if (!src->data[0])
         src = NULL;
-    if (p->lost)
-        return p->lost = 0, -1;
     if (p->gl)
         return gl_draw(p, src, t);
     int64_t start = av_gettime_relative();
@@ -513,6 +545,45 @@ API int vx_panel(Player *p, const uint8_t *rgba, int width, int height, int x, i
         return gl_panel(p, x, y, w, h);
     SDL_Rect rect = {x, y, w, h};
     return SDL_UpdateTexture(p->panel, &rect, p->ui + ((size_t)y * width + x) * 4, width * 4);
+}
+
+/* Test-only. Move a picture from the CPU decoder into the kind of surface that this
+ * system's hardware decoder returns, so a computer without that decoder can test it. */
+API int vx_surface(Player *p) {
+    AVFrame *src = p->decoded, *paired = av_frame_alloc(), *out = av_frame_alloc();
+    AVBufferRef *gpu = NULL, *pool = NULL;
+    struct SwsContext *convert = NULL;
+    int result = -1;
+    enum AVHWDeviceType type = av_hwdevice_find_type_by_name("videotoolbox");
+    if (!paired || !out || !src->data[0] || src->hw_frames_ctx || type == AV_HWDEVICE_TYPE_NONE ||
+        av_hwdevice_ctx_create(&gpu, type, NULL, NULL, 0) < 0 || !(pool = av_hwframe_ctx_alloc(gpu)))
+        goto done;
+    AVHWFramesContext *frames = (AVHWFramesContext *)pool->data;
+    frames->format = AV_PIX_FMT_VIDEOTOOLBOX;
+    frames->sw_format = is_deep(src) ? AV_PIX_FMT_P010LE : AV_PIX_FMT_NV12;
+    frames->width = paired->width = src->width;
+    frames->height = paired->height = src->height;
+    paired->format = frames->sw_format;
+    convert = sws_getContext(src->width, src->height, src->format, src->width, src->height,
+                             paired->format, SWS_POINT, NULL, NULL, NULL);
+    if (!convert || av_hwframe_ctx_init(pool) < 0 || av_frame_get_buffer(paired, 0) < 0 ||
+        av_hwframe_get_buffer(pool, out, 0) < 0 ||
+        sws_scale(convert, (const uint8_t *const *)src->data, src->linesize, 0, src->height,
+                  paired->data, paired->linesize) != src->height ||
+        av_frame_copy_props(paired, src) < 0 || av_hwframe_transfer_data(out, paired, 0) < 0 ||
+        av_frame_copy_props(out, src) < 0)
+        goto done;
+    av_frame_unref(p->download);
+    av_frame_unref(src);
+    av_frame_move_ref(src, out);
+    result = gl_shares(p, src);
+done:
+    sws_freeContext(convert);
+    av_buffer_unref(&pool);
+    av_buffer_unref(&gpu);
+    av_frame_free(&paired);
+    av_frame_free(&out);
+    return result;
 }
 
 /* Test-only. Report the device as lost on the next draw. */

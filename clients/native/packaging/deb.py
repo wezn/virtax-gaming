@@ -48,7 +48,7 @@ def compile_library(target, source=ROOT / "clients/native"):
         *("cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-shared", "-fPIC", "-s"),
         *("-fstack-protector-strong", "-D_FORTIFY_SOURCE=2", f"-ffile-prefix-map={source}=."),
         *("-Wl,-z,defs", "-Wl,-z,relro", "-Wl,-z,now", "-Wl,--build-id=none", "-Wl,--as-needed"),
-        *("media.c", "present.c", "sound.c", *flags, "-lm", "-o", str(target)),
+        *("media.c", "present.c", "sound.c", "surface.c", *flags, "-lm", "-o", str(target)),
     ]
     subprocess.check_call(command, cwd=source)
 

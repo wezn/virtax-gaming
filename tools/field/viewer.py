@@ -124,7 +124,7 @@ class Native:
         self.formats.add(fmt)
         if picture.sequence == 1:
             self.generation += 1
-        if timing.downloaded_bytes:
+        if timing.hardware:
             self.hardware_frames += 1
         if picture.flight:
             lit = bool(picture.flight.controls & 16)
