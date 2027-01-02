@@ -16,6 +16,7 @@ from .fixtures import video
 from .protocol import Mode
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="The library's server needs Linux")
 @pytest.mark.parametrize("codec", ["av1", "h264"])
 async def test_pipe_to_real_entry_point_reconnect_and_move(codec):
     mode = Mode(codec, 720, 60, "balanced")
@@ -36,9 +37,8 @@ async def test_pipe_to_real_entry_point_reconnect_and_move(codec):
                 while True:
                     msg = await ws.receive_json(timeout=3)
                     if msg[0] == "ack":
-                        arguments.append(
-                            await asyncio.to_thread(Path("/proc", str(process.pid), "cmdline").read_bytes)
-                        )
+                        if (listing := Path("/proc", str(process.pid), "cmdline")).exists():
+                            arguments.append(await asyncio.to_thread(listing.read_bytes))
                         acknowledgements.append(msg[1])
                         break
                 # An unplanned interruption permits reconnect. Explicit move
@@ -78,8 +78,8 @@ async def test_pipe_to_real_entry_point_reconnect_and_move(codec):
                     await process.wait()
         absent = link.split("#")[1].encode() not in b"".join(arguments) + out + err
         assert absent
-        assert process.returncode == 1
-        assert out.count(b"Reconnecting") == 1 and CLOSED[4010].encode() in err
+        assert process.returncode == 1, err
+        assert out.count(b"Reconnecting") == 1 and CLOSED[4010].encode() in err, err
         same_vm = len(streams) == 2 and streams[0] == streams[1]
         assert same_vm
         assert acknowledgements == [struct.unpack_from("<I", packet, 1)[0]] * 2

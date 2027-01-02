@@ -19,10 +19,21 @@ milliseconds sooner. No result from a separate computer and screen exists yet.
 
 | System | State | Evidence |
 | --- | --- | --- |
-| Ubuntu 24.04, ARM64 | Experimental package | Clean install, sign-in, simulated play, upgrade and removal in a fresh container, with CPU decoding and software OpenGL. Separately, the player engine decoded with CUDA and drew with NVIDIA OpenGL on one machine |
-| Ubuntu 24.04, x86-64 | Not built | The package script has a name for it, untested |
+| Ubuntu 24.04, ARM64 | Experimental package | The package check below in a fresh container. All tests. Separately, [play on a real VM](VM-TRIALS.md) with CUDA decoding and NVIDIA OpenGL on one machine |
+| Ubuntu 24.04, x86-64 | Experimental package | The package check in a fresh container. All tests |
+| Windows, x86-64 | Experimental package, unsigned | The package check on Windows Server 2025. Client tests, except those that start the library's server |
+| macOS 15, Apple silicon | Experimental package, unsigned | The package check and client tests |
+| macOS 15, Intel | Experimental package, unsigned | The package check and client tests |
 | Other Linux systems | Build from source | Untested |
-| Windows, macOS | Not built | The code names their decoders and credential stores. Nothing has run there |
+| Windows on ARM | Not built | |
+
+The **package check** installs the package on a clean system, signs in through the
+system's credential store, plays a simulated game with the keyboard, reopens it,
+upgrades it and removes it. [CI](../../.github/workflows/desktop.yml) runs it for
+every change to this folder. Those machines have no real graphics card, so it covers
+software decoding, except that it used Apple's H.264 decoder on Apple silicon. No
+Windows graphics decoder has run yet, and nobody has used these packages on a
+personal Windows PC or Mac.
 
 These remain untested everywhere: a physical display at 120 Hz, a real speaker,
 a real controller in the app, VA-API, Wayland, screen readers (the app draws its
@@ -37,11 +48,14 @@ browser profile, cookie or password, and never puts the code in an address.
 
 Access tokens last ten minutes and stay in memory. The refresh token stays in memory
 too, unless the player turns on **Stay signed in on this computer**. Then it goes to the
-Secret Service keyring and nowhere else. A locked or missing keyring means a temporary
-session. Each refresh token works once. The app removes the stored one before it
-sends it, so a crash in between costs a new sign-in rather than a reused token.
+Secret Service keyring on Linux, Credential Manager on Windows or the login keychain
+on a Mac, and nowhere else. A locked or missing store means a temporary session.
+Each refresh token works once. The app removes the stored one before it sends it, so
+a crash in between costs a new sign-in rather than a reused token.
 
-## Build the package
+## Build the packages
+
+### Linux
 
 With Docker, from the repository root, run
 
@@ -56,6 +70,37 @@ same bytes each time while Ubuntu's compiler and libraries stay the same. The se
 needs `uv sync --locked` and FFmpeg. It installs, uses, upgrades and removes the
 packages in a fresh container. Set `VIRTAX_DESKTOP_VERSION=0.0.9` to build an older
 version to upgrade from. Neither command publishes anything. The package isn't signed.
+
+### Windows and macOS
+
+Each package is built on its own system with Python 3.13, as the
+[workflow](../../.github/workflows/desktop.yml) shows step by step.
+
+```sh
+clients/native/packaging/libraries.sh .build/prefix
+PKG_CONFIG_PATH=$PWD/.build/prefix/lib/pkgconfig make -C clients/native
+.venv/bin/python -m clients.native.packaging.bundle --prefix .build/prefix --out dist
+```
+
+The first command builds FFmpeg, dav1d, Opus and SDL from sources that are pinned by
+their SHA-256. FFmpeg gets only the decoders that the app uses and no GPL parts. SDL
+gets one [patch](packaging/patches/sdl2.patch). The last one adds a pinned Python and
+writes a per-user installer and a zip, or a disk image. Downloads from CI are test
+builds that expire after a week, not releases.
+
+### Before a public release
+
+| System | Needed | Until then |
+| --- | --- | --- |
+| Windows | An Authenticode certificate for the program, the installer and the uninstaller | SmartScreen warns about the download |
+| macOS | An Apple Developer ID, the hardened runtime, and notarization of the disk image | Gatekeeper refuses the first start. Each update asks for a new sign-in, since the keychain can't tell that it is the same app |
+| Ubuntu | A signed package repository | Updates are manual |
+
+The hardened runtime needs every library signed by the same developer. `bundle.py`
+signs each part without an identity today, so a release only has to change that
+identity and the options. No certificate, key or release is part of this repository.
+
+### From the checkout
 
 To run the app from the checkout, build the library as described next and run
 `.venv/bin/python -m clients.native.desktop`. `make -C clients/native screenshots`

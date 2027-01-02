@@ -1,11 +1,15 @@
 """CPU-only checks. Including an SDL window without a display, GPU or sound device."""
 
+import re
+import sys
+from pathlib import Path
+
 import pytest
 
 from tools.launcher.audio import Opus
 
 from .fixtures import video
-from .media import DecodeError, MediaError, Player
+from .media import DecodeError, MediaError, Player, library
 from .protocol import Mode, Sound, Stream
 
 
@@ -99,7 +103,8 @@ async def test_window_audio_and_muting(monkeypatch):
             assert times.uploaded_bytes == 1280 * 720 * 3 // 2
         assert player.audio_ms == 0
         assert player.audio(Sound(bytes(1920), False))
-        assert player.audio(stream.parse(Opus().compress(bytes(1920)), 0))
+        if sys.platform == "linux":  # The server's encoder. Elsewhere the app's check covers decoding.
+            assert player.audio(stream.parse(Opus().compress(bytes(1920)), 0))
         assert not all(player.audio(Sound(bytes(1920), False)) for _ in range(50))
         assert 0 <= player.audio_ms <= 80
         player.silence()
@@ -108,6 +113,27 @@ async def test_window_audio_and_muting(monkeypatch):
             player.audio(Sound(b"\xff", True))
         with pytest.raises(MediaError):
             player.audio(Sound(bytes(99), False))
+
+
+def test_every_call_has_its_types():
+    # Without them Python cuts a 64-bit address short, which only fails on some systems.
+    folder = Path(__file__).parent
+    calls = {
+        n for f in folder.glob("*.c") for n in re.findall(r"^API [^(\n]*?(vx_\w+)\(", f.read_text(), re.M)
+    }
+    lib = library()
+    assert len(calls) > 40
+    assert all(name in vars(lib) and vars(lib)[name].argtypes is not None for name in calls)
+
+
+def test_new_window_fits_the_screen(monkeypatch):
+    monkeypatch.setenv("SDL_VIDEODRIVER", "dummy")  # Its screen is 1024 by 768.
+    with Player(Mode("h264", 720, 60, "balanced")) as player:
+        player.lib.vx_fit(player.handle)
+        assert player.size[:2] == (1024, 576)
+        player.lib.vx_resize(player.handle, 640, 360)
+        player.lib.vx_fit(player.handle)
+        assert player.size[:2] == (640, 360)
 
 
 def test_sdl_virtual_controller_routing_and_hot_unplug(monkeypatch):
@@ -119,8 +145,11 @@ def test_sdl_virtual_controller_routing_and_hot_unplug(monkeypatch):
         lib, handle = player.lib, player.handle
         num, ptr = ct.c_int, ct.c_void_p
 
+        # Elsewhere the symbols of linked libraries are visible through the player's own.
+        source = ct.CDLL(str(Path(lib._name).with_name("SDL2.dll"))) if sys.platform == "win32" else lib
+
         def sdl(name, result, *args):
-            function = getattr(lib, "SDL_" + name)
+            function = getattr(source, "SDL_" + name)
             function.argtypes, function.restype = args, result
             return function
 
