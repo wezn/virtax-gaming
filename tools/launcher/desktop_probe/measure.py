@@ -441,10 +441,15 @@ async def controls(page, desktop):
     positions = [await point(page, desktop)]
     await exit_fullscreen(page, desktop)
     screen = viewport(desktop.args)
-    await page.set_viewport_size({"width": 1024, "height": 768})
+    # Changing the emulated surface during beginFrame can leave Chromium
+    # waiting for the old surface forever. Serialize only the resize command.
+    # The next tick must be free to complete the resulting layout.
+    async with desktop.compositor:
+        await page.set_viewport_size({"width": 1024, "height": 768})
     await expect(page.locator("canvas")).to_have_js_property("clientWidth", 1024)
     positions.append(await point(page, desktop))
-    await page.set_viewport_size(screen)
+    async with desktop.compositor:
+        await page.set_viewport_size(screen)
     await fullscreen(page, desktop)
     await expect(page.locator("canvas")).to_have_js_property("clientWidth", screen["width"])
     return positions

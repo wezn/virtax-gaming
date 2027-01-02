@@ -1,5 +1,6 @@
 """Offline checks for the desktop timing and fidelity measurements."""
 
+import asyncio
 import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -130,6 +131,28 @@ def test_bad_clock_or_empty_interval_cannot_report_a_success(log):
 def test_display_pixels_independent_of_stream(height, display, dpr, expected):
     args = SimpleNamespace(height=height, display_height=display, dpr=dpr)
     assert measure.viewport(args) == {"width": expected[0], "height": expected[1]}
+
+
+async def test_resize_between_compositor_ticks_but_allow_layout_to_finish(monkeypatch):
+    desktop = SimpleNamespace(
+        compositor=asyncio.Lock(), args=SimpleNamespace(height=2160, display_height=None, dpr=2)
+    )
+    sizes = []
+
+    async def resize(size):
+        assert desktop.compositor.locked()
+        sizes.append(size)
+
+    async def layout(*args):
+        assert not desktop.compositor.locked()
+
+    page = Mock(set_viewport_size=resize)
+    monkeypatch.setattr(measure, "point", AsyncMock(return_value=[2880, 540]))
+    monkeypatch.setattr(measure, "expect", lambda el: SimpleNamespace(to_have_js_property=layout))
+    monkeypatch.setattr(measure, "fullscreen", layout)
+    monkeypatch.setattr(measure, "exit_fullscreen", layout)
+    assert await measure.controls(page, desktop) == [[2880, 540], [2880, 540]]
+    assert sizes == [{"width": 1024, "height": 768}, {"width": 1920, "height": 1080}]
 
 
 def test_callbacks_count_the_key_state_that_survived_until_refresh(log):
