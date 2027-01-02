@@ -82,6 +82,7 @@ def check_others(vm):
         (vm_demo.PLAY / "current.json").exists()
         or any((runtime / f"virtax-{game}").is_dir() for game in vm_demo.GAMES)
         or any(runtime.glob("virtax-win-*/"))
+        or any(runtime.glob("virtax-vm-*/"))
         or any(p.name != vm.unit for p in runtime.glob(f"{identity.PREFIX}*/"))
         or vm_demo.other_disposable_active({vm.unit})
     ):

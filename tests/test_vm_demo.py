@@ -71,6 +71,7 @@ async def test_failed_preload_closes_both_disposable_units(runtime, monkeypatch)
         "virtax-range",
         "virtax-slipstream",
         "virtax-win-abcd",
+        "virtax-vm-abcd",
         "virtax-player-uaaaaaaaaaaaa-range",
         "virtax-range-demo-abc",
         "virtax-slipstream-test-abc",

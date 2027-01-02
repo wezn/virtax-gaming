@@ -9,6 +9,7 @@ from pathlib import Path
 
 from tools.launcher import manifests
 from tools.launcher.portable import Portable
+from tools.launcher.titles import Title
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = Path.home() / ".config/virtax-gaming"
@@ -64,7 +65,7 @@ class App:
     action_name: str = ""
     auto_action: bool = False
     on_stop: str = ""
-    portable: Portable | None = None
+    portable: Portable | Title | None = None
 
     @property
     def uses_prism(self):
@@ -121,12 +122,7 @@ class App:
             entry["needsInstall"] = True
         if self.portable:
             entry["portable"] = True
-            exe = self.portable.executable
-            if (
-                not exe.is_file()
-                or exe.is_symlink()
-                or any(not (exe.parent / file).exists() for file in self.portable.include)
-            ):
+            if not self.portable.installed:
                 entry["needsFiles"] = True
         return entry
 
@@ -158,6 +154,32 @@ def windows_apps(settings):
             portable=Portable.parse(item),
         )
     return games
+
+
+def title_apps(settings):
+    """Games with their own prepared runtime. Paths stay in the host configuration."""
+    games = {}
+    for item in settings.get("virtax_titles", []):
+        if not isinstance(item, dict):
+            raise ValueError("Expected a title entry")
+        title = Title.parse(item)
+        key = "vm-" + title.id
+        if key in games:
+            raise ValueError("Duplicate title ID")
+        art = {field: item.get(field, "") for field in ("cover", "hero")}
+        if not all(isinstance(file, str) and (not file or ART.fullmatch(file)) for file in art.values()):
+            raise ValueError("Use a local game cover filename")
+        hint = item.get("hint", "")
+        if not isinstance(hint, str) or len(hint) > 300 or (hint and not hint.isprintable()):
+            raise ValueError("Use a short hint")
+        games[key] = App(
+            key, name(item.get("name")), (), "", via="Virtax VM", hint=hint, portable=title, **art
+        )
+    return games
+
+
+def vm_apps(settings):
+    return {**windows_apps(settings), **title_apps(settings)}
 
 
 def steam_game(steam, number, title, *, shortcut=False):
@@ -275,7 +297,7 @@ class Library:
             apps["range"] = App("range", "Vector Range", (), "", via="Virtax VM")
         if settings.get("virtax_slipstream") is True and "slipstream" not in apps:
             apps["slipstream"] = App("slipstream", "Slipstream", (), "", via="Virtax VM")
-        for key, app in windows_apps(settings).items():
+        for key, app in vm_apps(settings).items():
             if key in apps:
                 raise ValueError("Duplicate program ID")
             apps[key] = app
